@@ -28,6 +28,7 @@ import { parseDecimal, toBase } from './numbers'
 import { accountFor, postWithin, reverseWithin } from './operations'
 import { partyWithin, unapplyAdvances } from './parties'
 import { approvalsFor, assertApproved, minorUnitsOf, nextNumber, rateOn } from './setup'
+import { syncApproval, withdrawApproval } from './approvals'
 import { inChallan } from './tds-returns'
 import { checkOtherPerson } from './sod'
 import { fiscalYearOf, localToday, settingsWithin } from './years'
@@ -249,6 +250,7 @@ export async function savePayment(actor: Actor, input: unknown) {
       if (allocations.length) {
         await tx.insert(paymentAllocations).values(allocations.map((a) => ({ ...a, institutionId: tenant, paymentId: id! })))
       }
+      if (data.kind === 'pay') await syncApproval(tx, tenant, 'payment_pay', id!)
       if (data.submit) return submitPaymentWithin(tx, actor, id!)
       return { id, notice: 'Saved as a draft.', next: `/m/finance/payment?id=${id}` }
     }),
@@ -508,6 +510,7 @@ export async function deletePayment(actor: Actor, input: unknown) {
   return withTenant(tenant, (tx) =>
     named(async () => {
       await tx.delete(payments).where(eq(payments.id, paymentId))
+      await withdrawApproval(tx, 'payment_pay', paymentId)
       return { notice: 'Draft deleted.', next: '/m/finance/payments' }
     }),
   )

@@ -19,7 +19,7 @@ import { approvalViewOfRequest } from './buying'
 import { approvalViewOfInvoice } from './invoices'
 import { approvalViewOfJournal } from './journals'
 import { approvalViewOfPayment } from './payments'
-import { APPROVABLE, PAGE, decide, financeName, fingerprint, legacyApproval, ruleFor } from './setup'
+import { APPROVABLE, LABEL, PAGE, decide, financeName, fingerprint, legacyApproval, ruleFor } from './setup'
 import { countsAsApproval, creatorOf, singleOfficerHere } from './sod'
 import { approvalViewOfOrder } from './trade'
 
@@ -107,6 +107,36 @@ export async function decideApproval(actor: Actor, input: unknown) {
       return { notice: data.decision === 'approved' ? 'Approved.' : 'Refused.' }
     }),
   )
+}
+
+/**
+ * Keep the approval request in step with a draft as it is saved (P2-01): a
+ * draft that falls under a rule gets a request, so the approvals inbox sees it;
+ * a changed draft gets a new one. A document that is no longer a draft has
+ * none open.
+ */
+export async function syncApproval(tx: Tx, institutionId: string, docType: Approvable, docId: string): Promise<void> {
+  const { view, amountPaise, draft, number } = await viewOf(tx, docType, docId)
+  if (!draft) {
+    await wf.withdrawRequest(tx, docType, docId)
+    return
+  }
+  const creator = await creatorOf(tx, docType, docId)
+  if (!creator) return
+  await wf.openRequest(tx, institutionId, {
+    docType,
+    docId,
+    fingerprint: fingerprint(view),
+    amountPaise,
+    creatorId: creator,
+    title: `${LABEL[docType]} ${number ?? 'draft'}`,
+    link: `${PAGE[docType]}${docId}`,
+  })
+}
+
+/** A draft is deleted or cancelled: its request goes with it. */
+export async function withdrawApproval(tx: Tx, docType: Approvable, docId: string): Promise<void> {
+  await wf.withdrawRequest(tx, docType, docId)
 }
 
 /** Whether a draft needs an approval, and from whom. */

@@ -18,6 +18,7 @@ import { parseDecimal, toBase } from './numbers'
 import { accountFor, postWithin, reverseWithin } from './operations'
 import { unapplyAdvances } from './parties'
 import { approvalsFor, assertApproved, minorUnitsOf, nextNumber } from './setup'
+import { syncApproval, withdrawApproval } from './approvals'
 import { checkOtherPerson } from './sod'
 import { refuseControlAccounts } from './subledgers'
 import { localToday, settingsWithin } from './years'
@@ -168,6 +169,7 @@ export async function saveJournal(actor: Actor, input: unknown) {
         id = row!.id
       }
       await tx.insert(journalLines).values(rows.map((r) => ({ ...r, journalId: id! })))
+      await syncApproval(tx, tenant, 'journal', id!)
       if (data.submit) return submitJournalWithin(tx, actor, id!)
       return { id, notice: 'Saved as a draft.', next: `/m/finance/voucher?id=${id}` }
     }),
@@ -342,6 +344,7 @@ export async function deleteJournal(actor: Actor, input: unknown) {
   return withTenant(tenant, (tx) =>
     named(async () => {
       await tx.delete(journals).where(eq(journals.id, journalId))
+      await withdrawApproval(tx, 'journal', journalId)
       return { notice: 'Draft deleted.', next: '/m/finance/vouchers' }
     }),
   )

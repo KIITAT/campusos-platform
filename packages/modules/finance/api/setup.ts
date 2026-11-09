@@ -519,7 +519,11 @@ export async function legacyApproval(tx: Tx, docType: string, docId: string, pri
  */
 export async function assertApproved(tx: Tx, docType: string, docId: string, doc: unknown, amountPaise: number) {
   const rule = await wf.ruleFor(tx, docType, amountPaise)
-  if (!rule) return
+  if (!rule) {
+    // No rule applies any more: a request left open for this draft is withdrawn.
+    await wf.withdrawRequest(tx, docType, docId)
+    return
+  }
   const print = fingerprint(doc)
   const live = await wf.liveRequest(tx, docType, docId, true)
   let current = 1
@@ -534,7 +538,11 @@ export async function assertApproved(tx: Tx, docType: string, docId: string, doc
   if (rule.steps.length === 1) {
     const last = await legacyApproval(tx, docType, docId, print)
     // An approval its own creator gave before single-officer mode was off counts for nothing (P0-07, D13).
-    if (last && last.decision === 'approved' && countsAsApproval(last.decidedBy, await creatorOf(tx, docType, docId), await singleOfficerHere(tx))) return
+    if (last && last.decision === 'approved' && countsAsApproval(last.decidedBy, await creatorOf(tx, docType, docId), await singleOfficerHere(tx))) {
+      // The earlier approval stands in for the request, so the request must not stay in the inbox.
+      await wf.withdrawRequest(tx, docType, docId)
+      return
+    }
   }
   const def = rule.steps[current - 1]!
   throw new FinanceError(409, 'needs_approval', `this needs approval by ${wf.describe(def)} first`, { approver: financeName(def) })

@@ -132,7 +132,8 @@ test('an approval given before the upgrade still counts', async () => {
     insert into finance_approvals (institution_id, doc_type, doc_id, fingerprint, decision, decided_by)
     values (${b.id}, 'journal', ${j.id}, ${wf.fingerprint(view)}, 'approved', ${b.admin.id})`)
   await submitJournal(b.clerk2, { journalId: j.id })
-  assert.equal((await requestsOf(b, j.id)).rows.length, 0)
+  // The request the save opened is withdrawn, not left waiting in the inbox.
+  assert.deepEqual((await requestsOf(b, j.id)).rows.map((r) => r.status), ['withdrawn'])
 })
 
 test('editing an approved draft needs approving again', async () => {
