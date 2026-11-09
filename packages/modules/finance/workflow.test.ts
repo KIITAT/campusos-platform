@@ -7,10 +7,14 @@ import type { Role } from '@campusos/module-framework'
 import {
   FinanceError,
   accountFor,
+  createItem,
+  createParty,
   decideApproval,
+  deleteOrder,
   listApprovalRules,
   loadIndiaPreset,
   saveJournal,
+  saveOrder,
   setApprovalRule,
   submitJournal,
   type Actor,
@@ -131,11 +135,35 @@ test('an approval given before the upgrade still counts', async () => {
   assert.equal((await requestsOf(b, j.id)).rows.length, 0)
 })
 
-test('editing an approved draft needs approving again', { todo: 'step 6' }, async () => {
+test('editing an approved draft needs approving again', async () => {
   const b = await books()
   await setApprovalRule(b.admin, { docType: 'journal', minAmount: '1', approver: 'institution_admin' })
   const j = await draftJournal(b.clerk, b)
   await decideApproval(b.admin, { docType: 'journal', docId: j.id, decision: 'approved' })
   await draftJournal(b.clerk, b, { journalId: j.id, memo: 'A different memo' })
   await refused(submitJournal(b.clerk2, { journalId: j.id }), 'needs_approval')
+})
+
+test('saving a draft opens a request; deleting withdraws it', async () => {
+  const b = await books()
+  const supplier = (await createParty(b.clerk, { code: 'S1', name: 'Supplier One', isSupplier: true })).id
+  const toner = (await createItem(b.clerk, { code: 'TONER', name: 'Toner' })).id
+  await setApprovalRule(b.admin, { docType: 'purchase_order', minAmount: '0', approver: 'institution_admin' })
+  const po = (await saveOrder(b.clerk, {
+    kind: 'purchase_order', partyId: supplier, postingDate: DAY, lines: [{ itemId: toner, qty: '10', rate: '2000' }],
+  })) as { id: string }
+  const made = await requestsOf(b, po.id)
+  assert.deepEqual(made.rows, [{ status: 'pending', link: `/m/finance/order?id=${po.id}` }])
+  // Saved again unchanged: still one request.
+  await saveOrder(b.clerk, { orderId: po.id, kind: 'purchase_order', partyId: supplier, postingDate: DAY, lines: [{ itemId: toner, qty: '10', rate: '2000' }] })
+  assert.equal((await requestsOf(b, po.id)).rows.length, 1)
+  await deleteOrder(b.clerk, { orderId: po.id })
+  assert.deepEqual((await requestsOf(b, po.id)).rows.map((r) => r.status), ['withdrawn'])
+})
+
+test('a draft below every threshold opens nothing', async () => {
+  const b = await books()
+  await setApprovalRule(b.admin, { docType: 'journal', minAmount: '100000', approver: 'institution_admin' })
+  const j = await draftJournal(b.clerk, b)
+  assert.equal((await requestsOf(b, j.id)).rows.length, 0)
 })
