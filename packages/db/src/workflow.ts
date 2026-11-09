@@ -309,3 +309,270 @@ export async function listDelegations(tx: Tx, actor: WfActor): Promise<Delegatio
     active: x.active, revokedAt: x.revoked_at,
   }))
 }
+
+// --- requests ---------------------------------------------------------------------------
+
+export type RequestStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'done'
+
+export interface Request {
+  id: string
+  docType: string
+  docId: string
+  fingerprint: string
+  amountPaise: number
+  ruleId: string | null
+  steps: StepDef[]
+  creatorId: string
+  title: string
+  link: string
+  payload: Record<string, unknown> | null
+  status: RequestStatus
+  step: number
+  stepSince: Date
+  escalatedStep: number
+}
+
+type RequestRow = {
+  id: string; doc_type: string; doc_id: string; fingerprint: string; amount: string; rule_id: string | null
+  steps: StepDef[]; creator_id: string; title: string; link: string; payload: Record<string, unknown> | null
+  status: RequestStatus; step: number; step_since: Date; escalated_step: number
+}
+
+const REQUEST_COLUMNS = sql`id::text as id, doc_type, doc_id, fingerprint, amount_paise::text as amount, rule_id::text as rule_id,
+  steps, creator_id, title, link, payload, status, step, step_since, escalated_step`
+
+const requestOf = (r: RequestRow): Request => ({
+  id: r.id, docType: r.doc_type, docId: r.doc_id, fingerprint: r.fingerprint, amountPaise: Number(r.amount),
+  ruleId: r.rule_id, steps: r.steps, creatorId: r.creator_id, title: r.title, link: r.link, payload: r.payload,
+  status: r.status, step: r.step, stepSince: r.step_since, escalatedStep: r.escalated_step,
+})
+
+export async function liveRequest(tx: Tx, type: string, id: string, lock = false): Promise<Request | null> {
+  const [r] = await rows<RequestRow>(tx, sql`
+    select ${REQUEST_COLUMNS} from workflow_requests
+     where doc_type = ${type} and doc_id = ${id} and status in ('pending', 'approved')
+     ${lock ? sql`for update` : sql``}`)
+  return r ? requestOf(r) : null
+}
+
+export async function latestRequest(tx: Tx, type: string, id: string): Promise<Request | null> {
+  const [r] = await rows<RequestRow>(tx, sql`
+    select ${REQUEST_COLUMNS} from workflow_requests
+     where doc_type = ${type} and doc_id = ${id} order by created_at desc limit 1`)
+  return r ? requestOf(r) : null
+}
+
+export async function withdrawRequest(tx: Tx, type: string, id: string): Promise<void> {
+  await tx.execute(sql`
+    update workflow_requests set status = 'withdrawn', closed_at = now()
+     where doc_type = ${type} and doc_id = ${id} and status in ('pending', 'approved')`)
+}
+
+/**
+ * Open the approval round for a document as it stands (decision 534). No
+ * matching rule: any live request is withdrawn and the answer is null. A live
+ * request at the same fingerprint is returned as it is; at another it is
+ * withdrawn and a new one opens at step 1.
+ */
+export async function openRequest(
+  tx: Tx,
+  institutionId: string,
+  r: { docType: string; docId: string; fingerprint: string; amountPaise: number; creatorId: string; title: string; link: string; payload?: Record<string, unknown> },
+): Promise<Request | null> {
+  const live = await liveRequest(tx, r.docType, r.docId, true)
+  const rule = await ruleFor(tx, r.docType, r.amountPaise)
+  if (!rule) {
+    if (live) await withdrawRequest(tx, r.docType, r.docId)
+    return null
+  }
+  if (live && live.fingerprint === r.fingerprint) return live
+  if (live) await withdrawRequest(tx, r.docType, r.docId)
+  const [row] = await rows<RequestRow>(tx, sql`
+    insert into workflow_requests (institution_id, doc_type, doc_id, fingerprint, amount_paise, rule_id, steps, creator_id, title, link, payload)
+    values (${institutionId}::uuid, ${r.docType}, ${r.docId}, ${r.fingerprint}, ${r.amountPaise}, ${rule.id}::uuid,
+            ${JSON.stringify(rule.steps)}::jsonb, ${r.creatorId}, ${r.title}, ${r.link},
+            ${r.payload ? JSON.stringify(r.payload) : null}::jsonb)
+    returning ${REQUEST_COLUMNS}`)
+  return requestOf(row!)
+}
+
+async function approvedDecisions(tx: Tx, requestId: string) {
+  return rows<{ step: number; decided_by: string; on_behalf_of: string | null; self_ok: boolean }>(tx, sql`
+    select step, decided_by, on_behalf_of, self_ok from workflow_decisions
+     where request_id = ${requestId}::uuid and decision = 'approved' order by created_at`)
+}
+
+/**
+ * Where a request stands now, recomputed from its decisions. An approval by
+ * the creator, or on the creator's behalf, counts only while the self check
+ * is true now (P0-07 D13).
+ */
+export async function stateOf(tx: Tx, institutionId: string, req: Request): Promise<{ status: RequestStatus; step: number }> {
+  if (req.status === 'withdrawn' || req.status === 'rejected' || req.status === 'done') return { status: req.status, step: req.step }
+  const self = await selfOk(tx, institutionId, req.docType)
+  const decisions = (await approvedDecisions(tx, req.id)).filter(
+    (d) => (d.decided_by !== req.creatorId && d.on_behalf_of !== req.creatorId) || (d.self_ok && self),
+  )
+  for (let s = 1; s <= req.steps.length; s++) {
+    if (!decisions.some((d) => d.step === s)) return { status: 'pending', step: s }
+  }
+  return { status: 'approved', step: req.steps.length }
+}
+
+type MayDecide = { ok: true; onBehalfOf: string | null; self: boolean } | { ok: false; error: WorkflowError }
+
+/** Whether this person may decide this step, and in whose name (decision 532). */
+export async function mayDecide(tx: Tx, institutionId: string, actor: WfActor, req: Request, stepNo: number): Promise<MayDecide> {
+  const def = req.steps[stepNo - 1]
+  if (!def) return { ok: false, error: new WorkflowError(409, 'workflow_moved', 'someone decided this step already; open it again') }
+  const approvedElsewhere = async (who: string) =>
+    (await approvedDecisions(tx, req.id)).some((d) => d.step !== stepNo && (d.on_behalf_of ?? d.decided_by) === who)
+  const isCreator = actor.id === req.creatorId
+  const earlier = await approvedElsewhere(actor.id)
+  let self = false
+  if (isCreator || earlier) {
+    if (!(await selfOk(tx, institutionId, req.docType))) {
+      return {
+        ok: false,
+        error: isCreator
+          ? new WorkflowError(403, 'separation_of_duties', 'you raised this request, so someone else must decide it')
+          : new WorkflowError(403, 'workflow_same_person', 'you approved an earlier step; someone else must approve this one'),
+      }
+    }
+    self = true
+  }
+  if (ADMIN_ROLES.includes(actor.role) || (await matches(tx, actor.id, actor.role, def))) return { ok: true, onBehalfOf: null, self }
+  if (req.escalatedStep >= stepNo && actor.role === (def.escalateToRole ?? 'institution_admin')) return { ok: true, onBehalfOf: null, self }
+  const given = await rows<{ delegator_id: string; role: string }>(tx, sql`
+    select d.delegator_id, u.role from workflow_delegations d join users u on u.id = d.delegator_id
+     where d.delegate_id = ${actor.id} and d.revoked_at is null and d.starts_on <= ${TODAY} and d.ends_on >= ${TODAY}
+     order by d.created_at`)
+  for (const g of given) {
+    if (g.delegator_id === req.creatorId) continue
+    if (!self && (await approvedElsewhere(g.delegator_id))) continue
+    if (ADMIN_ROLES.includes(g.role) || (await matches(tx, g.delegator_id, g.role, def))) {
+      return { ok: true, onBehalfOf: g.delegator_id, self }
+    }
+  }
+  return { ok: false, error: new WorkflowError(403, 'forbidden', `approval is for ${describe(def)}`) }
+}
+
+const constraintOf = (e: unknown): string => {
+  for (let x: unknown = e; x instanceof Error; x = (x as { cause?: unknown }).cause) {
+    const c = (x as { constraint?: string }).constraint
+    if (c) return c
+  }
+  return ''
+}
+
+async function usedSingleOfficer(tx: Tx, institutionId: string, actor: WfActor, dt: DocType, id: string) {
+  await audit(tx, {
+    institutionId, actorId: actor.id, actorEmail: actor.email ?? null, moduleId: dt.moduleId,
+    action: 'sod.single_officer_used', entity: dt.docType, entityId: id,
+    reason: 'single-officer mode: approve', detail: { act: 'approve', docType: dt.docType },
+  })
+}
+
+/** Approve or refuse a request at its current step (decision 535). */
+export async function decide(
+  tx: Tx,
+  institutionId: string,
+  actor: WfActor,
+  input: { requestId: string; decision: 'approved' | 'rejected'; note?: string; step?: number },
+): Promise<{ status: string; step: number }> {
+  const [row] = await rows<RequestRow>(tx, sql`select ${REQUEST_COLUMNS} from workflow_requests where id = ${input.requestId}::uuid for update`)
+  if (!row) throw new WorkflowError(404, 'no_such_request', 'no such request')
+  const req = requestOf(row)
+  if (req.status !== 'pending' && req.status !== 'approved') {
+    throw new WorkflowError(409, 'not_pending', 'this is no longer waiting for a decision')
+  }
+  const dt = await docType(tx, req.docType)
+  const st = await stateOf(tx, institutionId, req)
+  const note = input.note?.trim() || undefined
+  let at = st.step
+  if (input.decision === 'rejected') {
+    if (!note || note.length < 3 || note.length > 500) throw new WorkflowError(400, 'reason_required', 'say why it is refused')
+    if (st.status === 'approved') at = req.steps.length
+  }
+  if (input.step !== undefined && input.step !== at) {
+    throw new WorkflowError(409, 'workflow_moved', 'someone decided this step already; open it again')
+  }
+  if (input.decision === 'approved' && st.status === 'approved') {
+    throw new WorkflowError(409, 'already_approved', 'this is already approved as it stands')
+  }
+  const may = await mayDecide(tx, institutionId, actor, req, at)
+  if (!may.ok) throw may.error
+  if (may.self) await usedSingleOfficer(tx, institutionId, actor, dt, req.docId)
+  try {
+    await tx.execute(sql`
+      insert into workflow_decisions (institution_id, request_id, step, decision, decided_by, on_behalf_of, self_ok, note)
+      values (${institutionId}::uuid, ${req.id}::uuid, ${at}, ${input.decision}, ${actor.id}, ${may.onBehalfOf}, ${may.self}, ${note ?? null})`)
+  } catch (e) {
+    const c = constraintOf(e)
+    if (c === 'workflow_decider_is_creator') throw new WorkflowError(403, 'separation_of_duties', 'you raised this request, so someone else must decide it')
+    if (c === 'workflow_same_person') throw new WorkflowError(403, 'workflow_same_person', 'you approved an earlier step; someone else must approve this one')
+    throw e
+  }
+  let out: { status: RequestStatus; step: number }
+  if (input.decision === 'rejected') {
+    await tx.execute(sql`update workflow_requests set status = 'rejected', closed_at = now() where id = ${req.id}::uuid`)
+    out = { status: 'rejected', step: at }
+  } else {
+    out = await stateOf(tx, institutionId, { ...req, status: 'pending' })
+    await tx.execute(sql`
+      update workflow_requests set status = ${out.status}, step_since = case when step <> ${out.step} then now() else step_since end, step = ${out.step}
+       where id = ${req.id}::uuid`)
+  }
+  await audit(tx, {
+    institutionId, actorId: actor.id, actorEmail: actor.email ?? null, moduleId: dt.moduleId,
+    action: `${req.docType}.${input.decision}`, entity: req.docType, entityId: req.docId,
+    reason: note ?? input.decision,
+    detail: { requestId: req.id, step: at, steps: req.steps.length, onBehalfOf: may.onBehalfOf },
+  })
+  return out
+}
+
+/** The act an approval allowed has been done: the request is spent. */
+export async function markDone(tx: Tx, requestId: string): Promise<void> {
+  const done = await rows<{ id: string }>(tx, sql`
+    update workflow_requests set status = 'done', closed_at = now() where id = ${requestId}::uuid and status = 'approved' returning id::text as id`)
+  if (done.length === 0) throw new WorkflowError(409, 'not_pending', 'this is no longer waiting for a decision')
+}
+
+/**
+ * A one-shot act that needs an approval first (decision 539). Go, and the
+ * caller acts and then calls `markDone`; or no go, and the caller returns
+ * "requested" without acting.
+ */
+export async function gate(
+  tx: Tx,
+  institutionId: string,
+  actor: WfActor,
+  input: { docType: string; docId: string; amountPaise: number; payload: Record<string, unknown>; title: string; link: string },
+): Promise<{ go: true; requestId: string | null } | { go: false; requestId: string }> {
+  const rule = await ruleFor(tx, input.docType, input.amountPaise)
+  if (!rule) return { go: true, requestId: null }
+  if (rule.id === null && (await selfOk(tx, institutionId, input.docType))) {
+    await usedSingleOfficer(tx, institutionId, actor, await docType(tx, input.docType), input.docId)
+    return { go: true, requestId: null }
+  }
+  const print = fingerprint(input.payload)
+  const live = await liveRequest(tx, input.docType, input.docId, true)
+  if (live && live.fingerprint === print && (await stateOf(tx, institutionId, live)).status === 'approved') {
+    return { go: true, requestId: live.id }
+  }
+  const req = await openRequest(tx, institutionId, {
+    docType: input.docType, docId: input.docId, fingerprint: print, amountPaise: input.amountPaise,
+    creatorId: actor.id, title: input.title, link: input.link, payload: input.payload,
+  })
+  return { go: false, requestId: req!.id }
+}
+
+export async function decisionsFor(tx: Tx, type: string, id: string) {
+  const r = await rows<{ decision: string; note: string | null; created_at: Date; by: string | null; step: number; on_behalf_of: string | null }>(tx, sql`
+    select d.decision, d.note, d.created_at, d.decided_by as by, d.step, d.on_behalf_of
+      from workflow_decisions d join workflow_requests r on r.id = d.request_id
+     where r.doc_type = ${type} and r.doc_id = ${id}
+     order by d.created_at desc`)
+  return r.map((x) => ({ decision: x.decision, note: x.note, createdAt: x.created_at, by: x.by, step: x.step, onBehalfOf: x.on_behalf_of }))
+}
