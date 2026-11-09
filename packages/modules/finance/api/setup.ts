@@ -1,9 +1,9 @@
 import { and, asc, desc, eq, lte, sql } from 'drizzle-orm'
 import { audit, users, withTenant } from '@campusos/db'
 import * as z from 'zod'
+import * as wf from '@campusos/db/workflow'
 import { ticked } from '@campusos/module-framework'
 import {
-  approvalRules,
   approvals,
   costCenters,
   currencies,
@@ -26,7 +26,7 @@ import {
 import { parseDecimal } from './numbers'
 import { fiscalShort, localToday, settingsWithin } from './years'
 import { treeOrder } from './operations'
-import { checkOtherPerson, countsAsApproval, creatorOf, singleOfficerHere, singleOfficerOn } from './sod'
+import { countsAsApproval, creatorOf, singleOfficerHere } from './sod'
 
 /**
  * The lists the books are kept against: cost centres, funds, currencies and
@@ -394,6 +394,11 @@ export async function setSeries(actor: Actor, input: unknown) {
 }
 
 // --- approvals ------------------------------------------------------------------------
+//
+// Since P2-01 these run on the workflow engine (`@campusos/db/workflow`, core
+// 0018), with the same signatures and messages as before. finance_approval_rules
+// and finance_approvals are no longer written: they hold what was decided
+// before the upgrade, and a one-step approval from them still counts.
 
 export const APPROVABLE = ['purchase_order', 'payment_pay', 'journal', 'material_request', 'purchase_invoice'] as const
 
@@ -405,10 +410,48 @@ export const approvalRuleSchema = z
   })
   .meta({ id: 'FinanceApprovalRule' })
 
+/** What the document is called in a request's title. */
+export const LABEL: Record<(typeof APPROVABLE)[number], string> = {
+  purchase_order: 'Purchase order',
+  purchase_invoice: 'Supplier bill',
+  payment_pay: 'Supplier payment',
+  journal: 'Journal voucher',
+  material_request: 'Material request',
+}
+
+/** Where a draft is opened, by kind; the id follows. */
+export const PAGE: Record<(typeof APPROVABLE)[number], string> = {
+  purchase_order: '/m/finance/order?id=',
+  purchase_invoice: '/m/finance/invoice?id=',
+  payment_pay: '/m/finance/payment?id=',
+  journal: '/m/finance/voucher?id=',
+  material_request: '/m/finance/material-request?id=',
+}
+
+/** A step as finance names its approver: a role, or `approver` for the finance approvers. */
+export function financeName(step: wf.StepDef): string {
+  if (step.kind === 'set') return step.approver === 'finance_approver' ? 'approver' : wf.describe(step)
+  return step.kind === 'user' ? 'user' : step.approver
+}
+
+const toStep = (approver: string): Omit<wf.StepDef, 'seq'> =>
+  approver === 'approver'
+    ? { kind: 'set', approver: 'finance_approver', slaHours: null, escalateToRole: null }
+    : { kind: 'role', approver, slaHours: null, escalateToRole: null }
+
 export async function listApprovalRules(actor: Actor) {
   const tenant = requireRead(actor)
-  return withTenant(tenant, (tx) =>
-    tx.select().from(approvalRules).orderBy(asc(approvalRules.docType), asc(approvalRules.minAmountPaise)),
+  return withTenant(tenant, async (tx) =>
+    (await wf.listRules(tx))
+      .filter((r) => (APPROVABLE as readonly string[]).includes(r.docType))
+      .map((r) => ({
+        id: r.id!,
+        institutionId: tenant,
+        docType: r.docType,
+        minAmountPaise: r.minAmountPaise,
+        approver: financeName(r.steps[0]!),
+        steps: r.steps.length,
+      })),
   )
 }
 
@@ -417,62 +460,33 @@ export async function setApprovalRule(actor: Actor, input: unknown) {
   const data = approvalRuleSchema.parse(input)
   const min = parseDecimal(data.minAmount, 2)
   if (min === null || min < 0) throw new FinanceError(400, 'bad_amount', 'say from what amount, in rupees')
-  return withTenant(tenant, async (tx) => {
-    await tx
-      .insert(approvalRules)
-      .values({ institutionId: tenant, docType: data.docType, minAmountPaise: min, approver: data.approver })
-      .onConflictDoUpdate({
-        target: [approvalRules.institutionId, approvalRules.docType, approvalRules.minAmountPaise],
-        set: { approver: data.approver },
-      })
-    return { notice: 'Approval rule saved.' }
-  })
+  return withTenant(tenant, (tx) =>
+    named(async () => {
+      await wf.setRule(tx, tenant, actor, { docType: data.docType, minAmountPaise: min, steps: [toStep(data.approver)] })
+      return { notice: 'Approval rule saved.' }
+    }),
+  )
 }
 
 export async function removeApprovalRule(actor: Actor, input: unknown) {
   const tenant = requireConfigure(actor)
   const data = z.object({ id }).parse(input)
   return withTenant(tenant, async (tx) => {
-    await tx.delete(approvalRules).where(eq(approvalRules.id, data.id))
+    try {
+      await wf.removeRule(tx, tenant, actor, data.id)
+    } catch (e) {
+      if (!(e instanceof wf.WorkflowError && e.code === 'no_such_rule')) throw e
+    }
     return { notice: 'Approval rule removed.' }
   })
 }
 
 /** A stable fingerprint of what is being approved: change the draft and it changes. */
-export function fingerprint(doc: unknown): string {
-  const canonical = (v: unknown): unknown =>
-    Array.isArray(v)
-      ? v.map(canonical)
-      : v && typeof v === 'object' && !(v instanceof Date)
-        ? Object.fromEntries(
-            Object.entries(v as Record<string, unknown>)
-              .filter(([k]) => !['updatedAt', 'createdAt', 'id'].includes(k))
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([k, x]) => [k, canonical(x)]),
-          )
-        : v instanceof Date
-          ? v.toISOString()
-          : v
-  // Not cryptographic: it only has to change when the document does.
-  const s = JSON.stringify(canonical(doc))
-  let h1 = 0x811c9dc5
-  let h2 = 0x01000193
-  for (let i = 0; i < s.length; i++) {
-    h1 = Math.imul(h1 ^ s.charCodeAt(i), 16777619) >>> 0
-    h2 = Math.imul(h2 + s.charCodeAt(i), 2246822519) >>> 0
-  }
-  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}${s.length.toString(16)}`
-}
+export const fingerprint = wf.fingerprint
 
 /** The rule a document of this size falls under, if any. */
 export async function ruleFor(tx: Tx, docType: string, amountPaise: number) {
-  const [rule] = await tx
-    .select()
-    .from(approvalRules)
-    .where(and(eq(approvalRules.docType, docType), lte(approvalRules.minAmountPaise, amountPaise)))
-    .orderBy(desc(approvalRules.minAmountPaise))
-    .limit(1)
-  return rule ?? null
+  return wf.ruleFor(tx, docType, amountPaise)
 }
 
 export async function mayApprove(tx: Tx, actor: Actor, approver: string) {
@@ -481,31 +495,49 @@ export async function mayApprove(tx: Tx, actor: Actor, approver: string) {
   return actor.role === approver
 }
 
-/**
- * Refuse to submit a document that needs an approval it does not have.
- *
- * An approval counts only if it was given to the document as it stands now:
- * the fingerprint must match. A refusal after the last approval stands until
- * somebody approves again.
- */
-export async function assertApproved(tx: Tx, docType: string, docId: string, doc: unknown, amountPaise: number) {
-  const rule = await ruleFor(tx, docType, amountPaise)
-  if (!rule) return
-  const print = fingerprint(doc)
+const institutionOf = async (tx: Tx) =>
+  (await tx.execute<{ i: string }>(sql`select current_setting('app.institution_id') as i`)).rows[0]!.i
+
+/** The latest approval given before the workflow engine, at this fingerprint. */
+export async function legacyApproval(tx: Tx, docType: string, docId: string, print: string) {
   const [last] = await tx
     .select()
     .from(approvals)
     .where(and(eq(approvals.docType, docType), eq(approvals.docId, docId), eq(approvals.fingerprint, print)))
     .orderBy(desc(approvals.createdAt))
     .limit(1)
-  // An approval its own creator gave before single-officer mode was off counts for nothing (P0-07, D13).
-  const solo = await singleOfficerHere(tx)
-  const creator = await creatorOf(tx, docType, docId)
-  if (!last || last.decision !== 'approved' || !countsAsApproval(last.decidedBy, creator, solo)) {
-    throw new FinanceError(409, 'needs_approval', `this needs approval by ${rule.approver.replaceAll('_', ' ')} first`, {
-      approver: rule.approver,
-    })
+  return last ?? null
+}
+
+/**
+ * Refuse to submit a document that needs an approval it does not have.
+ *
+ * An approval counts only if it was given to the document as it stands now:
+ * the fingerprint must match. A refusal after the last approval stands until
+ * somebody approves again. An approval from before the engine (one step only)
+ * still counts.
+ */
+export async function assertApproved(tx: Tx, docType: string, docId: string, doc: unknown, amountPaise: number) {
+  const rule = await wf.ruleFor(tx, docType, amountPaise)
+  if (!rule) return
+  const print = fingerprint(doc)
+  const live = await wf.liveRequest(tx, docType, docId, true)
+  let current = 1
+  if (live && live.fingerprint === print) {
+    const st = await wf.stateOf(tx, await institutionOf(tx), live)
+    if (st.status === 'approved') {
+      await wf.markDone(tx, live.id)
+      return
+    }
+    current = st.step
   }
+  if (rule.steps.length === 1) {
+    const last = await legacyApproval(tx, docType, docId, print)
+    // An approval its own creator gave before single-officer mode was off counts for nothing (P0-07, D13).
+    if (last && last.decision === 'approved' && countsAsApproval(last.decidedBy, await creatorOf(tx, docType, docId), await singleOfficerHere(tx))) return
+  }
+  const def = rule.steps[current - 1]!
+  throw new FinanceError(409, 'needs_approval', `this needs approval by ${wf.describe(def)} first`, { approver: financeName(def) })
 }
 
 /** Approve or refuse a draft as it stands. */
@@ -519,57 +551,36 @@ export async function decide(
   amountPaise: number,
   decision: 'approved' | 'rejected',
   note?: string,
+  number: string | null = null,
 ) {
-  const rule = await ruleFor(tx, docType, amountPaise)
+  const rule = await wf.ruleFor(tx, docType, amountPaise)
   if (!rule) throw new FinanceError(409, 'no_approval_needed', 'this does not need an approval')
-  if (!(await mayApprove(tx, actor, rule.approver))) {
-    throw new FinanceError(403, 'forbidden', `approval is for ${rule.approver.replaceAll('_', ' ')}`)
-  }
-  if (decision === 'approved') {
-    const solo = await singleOfficerOn(tx, institutionId)
-    const creator = await creatorOf(tx, docType, docId)
-    // The latest decision at this fingerprint, as assertApproved reads it: a later refusal lets it be approved again.
-    const [last] = await tx
-      .select({ decision: approvals.decision, decidedBy: approvals.decidedBy })
-      .from(approvals)
-      .where(and(eq(approvals.docType, docType), eq(approvals.docId, docId), eq(approvals.fingerprint, fingerprint(doc))))
-      .orderBy(desc(approvals.createdAt))
-      .limit(1)
-    if (last && last.decision === 'approved' && countsAsApproval(last.decidedBy, creator, solo)) {
-      throw new FinanceError(409, 'already_approved', 'this is already approved as it stands')
-    }
-    const verdict = await checkOtherPerson(tx, actor, institutionId, {
-      creatorId: creator, act: 'approve', moduleId: 'finance', entity: docType, entityId: docId, docType,
-    })
-    if (verdict === 'refused') {
-      throw new FinanceError(403, 'separation_of_duties', 'you made this document, so someone else must approve it')
-    }
-  }
-  await named(() =>
-    tx.insert(approvals).values({
-      institutionId,
-      docType,
-      docId,
-      fingerprint: fingerprint(doc),
-      decision,
-      decidedBy: actor.id,
-      note: note ?? null,
-    }),
-  )
-  await audit(tx, {
-    institutionId,
-    actorId: actor.id,
-    actorEmail: actor.email ?? null,
-    moduleId: 'finance',
-    action: `${docType}.${decision}`,
-    entity: docType,
-    entityId: docId,
-    reason: note ?? decision,
+  const creator = await creatorOf(tx, docType, docId)
+  const req = await wf.openRequest(tx, institutionId, {
+    docType,
+    docId,
+    fingerprint: fingerprint(doc),
+    amountPaise,
+    creatorId: creator ?? actor.id,
+    title: `${LABEL[docType as keyof typeof LABEL]} ${number ?? 'draft'}`,
+    link: `${PAGE[docType as keyof typeof PAGE]}${docId}`,
   })
+  try {
+    await wf.decide(tx, institutionId, actor, { requestId: req!.id, decision, note })
+  } catch (e) {
+    if (e instanceof wf.WorkflowError) {
+      if (e.code === 'separation_of_duties') {
+        throw new FinanceError(403, 'separation_of_duties', 'you made this document, so someone else must approve it')
+      }
+      throw new FinanceError(e.status, e.code, e.message)
+    }
+    throw e
+  }
 }
 
 export async function approvalsFor(tx: Tx, docType: string, docId: string) {
-  return tx
+  const engine = (await wf.decisionsFor(tx, docType, docId)).map((d) => ({ decision: d.decision, note: d.note, createdAt: d.createdAt, by: d.by }))
+  const legacy = await tx
     .select({
       decision: approvals.decision,
       note: approvals.note,
@@ -579,7 +590,7 @@ export async function approvalsFor(tx: Tx, docType: string, docId: string) {
     .from(approvals)
     .leftJoin(users, eq(users.id, approvals.decidedBy))
     .where(and(eq(approvals.docType, docType), eq(approvals.docId, docId)))
-    .orderBy(desc(approvals.createdAt))
+  return [...engine, ...legacy].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
 }
 
 // --- staff given jobs -------------------------------------------------------------------

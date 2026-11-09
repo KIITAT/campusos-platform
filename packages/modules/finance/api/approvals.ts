@@ -1,8 +1,8 @@
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
+import * as wf from '@campusos/db/workflow'
 import * as z from 'zod'
 import {
-  approvals,
   invoiceLines,
   invoices,
   journalLines,
@@ -19,7 +19,7 @@ import { approvalViewOfRequest } from './buying'
 import { approvalViewOfInvoice } from './invoices'
 import { approvalViewOfJournal } from './journals'
 import { approvalViewOfPayment } from './payments'
-import { APPROVABLE, decide, fingerprint, mayApprove, ruleFor } from './setup'
+import { APPROVABLE, PAGE, decide, financeName, fingerprint, legacyApproval, ruleFor } from './setup'
 import { countsAsApproval, creatorOf, singleOfficerHere } from './sod'
 import { approvalViewOfOrder } from './trade'
 
@@ -33,28 +33,28 @@ import { approvalViewOfOrder } from './trade'
 
 type Approvable = (typeof APPROVABLE)[number]
 
-async function viewOf(tx: Tx, docType: Approvable, docId: string, lock = false): Promise<{ view: unknown; amountPaise: number; draft: boolean }> {
+async function viewOf(tx: Tx, docType: Approvable, docId: string, lock = false): Promise<{ view: unknown; amountPaise: number; draft: boolean; number: string | null }> {
   switch (docType) {
     case 'purchase_order': {
       const q = tx.select().from(orders).where(eq(orders.id, docId))
       const [o] = lock ? await q.for('update') : await q
       if (!o || o.kind !== 'purchase_order') break
       const ls = await tx.select().from(orderLines).where(eq(orderLines.orderId, docId))
-      return { view: approvalViewOfOrder(o, ls), amountPaise: o.totalPaise, draft: o.docstatus === 'draft' }
+      return { view: approvalViewOfOrder(o, ls), amountPaise: o.totalPaise, draft: o.docstatus === 'draft', number: o.number }
     }
     case 'purchase_invoice': {
       const q = tx.select().from(invoices).where(eq(invoices.id, docId))
       const [i] = lock ? await q.for('update') : await q
       if (!i || i.kind !== 'purchase') break
       const ls = await tx.select().from(invoiceLines).where(eq(invoiceLines.invoiceId, docId))
-      return { view: approvalViewOfInvoice(i, ls.sort((a, b) => a.seq - b.seq)), amountPaise: i.totalPaise, draft: i.docstatus === 'draft' }
+      return { view: approvalViewOfInvoice(i, ls.sort((a, b) => a.seq - b.seq)), amountPaise: i.totalPaise, draft: i.docstatus === 'draft', number: i.number }
     }
     case 'payment_pay': {
       const q = tx.select().from(payments).where(eq(payments.id, docId))
       const [p] = lock ? await q.for('update') : await q
       if (!p || p.kind !== 'pay') break
       const allocs = await tx.select().from(paymentAllocations).where(eq(paymentAllocations.paymentId, docId))
-      return { view: approvalViewOfPayment(p, allocs), amountPaise: p.amountPaise, draft: p.docstatus === 'draft' }
+      return { view: approvalViewOfPayment(p, allocs), amountPaise: p.amountPaise, draft: p.docstatus === 'draft', number: p.number }
     }
     case 'journal': {
       const q = tx.select().from(journals).where(eq(journals.id, docId))
@@ -64,7 +64,7 @@ async function viewOf(tx: Tx, docType: Approvable, docId: string, lock = false):
       const sorted = ls.sort((a, b) => a.seq - b.seq)
       const debit = sorted.reduce((n, l) => n + l.debitPaise, 0)
       const credit = sorted.reduce((n, l) => n + l.creditPaise, 0)
-      return { view: approvalViewOfJournal(j, sorted), amountPaise: Math.max(debit, credit), draft: j.docstatus === 'draft' }
+      return { view: approvalViewOfJournal(j, sorted), amountPaise: Math.max(debit, credit), draft: j.docstatus === 'draft', number: j.number }
     }
     case 'material_request': {
       const q = tx.select().from(materialRequests).where(eq(materialRequests.id, docId))
@@ -76,7 +76,7 @@ async function viewOf(tx: Tx, docType: Approvable, docId: string, lock = false):
         select coalesce(sum(l.qty_milli * coalesce(i.standard_rate_paise, 0) / 1000), 0)::bigint as v
           from finance_material_request_lines l join finance_items i on i.id = l.item_id
          where l.request_id = ${docId}`)
-      return { view: approvalViewOfRequest(r, ls), amountPaise: Number((res.rows[0] as { v: number }).v), draft: r.docstatus === 'draft' }
+      return { view: approvalViewOfRequest(r, ls), amountPaise: Number((res.rows[0] as { v: number }).v), draft: r.docstatus === 'draft', number: r.number }
     }
   }
   throw new FinanceError(404, 'no_such_document', 'no such document')
@@ -101,9 +101,9 @@ export async function decideApproval(actor: Actor, input: unknown) {
   const data = decideSchema.parse(input)
   return withTenant(tenant, (tx) =>
     named(async () => {
-      const { view, amountPaise, draft } = await viewOf(tx, data.docType, data.docId, true)
+      const { view, amountPaise, draft, number } = await viewOf(tx, data.docType, data.docId, true)
       if (!draft) throw new FinanceError(409, 'not_a_draft', 'only a draft is approved')
-      await decide(tx, tenant, actor, data.docType, data.docId, view, amountPaise, data.decision, data.note)
+      await decide(tx, tenant, actor, data.docType, data.docId, view, amountPaise, data.decision, data.note, number)
       return { notice: data.decision === 'approved' ? 'Approved.' : 'Refused.' }
     }),
   )
@@ -113,14 +113,6 @@ export async function decideApproval(actor: Actor, input: unknown) {
 export async function approvalNeeded(tx: Tx, docType: Approvable, docId: string) {
   const { amountPaise } = await viewOf(tx, docType, docId)
   return ruleFor(tx, docType, amountPaise)
-}
-
-const PAGE: Record<Approvable, string> = {
-  purchase_order: '/m/finance/order?id=',
-  purchase_invoice: '/m/finance/invoice?id=',
-  payment_pay: '/m/finance/payment?id=',
-  journal: '/m/finance/voucher?id=',
-  material_request: '/m/finance/material-request?id=',
 }
 
 /**
@@ -161,21 +153,28 @@ export async function pendingApprovals(actor: Actor) {
       if (!solo && creator === actor.id) continue
       const { view, amountPaise } = await viewOf(tx, d.docType, d.id)
       const rule = await ruleFor(tx, d.docType, amountPaise)
-      if (!rule || !(await mayApprove(tx, actor, rule.approver))) continue
-      const [last] = await tx
-        .select({ decision: approvals.decision, decidedBy: approvals.decidedBy })
-        .from(approvals)
-        .where(and(eq(approvals.docType, d.docType), eq(approvals.docId, d.id), eq(approvals.fingerprint, fingerprint(view))))
-        .orderBy(desc(approvals.createdAt))
-        .limit(1)
-      if (last?.decision === 'approved' && countsAsApproval(last.decidedBy, creator, solo)) continue
+      if (!rule) continue
+      const print = fingerprint(view)
+      const atPrint = await wf.liveRequest(tx, d.docType, d.id)
+      const live = atPrint && atPrint.fingerprint === print ? atPrint : null
+      const st = live ? await wf.stateOf(tx, tenant, live) : { status: 'none', step: 1 }
+      if (st.status === 'approved') continue
+      // An approval from before the workflow engine still counts, for a one-step rule.
+      const old = rule.steps.length === 1 ? await legacyApproval(tx, d.docType, d.id, print) : null
+      if (old?.decision === 'approved' && countsAsApproval(old.decidedBy, creator, solo)) continue
+      const asked: wf.Request = live ?? {
+        id: '', docType: d.docType, docId: d.id, fingerprint: print, amountPaise, ruleId: rule.id, steps: rule.steps,
+        creatorId: creator ?? '', title: '', link: '', payload: null, status: 'pending', step: 1, stepSince: new Date(), escalatedStep: 0,
+      }
+      if (!(await wf.mayDecide(tx, tenant, actor, asked, st.step)).ok) continue
+      const latest = await wf.latestRequest(tx, d.docType, d.id)
       out.push({
         docType: d.docType,
         docId: d.id,
         number: d.number,
         amountPaise,
-        approver: rule.approver,
-        refused: last?.decision === 'rejected',
+        approver: financeName(rule.steps[st.step - 1]!),
+        refused: (latest?.status === 'rejected' && latest.fingerprint === print) || old?.decision === 'rejected',
         createdAt: d.createdAt,
         href: `${PAGE[d.docType]}${d.id}`,
       })

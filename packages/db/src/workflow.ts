@@ -397,6 +397,7 @@ export async function openRequest(
 }
 
 async function approvedDecisions(tx: Tx, requestId: string) {
+  if (!requestId) return []
   return rows<{ step: number; decided_by: string; on_behalf_of: string | null; self_ok: boolean }>(tx, sql`
     select step, decided_by, on_behalf_of, self_ok from workflow_decisions
      where request_id = ${requestId}::uuid and decision = 'approved' order by created_at`)
@@ -570,8 +571,9 @@ export async function gate(
 
 export async function decisionsFor(tx: Tx, type: string, id: string) {
   const r = await rows<{ decision: string; note: string | null; created_at: Date; by: string | null; step: number; on_behalf_of: string | null }>(tx, sql`
-    select d.decision, d.note, d.created_at, d.decided_by as by, d.step, d.on_behalf_of
+    select d.decision, d.note, d.created_at, u.name as by, d.step, d.on_behalf_of
       from workflow_decisions d join workflow_requests r on r.id = d.request_id
+      left join users u on u.id = d.decided_by
      where r.doc_type = ${type} and r.doc_id = ${id}
      order by d.created_at desc`)
   return r.map((x) => ({ decision: x.decision, note: x.note, createdAt: x.created_at, by: x.by, step: x.step, onBehalfOf: x.on_behalf_of }))
