@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gte, isNull, lte, sql } from 'drizzle-orm'
 import { audit, withTenant } from '@campusos/db'
+import * as wf from '@campusos/db/workflow'
 import { postWithin } from '@campusos/module-finance/api'
 import {
   gratuityPayouts,
@@ -556,10 +557,23 @@ export async function releasePayslip(actor: Actor, input: unknown) {
   const tenant = requireAdmin(actor)
   const d = releasePayslipSchema.parse(input)
   return withTenant(tenant, async (tx) => {
-    const [slip] = await tx.select().from(payslips).where(eq(payslips.id, d.payslipId))
+    const [slip] = await tx.select().from(payslips).where(eq(payslips.id, d.payslipId)).for('update')
     if (!slip) throw new HrError(404, 'no_such_payslip', 'no such payslip')
     if (!slip.withheld) throw new HrError(409, 'not_withheld', 'that payslip was not held back')
     if (slip.releasedAt) throw new HrError(409, 'already_released', 'that payslip has already been released')
+    // Paying someone the institution had decided not to pay needs a second person (NEW-44, P2-01).
+    const g = await wf
+      .gate(tx, tenant, actor, {
+        docType: 'payslip_release', docId: slip.id, amountPaise: slip.netPaise,
+        payload: { payslipId: d.payslipId, paidOn: d.paidOn, paidFrom: d.paidFrom, reason: d.reason },
+        title: `Held-back payslip ${slip.period.slice(0, 7)}`, link: '/m/hr/payroll/withheld',
+      })
+      .catch((e: unknown) => {
+        throw e instanceof wf.WorkflowError ? new HrError(e.status, e.code, e.message) : e
+      })
+    if (!g.go) {
+      return { id: slip.id, requested: true, requestId: g.requestId, notice: 'Release requested. It needs approval before it is paid.' }
+    }
     const [person] = await tx.select().from(staff).where(eq(staff.id, slip.staffId))
     await audit(tx, {
       institutionId: tenant,
@@ -589,6 +603,7 @@ export async function releasePayslip(actor: Actor, input: unknown) {
         ],
       })
     }
+    if (g.requestId) await wf.markDone(tx, g.requestId)
     return updated!
   })
 }

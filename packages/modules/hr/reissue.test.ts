@@ -2,7 +2,7 @@ import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { eq, sql } from 'drizzle-orm'
 import { authDb, institutions, users, withTenant } from '@campusos/db'
-import { trialBalance } from '@campusos/module-finance/api'
+import { setSingleOfficer, trialBalance } from '@campusos/module-finance/api'
 import {
   HrError, createLeaveType, createStaff, decideAdvance, decideEncashment, generatePayroll, paySalaries, payAdvance,
   releasePayslip, remit, reissuePayslip, requestAdvance, requestEncashment, setComponent, setPayrollSettings,
@@ -146,6 +146,7 @@ test('a reissue is refused for a payslip held back and released', async () => {
   await withholdSalary(c.admin, { staffId: c.staffId, fromPeriod: '2026-04', reason: 'unexplained absence under inquiry' })
   await generatePayroll(c.admin, { period: '2026-04' })
   const held = await slipFor(c, '2026-04-01')
+  await setSingleOfficer(c.admin, { enabled: true, reason: 'one administrator in this test' })
   await releasePayslip(c.admin, { payslipId: held.id, paidOn: '2026-05-02', paidFrom: 'bank', reason: 'inquiry closed, absence was approved leave' })
   await refused(c, '2026-04-01', 'reissue_released')
 })

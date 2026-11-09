@@ -51,7 +51,10 @@ async function college() {
     code: 'TEACH', name: 'Teaching staff',
     lines: [{ code: 'basic', label: 'Basic', kind: 'earning', calc: 'base', amountPaise: null, percentBp: null, of: null, taxable: true }],
   })
-  await assignStructure(admin, { staffId: person.id, structureId: structure.id, base: '50000', effectiveFrom: '2026-04-01' })
+  const other = await createStaff(admin, { employeeCode: 'F-2', name: 'Dr Unaffected', designation: 'Lecturer', joinedOn: '2019-06-01' })
+  for (const who of [person.id, other.id]) {
+    await assignStructure(admin, { staffId: who, structureId: structure.id, base: '50000', effectiveFrom: '2026-04-01' })
+  }
   await withholdSalary(admin, { staffId: person.id, fromPeriod: '2026-05', reason: 'unexplained absence under inquiry' })
   await generatePayroll(admin, { period: '2026-05' })
   await paySalaries(admin, { period: '2026-05', paidOn: '2026-06-01' })
