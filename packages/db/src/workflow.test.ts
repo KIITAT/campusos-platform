@@ -134,3 +134,228 @@ test('delegation limits', async () => {
     assert.equal(list.find((d) => d.id === made.id)!.active, false)
   })
 })
+
+// --- requests, decisions, state, gate ---------------------------------------------------
+
+let docN = 0
+const docId = () => `doc-${++docN}`
+const FP = 'fp-1'
+
+async function open(f: Fixture, creator: Who, over: { docType?: string; docId?: string; fingerprint?: string; amountPaise?: number } = {}) {
+  return inst(f, (tx) =>
+    wf.openRequest(tx, f.id, {
+      docType: over.docType ?? 'test_doc',
+      docId: over.docId ?? docId(),
+      fingerprint: over.fingerprint ?? FP,
+      amountPaise: over.amountPaise ?? 10000,
+      creatorId: creator.id,
+      title: 'A test document',
+      link: '/m/finance/test',
+    }),
+  )
+}
+
+const rule = (f: Fixture, steps: ReturnType<typeof step>[], docType = 'test_doc', minAmountPaise = 0) =>
+  inst(f, (tx) => wf.setRule(tx, f.id, f.admin, { docType, minAmountPaise, steps }))
+
+const decide = (f: Fixture, who: Who, requestId: string, decision: 'approved' | 'rejected', note?: string, stepNo?: number) =>
+  inst(f, (tx) => wf.decide(tx, f.id, who, { requestId, decision, note, step: stepNo }))
+
+const auditRows = (f: Fixture, action: string) =>
+  authDb.execute<{ detail: Record<string, unknown> | null; entity_id: string }>(sql`
+    select detail, entity_id from audit_log where institution_id = ${f.id} and action = ${action} order by at`)
+
+async function withSelfCheck<T>(docType: string, answer: boolean, body: () => Promise<T>) {
+  await authDb.execute(sql.raw(`create or replace function wf_test_self(uuid) returns boolean language sql as $$ select ${answer} $$`))
+  await authDb.execute(sql`update workflow_doc_types set self_check = 'wf_test_self' where doc_type = ${docType}`)
+  try {
+    return await body()
+  } finally {
+    await authDb.execute(sql`update workflow_doc_types set self_check = null where doc_type = ${docType}`)
+    await authDb.execute(sql`drop function if exists wf_test_self(uuid)`)
+  }
+}
+
+test('two steps need two different people, in order', async () => {
+  const f = await fixture()
+  await rule(f, [step('role', 'hod'), step('role', 'institution_admin')])
+  const req = (await open(f, f.clerk))!
+  assert.deepEqual(await decide(f, f.admin, req.id, 'approved', undefined, 1), { status: 'pending', step: 2 })
+  await assert.rejects(decide(f, f.admin, req.id, 'approved'), codeIs('workflow_same_person', 403))
+  await assert.rejects(decide(f, f.hod, req.id, 'approved'), (e) => codeIs('forbidden', 403)(e) && /approval is for institution admin/.test((e as Error).message))
+  assert.equal((await decide(f, f.admin2, req.id, 'approved')).status, 'approved')
+  const logged = await auditRows(f, 'test_doc.approved')
+  assert.deepEqual(logged.rows.map((r) => r.detail?.step), [1, 2])
+})
+
+test('the creator cannot decide unless the self check says so', async () => {
+  const f = await fixture()
+  await rule(f, [step('role', 'accounts_staff')])
+  const req = (await open(f, f.clerk))!
+  await assert.rejects(decide(f, f.clerk, req.id, 'approved'), codeIs('separation_of_duties', 403))
+  await withSelfCheck('test_doc', true, async () => {
+    assert.equal((await decide(f, f.clerk, req.id, 'approved')).status, 'approved')
+    const d = await authDb.execute<{ self_ok: boolean }>(sql`select self_ok from workflow_decisions where request_id = ${req.id}::uuid`)
+    assert.equal(d.rows[0]!.self_ok, true)
+    const used = await auditRows(f, 'sod.single_officer_used')
+    assert.equal(used.rows.length, 1)
+    assert.equal(used.rows[0]!.detail?.act, 'approve')
+  })
+  await withSelfCheck('test_doc', false, async () => {
+    const live = (await inst(f, (tx) => wf.liveRequest(tx, 'test_doc', req.docId)))!
+    assert.deepEqual(await inst(f, (tx) => wf.stateOf(tx, f.id, live)), { status: 'pending', step: 1 })
+  })
+})
+
+test('a changed document needs approving again', async () => {
+  const f = await fixture()
+  await rule(f, [step('role', 'institution_admin')])
+  const id = docId()
+  const first = (await open(f, f.clerk, { docId: id, fingerprint: 'f1' }))!
+  await decide(f, f.admin, first.id, 'approved')
+  const second = (await open(f, f.clerk, { docId: id, fingerprint: 'f2' }))!
+  assert.notEqual(second.id, first.id)
+  assert.equal(second.status, 'pending')
+  const old = await authDb.execute<{ status: string }>(sql`select status from workflow_requests where id = ${first.id}::uuid`)
+  assert.equal(old.rows[0]!.status, 'withdrawn')
+  // The same fingerprint again returns the live request unchanged.
+  assert.equal((await open(f, f.clerk, { docId: id, fingerprint: 'f2' }))!.id, second.id)
+})
+
+test('approved, then rejected, then approved again', async () => {
+  const f = await fixture()
+  await rule(f, [step('role', 'institution_admin')])
+  const id = docId()
+  const first = (await open(f, f.clerk, { docId: id }))!
+  assert.equal((await decide(f, f.admin, first.id, 'approved')).status, 'approved')
+  await assert.rejects(decide(f, f.admin2, first.id, 'approved'), codeIs('already_approved', 409))
+  assert.equal((await decide(f, f.admin2, first.id, 'rejected', 'wrong account')).status, 'rejected')
+  await assert.rejects(decide(f, f.admin, first.id, 'approved'), codeIs('not_pending', 409))
+  const again = (await open(f, f.clerk, { docId: id }))!
+  assert.notEqual(again.id, first.id)
+  assert.equal((await decide(f, f.admin2, again.id, 'approved')).status, 'approved')
+  assert.equal((await auditRows(f, 'test_doc.rejected')).rows.length, 1)
+})
+
+test('a refusal needs a reason', async () => {
+  const f = await fixture()
+  await rule(f, [step('role', 'institution_admin')])
+  const req = (await open(f, f.clerk))!
+  await assert.rejects(decide(f, f.admin, req.id, 'rejected'), codeIs('reason_required', 400))
+  await assert.rejects(decide(f, f.admin, req.id, 'rejected', 'no'), codeIs('reason_required', 400))
+})
+
+test('a stale step number is refused', async () => {
+  const f = await fixture()
+  await rule(f, [step('role', 'institution_admin'), step('role', 'institution_admin')])
+  const req = (await open(f, f.clerk))!
+  await decide(f, f.admin, req.id, 'approved', undefined, 1)
+  await assert.rejects(decide(f, f.admin2, req.id, 'approved', undefined, 1), codeIs('workflow_moved', 409))
+})
+
+test('a delegate decides on behalf, within the dates only', async () => {
+  const f = await fixture()
+  const day = (d: number) => new Date(Date.now() + d * 86400000 + 5.5 * 3600000).toISOString().slice(0, 10)
+  await rule(f, [step('role', 'hod')])
+  const d = await inst(f, (tx) => wf.delegate(tx, f.id, f.hod, { delegateId: f.teacher.id, startsOn: day(0), endsOn: day(3), reason: 'away on a trip for some days' }))
+  const req = (await open(f, f.clerk))!
+  assert.equal((await decide(f, f.teacher, req.id, 'approved')).status, 'approved')
+  const row = await authDb.execute<{ on_behalf_of: string }>(sql`select on_behalf_of from workflow_decisions where request_id = ${req.id}::uuid`)
+  assert.equal(row.rows[0]!.on_behalf_of, f.hod.id)
+  await inst(f, (tx) => wf.revokeDelegation(tx, f.id, f.hod, d.id))
+  const next = (await open(f, f.clerk))!
+  await assert.rejects(decide(f, f.teacher, next.id, 'approved'), codeIs('forbidden', 403))
+  await inst(f, (tx) => wf.delegate(tx, f.id, f.hod, { delegateId: f.teacher.id, startsOn: day(1), endsOn: day(4), reason: 'starts tomorrow, not yet' }))
+  await assert.rejects(decide(f, f.teacher, next.id, 'approved'), codeIs('forbidden', 403))
+})
+
+test('an escalated step can be decided by the escalation role', async () => {
+  const f = await fixture()
+  await rule(f, [step('role', 'hod', { slaHours: 1, escalateToRole: 'accounts_staff' })])
+  const req = (await open(f, f.teacher))!
+  await assert.rejects(decide(f, f.clerk, req.id, 'approved'), codeIs('forbidden', 403))
+  await authDb.execute(sql`update workflow_requests set escalated_step = 1 where id = ${req.id}::uuid`)
+  assert.equal((await decide(f, f.clerk, req.id, 'approved')).status, 'approved')
+})
+
+const gate = (f: Fixture, who: Who, over: { docType?: string; docId?: string; payload?: Record<string, unknown> } = {}) =>
+  inst(f, (tx) =>
+    wf.gate(tx, f.id, who, {
+      docType: over.docType ?? 'test_doc', docId: over.docId ?? 'gated-1', amountPaise: 5000,
+      payload: over.payload ?? { reason: 'first' }, title: 'A gated act', link: '/m/fees/waivers',
+    }),
+  )
+
+test('gate: no rule goes; a rule asks first, then goes once', async () => {
+  const f = await fixture()
+  assert.deepEqual(await gate(f, f.clerk), { go: true, requestId: null })
+  await rule(f, [step('role', 'institution_admin')])
+  const ask = await gate(f, f.clerk)
+  assert.equal(ask.go, false)
+  const again = await gate(f, f.clerk)
+  assert.equal(again.requestId, ask.requestId)
+  const count = await authDb.execute<{ n: string }>(sql`select count(*)::text as n from workflow_requests where institution_id = ${f.id}`)
+  assert.equal(count.rows[0]!.n, '1')
+  const other = await gate(f, f.clerk, { payload: { reason: 'second' } })
+  assert.notEqual(other.requestId, ask.requestId)
+  const old = await authDb.execute<{ status: string }>(sql`select status from workflow_requests where id = ${ask.requestId}::uuid`)
+  assert.equal(old.rows[0]!.status, 'withdrawn')
+  await decide(f, f.admin, other.requestId!, 'approved')
+  const go = await gate(f, f.clerk, { payload: { reason: 'second' } })
+  assert.deepEqual(go, { go: true, requestId: other.requestId })
+  await inst(f, (tx) => wf.markDone(tx, go.requestId!))
+  const next = await gate(f, f.clerk, { payload: { reason: 'second' } })
+  assert.equal(next.go, false)
+  assert.notEqual(next.requestId, other.requestId)
+})
+
+test('gate: the mandatory default goes at once in single-officer mode, on the trail', async () => {
+  const f = await fixture()
+  await withSelfCheck('test_must', true, async () => {
+    assert.deepEqual(await gate(f, f.admin, { docType: 'test_must', docId: 'must-1' }), { go: true, requestId: null })
+    assert.equal((await auditRows(f, 'sod.single_officer_used')).rows.length, 1)
+  })
+  await withSelfCheck('test_must', false, async () => {
+    assert.equal((await gate(f, f.admin, { docType: 'test_must', docId: 'must-2' })).go, false)
+  })
+})
+
+test('two approvers at once give one approval', async () => {
+  const f = await fixture()
+  await rule(f, [step('role', 'institution_admin')])
+  const req = (await open(f, f.clerk))!
+  const { default: pg } = await import('pg')
+  const holder = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL })
+  await holder.connect()
+  try {
+    await holder.query('begin')
+    await holder.query('select 1 from workflow_requests where id = $1 for update', [req.id])
+    const results = [decide(f, f.admin, req.id, 'approved'), decide(f, f.admin2, req.id, 'approved')].map((p) =>
+      p.then((v) => ({ ok: v }), (e) => ({ err: e })),
+    )
+    for (let i = 0; i < 200; i++) {
+      const w = await authDb.execute<{ n: string }>(sql`
+        select count(*)::text as n from pg_stat_activity
+         where wait_event_type = 'Lock' and query ilike '%workflow_requests%for update%' and pid <> pg_backend_pid()`)
+      if (Number(w.rows[0]!.n) >= 2) break
+      await new Promise((r) => setTimeout(r, 25))
+    }
+    await holder.query('commit')
+    const out = await Promise.all(results)
+    assert.equal(out.filter((o) => 'ok' in o).length, 1)
+    const lost = out.find((o): o is { err: unknown } => 'err' in o)!
+    assert.ok(codeIs('already_approved', 409)(lost.err), String(lost.err))
+    const approved = await authDb.execute<{ n: string }>(sql`select count(*)::text as n from workflow_decisions where request_id = ${req.id}::uuid and decision = 'approved'`)
+    assert.equal(approved.rows[0]!.n, '1')
+  } finally {
+    await holder.end()
+  }
+})
+
+test('isolation through the library', async () => {
+  const a = await fixture()
+  const b = await fixture()
+  await rule(a, [step('role', 'institution_admin')])
+  const req = (await open(a, a.clerk))!
+  await assert.rejects(inst(b, (tx) => wf.decide(tx, b.id, b.admin, { requestId: req.id, decision: 'approved' })), codeIs('no_such_request', 404))
+})
