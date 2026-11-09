@@ -1,6 +1,7 @@
 import { and, asc, eq, gte, lte, sql } from 'drizzle-orm'
 import { audit, withTenant } from '@campusos/db'
 import * as z from 'zod'
+import * as wf from '@campusos/db/workflow'
 import { ticked } from '@campusos/module-framework'
 import { accounts, entries, fiscalYears, lines, settings } from '../schema'
 import { FinanceError, named, requireConfigure, requireRead, type Actor, type Tx } from './core'
@@ -393,6 +394,14 @@ export async function reopenFiscalYear(actor: Actor, input: unknown) {
       ) {
         throw new FinanceError(409, 'later_year_closed', 'a later year is closed; reopen that one first')
       }
+      // Another person approves it first (P2-01, P1-04 D8); one administrator on their own, on the trail.
+      const g = await wf.gate(tx, tenant, actor, {
+        docType: 'fiscal_year_reopen', docId: fy.id, amountPaise: 0, payload: { label, reason },
+        title: `Reopen ${fy.label}`, link: '/m/finance/years',
+      })
+      if (!g.go) {
+        return { id: fy.id, requested: true, requestId: g.requestId, notice: 'Reopening requested. It needs approval before the year opens again.' }
+      }
       await tx
         .update(fiscalYears)
         .set({ status: 'open', closedAt: null, closedBy: null, reopenedReason: reason })
@@ -411,6 +420,7 @@ export async function reopenFiscalYear(actor: Actor, input: unknown) {
         entityId: fy.id,
         reason,
       })
+      if (g.requestId) await wf.markDone(tx, g.requestId)
       return { id: fy.id, notice: `${fy.label} is open again.` }
     }),
   )
