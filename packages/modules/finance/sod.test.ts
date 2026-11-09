@@ -118,7 +118,7 @@ test('the creator cannot approve their own journal; someone else can', async () 
   const j = await draftJournal(b.admin, b)
   await refused(decideApproval(b.admin, { docType: 'journal', docId: j.id, decision: 'approved' }), 'separation_of_duties', APPROVE, 403)
   await decideApproval(b.admin2, { docType: 'journal', docId: j.id, decision: 'approved' })
-  const rows = await withTenant(b.id, (tx) => tx.execute(sql`select 1 from finance_approvals where doc_id = ${j.id}`))
+  const rows = await withTenant(b.id, (tx) => tx.execute(sql`select 1 from workflow_decisions d join workflow_requests r on r.id = d.request_id where r.doc_id = ${j.id}`))
   assert.equal(rows.rows.length, 1)
 })
 
@@ -243,7 +243,7 @@ test('two approvers at once give one approval', async () => {
     await owner.query('rollback').catch(() => {})
     await owner.end()
   }
-  const rows = await withTenant(b.id, (tx) => tx.execute(sql`select 1 from finance_approvals where doc_id = ${j.id} and decision = 'approved'`))
+  const rows = await withTenant(b.id, (tx) => tx.execute(sql`select 1 from workflow_decisions d join workflow_requests r on r.id = d.request_id where r.doc_id = ${j.id} and d.decision = 'approved'`))
   assert.equal(rows.rows.length, 1)
   await refused(decideApproval(b.admin, { docType: 'journal', docId: j.id, decision: 'approved' }), 'already_approved', undefined, 409)
 })
