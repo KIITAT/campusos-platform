@@ -576,3 +576,100 @@ export async function decisionsFor(tx: Tx, type: string, id: string) {
      order by d.created_at desc`)
   return r.map((x) => ({ decision: x.decision, note: x.note, createdAt: x.created_at, by: x.by, step: x.step, onBehalfOf: x.on_behalf_of }))
 }
+
+// --- the inbox and the job's queries ----------------------------------------------------
+
+export interface InboxRow {
+  requestId: string
+  docType: string
+  label: string
+  title: string
+  amountPaise: number
+  step: number
+  steps: number
+  since: Date
+  dueAt: Date | null
+  overdue: boolean
+  onBehalfOf: string | null
+  href: string
+}
+
+/** The oldest 500 pending requests this person may decide now (decision 551). */
+// ponytail: the eligibility filter is in TS over at most 500 rows; move it to SQL if an institution keeps more pending.
+export async function inbox(tx: Tx, institutionId: string, actor: WfActor): Promise<InboxRow[]> {
+  const pending = await rows<RequestRow & { label: string }>(tx, sql`
+    select ${REQUEST_COLUMNS}, (select label from workflow_doc_types t where t.doc_type = workflow_requests.doc_type) as label
+      from workflow_requests where status = 'pending' order by step_since limit 500`)
+  const out: InboxRow[] = []
+  for (const p of pending) {
+    const req = requestOf(p)
+    const st = await stateOf(tx, institutionId, req)
+    if (st.status !== 'pending') continue
+    const may = await mayDecide(tx, institutionId, actor, req, st.step)
+    if (!may.ok) continue
+    const sla = req.steps[st.step - 1]?.slaHours ?? null
+    const stepSince = req.stepSince
+    const dueAt = sla === null ? null : new Date(stepSince.getTime() + sla * 3600000)
+    out.push({
+      requestId: req.id, docType: req.docType, label: p.label, title: req.title, amountPaise: req.amountPaise,
+      step: st.step, steps: req.steps.length, since: stepSince, dueAt, overdue: dueAt !== null && dueAt.getTime() <= Date.now(),
+      onBehalfOf: may.onBehalfOf, href: req.link,
+    })
+  }
+  return out
+}
+
+/** Who can act on a step now, and so who is told about it (decision 540). */
+export async function eligiblePeople(tx: Tx, institutionId: string, req: Request, stepNo: number): Promise<string[]> {
+  void institutionId
+  const def = req.steps[stepNo - 1]
+  if (!def) return []
+  const roles = sql.join(STAFF_ROLES.map((r) => sql`${r}`), sql`, `)
+  const match =
+    def.kind === 'role' ? sql`role = ${def.approver}` : def.kind === 'user' ? sql`id = ${def.approver}` : sql`campusos_workflow_in_set(id, ${def.approver})`
+  const base = (await rows<{ id: string; role: string }>(tx, sql`
+    select id, role from users where erased_at is null and role in (${roles}) and (role in ('institution_admin', 'super_admin') or ${match})`)).map((r) => r.id)
+  const delegates = base.length === 0 ? [] : (await rows<{ id: string }>(tx, sql`
+    select distinct d.delegate_id as id from workflow_delegations d join users u on u.id = d.delegate_id
+     where d.delegator_id in (${sql.join(base.map((b) => sql`${b}`), sql`, `)}) and u.erased_at is null
+       and d.revoked_at is null and d.starts_on <= ${TODAY} and d.ends_on >= ${TODAY}`)).map((r) => r.id)
+  const earlier = new Set(
+    (await approvedDecisions(tx, req.id)).filter((d) => d.step !== stepNo).flatMap((d) => [d.decided_by, d.on_behalf_of ?? d.decided_by]),
+  )
+  return [...new Set([...base, ...delegates])].filter((id) => id !== req.creatorId && !earlier.has(id)).sort()
+}
+
+
+const SLA_OF_STEP = sql`(steps -> (step - 1) ->> 'slaHours')::int`
+
+/** Pending requests whose current step nobody has been told about yet (oldest 500). */
+export async function dueForNotice(tx: Tx): Promise<Request[]> {
+  return (await rows<RequestRow>(tx, sql`
+    select ${REQUEST_COLUMNS} from workflow_requests
+     where status = 'pending' and notified_step < step order by step_since limit 500`)).map(requestOf)
+}
+
+/** Pending requests whose step has an SLA, is past it and has not been escalated (oldest 500). */
+export async function dueForEscalation(tx: Tx): Promise<Request[]> {
+  return (await rows<RequestRow>(tx, sql`
+    select ${REQUEST_COLUMNS} from workflow_requests
+     where status = 'pending' and escalated_step < step and ${SLA_OF_STEP} is not null
+       and step_since + make_interval(hours => ${SLA_OF_STEP}) <= now()
+     order by step_since limit 500`)).map(requestOf)
+}
+
+/** Approved or refused requests whose requester has not been told (oldest 500). */
+export async function closedUnnoticed(tx: Tx): Promise<Request[]> {
+  return (await rows<RequestRow>(tx, sql`
+    select ${REQUEST_COLUMNS} from workflow_requests
+     where status in ('approved', 'rejected') and not closed_notified order by created_at limit 500`)).map(requestOf)
+}
+
+export async function markNotified(tx: Tx, id: string, field: 'notified_step' | 'escalated_step', stepNo: number): Promise<void> {
+  const column = field === 'notified_step' ? sql`notified_step` : sql`escalated_step`
+  await tx.execute(sql`update workflow_requests set ${column} = ${stepNo} where id = ${id}::uuid`)
+}
+
+export async function markClosedNotified(tx: Tx, id: string): Promise<void> {
+  await tx.execute(sql`update workflow_requests set closed_notified = true where id = ${id}::uuid`)
+}
