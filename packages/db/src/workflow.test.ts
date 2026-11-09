@@ -359,3 +359,61 @@ test('isolation through the library', async () => {
   const req = (await open(a, a.clerk))!
   await assert.rejects(inst(b, (tx) => wf.decide(tx, b.id, b.admin, { requestId: req.id, decision: 'approved' })), codeIs('no_such_request', 404))
 })
+
+// --- the inbox and the job queries ------------------------------------------------------
+
+const sorted = (xs: string[]) => [...xs].sort()
+const inboxOf = (f: Fixture, who: Who) => inst(f, (tx) => wf.inbox(tx, f.id, who))
+
+test('the inbox shows what this person may decide now', async () => {
+  const f = await fixture()
+  await rule(f, [step('role', 'hod')], 'test_doc')
+  await rule(f, [step('role', 'institution_admin'), step('role', 'hod')], 'test_must')
+  const r1 = (await open(f, f.clerk, { docType: 'test_doc' }))!
+  const r2 = (await open(f, f.clerk, { docType: 'test_must' }))!
+  const ids = async (who: Who) => sorted((await inboxOf(f, who)).map((r) => r.requestId))
+  assert.deepEqual(await ids(f.hod), [r1.id])
+  assert.deepEqual(await ids(f.admin), sorted([r1.id, r2.id]))
+  assert.deepEqual(await ids(f.clerk), [])
+  await decide(f, f.admin, r2.id, 'approved')
+  assert.deepEqual(await ids(f.hod), sorted([r1.id, r2.id]))
+  assert.deepEqual(await ids(f.admin), [r1.id])
+  const row = (await inboxOf(f, f.hod)).find((r) => r.requestId === r2.id)!
+  assert.deepEqual(
+    [row.docType, row.label, row.title, row.step, row.steps, row.href, row.overdue, row.dueAt],
+    ['test_must', 'Mandatory test document', 'A test document', 2, 2, '/m/finance/test', false, null],
+  )
+})
+
+test('eligible people', async () => {
+  const f = await fixture()
+  await rule(f, [step('role', 'hod')])
+  const r1 = (await open(f, f.clerk))!
+  const who = (xs: Who[]) => sorted(xs.map((x) => x.id))
+  assert.deepEqual(await inst(f, (tx) => wf.eligiblePeople(tx, f.id, r1, 1)), who([f.admin, f.admin2, f.hod]))
+  const day = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10)
+  await inst(f, (tx) => wf.delegate(tx, f.id, f.hod, { delegateId: f.teacher.id, startsOn: day, endsOn: day, reason: 'away for the day today' }))
+  assert.deepEqual(await inst(f, (tx) => wf.eligiblePeople(tx, f.id, r1, 1)), who([f.admin, f.admin2, f.hod, f.teacher]))
+  await authDb.execute(sql`update users set erased_at = now() where id = ${f.admin2.id}`)
+  assert.deepEqual(await inst(f, (tx) => wf.eligiblePeople(tx, f.id, r1, 1)), who([f.admin, f.hod, f.teacher]))
+})
+
+test('due queries', async () => {
+  const f = await fixture()
+  await rule(f, [step('role', 'hod', { slaHours: 1, escalateToRole: 'accounts_staff' })])
+  const r1 = (await open(f, f.teacher))!
+  const idsOf = async (fn: (tx: Parameters<typeof wf.dueForNotice>[0]) => Promise<wf.Request[]>) => (await inst(f, fn)).map((r) => r.id)
+  assert.deepEqual(await idsOf(wf.dueForNotice), [r1.id])
+  assert.deepEqual(await idsOf(wf.dueForEscalation), [])
+  await inst(f, (tx) => wf.markNotified(tx, r1.id, 'notified_step', 1))
+  assert.deepEqual(await idsOf(wf.dueForNotice), [])
+  await authDb.execute(sql`update workflow_requests set step_since = now() - interval '2 hours' where id = ${r1.id}::uuid`)
+  assert.deepEqual(await idsOf(wf.dueForEscalation), [r1.id])
+  await inst(f, (tx) => wf.markNotified(tx, r1.id, 'escalated_step', 1))
+  assert.deepEqual(await idsOf(wf.dueForEscalation), [])
+  assert.deepEqual(await idsOf(wf.closedUnnoticed), [])
+  await decide(f, f.hod, r1.id, 'approved')
+  assert.deepEqual(await idsOf(wf.closedUnnoticed), [r1.id])
+  await inst(f, (tx) => wf.markClosedNotified(tx, r1.id))
+  assert.deepEqual(await idsOf(wf.closedUnnoticed), [])
+})
