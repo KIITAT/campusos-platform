@@ -1,11 +1,12 @@
 import { and, asc, desc, eq, isNull } from 'drizzle-orm'
 import * as z from 'zod'
 import { audit, users, withIdempotencyKey, withTenant } from '@campusos/db'
+import * as wf from '@campusos/db/workflow'
 import type { Role } from '@campusos/module-framework'
 import { terms } from '@campusos/module-academic/schema'
 import { parseRupeesToPaise } from '@campusos/money'
 import { feeIdempotencyKeys, studentCharges } from '../schema'
-import { FeeError, type Actor } from './operations'
+import { FeeError, askFirst, type Actor } from './operations'
 
 /**
  * Charges on one student. The office raises them by hand; another module
@@ -156,6 +157,13 @@ export async function cancelStudentCharge(actor: Actor, input: unknown) {
     if (row.sourceModule !== MODULE) {
       throw new FeeError(409, 'not_ours', `that charge belongs to ${row.sourceModule}; cancel it there`)
     }
+    // A rule can ask for another person's approval first (P2-01, decision 547).
+    const g = await askFirst(tx, tenant, actor, {
+      docType: 'fee_charge_cancel', docId: d.chargeId, amountPaise: row.amountPaise,
+      payload: { chargeId: d.chargeId, reason: d.reason },
+      title: `Cancel charge ${row.label}`, link: '/m/fees/charges',
+    })
+    if (!g.go) return { id: d.chargeId, requested: true as boolean, requestId: g.requestId, notice: 'Cancellation requested. It needs approval before it applies.' }
     try {
       await tx
         .update(studentCharges)
@@ -174,6 +182,7 @@ export async function cancelStudentCharge(actor: Actor, input: unknown) {
       entityId: d.chargeId,
       reason: d.reason,
     })
+    if (g.requestId) await wf.markDone(tx, g.requestId)
     return { id: d.chargeId, notice: 'Cancelled.' }
   })
 }

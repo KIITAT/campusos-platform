@@ -1,5 +1,6 @@
 import { and, asc, eq, inArray, isNull, notLike, sql } from 'drizzle-orm'
 import { audit, auditLog, users, withIdempotencyKey, withTenant } from '@campusos/db'
+import * as wf from '@campusos/db/workflow'
 import {
   assertCanAccessStudent,
   cursorColumn,
@@ -184,6 +185,15 @@ export async function listFeeItems(actor: Actor, termId?: string) {
  * A scholarship or waiver. Audited with a mandatory reason, exactly as the
  * spec requires and by the same shared utility grade revisions use.
  */
+/** Ask the workflow engine first (P2-01); its refusals become the module's own. */
+export async function askFirst(tx: Parameters<typeof wf.gate>[0], tenant: string, actor: Actor, input: Parameters<typeof wf.gate>[3]) {
+  try {
+    return await wf.gate(tx, tenant, actor, input)
+  } catch (e) {
+    throw e instanceof wf.WorkflowError ? new FeeError(e.status, e.code, e.message) : e
+  }
+}
+
 export async function grantWaiver(actor: Actor, input: unknown) {
   const tenant = tenantOf(actor)
   if (!canWaive(actor.role)) throw new FeeError(403, 'forbidden', 'not permitted')
@@ -223,6 +233,14 @@ export async function grantWaiver(actor: Actor, input: unknown) {
         `a waiver cannot exceed the ${item.label} charge itself`,
       )
     }
+
+    // A rule can ask for another person's approval first (P2-01, decision 546).
+    const g = await askFirst(tx, tenant, actor, {
+      docType: 'fee_waiver', docId: `${data.studentId}:${data.feeItemId}`, amountPaise: data.amount,
+      payload: { studentId: data.studentId, feeItemId: data.feeItemId, amount: data.amount, reason: data.reason },
+      title: `Fee waiver on ${item.label}`, link: '/m/fees/waivers',
+    })
+    if (!g.go) return { id: `${data.studentId}:${data.feeItemId}`, requested: true as boolean, requestId: g.requestId, notice: 'Waiver requested. It needs approval before it applies.' }
 
     const [existing] = await tx
       .select({
@@ -289,6 +307,7 @@ export async function grantWaiver(actor: Actor, input: unknown) {
       })
     }
 
+    if (g.requestId) await wf.markDone(tx, g.requestId)
     return row!
   })
 }

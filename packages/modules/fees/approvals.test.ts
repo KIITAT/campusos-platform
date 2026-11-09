@@ -19,7 +19,6 @@ let termId = ''
 
 const actor = (id: string): Actor => ({ id, role: 'institution_admin', institutionId: inst, email: null })
 const adm = () => actor(ids.adm)
-const code = (e: unknown) => (e as { code?: string }).code
 
 before(async () => {
   await authDb.delete(institutions).where(inArray(institutions.slug, [SLUG]))
@@ -105,5 +104,4 @@ test('charge cancellation waits when a rule says so', async () => {
   await approve(asked.requestId!)
   await cancelStudentCharge(adm(), input)
   assert.equal((await listStudentCharges(adm(), termId)).find((c) => c.id === ch.id)!.state, 'cancelled')
-  assert.equal(code(null), undefined)
 })
