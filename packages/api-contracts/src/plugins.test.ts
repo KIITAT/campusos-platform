@@ -24,6 +24,7 @@ import care from '@campusos/module-care/plugin'
 import timetable from '@campusos/module-timetable/plugin'
 import admissions from '@campusos/module-admissions/plugin'
 import alumni from '@campusos/module-alumni/plugin'
+import approvals from '@campusos/module-approvals/plugin'
 import crm from '@campusos/module-crm/plugin'
 import helpdesk from '@campusos/module-helpdesk/plugin'
 import placement from '@campusos/module-placement/plugin'
@@ -59,6 +60,7 @@ const PLUGINS: Plugin[] = [
   timetable,
   admissions,
   alumni,
+  approvals,
   crm,
   helpdesk,
   placement,
@@ -152,7 +154,8 @@ test('the whole product still answers the same number of endpoints', () => {
   // MG-65 (Odoo parity): +10 (crm: forecast, report, duplicates; notes, scripts, script delete, team auto-assign, capture, import, merge)
   // P2-05: +10 (reports: datasets, reports read/create/update/archive/run, run CSV, Parquet, dashboard)
   // P1-05d: +4 (finance: deductor details read and save, section return codes, statement file)
-  assert.equal(total, 835, `expected 835 endpoints across all modules, found ${total}`)
+  // P2-01: +8 (approvals: inbox, decide, rules read, set and remove, delegations read, give and revoke)
+  assert.equal(total, 843, `expected 843 endpoints across all modules, found ${total}`)
 })
 
 test('a longer path is never swallowed by a shorter one', () => {

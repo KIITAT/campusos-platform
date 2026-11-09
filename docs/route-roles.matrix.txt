@@ -71,6 +71,16 @@ GET /api/v1/modules/alumni/imports                                       SI.....
 GET /api/v1/modules/alumni/imports/template                              SI........ gate
 POST /api/v1/modules/alumni/imports/run                                  SI........ gate
 
+## approvals 0.1.0
+GET /api/v1/modules/approvals/inbox                                      SIHFALO... op
+POST /api/v1/modules/approvals/decide                                    SIHFALO... op
+GET /api/v1/modules/approvals/rules                                      SI........ op
+POST /api/v1/modules/approvals/rules                                     SI........ op
+POST /api/v1/modules/approvals/rules/remove                              SI........ op
+GET /api/v1/modules/approvals/delegations                                SIHFALO... op
+POST /api/v1/modules/approvals/delegations                               SIHFALO... op
+POST /api/v1/modules/approvals/delegations/revoke                        SIHFALO... op
+
 ## attendance 0.14.0
 POST /api/v1/modules/attendance/scan/signed                              .......s.. op
 POST /api/v1/modules/attendance/devices/key                              .......s.. op
