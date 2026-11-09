@@ -5,6 +5,7 @@ import * as wf from '@campusos/db/workflow'
 import { parseRupeesToPaise } from '@campusos/money'
 import { ADMIN, tenant, type Actor } from './core'
 export * from './core'
+export { tick } from './tick'
 
 /**
  * Operations of the approvals module (P2-01). The engine is `@campusos/db/workflow`;

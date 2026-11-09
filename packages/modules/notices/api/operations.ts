@@ -91,6 +91,7 @@ export const NOTIFICATION_CATEGORIES: Record<string, string> = {
   care: 'Student care',
   crm: 'Sales CRM',
   reports: 'Scheduled reports',
+  approvals: 'Approvals',
 }
 
 const unknownCategory = () => new NoticeError(400, 'unknown_category', 'no such notification category')

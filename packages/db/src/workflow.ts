@@ -306,7 +306,7 @@ export async function listDelegations(tx: Tx, actor: WfActor): Promise<Delegatio
   return r.map((x) => ({
     id: x.id, delegatorId: x.delegator_id, delegatorName: x.delegator_name, delegateId: x.delegate_id,
     delegateName: x.delegate_name, startsOn: x.starts_on, endsOn: x.ends_on, reason: x.reason,
-    active: x.active, revokedAt: x.revoked_at,
+    active: x.active, revokedAt: x.revoked_at ? new Date(x.revoked_at) : null,
   }))
 }
 
@@ -344,7 +344,7 @@ const REQUEST_COLUMNS = sql`id::text as id, doc_type, doc_id, fingerprint, amoun
 const requestOf = (r: RequestRow): Request => ({
   id: r.id, docType: r.doc_type, docId: r.doc_id, fingerprint: r.fingerprint, amountPaise: Number(r.amount),
   ruleId: r.rule_id, steps: r.steps, creatorId: r.creator_id, title: r.title, link: r.link, payload: r.payload,
-  status: r.status, step: r.step, stepSince: r.step_since, escalatedStep: r.escalated_step,
+  status: r.status, step: r.step, stepSince: new Date(r.step_since), escalatedStep: r.escalated_step,
 })
 
 export async function liveRequest(tx: Tx, type: string, id: string, lock = false): Promise<Request | null> {
@@ -576,7 +576,7 @@ export async function decisionsFor(tx: Tx, type: string, id: string) {
       left join users u on u.id = d.decided_by
      where r.doc_type = ${type} and r.doc_id = ${id}
      order by d.created_at desc`)
-  return r.map((x) => ({ decision: x.decision, note: x.note, createdAt: x.created_at, by: x.by, step: x.step, onBehalfOf: x.on_behalf_of }))
+  return r.map((x) => ({ decision: x.decision, note: x.note, createdAt: new Date(x.created_at), by: x.by, step: x.step, onBehalfOf: x.on_behalf_of }))
 }
 
 // --- the inbox and the job's queries ----------------------------------------------------

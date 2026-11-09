@@ -39,7 +39,7 @@ test('a new request notifies who can decide, once', async () => {
 test('an overdue step escalates once', async () => {
   const c = await institution()
   await rule(c, { step1SlaHours: '1', step1EscalateTo: 'accounts_staff' })
-  await draftJournal(c, c.teacher)
+  await draftJournal(c, c.admin2)
   await run(c)
   assert.equal((await inbox(c.clerk)).length, 0)
   await authDb.execute(sql`update workflow_requests set step_since = now() - interval '2 hours' where institution_id = ${c.id}`)
