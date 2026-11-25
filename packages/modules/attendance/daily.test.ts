@@ -276,3 +276,35 @@ test('a promoted section is not a register from the day it is promoted', async (
     await promoted(null)
   }
 })
+
+test('a late promotion divides backdated registers at term start and preserves a mark already saved', async () => {
+  const st = admin() as academic.Actor
+  const start = daysAgo(2)
+  const year = Number(start.slice(0, 4))
+  const dept = await academic.createDepartment(st, { code: 'PR', name: 'Promotion' })
+  const prog = await academic.createProgram(st, { departmentId: dept.id, code: 'VII', name: 'Class VII', level: 'school', durationTerms: 2 })
+  const old = await academic.createSection(st, { programId: prog.id, label: 'B', admissionYear: year - 1 })
+  const next = await academic.createSection(st, { programId: prog.id, label: 'B', admissionYear: year })
+  const oldTerm = await academic.createTerm(st, { code: 'PREV', name: 'Outgoing term', startsOn: `${year - 1}-01-01`, endsOn: daysAgo(3) })
+  await withTenant(inst, (tx) => tx.execute(sql`update academic_terms set starts_on = ${start}, ends_on = ${today()}::date + 90 where id = ${ids.term}`))
+  await academic.declareProgram(st, { studentId: ids.s1, programId: prog.id, declaredOn: `${year - 1}-01-01` })
+  await academic.addSectionMember(st, { sectionId: old.id, userId: ids.s1 })
+  await academic.addSectionMember(st, { sectionId: next.id, userId: ids.s3 })
+  await markDay(admin(), { sectionId: old.id, onDate: start, absent: [ids.s1] })
+  await academic.promoteSection(st, {
+    sourceSectionId: old.id, sourceTermId: oldTerm.id, nextTermId: ids.term,
+    detainedSectionId: next.id, detainedStudentIds: [ids.s1],
+    rosterToken: academic.schoolRosterToken([ids.s1], [ids.s1]), reason: 'Annual promotion',
+  })
+  const roster = async (section: string, date: string) => (await dailySheet(admin(), section, date)).students.map((s) => s.value).sort()
+  assert.deepEqual(await roster(old.id, daysAgo(3)), [ids.s1])
+  assert.deepEqual(await roster(next.id, daysAgo(3)), [ids.s3])
+  assert.deepEqual(await roster(old.id, start), [])
+  assert.deepEqual(await roster(next.id, start), [ids.s3])
+  assert.deepEqual(await roster(next.id, daysAgo(1)), [ids.s1, ids.s3].sort())
+  await assert.rejects(markDay(admin(), { sectionId: old.id, onDate: start, absent: [] }), (e) => code(e) === 'empty_section')
+  await markDay(admin(), { sectionId: next.id, onDate: start, absent: [] })
+  const saved = await withTenant(inst, (tx) => tx.execute(sql`select section_id, present from attendance_daily_marks
+    where student_id = ${ids.s1} and on_date = ${start}`))
+  assert.deepEqual(saved.rows, [{ section_id: old.id, present: false }])
+})
