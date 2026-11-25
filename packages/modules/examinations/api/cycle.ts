@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm'
 import { audit, withTenant } from '@campusos/db'
 import { assertCanAccessStudent, moduleEnabled, readUpload, UploadError, type StudentPurpose } from '@campusos/module-framework'
-import { gpaPolicyVersions, studentProfile, type Actor as AcademicActor } from '@campusos/module-academic/api'
+import { gpaPolicyVersions, rosterDateIST, sectionRosterOn, studentProfile, type Actor as AcademicActor } from '@campusos/module-academic/api'
 import { gradePointAverage, type Attempt } from '@campusos/module-academic/gpa'
 import { completion, type Actor as FeedbackActor } from '@campusos/module-feedback/api'
 import { manifest as feedbackManifest } from '@campusos/module-feedback/manifest'
@@ -237,11 +237,12 @@ async function classesOf(tx: Tx, studentId: string, termId: string) {
     .from(offerings)
     .innerJoin(sectionMembers, and(eq(sectionMembers.sectionId, offerings.sectionId), eq(sectionMembers.userId, studentId)))
     .innerJoin(courses, eq(courses.id, offerings.courseId))
-    .where(eq(offerings.termId, termId))
+    .innerJoin(terms, eq(terms.id, offerings.termId))
+    .where(and(eq(offerings.termId, termId), sectionRosterOn(sectionMembers.sectionId, terms.startsOn)))
     .orderBy(asc(courses.code))
 }
 
-async function leadingProgramme(tx: Tx, studentId: string) {
+async function leadingProgramme(tx: Tx, studentId: string, onDate: string | null): Promise<string | null> {
   const [p] = await tx
     .select({ code: programs.code, name: programs.name })
     .from(studentPrograms)
@@ -255,7 +256,8 @@ async function leadingProgramme(tx: Tx, studentId: string) {
     .from(sectionMembers)
     .innerJoin(sections, eq(sections.id, sectionMembers.sectionId))
     .innerJoin(programs, eq(programs.id, sections.programId))
-    .where(eq(sectionMembers.userId, studentId))
+    .where(and(eq(sectionMembers.userId, studentId),
+      sectionRosterOn(sectionMembers.sectionId, onDate ? sql`${onDate}` : rosterDateIST(sql`now()`))))
     .limit(1)
   return s ? `${s.code} ${s.name}` : null
 }
@@ -333,7 +335,7 @@ export async function myExamCycle(actor: Actor, termId?: string | null) {
       .innerJoin(terms, eq(terms.id, courseCompletions.termId))
       .where(eq(courseCompletions.studentId, actor.id))
       .orderBy(asc(terms.startsOn))
-    const programme = await leadingProgramme(tx, actor.id)
+    const programme = await leadingProgramme(tx, actor.id, term.startsOn)
     const eligibility = await eligibilityWithin(tx, tenant, actor.id, term.id)
     return { eligibility, term, enrolWindow, backlogWindow, enrolment, papers, classes, backlogs, bookings, reportTerms, programme }
   })
@@ -390,7 +392,7 @@ export async function enrol(actor: Actor, input: unknown) {
         email: p.email,
         rollNo: p.rollNo,
         registrationNo: p.registrationNo,
-        programme: await leadingProgramme(tx, actor.id),
+        programme: await leadingProgramme(tx, actor.id, (await currentTerm(tx, d.termId))?.startsOn ?? null),
         phone: p.phone,
         address: p.address,
       }
@@ -446,14 +448,16 @@ export async function enrolmentList(actor: Actor, termId: string) {
              (select count(*)::int from exam_enrolment_papers ep where ep.enrolment_id = e.id) as papers,
              (select count(distinct o.id)::int from academic_offerings o
                 join academic_section_members m2 on m2.section_id = o.section_id and m2.user_id = u.id
-               where o.term_id = ${termId}) as classes
+                join academic_terms t on t.id = o.term_id
+               where o.term_id = ${termId} and ${sectionRosterOn(sql`m2.section_id`, sql`t.starts_on`)}) as classes
         from users u
         left join academic_student_profiles p on p.student_id = u.id
         left join exam_enrolments e on e.student_id = u.id and e.term_id = ${termId} and e.cancelled_at is null
        where u.role = 'student'
          and exists (select 1 from academic_offerings o
                        join academic_section_members m on m.section_id = o.section_id and m.user_id = u.id
-                      where o.term_id = ${termId})
+                       join academic_terms t on t.id = o.term_id
+                      where o.term_id = ${termId} and ${sectionRosterOn(sql`m.section_id`, sql`t.starts_on`)})
        order by e.id is null desc, name`)
     return (rows.rows as {
       student_id: string
@@ -700,7 +704,7 @@ export async function gradeReport(actor: Actor, studentId: string, termId: strin
     return {
       institution: inst?.name ?? '',
       term: { code: t.code, name: t.name },
-      student: { name: p.name, rollNo: p.rollNo, registrationNo: p.registrationNo, programme: await leadingProgramme(tx, studentId) },
+      student: { name: p.name, rollNo: p.rollNo, registrationNo: p.registrationNo, programme: await leadingProgramme(tx, studentId, t.startsOn) },
       courses: these.map((r) => ({
         code: r.code,
         title: r.title,
