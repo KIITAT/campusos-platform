@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { audit, withTenant } from '@campusos/db'
+import { sectionRosterOn } from '@campusos/module-academic/api'
 import { notify } from '@campusos/module-notices/api'
 import { AttendanceError, rulesOf, type Actor } from './operations'
 
@@ -47,7 +48,7 @@ async function sectionFor(tx: Tx, actor: Actor, sectionId: string): Promise<Sect
   const [s] = (await tx.execute(sql`
     select s.id, s.class_teacher_id, p.code || '-' || s.label as name
       from academic_sections s join academic_programs p on p.id = s.program_id
-     where s.id = ${sectionId}`)).rows as unknown as Section[]
+     where s.id = ${sectionId} for share of s`)).rows as unknown as Section[]
   if (!s) throw new AttendanceError(404, 'no_such_section', 'no such section')
   if (!isAdmin(actor.role) && s.class_teacher_id !== actor.id) {
     throw new AttendanceError(403, 'not_class_teacher', 'only the section’s class teacher marks its daily attendance')
@@ -61,7 +62,9 @@ async function today(tx: Tx, tenant: string): Promise<string> {
   return r!.d
 }
 
-/** A school section promoted on or before `onDate` keeps its members for the record but is no register (P1-13c): they sit in the next section. */
+/** Promotion records the incoming term start and both destinations in its audit event.
+ * The destination membership and source promotion carry the same transaction timestamp.
+ * A mark saved before a late promotion stays with the register that took it. */
 async function pupilsOf(tx: Tx, sectionId: string, onDate: string): Promise<Pupil[]> {
   return (await tx.execute(sql`
     select u.id, coalesce(u.name, u.email) as name, p.roll_no
@@ -69,8 +72,19 @@ async function pupilsOf(tx: Tx, sectionId: string, onDate: string): Promise<Pupi
       join users u on u.id = m.user_id and u.role = 'student' and u.erased_at is null
       left join academic_student_profiles p on p.student_id = u.id
      where m.section_id = ${sectionId}
-       and not exists (select 1 from academic_sections s where s.id = m.section_id
-                          and (s.school_promoted_at at time zone 'Asia/Kolkata')::date <= ${onDate}::date)
+       and ${sectionRosterOn(sql`m.section_id`, sql`${onDate}`)}
+       and not exists (
+         select 1 from audit_log e where e.action = 'school.section_promoted'
+           and e.entity_id = m.section_id::text and (e.detail->>'startedOn')::date <= ${onDate}::date)
+       and not exists (
+         select 1 from academic_section_members old_member
+           join academic_sections src on src.id = old_member.section_id and src.school_promoted_at = m.created_at
+           join audit_log e on e.entity_id = src.id::text and e.action = 'school.section_promoted'
+          where old_member.user_id = m.user_id
+            and m.section_id::text in (e.detail->>'promotedSectionId', e.detail->>'detainedSectionId')
+            and ((e.detail->>'startedOn')::date > ${onDate}::date or exists (
+              select 1 from attendance_daily_marks old_mark where old_mark.section_id = src.id
+                and old_mark.student_id = m.user_id and old_mark.on_date = ${onDate}::date)))
      order by p.roll_no nulls last, name, u.id`)).rows as unknown as Pupil[]
 }
 
