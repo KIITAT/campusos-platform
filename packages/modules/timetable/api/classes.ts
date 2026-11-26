@@ -1,5 +1,6 @@
 import { asc, eq, inArray, sql } from 'drizzle-orm'
 import { users } from '@campusos/db'
+import { sectionRosterOn } from '@campusos/module-academic/api'
 import { courses, offerings, programs, sections, terms } from '@campusos/module-academic/schema'
 import { eligibility, needs, sectionPlans } from '../schema'
 import { TimetableError, yearOfStudy, type Tx } from './core'
@@ -58,7 +59,8 @@ export async function termClasses(tx: Tx, institutionId: string, termId: string)
       programCode: programs.code,
       admissionYear: sections.admissionYear,
       expectedSize: sectionPlans.expectedSize,
-      members: sql<number>`(select count(*)::int from academic_section_members m where m.section_id = academic_sections.id)`,
+      members: sql<number>`(select count(*)::int from academic_section_members m where m.section_id = academic_sections.id
+        and ${sectionRosterOn(sql`m.section_id`, sql`${term.startsOn}`)})`,
       facultyUserId: offerings.facultyUserId,
       facultyName: users.name,
     })
@@ -115,14 +117,16 @@ export async function termClasses(tx: Tx, institutionId: string, termId: string)
  * Pairs of the term's sections that may not overlap: they share a student,
  * or one is part of the other (a batch and its section, at any depth).
  */
-export async function sectionConflicts(tx: Tx, sectionIds: string[]): Promise<[string, string][]> {
+export async function sectionConflicts(tx: Tx, sectionIds: string[], onDate: string): Promise<[string, string][]> {
   if (sectionIds.length < 2) return []
   const ids = sql.join(sectionIds.map((id) => sql`${id}::uuid`), sql`, `)
   const shared = await tx.execute(sql`
     select distinct a.section_id as a, b.section_id as b
       from academic_section_members a
       join academic_section_members b on b.user_id = a.user_id and b.section_id > a.section_id
-     where a.section_id in (${ids}) and b.section_id in (${ids})`)
+     where a.section_id in (${ids}) and b.section_id in (${ids})
+       and ${sectionRosterOn(sql`a.section_id`, sql`${onDate}`)}
+       and ${sectionRosterOn(sql`b.section_id`, sql`${onDate}`)}`)
   const pairs = new Set<string>()
   const out: [string, string][] = []
   const add = (a: string, b: string) => {
