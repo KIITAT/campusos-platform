@@ -9,6 +9,7 @@ import {
   withTenant,
 } from '@campusos/db'
 import type { Role } from '@campusos/module-framework'
+import { rosterDateIST, sectionRosterOn } from '@campusos/module-academic/api'
 import { courses, offerings, sectionMembers, sections, terms } from '@campusos/module-academic/schema'
 import { attempts, extensions, items, questions, quizzes, responses, type Attempt, type Question, type Quiz } from '../schema'
 import {
@@ -63,6 +64,9 @@ export class QuizError extends Error {
 }
 
 type Tx = Parameters<Parameters<typeof withTenant>[1]>[0]
+
+const quizRoster = (opensAt: Date) =>
+  sectionRosterOn(sectionMembers.sectionId, rosterDateIST(sql`${opensAt.toISOString()}::timestamptz`))
 
 const tenantOf = (actor: Actor) => {
   if (!actor.institutionId) throw new QuizError(400, 'no_institution', 'no institution for this session')
@@ -560,7 +564,7 @@ export async function grantExtension(actor: Actor, input: unknown) {
       const [member] = await tx
         .select({ id: sectionMembers.userId })
         .from(sectionMembers)
-        .where(and(eq(sectionMembers.sectionId, offering.sectionId), eq(sectionMembers.userId, d.studentId)))
+        .where(and(eq(sectionMembers.sectionId, offering.sectionId), eq(sectionMembers.userId, d.studentId), quizRoster(quiz.opensAt)))
       if (!member) throw new QuizError(404, 'not_in_class', 'that student is not in this class')
       const closesAt = d.closesAt ? instant(d.closesAt, quiz.timeZone) : null
       if (closesAt && closesAt <= quiz.closesAt) {
@@ -665,7 +669,8 @@ export async function listQuizzes(actor: Actor) {
         docstatus: quizzes.docstatus,
         questions: sql<number>`(select count(*)::int from quiz_items i where i.quiz_id = quiz_quizzes.id)`,
         takers: sql<number>`(select count(distinct a.student_id)::int from quiz_attempts a where a.quiz_id = quiz_quizzes.id and a.submitted_at is not null)`,
-        classSize: sql<number>`(select count(*)::int from academic_section_members m where m.section_id = academic_offerings.section_id)`,
+        classSize: sql<number>`(select count(*)::int from academic_section_members m where m.section_id = academic_offerings.section_id
+          and ${sectionRosterOn(sql`m.section_id`, rosterDateIST(quizzes.opensAt))})`,
       })
       .from(quizzes)
       .innerJoin(offerings, eq(offerings.id, quizzes.offeringId))
@@ -714,7 +719,7 @@ export async function quizView(actor: Actor, quizId: string) {
       .select({ id: users.id, name: users.name, email: users.email })
       .from(sectionMembers)
       .innerJoin(users, eq(users.id, sectionMembers.userId))
-      .where(and(eq(sectionMembers.sectionId, offering.sectionId), eq(users.role, 'student')))
+      .where(and(eq(sectionMembers.sectionId, offering.sectionId), eq(users.role, 'student'), quizRoster(quiz.opensAt)))
       .orderBy(asc(users.name))
 
     const all = await tx.select().from(attempts).where(eq(attempts.quizId, quiz.id)).orderBy(asc(attempts.number))
@@ -907,15 +912,19 @@ export async function myQuizzes(actor: Actor) {
         quiz: quizzes,
         course: courses.code,
         courseTitle: courses.title,
+        enrolled: sql<boolean>`${sectionMembers.userId} is not null`,
         extClosesAt: extensions.closesAt,
         extMinutes: extensions.extraMinutes,
       })
       .from(quizzes)
       .innerJoin(offerings, eq(offerings.id, quizzes.offeringId))
       .innerJoin(courses, eq(courses.id, offerings.courseId))
-      .innerJoin(sectionMembers, and(eq(sectionMembers.sectionId, offerings.sectionId), eq(sectionMembers.userId, actor.id)))
+      .leftJoin(sectionMembers, and(eq(sectionMembers.sectionId, offerings.sectionId), eq(sectionMembers.userId, actor.id),
+        sectionRosterOn(sectionMembers.sectionId, rosterDateIST(quizzes.opensAt))))
       .leftJoin(extensions, and(eq(extensions.quizId, quizzes.id), eq(extensions.studentId, actor.id)))
-      .where(inArray(quizzes.docstatus, ['submitted', 'cancelled']))
+      .where(and(inArray(quizzes.docstatus, ['submitted', 'cancelled']),
+        sql`(${sectionMembers.userId} is not null or exists (select 1 from quiz_attempts a
+          where a.quiz_id = ${quizzes.id} and a.student_id = ${actor.id}))`))
       .orderBy(desc(quizzes.opensAt))
     const mine = rows.length
       ? await tx
@@ -927,13 +936,13 @@ export async function myQuizzes(actor: Actor) {
     return rows
       // A quiz withdrawn before anybody sat it is simply gone for the student.
       .filter((r) => r.quiz.docstatus === 'submitted' || mine.some((a) => a.quizId === r.quiz.id))
-      .map(({ quiz, course, courseTitle, extClosesAt, extMinutes }) => {
+      .map(({ quiz, course, courseTitle, enrolled, extClosesAt, extMinutes }) => {
         const closes = extClosesAt && extClosesAt > quiz.closesAt ? extClosesAt : quiz.closesAt
         const ts = mine.filter((a) => a.quizId === quiz.id)
         const done = ts.filter((a) => a.submittedAt)
         const open = ts.find((a) => !a.submittedAt)
         const c = counted(quiz, done)
-        const left = quiz.attemptsAllowed - ts.length
+        const left = enrolled ? quiz.attemptsAllowed - ts.length : 0
         const state =
           quiz.docstatus === 'cancelled'
             ? 'withdrawn'
@@ -999,6 +1008,10 @@ export async function startAttempt(actor: Actor, input: unknown) {
         .where(and(eq(attempts.quizId, quiz.id), eq(attempts.studentId, actor.id), isNull(attempts.submittedAt)))
       const link = `/m/quizzes/take?quizId=${quiz.id}`
       if (open) return { ...open, notice: 'Carrying on with the attempt already started.', link }
+      const [member] = await tx.select({ id: sectionMembers.userId }).from(offerings)
+        .innerJoin(sectionMembers, eq(sectionMembers.sectionId, offerings.sectionId))
+        .where(and(eq(offerings.id, quiz.offeringId), eq(sectionMembers.userId, actor.id), quizRoster(quiz.opensAt)))
+      if (!member) throw new QuizError(404, 'not_in_class', 'that student is not in this class')
       const order = quiz.shuffle
         ? shuffled((await tx.select({ id: items.id }).from(items).where(eq(items.quizId, quiz.id))).map((i) => i.id))
         : []

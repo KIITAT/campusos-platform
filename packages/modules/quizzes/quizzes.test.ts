@@ -365,7 +365,7 @@ test('a student sits a quiz without ever seeing the key, and the machine scores 
 test('who may sit it, and how often, is the database’s call', async () => {
   const c = await campus()
   const { quizId } = await quizFor(c, { attemptsAllowed: 1 })
-  await assert.rejects(startAttempt(c.outsider, { quizId }), (e) => code(e) === 'quiz_attempt_not_enrolled')
+  await assert.rejects(startAttempt(c.outsider, { quizId }), (e) => e instanceof QuizError && e.status === 404 && e.code === 'not_in_class')
   await assert.rejects(startAttempt(c.teacher, { quizId }), (e) => code(e) === 'forbidden')
 
   const a = await startAttempt(c.bilal, { quizId })

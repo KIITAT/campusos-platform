@@ -207,7 +207,7 @@ test('a student owes one for each of their classes, gives it once, and only whil
   // Chen is in section B: section A's Data Structures is not his class.
   await assert.rejects(
     give(c.outsider, { windowId, offeringId: c.offeringId, ...answersFor(q, [1, 1, 1]) }),
-    refusedBy('feedback_submission_class'),
+    (e) => e instanceof FeedbackError && e.status === 404 && e.code === 'not_yours',
   )
   await assert.rejects(give(c.teacher, { windowId, offeringId: c.offeringId }), (e) => code(e) === 'forbidden')
   // A required statement left out.
@@ -363,7 +363,7 @@ test('a general window is answered once per student, and finishing the term is a
   await give(c.asha, { windowId: facilities, [`q_${(await formView(c.admin, f.id)).questions[0]!.id}`]: '4' })
   await assert.rejects(
     give(c.asha, { windowId: facilities, offeringId: c.offeringId, [`q_${(await formView(c.admin, f.id)).questions[0]!.id}`]: '4' }),
-    refusedBy('feedback_submission_class'),
+    (e) => e instanceof FeedbackError && e.status === 404 && e.code === 'not_yours',
   )
   await give(c.asha, { windowId: teachingWindow, offeringId: c.offeringId, ...answersFor(t.q, [3, 3, 3]) })
   await give(c.asha, { windowId: teachingWindow, offeringId: c.otherOfferingId, ...answersFor(t.q, [3, 3, 3]) })
