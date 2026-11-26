@@ -52,11 +52,12 @@ interface Campus {
   outsider: Actor
   termId: string
   sectionAId: string
+  courseId: string
   offeringId: string
   otherOfferingId: string
 }
 
-async function campus(): Promise<Campus> {
+async function campus(school = false): Promise<Campus> {
   const tag = `${SLUG}${++n}`
   const [i] = await authDb
     .insert(institutions)
@@ -78,7 +79,8 @@ async function campus(): Promise<Campus> {
   const admin: Actor = { id: adm, email: `adm@${tag}.test`, role: 'institution_admin', institutionId: id }
   const a = admin as AcademicActor
   const dept = await createDepartment(a, { code: 'CSE', name: 'Computing' })
-  const prog = await createProgram(a, { departmentId: dept.id, code: 'BTCS', name: 'B.Tech', level: 'undergraduate', durationTerms: 8 })
+  const prog = await createProgram(a, { departmentId: dept.id, code: school ? 'VI' : 'BTCS',
+    name: school ? 'Class VI' : 'B.Tech', level: school ? 'school' : 'undergraduate', durationTerms: 8 })
   const term = await createTerm(a, { code: `F${n}`, name: 'Autumn', startsOn: '2026-07-01', endsOn: '2026-11-30' })
   const ds = await createCourse(a, { departmentId: dept.id, code: `DS${n}`, title: 'Data Structures', credits: 4 })
   const ps = await createCourse(a, { departmentId: dept.id, code: `PS${n}`, title: 'Probability', credits: 3 })
@@ -99,6 +101,7 @@ async function campus(): Promise<Campus> {
     outsider: { id: out, role: 'student', institutionId: id },
     termId: term.id,
     sectionAId: secA.id,
+    courseId: ds.id,
     offeringId: off.id,
     otherOfferingId: off2.id,
   }
@@ -387,4 +390,26 @@ test('another institution sees none of it', async () => {
   await assert.rejects(windowView(d.admin, windowId), (e) => code(e) === 'no_such_window')
   const seen = await withTenant(d.id, (tx) => tx.select().from(windows))
   assert.equal(seen.length, 0)
+})
+
+test('both feedback audiences use the window term and keep earlier duties readable', async () => {
+  const c = await campus(true)
+  const teaching = await teachingForm(c)
+  const general = await createForm(c.admin, { name: 'Facilities', audience: 'general' })
+  await addScaleQuestions(c.admin, { formId: general.id, prompts: 'The classrooms are clean' })
+  await publishForm(c.admin, { formId: general.id })
+  const past = await createTerm(c.admin, { code: 'PAST', name: 'Spring', startsOn: '2026-01-01', endsOn: '2026-05-31' })
+  const oldClass = await createOffering(c.admin, { termId: past.id, courseId: c.courseId, sectionId: c.sectionAId, facultyUserId: c.teacher.id })
+  const prior = await openWindow(c, teaching.formId, { termId: past.id, title: 'Spring feedback' })
+  const later = await openWindow(c, teaching.formId)
+  const facilities = await openWindow(c, general.id, { title: 'Facilities' })
+  await withTenant(c.id, (tx) => tx.execute(sql`update academic_sections set school_promoted_at = '2026-06-30T18:30:00Z' where id = ${c.sectionAId}`))
+  assert.equal((await giveView(c.asha, prior, oldClass.id)).item.windowId, prior)
+  assert.deepEqual((await myFeedback(c.asha)).items.map((i) => i.windowId), [prior])
+  const refused = (e: unknown) => e instanceof FeedbackError && e.status === 404 && e.code === 'not_yours'
+  for (const [windowId, offeringId] of [[later, c.offeringId], [facilities, null]] as const) {
+    assert.equal((await windowView(c.admin, windowId)).summary.owed, 1)
+    await assert.rejects(giveView(c.asha, windowId, offeringId), refused)
+    await assert.rejects(give(c.asha, { windowId, offeringId: offeringId ?? undefined }), refused)
+  }
 })

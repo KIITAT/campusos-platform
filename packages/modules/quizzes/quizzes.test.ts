@@ -31,6 +31,7 @@ import {
   reviseQuiz,
   saveAnswers,
   startAttempt,
+  takeView,
   withdrawQuiz,
   type Actor,
 } from './api'
@@ -58,7 +59,7 @@ interface Campus {
   offeringId: string
 }
 
-async function campus(): Promise<Campus> {
+async function campus(school = false): Promise<Campus> {
   const tag = `${SLUG}${++n}`
   const [i] = await authDb
     .insert(institutions)
@@ -81,7 +82,8 @@ async function campus(): Promise<Campus> {
   const a = admin as AcademicActor
 
   const dept = await createDepartment(a, { code: 'CSE', name: 'Computing' })
-  const prog = await createProgram(a, { departmentId: dept.id, code: 'BTCS', name: 'B.Tech', level: 'undergraduate', durationTerms: 8 })
+  const prog = await createProgram(a, { departmentId: dept.id, code: school ? 'VI' : 'BTCS',
+    name: school ? 'Class VI' : 'B.Tech', level: school ? 'school' : 'undergraduate', durationTerms: 8 })
   const term = await createTerm(a, { code: `Q${n}`, name: 'Monsoon', startsOn: '2026-07-01', endsOn: '2026-11-30' })
   const course = await createCourse(a, { departmentId: dept.id, code: `DB${n}`, title: 'Databases', credits: 4 })
   const other = await createCourse(a, { departmentId: dept.id, code: `OS${n}`, title: 'Operating Systems', credits: 4 })
@@ -188,6 +190,25 @@ test('a teacher writes questions for a course they teach, and only that course',
     (e) => code(e) === 'not_your_course',
   )
   await assert.rejects(listQuestions(c.asha, c.courseId), (e) => code(e) === 'forbidden')
+})
+
+test('opening day selects the quiz roster and an existing attempt can still be resumed', async () => {
+  const c = await campus(true)
+  const prior = await quizFor(c, { title: 'Earlier', opensAt: iso(-96 * H) })
+  const later = await quizFor(c)
+  const started = await startAttempt(c.bilal, { quizId: later.quizId })
+  await withTenant(c.id, (tx) => tx.execute(sql`update academic_sections set school_promoted_at = now() - interval '2 days'
+    where id = (select section_id from academic_offerings where id = ${c.offeringId})`))
+  const sizes = new Map((await listQuizzes(c.teacher)).map((q) => [q.id, q.classSize]))
+  assert.equal(sizes.get(prior.quizId), 2)
+  assert.equal(sizes.get(later.quizId), 0)
+  assert.deepEqual((await quizView(c.teacher, later.quizId)).roster, [])
+  assert.deepEqual((await myQuizzes(c.asha)).map((q) => q.id), [prior.quizId])
+  const refused = (e: unknown) => e instanceof QuizError && e.status === 404 && e.code === 'not_in_class'
+  await assert.rejects(startAttempt(c.asha, { quizId: later.quizId }), refused)
+  await assert.rejects(grantExtension(c.teacher, { quizId: later.quizId, studentId: c.asha.id, extraMinutes: 10, reason: 'Extra time' }), refused)
+  assert.equal((await startAttempt(c.bilal, { quizId: later.quizId })).id, started.id)
+  assert.equal((await takeView(c.bilal, later.quizId)).entry?.openAttemptId, started.id)
 })
 
 test('a question the machine cannot score is refused, by the module and by the database', async () => {
