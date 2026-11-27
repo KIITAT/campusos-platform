@@ -17,7 +17,10 @@ import { pupilsOf } from './api/daily'
 
 const SLUG = 'att-roster-plan'
 const require = createRequire(`${import.meta.dirname}/../../db/package.json`)
-const pg = require('pg') as typeof import('pg')
+// pg is the db package's driver, not this module's: a loose shape is enough for one bulk insert.
+const pg = require('pg') as {
+  Client: new (o: { connectionString?: string }) => { connect(): Promise<void>; query(q: string, p?: unknown[]): Promise<unknown>; end(): Promise<void> }
+}
 let inst = ''
 
 before(async () => {

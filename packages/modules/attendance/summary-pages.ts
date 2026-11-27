@@ -191,6 +191,12 @@ export const summaryPages: PluginPage[] = [
             ? 'Marked. Saving again corrects it; only students newly marked absent are told.'
             : 'Not marked yet. Tick the students who are absent; everyone else is present.',
         },
+        ...(v.kept.length
+          ? [{
+              kind: 'note' as const,
+              text: `Marks saved here before the class was promoted stay as they are and cannot be changed here: ${v.kept.map((k) => `${k.label} (${k.present ? 'present' : 'absent'})`).join(', ')}.`,
+            }]
+          : []),
         {
           kind: 'form',
           title: `Register for ${v.onDate}`,
