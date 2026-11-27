@@ -192,3 +192,50 @@ export type RoomRow = z.infer<typeof roomRowSchema>
 export type RollCall = z.infer<typeof rollCallSchema>
 export type VisitorRow = z.infer<typeof visitorRowSchema>
 export type MyHostel = z.infer<typeof myHostelSchema>
+
+// --- the warden portal (P2-22b) -----------------------------------------------
+
+const evidenceEnum = z.enum(['checked_in', 'leave', 'late_pass', 'library', 'library_exit', 'class'])
+const presenceEnum = z.enum(['in_hostel', 'in_library', 'in_class', 'out_of_campus', 'unknown'])
+
+export const nightQuerySchema = z
+  .object({ blockId: uuid, floor: z.coerce.number().int().min(-2).max(60).optional() })
+  .meta({ id: 'HostelNightQuery' })
+
+export const nightRowSchema = z
+  .object({
+    studentId: z.string(),
+    name: z.string().nullable(),
+    room: z.string(),
+    floor: z.number().int(),
+    status: presenceEnum,
+    label: z.string(),
+    /** What accounts for the resident tonight; null for an exception. */
+    evidence: evidenceEnum.nullable(),
+    /** Minutes since the block's curfew, for an exception after curfew. */
+    minutesPastCurfew: z.number().int().nullable(),
+    caseId: z.string().nullable(),
+  })
+  .meta({ id: 'HostelNightRow' })
+
+export const nightViewSchema = z
+  .object({
+    night: z.string(),
+    block: z.object({ id: uuid, code: z.string(), name: z.string() }),
+    floor: z.number().int().nullable(),
+    curfewAt: z.string(),
+    summary: z.object({
+      residents: z.number().int(),
+      accounted: z.number().int(),
+      exceptions: z.number().int(),
+      inLibrary: z.number().int(),
+      onLeave: z.number().int(),
+      inHostel: z.number().int(),
+    }),
+    prefilled: z.array(nightRowSchema),
+    exceptions: z.array(nightRowSchema),
+  })
+  .meta({ id: 'HostelNightView' })
+
+export type NightRow = z.infer<typeof nightRowSchema>
+export type NightView = z.infer<typeof nightViewSchema>

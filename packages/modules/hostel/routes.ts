@@ -19,6 +19,7 @@ import {
   listRooms,
   mark,
   myHostel,
+  nightView,
   rollCall,
   removeScope,
   requestPass,
@@ -140,6 +141,9 @@ export const routes: PluginRoute[] = [
   { method: 'GET', path: '/scopes', handler: (actor) => listScopes(actor as Actor) },
   { method: 'POST', path: '/scopes', handler: async (actor, req) => addScope(actor as Actor, await jsonBody(req)) },
   { method: 'POST', path: '/scopes/remove', handler: async (actor, req) => removeScope(actor as Actor, await jsonBody(req)) },
+
+  // The warden portal (P2-22b).
+  { method: 'GET', path: '/night', handler: (actor, req) => nightView(actor as Actor, { blockId: param(req, 'blockId'), floor: param(req, 'floor') }) },
 
   {
     method: 'GET',

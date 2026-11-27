@@ -33,6 +33,7 @@ export const routeRoles: Record<string, readonly Role[]> = {
   'GET /late-stay/passes': [...HOSTEL, 'student'],
   'POST /late-stay/passes': ['student'],
   'POST /late-stay/passes/decide': HOSTEL,
+  'GET /night': HOSTEL,
   'GET /policy': HOSTEL,
   'PUT /policy': ADMIN,
   'POST /blocks/curfew': ADMIN,

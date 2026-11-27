@@ -115,7 +115,7 @@ export async function listWindows(actor: Actor) {
 }
 
 /** The curfew of one block on a night: its own or the policy's, raised by a window, never lowered (D1321). */
-async function curfewOf(tx: Tx, tenant: string, blockId: string, night: string, zone: string): Promise<Date> {
+export async function curfewOf(tx: Tx, tenant: string, blockId: string, night: string, zone: string): Promise<Date> {
   const p = await loadPolicy(tx, tenant)
   const [r] = (await tx.execute(sql`
     select ((${night}::date + greatest(coalesce(b.curfew_time, ${p.curfewTime}::time),
