@@ -246,6 +246,8 @@ export const studentLedgerSchema = z
     overduePaise: z.number().int(),
     /** Null until the term's charges have been issued to this student. */
     invoicedAt: z.string().nullable(),
+    /** Credit notes against invoiced charges, newest first: no reason, no approver. */
+    creditNotes: z.array(z.object({ id: uuid, chargeLabel: z.string(), amountPaise: z.number().int(), issuedAt: z.string() })),
   })
   .meta({ id: 'FeeStudentLedger' })
 

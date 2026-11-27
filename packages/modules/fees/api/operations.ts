@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, isNull, notLike, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, notLike, sql } from 'drizzle-orm'
 import { audit, auditLog, users, withIdempotencyKey, withTenant } from '@campusos/db'
 import {
   assertCanAccessStudent,
@@ -20,6 +20,7 @@ import {
   feeItems,
   feePayments,
   feeRefunds,
+  chargeCreditNotes,
   feeWaivers,
   invoiceStudentCharges,
   receiptCounters,
@@ -1217,6 +1218,17 @@ export async function chargesFor(tx: Tx, studentId: string, termId: string) {
   ]
 }
 
+/** The credit notes of one student for one term, newest first, for their ledger (decision 1141): no reason, no approver. */
+async function chargeCreditNotesOf(tx: Tx, studentId: string, termId: string) {
+  const rows = await tx
+    .select({ id: chargeCreditNotes.id, label: studentCharges.label, amountPaise: chargeCreditNotes.amountPaise, issuedAt: chargeCreditNotes.issuedAt })
+    .from(chargeCreditNotes)
+    .innerJoin(studentCharges, eq(studentCharges.id, chargeCreditNotes.chargeId))
+    .where(and(eq(chargeCreditNotes.studentId, studentId), eq(chargeCreditNotes.termId, termId)))
+    .orderBy(desc(chargeCreditNotes.postingDate), desc(chargeCreditNotes.id))
+  return rows.map((r) => ({ id: r.id, chargeLabel: r.label, amountPaise: r.amountPaise, issuedAt: r.issuedAt.toISOString() }))
+}
+
 export async function studentLedger(
   actor: Actor,
   studentId: string,
@@ -1294,6 +1306,7 @@ export async function studentLedger(
       notYetInvoicedPaise: Math.max(0, listed - unposted - p.invoicedPaise),
       overduePaise: Number(od?.overdue_paise ?? 0),
       invoicedAt: invoice?.issuedAt.toISOString() ?? null,
+      creditNotes: await chargeCreditNotesOf(tx, studentId, termId),
     }
   })
 }

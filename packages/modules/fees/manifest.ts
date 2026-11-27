@@ -47,6 +47,7 @@ export const manifest: ModuleManifest = {
     { label: 'Demand letter', href: '/m/fees/letter', roles: ['student'] },
     { label: 'Reported payments', href: '/m/fees/transfers', roles: ['institution_admin', 'accounts_staff'] },
     { label: 'Bank statement', href: '/m/fees/statement', roles: ['institution_admin', 'accounts_staff'] },
+    { label: 'Receipt repairs', href: '/m/fees/receipt-repairs', roles: ['institution_admin'] },
   ],
 
   routeRoles: true,

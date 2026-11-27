@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, sql } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import { audit, withIdempotencyKey, withTenant } from '@campusos/db'
 import { localToday } from '@campusos/module-finance/api'
 import { chargeCreditNotes, feeIdempotencyKeys, feeInvoices, invoiceStudentCharges, studentCharges } from '../schema'
@@ -139,13 +139,28 @@ async function proveLegacyLink(tx: Tx, tenant: string, invoice: typeof feeInvoic
   await tx.insert(invoiceStudentCharges).values({ institutionId: tenant, invoiceId: invoice.id, chargeId: charge.id }).onConflictDoNothing()
 }
 
-/** The credit notes of one student for one term, newest first, for their ledger (decision 1141). */
-export async function chargeCreditNotesOf(tx: Tx, studentId: string, termId: string) {
-  const rows = await tx
-    .select({ id: chargeCreditNotes.id, label: studentCharges.label, amountPaise: chargeCreditNotes.amountPaise, issuedAt: chargeCreditNotes.issuedAt, postingDate: chargeCreditNotes.postingDate })
-    .from(chargeCreditNotes)
-    .innerJoin(studentCharges, eq(studentCharges.id, chargeCreditNotes.chargeId))
-    .where(and(eq(chargeCreditNotes.studentId, studentId), eq(chargeCreditNotes.termId, termId)))
-    .orderBy(desc(chargeCreditNotes.postingDate), desc(chargeCreditNotes.id))
-  return rows.map((r) => ({ id: r.id, chargeLabel: r.label, amountPaise: r.amountPaise, issuedAt: r.issuedAt.toISOString() }))
+/**
+ * One charge as the credit form shows it: its label, what it billed, what has
+ * been credited, and whether it can be credited at all (billed, not cancelled).
+ * Null for a charge that is not in this institution.
+ */
+export async function chargeForCredit(actor: Actor, chargeId: string) {
+  const tenant = requireAdmin(actor)
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(chargeId)) return null
+  return withTenant(tenant, async (tx) => {
+    const [c] = await tx.select().from(studentCharges).where(eq(studentCharges.id, chargeId.toLowerCase()))
+    if (!c) return null
+    const [done] = (await tx.execute(
+      sql`select coalesce(sum(amount_paise), 0)::bigint as noted from fee_charge_credit_notes where charge_id = ${c.id}::uuid`,
+    )).rows as { noted: string | number }[]
+    return {
+      id: c.id,
+      studentId: c.studentId,
+      termId: c.termId,
+      label: c.label,
+      amountPaise: c.amountPaise,
+      creditedPaise: Number(done?.noted ?? 0),
+      creditable: c.invoicedAt !== null && c.cancelledAt === null,
+    }
+  })
 }
