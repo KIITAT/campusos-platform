@@ -143,3 +143,38 @@ test('an ordinary void of a free-hand reversed receipt is refused; a two-admin r
   assert.equal(await balance(c, RECEIVABLE), 10_000)
   await reconciled(c)
 })
+
+/** The database's own message, which drizzle keeps on the cause. */
+const cause = (re: RegExp) => (e: unknown) => re.test(String((e as { cause?: { message?: string } }).cause?.message))
+
+const sqlRows = (c: Campus, q: ReturnType<typeof sql>) => withTenant(c.id, async (tx) => (await tx.execute(q)).rows as Record<string, unknown>[])
+
+test('the repair table needs a proved reversal, two different people and a final decision (fees 0014)', async () => {
+  const c = await campus(false)
+  await invoiced(c)
+  const p = await legacyReversed(c)
+  const [rev] = await sqlRows(c, sql`select r.id from finance_journal_entries r join finance_journal_entries o on o.id = r.reversal_of where o.source_ref = ${'payment:' + p.id}`)
+  const reversalId = String(rev!.id)
+  // A reversal that is not this payment's is refused.
+  const [other] = await sqlRows(c, sql`select id from finance_journal_entries where reversal_of is null and source_ref <> ${'payment:' + p.id} limit 1`)
+  await assert.rejects(() =>
+    sqlRows(c, sql`insert into fee_receipt_repairs (institution_id, payment_id, reversal_id, requested_by, request_reason)
+        values (${c.id}::uuid, ${p.id}::uuid, ${String(other!.id)}::uuid, ${c.admin.id}, 'not its reversal')`),
+  )
+  const [row] = await sqlRows(c, sql`insert into fee_receipt_repairs (institution_id, payment_id, reversal_id, requested_by, request_reason)
+        values (${c.id}::uuid, ${p.id}::uuid, ${reversalId}::uuid, ${c.admin.id}, 'reversed free-hand') returning id`)
+  const id = String(row!.id)
+  // Self-decision is refused by the table; a second open request for the payment is too.
+  await assert.rejects(() => sqlRows(c, sql`update fee_receipt_repairs set decision = 'applied', decided_by = ${c.admin.id}, decided_at = now(), decision_reason = 'myself' || 'ok' where id = ${id}::uuid`))
+  await assert.rejects(() =>
+    sqlRows(c, sql`insert into fee_receipt_repairs (institution_id, payment_id, reversal_id, requested_by, request_reason)
+        values (${c.id}::uuid, ${p.id}::uuid, ${reversalId}::uuid, ${c.admin2.id}, 'again please')`),
+  )
+  await sqlRows(c, sql`update fee_receipt_repairs set decision = 'rejected', decided_by = ${c.admin2.id}, decided_at = now(), decision_reason = 'not convinced' where id = ${id}::uuid`)
+  // Final, and retained.
+  await assert.rejects(() => sqlRows(c, sql`update fee_receipt_repairs set decision = 'applied', decision_reason = 'changed my mind' where id = ${id}::uuid`), cause(/final/))
+  await assert.rejects(() => sqlRows(c, sql`delete from fee_receipt_repairs where id = ${id}::uuid`), cause(/retained/))
+  // Another tenant sees none.
+  const o = await campus(false)
+  assert.equal((await sqlRows(o, sql`select 1 from fee_receipt_repairs`)).length, 0)
+})

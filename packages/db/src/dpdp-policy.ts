@@ -160,14 +160,20 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   exams: 'export',
 
   // fees
+  fee_charge_credit_notes: {
+    only: ['id', 'student_id', 'term_id', 'invoice_id', 'charge_id', 'amount_paise', 'posting_date'],
+  },
   fee_demand_letters: 'export',
   fee_drop_credits: 'export',
   // Replay guards on payments, refunds and charges (P0-06): ids and a hash,
   // nothing the person said or did that the receipt does not already record.
   fee_idempotency_keys: 'exclude',
+  // Operational records of how a credit was attributed and of an audited repair: not exported (P1-03f, decision 1142).
+  fee_invoice_student_charges: 'exclude',
   fee_invoices: 'export',
   fee_late_fees: 'export',
   fee_payments: { omit: ['receipt_no_key'] },
+  fee_receipt_repairs: 'exclude',
   fee_refunds: 'export',
   fee_scholarship_awards: 'export',
   fee_student_charges: 'export',

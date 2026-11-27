@@ -132,3 +132,38 @@ test('a credit note moves the ledger and the books by the same amount and moves 
   )
   assert.equal(cash.n, 0)
 })
+
+/** The database's own message, which drizzle keeps on the cause. */
+const cause = (re: RegExp) => (e: unknown) => re.test(String((e as { cause?: { message?: string } }).cause?.message))
+
+const sqlRows = (c: Campus, q: ReturnType<typeof sql>) => withTenant(c.id, async (tx) => (await tx.execute(q)).rows as Record<string, unknown>[])
+
+test('the credit tables fence tenants, refuse a foreign or fixed row and keep what was written (fees 0014)', async () => {
+  const c = await campus()
+  const other = await campus()
+  const ch = await invoicedCharge(c)
+  const [inv] = await sqlRows(c, sql`select id from fee_invoices where student_id = ${c.s1} and term_id = ${c.termId}::uuid`)
+  const invoiceId = String(inv!.id)
+  await sqlRows(c, sql`insert into fee_invoice_student_charges (institution_id, invoice_id, charge_id) values (${c.id}::uuid, ${invoiceId}::uuid, ${ch.id}::uuid) on conflict do nothing`)
+  const [note] = await sqlRows(
+    c,
+    sql`insert into fee_charge_credit_notes (institution_id, invoice_id, charge_id, student_id, term_id, amount_paise, reason, issued_by, posting_date)
+        values (${c.id}::uuid, ${invoiceId}::uuid, ${ch.id}::uuid, ${c.s1}, ${c.termId}::uuid, 4000, 'unused days', ${c.admin.id}, '2026-03-01') returning id`,
+  )
+
+  // Another tenant reads nothing, and cannot link or credit this tenant's invoice.
+  assert.equal((await sqlRows(other, sql`select 1 from fee_charge_credit_notes`)).length, 0)
+  assert.equal((await sqlRows(other, sql`select 1 from fee_invoice_student_charges`)).length, 0)
+  await assert.rejects(() =>
+    sqlRows(other, sql`insert into fee_invoice_student_charges (institution_id, invoice_id, charge_id) values (${other.id}::uuid, ${invoiceId}::uuid, ${ch.id}::uuid)`),
+  )
+  // A note on a charge that is not on that invoice's student, or for a bigger paise than the check allows, is refused.
+  await assert.rejects(() =>
+    sqlRows(c, sql`insert into fee_charge_credit_notes (institution_id, invoice_id, charge_id, student_id, term_id, amount_paise, reason, issued_by, posting_date)
+        values (${c.id}::uuid, ${invoiceId}::uuid, ${ch.id}::uuid, ${c.s2}, ${c.termId}::uuid, 100, 'wrong student', ${c.admin.id}, '2026-03-01')`),
+  )
+  // Fixed and retained.
+  await assert.rejects(() => sqlRows(c, sql`update fee_charge_credit_notes set amount_paise = 1 where id = ${String(note!.id)}::uuid`), cause(/fixed/))
+  await assert.rejects(() => sqlRows(c, sql`delete from fee_charge_credit_notes where id = ${String(note!.id)}::uuid`), cause(/retained/))
+  await assert.rejects(() => sqlRows(c, sql`delete from fee_invoice_student_charges where invoice_id = ${invoiceId}::uuid`), cause(/retained/))
+})
