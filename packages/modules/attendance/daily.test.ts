@@ -302,6 +302,11 @@ test('a late promotion divides backdated registers at term start and preserves a
   assert.deepEqual(await roster(old.id, start), [])
   assert.deepEqual(await roster(next.id, start), [ids.s3])
   assert.deepEqual(await roster(next.id, daysAgo(1)), [ids.s1, ids.s3].sort())
+  // The kept mark stays visible, read only, where it was saved (review NOTE): not in the roster, listed beside it.
+  const kept = async (section: string, date: string) => (await dailySheet(admin(), section, date)).kept
+  assert.deepEqual((await kept(old.id, start)).map((k) => ({ value: k.value, present: k.present })), [{ value: ids.s1, present: false }])
+  assert.deepEqual(await kept(next.id, start), [])
+  assert.deepEqual(await kept(old.id, daysAgo(3)), [])
   await assert.rejects(markDay(admin(), { sectionId: old.id, onDate: start, absent: [] }), (e) => code(e) === 'empty_section')
   await markDay(admin(), { sectionId: next.id, onDate: start, absent: [] })
   const saved = await withTenant(inst, (tx) => tx.execute(sql`select section_id, present from attendance_daily_marks
