@@ -8,33 +8,33 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | Module | Version | Pages | API routes | Dependencies |
 |---|---|---:|---:|---|
 | [Academic Core](#academic) | 0.17.0 | 8 | 46 | None |
-| [Admissions](#admissions) | 0.16.0 | 3 | 9 | academic |
+| [Admissions](#admissions) | 0.17.0 | 3 | 9 | academic |
 | [Alumni and events](#alumni) | 0.5.0 | 4 | 12 | None |
 | [Attendance & QR](#attendance) | 0.22.0 | 8 | 30 | academic, notices |
 | [Student Care](#care) | 0.16.0 | 7 | 24 | academic, notices |
-| [Ceremonies](#ceremonies) | 0.14.0 | 6 | 23 | academic |
-| [Sales CRM](#crm) | 0.14.0 | 4 | 32 | finance, notices |
+| [Ceremonies](#ceremonies) | 0.15.0 | 6 | 23 | academic |
+| [Sales CRM](#crm) | 0.15.0 | 4 | 32 | finance, notices |
 | [Documents](#documents) | 0.1.0 | 1 | 8 | None |
 | [Enrollment](#enrollment) | 0.11.0 | 3 | 9 | academic |
-| [Examinations & Grading](#examinations) | 0.36.0 | 11 | 44 | academic, notices |
+| [Examinations & Grading](#examinations) | 0.37.0 | 11 | 44 | academic, notices |
 | [Feedback](#feedback) | 0.11.0 | 8 | 19 | academic |
-| [Fees & Finance](#fees) | 0.35.0 | 12 | 52 | academic, finance, notices |
-| [Finance & Books](#finance) | 0.23.0 | 92 | 209 | None |
+| [Fees & Finance](#fees) | 0.36.0 | 12 | 52 | academic, finance, notices |
+| [Finance & Books](#finance) | 0.24.0 | 92 | 209 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.5.0 | 2 | 7 | None |
-| [Hostel](#hostel) | 0.19.0 | 5 | 20 | academic |
-| [HR & Payroll](#hr) | 0.30.0 | 18 | 134 | finance, notices |
-| [Library](#library) | 0.22.0 | 5 | 19 | academic |
-| [Mentoring](#mentoring) | 0.36.0 | 6 | 19 | academic, notices |
+| [Hostel](#hostel) | 0.20.0 | 5 | 20 | academic |
+| [HR & Payroll](#hr) | 0.31.0 | 18 | 134 | finance, notices |
+| [Library](#library) | 0.23.0 | 5 | 19 | academic |
+| [Mentoring](#mentoring) | 0.37.0 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.19.0 | 4 | 14 | academic |
-| [Parent Portal](#parents) | 0.36.0 | 4 | 13 | academic |
+| [Parent Portal](#parents) | 0.37.0 | 4 | 13 | academic |
 | [Placement](#placement) | 0.16.0 | 8 | 15 | academic, notices |
 | [Restaurant POS](#pos) | 0.1.0 | 10 | 72 | finance |
-| [Projects and timesheets](#projects) | 0.6.0 | 6 | 27 | finance |
+| [Projects and timesheets](#projects) | 0.7.0 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.11.0 | 7 | 22 | academic |
 | [Reports](#reports) | 0.6.0 | 5 | 10 | notices |
 | [Skills](#skills) | 0.5.0 | 5 | 12 | None |
 | [Timetable](#timetable) | 0.13.0 | 12 | 42 | academic |
-| [Transport](#transport) | 0.10.0 | 4 | 14 | None |
+| [Transport](#transport) | 0.11.0 | 4 | 14 | None |
 
 <a id="academic"></a>
 ## Academic Core
