@@ -1,0 +1,78 @@
+import { after } from 'node:test'
+import { randomUUID } from 'node:crypto'
+import { inArray, sql } from 'drizzle-orm'
+import { authDb, institutions, users, withTenant } from '@campusos/db'
+import type { PluginActor, Role } from '@campusos/module-framework'
+import { loadIndiaPreset, updateSettings } from '@campusos/module-finance/api'
+
+export type Actor = PluginActor & { institutionId: string; email: string; role: Role }
+export type Base = Awaited<ReturnType<typeof base>>
+
+const created: string[] = []
+after(async () => { if (created.length) await authDb.delete(institutions).where(inArray(institutions.id, created)) })
+
+/**
+ * An institution with finance set up for a regular-GST cafe and one actor per
+ * part: an administrator, the accounts office, two cashiers, two managers (the
+ * POS appointments are made by `pos()` in setup-support, not here), an
+ * unappointed colleague and a student.
+ */
+export async function base() {
+  const slug = `pos-test-${randomUUID()}`
+  const [institution] = await authDb.insert(institutions).values({ slug, name: 'POS test cafe', allowedEmailDomains: [`${slug}.test`] }).returning()
+  const id = institution!.id
+  created.push(id)
+  const roles = ['institution_admin', 'accounts_staff', 'faculty', 'faculty', 'faculty', 'faculty', 'faculty', 'student'] as const
+  const names = ['Admin', 'Accounts', 'CashierA', 'CashierB', 'ManagerA', 'ManagerB', 'Outsider', 'Student']
+  const people = await authDb.insert(users).values(roles.map((role, i) => ({ role, institutionId: id, email: `${names[i]!.toLowerCase()}@${slug}.test`, name: names[i] }))).returning()
+  const actor = (i: number): Actor => ({ id: people[i]!.id, role: roles[i]!, institutionId: id, email: people[i]!.email ?? '' })
+  const [admin, accounts, cashierA, cashierB, managerA, managerB, outsider, student] = [0, 1, 2, 3, 4, 5, 6, 7].map(actor) as [Actor, Actor, Actor, Actor, Actor, Actor, Actor, Actor]
+  await loadIndiaPreset(admin)
+  await updateSettings(admin, { gstin: '29AABCU9603R1ZM', stateCode: '29', legalName: 'Test Cafe Pvt Ltd', address: '1 Test Road' })
+  return { id, admin, accounts, cashierA, cashierB, managerA, managerB, outsider, student }
+}
+
+/** Until `n` sessions are waiting on a lock in a statement that matches. */
+export async function waitingOn(pattern: string, n = 1) {
+  const deadline = Date.now() + 10_000
+  for (;;) {
+    const r = await authDb.execute<{ n: number }>(sql`
+      select count(*)::int as n from pg_stat_activity
+       where wait_event_type = 'Lock' and query ilike ${pattern}`)
+    if (r.rows[0]!.n >= n) return
+    if (Date.now() > deadline) throw new Error(`nobody is waiting on ${pattern}`)
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+}
+
+/** The database's clock, as text, for `actions`. */
+export async function since() {
+  const r = await authDb.execute<{ at: string }>(sql`select clock_timestamp()::text as at`)
+  return r.rows[0]!.at
+}
+
+/** The module's audit actions from a moment on, in order. */
+export async function actions(o: { id: string }, from: string) {
+  const r = await authDb.execute<{ action: string }>(sql`
+    select action from audit_log
+     where institution_id = ${o.id} and module_id = 'pos' and at >= ${from}::timestamptz
+     order by at, id`)
+  return r.rows.map((x) => x.action)
+}
+
+/** Run as the application role for one tenant (RLS and triggers apply). */
+export const as = <T>(id: string, fn: Parameters<typeof withTenant<T>>[1]) => withTenant(id, fn)
+
+/** One raw row set for the schema tests: the owner connection, so no module code is involved. */
+export async function rawOutlet(institutionId: string, userId: string) {
+  const code = 'T' + randomUUID().slice(0, 6).toUpperCase().replace(/[^A-Z0-9]/g, '0')
+  const one = async (q: ReturnType<typeof sql>) => (await authDb.execute<{ id: string }>(q)).rows[0]!.id
+  const outlet = await one(sql`insert into pos_outlets (institution_id, code, name, series_prefix) values (${institutionId}, ${code}, 'Raw', ${code.slice(1, 3)}) returning id`)
+  const register = await one(sql`insert into pos_registers (institution_id, outlet_id, code, name, series_code) values (${institutionId}, ${outlet}, 'R1', 'Till 1', 'A') returning id`)
+  const register2 = await one(sql`insert into pos_registers (institution_id, outlet_id, code, name, series_code) values (${institutionId}, ${outlet}, 'R2', 'Till 2', 'B') returning id`)
+  const floor = await one(sql`insert into pos_floors (institution_id, outlet_id, name) values (${institutionId}, ${outlet}, 'Main') returning id`)
+  const table = await one(sql`insert into pos_tables (institution_id, outlet_id, floor_id, code) values (${institutionId}, ${outlet}, ${floor}, 'T1') returning id`)
+  const station = await one(sql`insert into pos_stations (institution_id, outlet_id, code, name) values (${institutionId}, ${outlet}, 'KIT', 'Kitchen') returning id`)
+  const session = await one(sql`insert into pos_sessions (institution_id, outlet_id, register_id, opened_by, business_date, opening_float_paise) values (${institutionId}, ${outlet}, ${register}, ${userId}, current_date, 0) returning id`)
+  return { outlet, register, register2, floor, table, station, session }
+}
