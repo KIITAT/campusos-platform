@@ -99,6 +99,7 @@ const NEW_FILES = new Set([
   'examinations/0008_issued_report_cards.sql',
   'library/0005_library_sessions.sql',
   'hostel/0004_presence_and_curfew.sql',
+  'hostel/0005_warden_portal.sql',
 ])
 const NEW_CORE_FROM = 5
 
