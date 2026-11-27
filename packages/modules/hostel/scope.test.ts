@@ -189,7 +189,7 @@ test('PUT /policy sets scoped_access (admin) and rejects a warden', async () => 
 })
 
 const disc = (tx: Parameters<Parameters<typeof withTenant>[1]>[0], inst_: string, extra: Record<string, unknown> = {}) => {
-  const v = { points: 3, action: 'warning', reason: 'noise after lights out', ...extra }
+  const v: Record<string, unknown> = { points: 3, action: 'warning', reason: 'noise after lights out', ...extra }
   return tx.execute(sql`insert into hostel_discipline (institution_id, student_id, points, action, reason, withdrawn_at, withdraw_reason)
     values (${inst_}, ${ids.s1}, ${v.points as number}, ${v.action as string}, ${v.reason as string}, ${(v.withdrawn_at as string) ?? null}, ${(v.withdraw_reason as string) ?? null})`)
 }
