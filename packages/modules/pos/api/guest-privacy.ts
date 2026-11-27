@@ -1,0 +1,38 @@
+import { sql } from 'drizzle-orm'
+import * as z from 'zod'
+import { fail, need, one, rows, run, writeAudit, type Actor, type Tx } from './core'
+
+export const eraseSchema = z.object({ guestId: z.uuid(), reason: z.string().trim().min(5).max(200) }).meta({ id: 'PosGuestErase' })
+export const exportSchema = z.object({ id: z.uuid() })
+
+/** Delete the profile; the ledger goes by cascade and orders forget the guest (D1547). Bills and credit notes stay. */
+export async function eraseGuest(actor: Actor, input: unknown) {
+  return run(actor, eraseSchema, input, async (tx, d) => {
+    await need(tx, actor, 'manager')
+    const g = await one(tx, sql`select 1 as x from pos_guests where id = ${d.guestId} for update`)
+    if (!g) fail('no_such_record')
+    await tx.execute(sql`delete from pos_guests where id = ${d.guestId}`)
+    await writeAudit(tx, actor, 'pos.guest_erased', 'pos_guests', d.guestId, d.reason)
+    return { notice: 'Guest erased.' }
+  })
+}
+
+export async function exportGuest(actor: Actor, input: unknown) {
+  return run(actor, exportSchema, input, async (tx, d) => {
+    await need(tx, actor, 'manager')
+    const profile = await one<Record<string, unknown>>(tx, sql`select name, phone_norm as phone, email, loyalty_consent as "loyaltyConsent", loyalty_consent_at as "loyaltyConsentAt", marketing_consent as "marketingConsent", marketing_consent_at as "marketingConsentAt" from pos_guests where id = ${d.id}`)
+    if (!profile) return fail('no_such_record')
+    const ledger = await rows(tx, sql`select created_at as at, kind, points from pos_loyalty_ledger where guest_id = ${d.id} order by created_at, id`)
+    await writeAudit(tx, actor, 'pos.guest_exported', 'pos_guests', d.id, null)
+    return { profile: { name: profile.name, phone: profile.phone, email: profile.email, consents: { loyalty: profile.loyaltyConsent, loyaltyAt: profile.loyaltyConsentAt, marketing: profile.marketingConsent, marketingAt: profile.marketingConsentAt } }, ledger }
+  })
+}
+
+/** Inactivity expiry (D1548): a guest idle for the outlet's number of days with a balance loses it in one row. */
+export async function expirePoints(tx: Tx, tenant: string): Promise<number> {
+  const r = await tx.execute(sql`insert into pos_loyalty_ledger (institution_id, guest_id, kind, points)
+    select ${tenant}, x.guest_id, 'expire', -x.balance from (
+      select l.guest_id, sum(l.points) as balance, max(l.created_at) as last_at from pos_loyalty_ledger l group by l.guest_id
+    ) x, pos_outlets o where o.points_expiry_days is not null and x.balance > 0 and x.last_at < now() - make_interval(days => o.points_expiry_days) returning 1`)
+  return r.rows.length
+}
