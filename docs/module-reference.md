@@ -21,12 +21,12 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Fees & Finance](#fees) | 0.36.0 | 12 | 52 | academic, finance, notices |
 | [Finance & Books](#finance) | 0.23.0 | 92 | 209 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.5.0 | 2 | 7 | None |
-| [Hostel](#hostel) | 0.20.0 | 8 | 35 | academic, notices |
+| [Hostel](#hostel) | 0.21.0 | 12 | 41 | academic, notices |
 | [HR & Payroll](#hr) | 0.31.0 | 18 | 134 | finance, notices |
 | [Library](#library) | 0.23.0 | 7 | 26 | academic, notices |
-| [Mentoring](#mentoring) | 0.37.0 | 6 | 19 | academic, notices |
+| [Mentoring](#mentoring) | 0.38.0 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.20.0 | 4 | 14 | academic |
-| [Parent Portal](#parents) | 0.37.0 | 4 | 13 | academic |
+| [Parent Portal](#parents) | 0.38.0 | 4 | 13 | academic |
 | [Placement](#placement) | 0.17.0 | 8 | 15 | academic, notices |
 | [Projects and timesheets](#projects) | 0.6.0 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.12.0 | 7 | 22 | academic |
@@ -1016,6 +1016,10 @@ Source: `campusos-platform/packages/modules/hostel/`.
 | `/m/hostel/presence` | Curfew cases | institution_admin, super_admin, hostel_staff |
 | `/m/hostel/late-stay` | Late stay | institution_admin, super_admin, hostel_staff, student |
 | `/m/hostel/wardens` | Wardens and curfew | institution_admin, super_admin |
+| `/m/hostel/night` | Night attendance | institution_admin, super_admin, hostel_staff |
+| `/m/hostel/dashboard` | Headcount | institution_admin, super_admin, hostel_staff |
+| `/m/hostel/resident` | Resident | institution_admin, super_admin, hostel_staff |
+| `/m/hostel/room` | Room | institution_admin, super_admin, hostel_staff |
 | `/m/hostel/me` | My hostel | student |
 | `/m/hostel/import` | Import from CSV | hostel_staff, institution_admin, super_admin |
 
@@ -1049,11 +1053,17 @@ Source: `campusos-platform/packages/modules/hostel/`.
 | `POST /api/v1/modules/hostel/late-stay/passes` | A resident asks for tonight's late-stay pass | `untilTime`, `nextDay`, `reason` |
 | `POST /api/v1/modules/hostel/late-stay/passes/decide` | Approve or refuse a late-stay pass; the resident is told | `passId`, `decision` |
 | `GET /api/v1/modules/hostel/policy` | The curfew and ladder policy, or the defaults | See runtime OpenAPI schema |
-| `PUT /api/v1/modules/hostel/policy` | Set the curfew and ladder policy (administrators). Reason mandatory and audited. | `curfewTime`, `nudgeAfterMin`, `wardenAfterMin`, `womensWardenAfterMin`, `guardianAfterMin`, `walkBackMin`, `caseWindowHours`, `latePassLatestTime`, `notifyWardenOnLibraryEntry`, `presenceRetentionDays`, `reason` |
+| `PUT /api/v1/modules/hostel/policy` | Set the curfew and ladder policy (administrators). Reason mandatory and audited. | `curfewTime`, `nudgeAfterMin`, `wardenAfterMin`, `womensWardenAfterMin`, `guardianAfterMin`, `walkBackMin`, `caseWindowHours`, `latePassLatestTime`, `notifyWardenOnLibraryEntry`, `presenceRetentionDays`, `scopedAccess`, `reason` |
 | `POST /api/v1/modules/hostel/blocks/curfew` | Set one block's own curfew, or null to follow the institution's (administrators) | `blockId`, `curfewTime` |
 | `GET /api/v1/modules/hostel/scopes` | Warden scopes (administrators) | See runtime OpenAPI schema |
 | `POST /api/v1/modules/hostel/scopes` | Give a hostel staff member a floor, block, chief or estate scope (administrators) | `userId`, `level`, `blockId`, `floor` |
 | `POST /api/v1/modules/hostel/scopes/remove` | Remove a warden scope (administrators) | `scopeId` |
+| `GET /api/v1/modules/hostel/night` | Tonight's roll call for a block (and optionally a floor): residents the evidence accounts for, and the exceptions to verify. At most 1,000 residents. | See runtime OpenAPI schema |
+| `GET /api/v1/modules/hostel/dashboard` | Headcount per block and floor with consent coverage and alerts; ?status= lists the residents with that status (at most 200) | See runtime OpenAPI schema |
+| `GET /api/v1/modules/hostel/residents/view` | One resident for a warden: presence, late-coming, discipline, leave, emergency contact. Logged as a sensitive read. | See runtime OpenAPI schema |
+| `GET /api/v1/modules/hostel/rooms/view` | One room: who sleeps there and how full it is | See runtime OpenAPI schema |
+| `POST /api/v1/modules/hostel/discipline` | Record a disciplinary point (administrators, the chief warden, or the block warden). A fine raises no charge. Audited. | `studentId`, `points`, `action`, `reason` |
+| `POST /api/v1/modules/hostel/discipline/withdraw` | Withdraw a disciplinary record (administrators and the chief warden). Audited. | `id`, `reason` |
 | `GET /api/v1/modules/hostel/me` | Where a student lives, who with, and their recent nights | See runtime OpenAPI schema |
 | `GET /api/v1/modules/hostel/imports` | What this module can import from CSV, with each file’s columns | See runtime OpenAPI schema |
 | `GET /api/v1/modules/hostel/imports/template` | A CSV template: the header and one example row (binary response) | `id` (query) |
