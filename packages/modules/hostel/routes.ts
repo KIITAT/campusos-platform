@@ -17,6 +17,7 @@ import {
   listWindows,
   listScopes,
   listRooms,
+  dashboard,
   mark,
   myHostel,
   nightView,
@@ -144,6 +145,8 @@ export const routes: PluginRoute[] = [
 
   // The warden portal (P2-22b).
   { method: 'GET', path: '/night', handler: (actor, req) => nightView(actor as Actor, { blockId: param(req, 'blockId'), floor: param(req, 'floor') }) },
+
+  { method: 'GET', path: '/dashboard', handler: (actor, req) => dashboard(actor as Actor, { blockId: param(req, 'blockId'), floor: param(req, 'floor'), status: param(req, 'status') }) },
 
   {
     method: 'GET',

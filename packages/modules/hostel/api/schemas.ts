@@ -239,3 +239,55 @@ export const nightViewSchema = z
 
 export type NightRow = z.infer<typeof nightRowSchema>
 export type NightView = z.infer<typeof nightViewSchema>
+
+const totalsSchema = z.object({
+  residents: z.number().int(),
+  inHostel: z.number().int(),
+  inLibrary: z.number().int(),
+  inClass: z.number().int(),
+  outOfCampus: z.number().int(),
+  unknown: z.number().int(),
+})
+
+export const dashboardQuerySchema = z
+  .object({
+    blockId: uuid.optional(),
+    floor: z.coerce.number().int().min(-2).max(60).optional(),
+    status: presenceEnum.optional(),
+  })
+  .meta({ id: 'HostelDashboardQuery' })
+
+export const dashboardSchema = z
+  .object({
+    generatedAt: z.string(),
+    totals: totalsSchema,
+    blocks: z.array(
+      z.object({
+        id: uuid,
+        code: z.string(),
+        name: z.string(),
+        totals: totalsSchema,
+        floors: z.array(z.object({ floor: z.number().int(), totals: totalsSchema })),
+      }),
+    ),
+    /** Residents whose presence consent is given, over residents. */
+    coverage: z.object({ given: z.number().int(), total: z.number().int() }),
+    openCases: z.number().int(),
+    alerts: z.array(
+      z.object({
+        kind: z.enum(['open_case', 'library_after_close', 'absent_three_nights']),
+        studentId: z.string(),
+        name: z.string().nullable(),
+        room: z.string(),
+        since: z.string(),
+      }),
+    ),
+    /** Only when `status` is asked for: at most 200, by name. */
+    residents: z
+      .array(z.object({ studentId: z.string(), name: z.string().nullable(), room: z.string(), status: presenceEnum, label: z.string() }))
+      .optional(),
+  })
+  .meta({ id: 'HostelDashboard' })
+
+export type DashboardTotals = z.infer<typeof totalsSchema>
+export type Dashboard = z.infer<typeof dashboardSchema>
