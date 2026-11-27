@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm'
 import { bigint, boolean, date, integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 import { idempotencyKeysTable, tenantPolicy } from '@campusos/db'
 
@@ -509,7 +510,7 @@ export const posPostings = pgTable('pos_postings', {
   exceptionCode: text('exception_code'),
   exceptionMessage: text('exception_message'),
   financeInvoiceId: uuid('finance_invoice_id'),
-  financePaymentIds: uuid('finance_payment_ids').notNull().default([]),
+  financePaymentIds: uuid('finance_payment_ids').notNull().default(sql`'{}'::uuid[]`),
   postDateOverride: date('post_date_override'),
   overrideBy: text('override_by'),
   overrideReason: text('override_reason'),
