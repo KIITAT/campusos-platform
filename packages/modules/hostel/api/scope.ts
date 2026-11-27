@@ -98,3 +98,25 @@ export async function assertStudentInScope(tx: Tx, tenant: string, actor: Actor,
   if (!home || !covers(s, home.block_id, home.floor)) throw outOfScope()
   return s
 }
+
+/** For the operations that shape the hostel itself (blocks and rooms): only unrestricted users. */
+export async function requireUnrestricted(tx: Tx, tenant: string, actor: Actor): Promise<void> {
+  const s = await requireScope(tx, tenant, actor)
+  if (!s.unrestricted) throw outOfScope()
+}
+
+/** A where-clause over a block column alone, for rows that have no floor (visitors, windows): any block the scope touches. */
+export function blockSql(s: WardenScope, blockCol: SQLWrapper): SQL {
+  if (s.unrestricted) return sql`true`
+  const all = new Set([...s.blocks, ...s.floors.keys()])
+  if (all.size === 0) return sql`false`
+  return sql`${blockCol} = any(${`{${[...all].join(',')}}`}::uuid[])`
+}
+
+/** A where-clause over a student id column: the student sleeps inside the scope (D1352). */
+export function studentSql(s: WardenScope, studentCol: SQLWrapper): SQL {
+  if (s.unrestricted) return sql`true`
+  return sql`exists (
+    select 1 from hostel_allocations sa join hostel_rooms sr on sr.id = sa.room_id
+     where sa.student_id = ${studentCol} and sa.vacated_on is null and ${scopeSql(s, sql.raw('sr.block_id'), sql.raw('sr.floor'))})`
+}

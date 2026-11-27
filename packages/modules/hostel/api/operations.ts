@@ -23,6 +23,7 @@ import { manifest as hostelManifest } from '../manifest'
 import { allocations, blocks, checkIns, leaves, rooms, visitors } from '../schema'
 import { localParts, nightOf, zoneIn } from './clock'
 import { derivePresence } from './presence-rules'
+import { assertBlockInScope, assertStudentInScope, blockSql, requireScope, requireUnrestricted, scopeSql } from './scope'
 import { loadFacts } from './presence'
 import {
   ROLL_CALL_WINDOW_SECONDS,
@@ -163,6 +164,7 @@ export async function createBlock(actor: Actor, input: unknown) {
   const d = createBlockSchema.parse(input)
 
   return withTenant(tenant, async (tx) => {
+    await requireUnrestricted(tx, tenant, actor)
     const [row] = await tx
       .insert(blocks)
       .values({
@@ -189,6 +191,7 @@ export async function addRooms(actor: Actor, input: unknown) {
   }
 
   return withTenant(tenant, async (tx) => {
+    await requireUnrestricted(tx, tenant, actor)
     const [block] = await tx.select().from(blocks).where(eq(blocks.id, d.blockId))
     if (!block) throw new HostelError(404, 'no_such_block', 'no such block')
 
@@ -217,6 +220,8 @@ export async function listRooms(actor: Actor, blockId?: string): Promise<RoomRow
   const tenant = requireWarden(actor)
 
   return withTenant(tenant, async (tx): Promise<RoomRow[]> => {
+    const scope = await requireScope(tx, tenant, actor)
+    const inScope = scopeSql(scope, rooms.blockId, rooms.floor)
     const roomRows = await tx
       .select({
         id: rooms.id,
@@ -229,7 +234,7 @@ export async function listRooms(actor: Actor, blockId?: string): Promise<RoomRow
       })
       .from(rooms)
       .innerJoin(blocks, eq(blocks.id, rooms.blockId))
-      .where(blockId ? eq(rooms.blockId, blockId) : undefined)
+      .where(and(blockId ? eq(rooms.blockId, blockId) : undefined, inScope))
       .orderBy(asc(blocks.code), asc(rooms.floor), asc(rooms.number))
 
     const living = await tx
@@ -243,7 +248,8 @@ export async function listRooms(actor: Actor, blockId?: string): Promise<RoomRow
       })
       .from(allocations)
       .innerJoin(users, eq(users.id, allocations.studentId))
-      .where(isNull(allocations.vacatedOn))
+      .innerJoin(rooms, eq(rooms.id, allocations.roomId))
+      .where(and(isNull(allocations.vacatedOn), inScope))
 
     const byRoom = new Map<string, typeof living>()
     for (const a of living) {
@@ -269,8 +275,10 @@ export async function listRooms(actor: Actor, blockId?: string): Promise<RoomRow
 
 export async function listBlocks(actor: Actor) {
   const tenant = tenantOf(actor)
-  return withTenant(tenant, (tx) =>
-    tx
+  return withTenant(tenant, async (tx) => {
+    // Page loaders call this for every role; only the warden's desk is narrowed (D1351).
+    const scope = actor.role === 'hostel_staff' ? await requireScope(tx, tenant, actor) : null
+    return tx
       .select({
         id: blocks.id,
         code: blocks.code,
@@ -279,8 +287,9 @@ export async function listBlocks(actor: Actor) {
         wardenUserId: blocks.wardenUserId,
       })
       .from(blocks)
-      .orderBy(asc(blocks.code)),
-  )
+      .where(scope ? blockSql(scope, blocks.id) : undefined)
+      .orderBy(asc(blocks.code))
+  })
 }
 
 // --- residence -------------------------------------------------------------
@@ -312,6 +321,11 @@ export async function allocate(actor: Actor, input: unknown) {
       )
     }
 
+    if (actor.role === 'hostel_staff') {
+      const [r] = await tx.select({ blockId: rooms.blockId, floor: rooms.floor }).from(rooms).where(eq(rooms.id, d.roomId))
+      if (!r) throw new HostelError(404, 'no_such_room', 'no such room')
+      await assertBlockInScope(tx, tenant, actor, r.blockId, r.floor)
+    }
     const [row] = await tx
       .insert(allocations)
       .values({
@@ -358,6 +372,10 @@ export async function vacate(actor: Actor, input: unknown) {
       .from(allocations)
       .where(eq(allocations.id, d.allocationId))
     if (!row) throw new HostelError(404, 'no_such_allocation', 'no such allocation')
+    if (actor.role === 'hostel_staff') {
+      const [r] = await tx.select({ blockId: rooms.blockId, floor: rooms.floor }).from(rooms).where(eq(rooms.id, row.roomId))
+      await assertBlockInScope(tx, tenant, actor, r!.blockId, r!.floor)
+    }
     if (row.vacatedOn) throw new HostelError(409, 'already_vacated', 'already vacated')
 
     await audit(tx, {
@@ -491,6 +509,7 @@ export async function grantLeave(actor: Actor, input: unknown) {
   }
 
   return withTenant(tenant, async (tx) => {
+    await assertStudentInScope(tx, tenant, actor, d.studentId)
     const [row] = await tx
       .insert(leaves)
       .values({
@@ -515,6 +534,7 @@ export async function grantLeave(actor: Actor, input: unknown) {
  */
 export async function rollCallCode(actor: Actor, blockId: string, secret?: string) {
   const tenant = requireWarden(actor)
+  await withTenant(tenant, (tx) => assertBlockInScope(tx, tenant, actor, blockId))
   if ((await rollCallMode(tenant)) !== 'scan') {
     throw new HostelError(
       409,
@@ -570,6 +590,7 @@ export async function scanCheckIn(actor: Actor, input: unknown, secret?: string,
 export async function mark(actor: Actor, input: unknown, now = new Date()) {
   const tenant = requireWarden(actor)
   const d = markSchema.parse(input)
+  await withTenant(tenant, (tx) => assertStudentInScope(tx, tenant, actor, d.studentId))
   return recordNight(tenant, {
     blockId: d.blockId,
     studentId: d.studentId,
@@ -662,6 +683,7 @@ export async function rollCall(
   const mode = await rollCallMode(tenant)
 
   return withTenant(tenant, async (tx): Promise<RollCall> => {
+    const scope = await assertBlockInScope(tx, tenant, actor, blockId)
     const [block] = await tx.select().from(blocks).where(eq(blocks.id, blockId))
     if (!block) throw new HostelError(404, 'no_such_block', 'no such block')
 
@@ -678,6 +700,7 @@ export async function rollCall(
       .where(
         and(
           eq(rooms.blockId, blockId),
+          scopeSql(scope, rooms.blockId, rooms.floor),
           lte(allocations.allocatedOn, onNight),
           // Strictly greater: vacating on the 6th means sleeping elsewhere on
           // the night of the 6th. The check-in trigger agrees.
@@ -739,6 +762,7 @@ export async function visitorIn(actor: Actor, input: unknown) {
   const d = visitorInSchema.parse(input)
 
   return withTenant(tenant, async (tx) => {
+    await assertBlockInScope(tx, tenant, actor, d.blockId)
     const [row] = await tx
       .insert(visitors)
       .values({
@@ -763,6 +787,7 @@ export async function visitorOut(actor: Actor, input: unknown) {
   return withTenant(tenant, async (tx) => {
     const [row] = await tx.select().from(visitors).where(eq(visitors.id, d.visitorId))
     if (!row) throw new HostelError(404, 'no_such_visitor', 'no such visitor')
+    await assertBlockInScope(tx, tenant, actor, row.blockId)
     if (row.exitedAt) throw new HostelError(409, 'already_out', 'already signed out')
 
     const [updated] = await tx
@@ -791,13 +816,16 @@ export async function visitorLog(
 ): Promise<Page<VisitorRow>> {
   const tenant = requireWarden(actor)
   const keys = VISITOR_SORTS[page.sort]!.keys
-  const where = and(
-    blockId ? eq(visitors.blockId, blockId) : undefined,
-    openOnly ? isNull(visitors.exitedAt) : undefined,
-    searchAny(page.q, [sql`${visitors.name}`]),
-  )
 
   return withTenant(tenant, async (tx) => {
+    // A floor warden sees the register of their block: visitors have no floor (NEW-243).
+    const scope = await requireScope(tx, tenant, actor)
+    const where = and(
+      blockId ? eq(visitors.blockId, blockId) : undefined,
+      openOnly ? isNull(visitors.exitedAt) : undefined,
+      searchAny(page.q, [sql`${visitors.name}`]),
+      blockSql(scope, visitors.blockId),
+    )
     const rows = await tx
       .select({
         id: visitors.id,
@@ -839,6 +867,8 @@ export async function myHostel(actor: Actor, studentId?: string): Promise<MyHost
   }
 
   return withTenant(tenant, async (tx): Promise<MyHostel> => {
+    // Only the warden's desk is scoped: a guardian or the student keeps the own-record check above.
+    if (actor.role === 'hostel_staff' && target !== actor.id) await assertStudentInScope(tx, tenant, actor, target)
     const [mine] = await tx
       .select({
         allocationId: allocations.id,

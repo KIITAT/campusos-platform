@@ -10,6 +10,7 @@ import { derivePresence, curfewEvidence, ladderDue, type Evidence, type Step } f
 import { literal, loadFacts } from './presence'
 import { HostelError, requireWarden, type Actor } from './operations'
 import { homesOf, recipientsAt, type Home } from './wardens'
+import { assertStudentInScope, requireScope, studentSql } from './scope'
 
 type Tx = Parameters<Parameters<typeof withTenant>[1]>[0]
 
@@ -410,8 +411,10 @@ export async function listCases(
 ) {
   const tenant = requireWarden(actor)
   const keys = CASE_SORTS[page.sort]!.keys
-  const resolvedCond = filter.resolved ? sql`c.resolved_at is not null` : sql`c.resolved_at is null`
   return withTenant(tenant, async (tx) => {
+    // A warden sees the cases of the residents who sleep on their floors and blocks (D1351, D1352).
+    const inScope = studentSql(await requireScope(tx, tenant, actor), sql.raw('c.student_id'))
+    const resolvedCond = sql`${filter.resolved ? sql`c.resolved_at is not null` : sql`c.resolved_at is null`} and ${inScope}`
     const rows = (await tx.execute(sql`
       select c.id, c.student_id as "studentId", u.name, b.code as "blockCode", c.night::text as night,
              c.curfew_at as "curfewAt", c.opened_at as "openedAt", c.nudge_at as "nudgeAt", c.warden_at as "wardenAt",
@@ -443,6 +446,7 @@ export async function resolveCase(actor: Actor, input: unknown) {
   return withTenant(tenant, async (tx) => {
     const [c] = (await tx.execute(sql`select id, student_id, resolved_at from hostel_curfew_cases where id = ${d.caseId} for update`)).rows as { id: string; student_id: string; resolved_at: Date | null }[]
     if (!c) throw new HostelError(404, 'no_such_case', 'no such case')
+    await assertStudentInScope(tx, tenant, actor, c.student_id)
     if (c.resolved_at) throw new HostelError(409, 'case_closed', 'this case is already resolved')
     await tx.execute(sql`
       update hostel_curfew_cases set resolved_at = now(), resolution = ${d.resolution}, resolved_by = ${actor.id}, note = ${d.note ?? null}
@@ -476,6 +480,7 @@ const EVIDENCE_WORDS: Record<Evidence, string> = {
 export async function studentPresence(actor: Actor, studentId: string, now = new Date()) {
   const tenant = requireWarden(actor)
   return withTenant(tenant, async (tx) => {
+    await assertStudentInScope(tx, tenant, actor, studentId)
     const [who] = (await tx.execute(sql`select id, name from users where id = ${studentId} and role = 'student'`)).rows as { id: string; name: string }[]
     if (!who) throw new HostelError(404, 'no_such_student', 'no such student')
     await logSensitiveRead(tx, {

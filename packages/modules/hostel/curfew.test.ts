@@ -201,7 +201,8 @@ test('ladder timing: floor warden at +30, guardians at +60, the student is not r
 })
 
 test("a women's block reaches the warden step at +15", async () => {
-  await allocate(warden(), { roomId: roomW, studentId: ids.s3, allocatedOn: '2026-11-01' })
+  // Set up by the office: the floor warden's scope does not reach the women's block (P2-22b).
+  await allocate(admin(), { roomId: roomW, studentId: ids.s3, allocatedOn: '2026-11-01' })
   await sweep(at('21:44'))
   assert.equal((await sweep(at('21:44'))).warded, 0)
   // Opened at 21:44 (curfew + 14 is not due for the women's step yet: it runs at curfew + 15 = 21:45).

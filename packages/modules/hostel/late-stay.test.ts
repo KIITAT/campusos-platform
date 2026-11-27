@@ -133,7 +133,7 @@ test('a warden scoped to another block cannot decide; the block warden and an ad
   const p = await request(ids.s1)
   await addScope(admin(), { userId: ids.w1, level: 'block', blockId: blockA })
   await addScope(admin(), { userId: ids.w2, level: 'block', blockId: other })
-  await assert.rejects(() => decidePass(A(ids.w2, 'hostel_staff'), { passId: p.id, decision: 'refused' }), (e: unknown) => code(e) === 'forbidden')
+  await assert.rejects(() => decidePass(A(ids.w2, 'hostel_staff'), { passId: p.id, decision: 'refused' }), (e: unknown) => code(e) === 'out_of_scope')
   assert.equal((await decidePass(warden(), { passId: p.id, decision: 'approved' })).status, 'approved')
   const q = await request(ids.s2)
   assert.equal((await decidePass(admin(), { passId: q.id, decision: 'refused' })).status, 'refused')
