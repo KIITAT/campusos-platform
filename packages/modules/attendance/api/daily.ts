@@ -74,12 +74,12 @@ export async function pupilsOf(tx: Tx, sectionId: string, onDate: string): Promi
      where m.section_id = ${sectionId}
        and ${sectionRosterOn(sql`m.section_id`, sql`${onDate}`)}
        and not exists (
-         select 1 from audit_log e where e.action = 'school.section_promoted'
+         select 1 from audit_log e where e.entity = 'academic_sections' and e.action = 'school.section_promoted'
            and e.entity_id = m.section_id::text and (e.detail->>'startedOn')::date <= ${onDate}::date)
        and not exists (
          select 1 from academic_section_members old_member
            join academic_sections src on src.id = old_member.section_id and src.school_promoted_at = m.created_at
-           join audit_log e on e.entity_id = src.id::text and e.action = 'school.section_promoted'
+           join audit_log e on e.entity = 'academic_sections' and e.entity_id = src.id::text and e.action = 'school.section_promoted'
           where old_member.user_id = m.user_id
             and m.section_id::text in (e.detail->>'promotedSectionId', e.detail->>'detainedSectionId')
             and ((e.detail->>'startedOn')::date > ${onDate}::date or exists (
