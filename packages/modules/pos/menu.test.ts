@@ -37,8 +37,8 @@ test('getMenu hides inactive rows and shows rev', async () => {
   assert.ok(names.includes('Tea') && !names.includes('Cola'))
   assert.ok(got.items.every((i: { rev: number }) => i.rev >= 1))
   const burger = got.items.find((i: { name: string }) => i.name === 'Burger')!
-  assert.equal(burger.variants.length, 2)
-  assert.equal(burger.groups[0].modifiers.length, 2)
+  assert.equal(burger?.variants.length, 2)
+  assert.equal(burger?.groups[0]?.modifiers.length, 2)
 })
 
 test('a combo must add up to its price', async () => {
