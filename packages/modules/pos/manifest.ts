@@ -20,6 +20,6 @@ export const manifest: ModuleManifest = {
   ],
   routeRoles: true,
   apiBasePath: '/api/v1/modules/pos',
-  desktop: { icon: 'receipt', accent: '#b45309', codes: ['pos'], queues: [{ label: 'Posting exceptions', href: '/m/pos/postings' }] },
+  desktop: { icon: 'receipt', accent: '#b45309', codes: ['POS'], queues: [{ label: 'Posting exceptions', href: '/m/pos/postings' }] },
   auditEntities: [{ entity: 'pos_bills', roles: ['institution_admin', 'super_admin', 'accounts_staff'] }],
 }

@@ -1,8 +1,7 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { ticked } from '@campusos/module-framework'
-import { withTenant } from '@campusos/db'
-import { bump, fail, lockOrder, need, one, run, tenantOf, writeAudit, type Actor, type Tx } from './core'
+import { bump, fail, lockOrder, need, one, run, writeAudit, type Actor, type Tx } from './core'
 
 const version = z.coerce.number().int().min(1)
 const optText = (max: number) => z.preprocess((v) => (v === '' ? undefined : v), z.string().trim().max(max).optional())
@@ -29,12 +28,10 @@ type GuestRow = { id: string; name: string | null; phone: string; loyaltyConsent
 const GUEST = sql`id, name, phone_norm as phone, loyalty_consent as "loyaltyConsent", marketing_consent as "marketingConsent"`
 
 export async function lookupGuest(actor: Actor, input: unknown) {
-  const tenant = tenantOf(actor)
-  const d = lookupSchema.parse(input)
-  const phone = normalizePhone(d.phone)
-  if (!phone) fail('bad_phone')
-  return withTenant(tenant, async (tx) => {
+  return run(actor, lookupSchema, input, async (tx, d) => {
     await need(tx, actor, 'cashier')
+    const phone = normalizePhone(d.phone)
+    if (!phone) fail('bad_phone')
     const g = await one<GuestRow>(tx, sql`select ${GUEST} from pos_guests where phone_norm = ${phone}`)
     if (!g) return { guest: null }
     return { guest: { id: g.id, name: g.name, phoneLast4: g.phone.slice(-4), loyaltyConsent: g.loyaltyConsent, marketingConsent: g.marketingConsent, balancePoints: await balanceOf(tx, g.id) } }

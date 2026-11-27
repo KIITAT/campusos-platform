@@ -136,8 +136,8 @@ export async function postPending(tx: Tx, tenant: string, limit = 20): Promise<n
   return n
 }
 
-const retrySchema = z.object({ postingId: z.uuid() }).meta({ id: 'PosPostingRetry' })
-const redateSchema = z.object({ postingId: z.uuid(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reason: z.string().trim().min(10).max(300) }).meta({ id: 'PosPostingRedate' })
+export const retrySchema = z.object({ postingId: z.uuid() }).meta({ id: 'PosPostingRetry' })
+export const redateSchema = z.object({ postingId: z.uuid(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reason: z.string().trim().min(10).max(300) }).meta({ id: 'PosPostingRedate' })
 
 export async function retryPosting(actor: Actor, input: unknown) {
   return run(actor, retrySchema, input, async (tx, d, tenant) => {

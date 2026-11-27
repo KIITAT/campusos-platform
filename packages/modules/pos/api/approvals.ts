@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
-import { fail, hasAdmin, isManager, need, one, rows, run, sha256, writeAudit, type Actor, type Tx } from './core'
+import { fail, hasAdmin, lineList, isManager, need, one, rows, run, sha256, writeAudit, type Actor, type Tx } from './core'
 
 const lineSchema = z.object({ billLineId: z.uuid(), qtyMilli: z.coerce.number().int().min(1).max(99_000) })
 export const requestSchema = z.object({
@@ -8,7 +8,7 @@ export const requestSchema = z.object({
   targetId: z.uuid(),
   reason: z.string().trim().min(5).max(200),
   discountBp: z.coerce.number().int().min(1).max(10000).optional(),
-  lines: z.array(lineSchema).max(100).optional(),
+  lines: z.preprocess(lineList, z.array(lineSchema).max(100).optional()),
 }).meta({ id: 'PosApprovalRequest' })
 export const decideSchema = z.object({ approvalId: z.uuid(), decision: z.enum(['approve', 'reject']), note: z.string().trim().max(200).optional() }).meta({ id: 'PosApprovalDecision' })
 

@@ -93,8 +93,11 @@ export const tenantOf = (actor: Actor): string => {
 export async function run<S extends z.ZodType, R>(actor: Actor, schema: S, input: unknown, fn: (tx: Tx, data: z.infer<S>, tenant: string) => Promise<R>): Promise<R> {
   const tenant = tenantOf(actor)
   if (!hasRole(actor.role, STAFF)) fail('forbidden')
-  const data = schema.parse(input)
-  return withTenant(tenant, (tx) => fn(tx, data, tenant))
+  return withTenant(tenant, async (tx) => {
+    // Who you are comes before what you sent: a stranger learns nothing from a validation message.
+    if (!(await capOf(tx, actor))) fail('not_appointed')
+    return fn(tx, schema.parse(input), tenant)
+  })
 }
 
 export async function outletOf(tx: Tx): Promise<Outlet | null> {
@@ -174,3 +177,12 @@ export async function idem<T extends { id: string }>(tx: Tx, actor: Actor, opera
 }
 
 export const hasAdmin = (role: string) => hasRole(role as never, ADMIN)
+
+/** A form posts lines as text, one `billLineId:thousandths` per line; JSON clients send the array itself. */
+export const lineList = (v: unknown) =>
+  typeof v === 'string'
+    ? v.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean).map((s) => ({ billLineId: s.split(':')[0], qtyMilli: Number(s.split(':')[1]) }))
+    : v
+/** A form posts ids as text, one per line. */
+export const idList = (v: unknown) => (typeof v === 'string' ? v.split(/[\s,;]+/).filter(Boolean) : v)
+

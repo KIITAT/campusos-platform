@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { computeInvoice, fiscalShort, localToday } from '@campusos/module-finance/api'
-import { fail, idem, isManager, need, one, rows, run, sha256, writeAudit, type Actor, type Outlet, type Tx } from './core'
+import { fail, idem, lineList, isManager, need, one, rows, run, sha256, writeAudit, type Actor, type Outlet, type Tx } from './core'
 import { consumeApproval } from './approvals'
 import { nextCounter, seriesNumber } from './counters'
 import { financeLines } from './snapshot'
@@ -11,7 +11,7 @@ import { postNow } from './posting'
 const REFERENCE = /^[A-Za-z0-9/_-]{4,40}$/
 export const creditSchema = z.object({
   billId: z.uuid(),
-  lines: z.array(z.object({ billLineId: z.uuid(), qtyMilli: z.coerce.number().int().min(1).max(99_000) })).min(1).max(100),
+  lines: z.preprocess(lineList, z.array(z.object({ billLineId: z.uuid(), qtyMilli: z.coerce.number().int().min(1).max(99_000) })).min(1).max(100)),
   reason: z.string().trim().min(10).max(300),
   approvalId: z.uuid(),
   refundMethod: z.enum(['cash', 'upi', 'card']),

@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { ticked } from '@campusos/module-framework'
 import { withTenant } from '@campusos/db'
-import { fail, history, need, one, rows, run, tenantOf, writeAudit, type Actor, type Tx } from './core'
+import { fail, history, idList, need, one, rows, run, tenantOf, writeAudit, type Actor, type Tx } from './core'
 import { expandCombo } from './pricing'
 
 const optId = z.preprocess((v) => (v === '' ? undefined : v), z.uuid().optional())
@@ -26,7 +26,7 @@ export const variantSchema = z.object({ id: optId, itemId: z.uuid(), name: z.str
 export const groupSchema = z.object({ id: optId, name: z.string().trim().min(1).max(40), minSelect: z.coerce.number().int().min(0).max(5).default(0), maxSelect: z.coerce.number().int().min(1).max(10).default(1), active })
   .refine((g) => g.minSelect <= g.maxSelect, { message: 'min is more than max' }).meta({ id: 'PosModifierGroup' })
 export const modifierSchema = z.object({ id: optId, groupId: z.uuid(), name: z.string().trim().min(1).max(30), deltaPaise: paise(1_000_000).default(0), active }).meta({ id: 'PosModifier' })
-export const linkSchema = z.object({ itemId: z.uuid(), groupIds: z.array(z.uuid()).max(10) }).meta({ id: 'PosLinkGroups' })
+export const linkSchema = z.object({ itemId: z.uuid(), groupIds: z.preprocess(idList, z.array(z.uuid()).max(10)) }).meta({ id: 'PosLinkGroups' })
 export const comboSchema = z.object({
   id: optId,
   code: z.string().regex(/^[A-Z0-9-]{1,12}$/),
