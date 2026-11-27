@@ -157,3 +157,12 @@ export async function rawBill(o: Pos, sessionId: string, registerId: string, v: 
   })
   return id
 }
+
+/** Begin checkout and issue the bill of an order with one tender set; defaults to paying the total in cash. */
+export async function sell(o: Pos, who: Actor, ord: { id: string; version: number }, tenders?: { method: 'cash' | 'upi' | 'card'; amountPaise?: number; changePaise?: number; reference?: string }[]) {
+  const api = await import('./api')
+  const begun = (await api.beginCheckout(who, { orderId: ord.id, expectedVersion: ord.version })) as { checkoutId: string; totalPaise: number; version: number }
+  const list = (tenders ?? [{ method: 'cash' as const }]).map((t) => ({ ...t, amountPaise: t.amountPaise ?? begun.totalPaise }))
+  const bill = (await api.issueBill(who, { orderId: ord.id, expectedVersion: begun.version, checkoutId: begun.checkoutId, tenders: list })) as { billId: string; number: string; totalPaise: number; postingId: string; postingState?: string }
+  return { ...bill, checkoutId: begun.checkoutId, version: begun.version }
+}
