@@ -134,3 +134,26 @@ export async function order(o: Pos, who: Actor, items: { itemId?: string; varian
   for (const it of items) version = ((await api.addLine(who, { orderId: made.id, expectedVersion: version, qty: 1, ...it })) as { version: number }).version
   return { id: made.id, version }
 }
+
+/** A raw issued bill (owner connection) in a session, for tests of cash and counting that do not need the billing code. */
+export async function rawBill(o: Pos, sessionId: string, registerId: string, v: { total: number; cash?: number; change?: number; method?: 'cash' | 'upi' }) {
+  const n = Math.floor(Math.random() * 900000) + 100000
+  const net = Math.round(v.total / 1.05)
+  const id = crypto.randomUUID()
+  const orderId = crypto.randomUUID()
+  const checkoutId = crypto.randomUUID()
+  const method = v.method ?? 'cash'
+  await authDb.transaction(async (tx) => {
+    await tx.execute(sql`insert into pos_orders (id, institution_id, outlet_id, channel, status, business_date, order_no, created_by, opened_session_id)
+      values (${orderId}, ${o.id}, ${o.outletId}, 'takeaway', 'billed', current_date, ${n}, ${o.admin.id}, ${sessionId})`)
+    await tx.execute(sql`insert into pos_checkouts (id, institution_id, outlet_id, order_id, order_version, session_id, register_id, total_paise, status, created_by, closed_at)
+      values (${checkoutId}, ${o.id}, ${o.outletId}, ${orderId}, 2, ${sessionId}, ${registerId}, ${v.total}, 'completed', ${o.admin.id}, now())`)
+    await tx.execute(sql`insert into pos_bills (id, institution_id, outlet_id, register_id, session_id, order_id, checkout_id, number, series_scope, seq, business_date, issued_by,
+        channel, order_no, issuer_name, issuer_gstin, issuer_state_code, fssai_no, place_of_supply, net_paise, tax_paise, rounding_paise, total_paise, snapshot_hash)
+      values (${id}, ${o.id}, ${o.outletId}, ${registerId}, ${sessionId}, ${orderId}, ${checkoutId}, ${'RAW-' + n}, 'x', ${n}, current_date, ${o.admin.id},
+        'takeaway', ${n}, 'Raw', '29AABCU9603R1ZM', '29', '12345678901234', '29', ${net}, ${v.total - net}, 0, ${v.total}, ${'a'.repeat(64)})`)
+    await tx.execute(sql`insert into pos_tenders (institution_id, outlet_id, bill_id, session_id, method, amount_paise, change_paise, reference, recorded_by, match_state)
+      values (${o.id}, ${o.outletId}, ${id}, ${sessionId}, ${method}, ${v.cash ?? v.total}, ${v.change ?? 0}, ${method === 'cash' ? null : 'UPI' + n}, ${o.admin.id}, ${method === 'cash' ? 'na' : 'unmatched'})`)
+  })
+  return id
+}
