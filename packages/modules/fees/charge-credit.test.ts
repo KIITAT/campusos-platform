@@ -120,7 +120,7 @@ test('a credit note moves the ledger and the books by the same amount and moves 
   assert.equal(l.creditedPaise, 4000)
   assert.equal(l.balancePaise, 6000)
   assert.equal(await balance(c, RECEIVABLE), before.rec - 4000)
-  assert.equal(await balance(c, INCOME), before.inc + 4000, 'income is debited, so its credit balance falls')
+  assert.equal(await balance(c, INCOME), before.inc - 4000, 'income is debited, so its balance falls')
   await reconciled(c)
   const cash = await withTenant(c.id, async (tx) =>
     (

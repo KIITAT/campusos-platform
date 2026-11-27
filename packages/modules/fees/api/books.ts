@@ -12,9 +12,11 @@ type Tx = Parameters<Parameters<typeof withTenant>[1]>[0]
  * posted_paise is exactly what the books have been told it forgives, so
  * charged - waived - credited - paid + refunded is the receivable. A voided
  * invoice and a voided or bounced payment are not counted: their entries are
- * reversed (P1-03b).
+ * reversed (P1-03b). A student charge credit note (P1-03f) is a credit, like
+ * a scholarship; includeChargeNotes: false leaves the notes out, for the one
+ * reader that dates them per instalment (the late-fee run).
  */
-export function postedSql(filter: { termId?: string | null; studentId?: string | null } = {}): SQL {
+export function postedSql(filter: { termId?: string | null; studentId?: string | null; includeChargeNotes?: boolean } = {}): SQL {
   const t = (col: SQL) => (filter.termId ? sql` and ${col} = ${filter.termId}::uuid` : sql``)
   const s = (col: SQL) => (filter.studentId ? sql` and ${col} = ${filter.studentId}` : sql``)
   return sql`
@@ -40,6 +42,9 @@ export function postedSql(filter: { termId?: string | null; studentId?: string |
         union all
         select d.student_id, d.term_id, 0, 0, d.amount_paise, 0, 0, 0
           from fee_drop_credits d where true${t(sql`d.term_id`)}${s(sql`d.student_id`)}
+        union all
+        select n.student_id, n.term_id, 0, 0, n.amount_paise, 0, 0, 0
+          from fee_charge_credit_notes n where ${filter.includeChargeNotes === false ? sql`false` : sql`true`}${t(sql`n.term_id`)}${s(sql`n.student_id`)}
         union all
         select p.student_id, p.term_id, 0, 0, 0, p.amount_paise, 0,
                case when p.reconciled_at is null then p.amount_paise else 0 end
@@ -105,7 +110,7 @@ export const postedOf = (r: Record<string, unknown> | undefined): Posted =>
  * invoice (P1-03b; decision 527).
  */
 const BOOKS_BY_STUDENT = sql`
-  select coalesce(i.student_id, p.student_id, rp.student_id, w.student_id, wr.student_id, aw.student_id, dc.student_id) as student_id,
+  select coalesce(i.student_id, p.student_id, rp.student_id, w.student_id, wr.student_id, aw.student_id, dc.student_id, cn.student_id) as student_id,
          sum(l.debit_paise - l.credit_paise)::bigint as books_paise
     from finance_journal_lines l
     join finance_accounts a on a.id = l.account_id and a.purpose = 'fees_receivable'
@@ -125,6 +130,7 @@ const BOOKS_BY_STUDENT = sql`
        limit 1) wr on true
     left join fee_scholarship_awards aw on split_part(r.ref, ':', 1) in ('award', 'award-revoked') and aw.id::text = split_part(r.ref, ':', 2)
     left join fee_drop_credits dc on split_part(r.ref, ':', 1) = 'drop' and dc.id::text = split_part(r.ref, ':', 2)
+    left join fee_charge_credit_notes cn on split_part(r.ref, ':', 1) = 'charge-credit' and cn.id::text = split_part(r.ref, ':', 2)
    group by 1`
 
 export interface ReceivableReport {

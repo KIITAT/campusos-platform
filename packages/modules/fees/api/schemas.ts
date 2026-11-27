@@ -172,6 +172,15 @@ export const voidInvoiceSchema = z
   })
   .meta({ id: 'FeeInvoiceVoid' })
 
+/** A credit note against one invoiced student charge (NEW-102, decisions 1120-1121). */
+export const chargeCreditSchema = z
+  .object({
+    chargeId: uuid,
+    amount: positiveRupees.refine((p) => Number.isSafeInteger(p), 'not a valid rupee amount'),
+    reason: z.string().trim().min(5).max(240),
+  })
+  .meta({ id: 'FeeChargeCredit' })
+
 // --- reads -----------------------------------------------------------------
 
 export const ledgerLineSchema = z
