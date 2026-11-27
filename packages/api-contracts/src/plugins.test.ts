@@ -169,7 +169,7 @@ test('the whole product still answers the same number of endpoints', () => {
   // P1-02b: +1 (notices: POST /preferences/email, the notification e-mail opt-out)
   // P2-23: +2 (finance: approvals feed; academic: years)
   // P1-03d: +3 (fees: late-fee rules, listed, added, removed)
-  assert.equal(total, 885, `expected 885 endpoints across all modules, found ${total}`)
+  assert.equal(total, 889, `expected 889 endpoints across all modules, found ${total}`)
 })
 
 test('a longer path is never swallowed by a shorter one', () => {

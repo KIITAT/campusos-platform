@@ -302,6 +302,10 @@ GET /api/v1/modules/fees/demand-letter.pdf                               SI..A..
 GET /api/v1/modules/fees/charges                                         SI..A..... op
 POST /api/v1/modules/fees/charges                                        SI..A..... op
 POST /api/v1/modules/fees/charges/cancel                                 SI..A..... op
+POST /api/v1/modules/fees/charges/credit                                 SI........ op
+GET /api/v1/modules/fees/receipt-repairs                                 SI........ op
+POST /api/v1/modules/fees/receipt-repairs/request                        SI........ op
+POST /api/v1/modules/fees/receipt-repairs/decide                         SI........ op
 GET /api/v1/modules/fees/scholarships                                    SI........ op
 POST /api/v1/modules/fees/scholarships                                   SI........ op
 GET /api/v1/modules/fees/aid                                             SI........ gate

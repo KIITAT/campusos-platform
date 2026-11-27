@@ -8,6 +8,10 @@ import { eq } from 'drizzle-orm'
 import { db, institutions } from '@campusos/db'
 import {
   addBankAccount,
+  issueChargeCredit,
+  receiptRepairView,
+  requestReceiptRepair,
+  decideReceiptRepair,
   searchFeeReceipts,
   searchFeeStudents,
   bouncePayment,
@@ -118,6 +122,26 @@ export const routes: PluginRoute[] = [
     method: 'POST',
     path: '/charges/cancel',
     handler: async (actor, req) => cancelStudentCharge(actor as Actor, await jsonBody(req)),
+  },
+  {
+    method: 'POST',
+    path: '/charges/credit',
+    handler: async (actor, req) => issueChargeCredit(actor as Actor, await jsonBody(req)),
+  },
+  {
+    method: 'GET',
+    path: '/receipt-repairs',
+    handler: (actor, req) => receiptRepairView(actor as Actor, param(req, 'receiptNo') ?? undefined),
+  },
+  {
+    method: 'POST',
+    path: '/receipt-repairs/request',
+    handler: async (actor, req) => requestReceiptRepair(actor as Actor, await jsonBody(req)),
+  },
+  {
+    method: 'POST',
+    path: '/receipt-repairs/decide',
+    handler: async (actor, req) => decideReceiptRepair(actor as Actor, await jsonBody(req)),
   },
   {
     method: 'GET',

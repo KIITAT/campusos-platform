@@ -18,6 +18,9 @@ import {
   bouncePaymentSchema,
   voidInvoiceSchema,
   voidPaymentSchema,
+  chargeCreditSchema,
+  receiptRepairDecisionSchema,
+  receiptRepairRequestSchema,
   createFeeItemSchema,
   createLateFeeSchema,
   removeLateFeeSchema,
@@ -313,6 +316,76 @@ export const paths = {
     },
   },
 
+  [`${base}/charges/credit`]: {
+    post: {
+      summary: 'Credit an invoiced student charge',
+      description:
+        'A noncash correction of one charge already on the invoice of the student (a hostel or transport stay ' +
+        'ended early, say): Dr fee income, Cr fees receivable, dated the local day of the institution. The charge ' +
+        'stays billed; no money is refunded. Money already paid comes back through a refund against its receipt. ' +
+        'An Idempotency-Key is required.',
+      tags: ['fees'],
+      ...idempotent('credit note'),
+      requestBody: { content: json(chargeCreditSchema) },
+      responses: {
+        '200': { description: 'Credit note issued, or replayed' },
+        ...keyRefusals,
+        '400': { description: 'idempotency_key_required: A request key is required; or invalid input', content: json(err) },
+        '404': { description: 'no_such_charge: No such student charge.', content: json(err) },
+        '409': {
+          description:
+            'charge_not_creditable: This charge cannot be matched to a live invoice.; charge_credit_exceeds_limit: The credit exceeds the remaining amount.; ' +
+            'period_closed; idempotency_key_reused',
+          content: json(err),
+        },
+        ...gated,
+      },
+    },
+  },
+  [`${base}/receipt-repairs`]: {
+    get: {
+      summary: 'Find a receipt to repair, and the repairs waiting for a decision',
+      description:
+        'With an exact receipt number: that receipt as a repair candidate (a live receipt whose entry was reversed free-hand in Finance) ' +
+        'and its pending request. Without: the newest 50 pending requests.',
+      tags: ['fees'],
+      parameters: [{ name: 'receiptNo', in: 'query', required: false, schema: { type: 'string', maxLength: 64 } }],
+      responses: { '200': { description: 'The candidate and the pending requests' }, '400': { description: 'bad_receipt_number', content: json(err) }, ...gated },
+    },
+  },
+  [`${base}/receipt-repairs/request`]: {
+    post: {
+      summary: 'Ask for a legacy reversed receipt to be voided',
+      description: 'Changes nothing but records the request. A different administrator decides it.',
+      tags: ['fees'],
+      requestBody: { content: json(receiptRepairRequestSchema) },
+      responses: {
+        '200': { description: 'Repair requested' },
+        '400': { description: 'Invalid input', content: json(err) },
+        '409': { description: 'receipt_repair_ineligible: This receipt has no eligible legacy reversal.; receipt_repair_closed: This repair request is closed.', content: json(err) },
+        ...gated,
+      },
+    },
+  },
+  [`${base}/receipt-repairs/decide`]: {
+    post: {
+      summary: 'Apply or reject a receipt repair',
+      description:
+        'A different administrator from the requester, who also did not record the receipt, to apply. Applying voids the receipt ' +
+        'row only: the reversal is already in the books, no journal entry is added, and the family is told.',
+      tags: ['fees'],
+      requestBody: { content: json(receiptRepairDecisionSchema) },
+      responses: {
+        ...gated,
+        '200': { description: 'Decided' },
+        '400': { description: 'Invalid input', content: json(err) },
+        '403': { description: 'separation_of_duties: A different administrator must decide this repair.', content: json(err) },
+        '404': { description: 'no_such_receipt_repair: No such receipt repair.', content: json(err) },
+        '409': { description: 'receipt_repair_ineligible; receipt_repair_closed', content: json(err) },
+      },
+    },
+  },
+
   [`${base}/refunds`]: {
     post: {
       summary: 'Return money against the payment it came in on',
@@ -389,7 +462,7 @@ export const paths = {
         '400': { description: 'Invalid input', content: json(err) },
         '404': { description: 'no_such_invoice: no live invoice for that student and term', content: json(err) },
         '409': {
-          description: 'invoice_has_payments: money is paid against the term; invoice_has_credits: scholarship awards or drop credits',
+          description: 'invoice_has_payments: money is paid against the term; invoice_has_credits: a term with posted credits: This invoice cannot be voided while its term has posted credits.',
           content: json(err),
         },
         ...gated,
