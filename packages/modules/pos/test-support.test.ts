@@ -99,3 +99,23 @@ export async function pos(over: Record<string, unknown> = {}) {
   const regA = registers.find((r) => r.code === 'R1')!.id
   return { ...b, templateId, outletId: outlet.id, regA, regB: registerB.id, floor: floor.id, tables, kit, bar }
 }
+
+export type Menu = Awaited<ReturnType<typeof menu>>
+
+/** The fixture menu: Tea (plain, 10000), Burger with variants Small and Large and a Cheese modifier group, a Cola on the bar, and a combo of Burger Large and Cola. All GST 5%. */
+export async function menu(o: Pos) {
+  const api = await import('./api')
+  const id = async (p: Promise<unknown>) => ((await p) as { id: string }).id
+  const tea = await id(api.saveItem(o.admin, { code: 'TEA', name: 'Tea', category: 'Drinks', pricePaise: 10000, stationId: o.kit }))
+  const cola = await id(api.saveItem(o.admin, { code: 'COLA', name: 'Cola', category: 'Drinks', pricePaise: 5000, stationId: o.bar }))
+  const burger = await id(api.saveItem(o.admin, { code: 'BRG', name: 'Burger', category: 'Mains', pricePaise: 15000, stationId: o.kit }))
+  const small = await id(api.saveVariant(o.admin, { itemId: burger, name: 'Small', pricePaise: 15000 }))
+  const large = await id(api.saveVariant(o.admin, { itemId: burger, name: 'Large', pricePaise: 18000 }))
+  const group = await id(api.saveGroup(o.admin, { name: 'Extras', minSelect: 0, maxSelect: 2 }))
+  const cheese = await id(api.saveModifier(o.admin, { groupId: group, name: 'Cheese', deltaPaise: 2000 }))
+  const egg = await id(api.saveModifier(o.admin, { groupId: group, name: 'Egg', deltaPaise: 1000 }))
+  await api.linkGroups(o.admin, { itemId: burger, groupIds: [group] })
+  const combo = await id(api.saveCombo(o.admin, { code: 'MEAL', name: 'Burger meal', pricePaise: 20000, components: [
+    { itemId: burger, variantId: large, qty: 1, sharePaise: 16000 }, { itemId: cola, qty: 1, sharePaise: 4000 }] }))
+  return { tea, cola, burger, small, large, group, cheese, egg, combo }
+}
