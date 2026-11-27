@@ -774,3 +774,37 @@ test('a note issued today through the normal writer is dated today and moves no 
   assert.equal((await run(c)).charged, 2)
   assert.equal((await lateCharges(c, c.s1)).length, 1)
 })
+
+test('a repaired receipt no longer settles a provisional slab on the next nightly run (P1-03f, NEW-92)', async () => {
+  const c = await campus()
+  const { reverseWithin } = await import('@campusos/module-finance/api')
+  const { audit } = await import('@campusos/db')
+  const [a2, a3] = await authDb
+    .insert(users)
+    .values([
+      { email: `adm2@${c.id}.test`, institutionId: c.id, role: 'institution_admin', name: 'Adm Two' },
+      { email: `adm3@${c.id}.test`, institutionId: c.id, role: 'institution_admin', name: 'Adm Three' },
+    ])
+    .returning({ id: users.id, email: users.email })
+  const admin2: Actor = { id: a2!.id, email: a2!.email, role: 'institution_admin', institutionId: c.id }
+  const admin3: Actor = { id: a3!.id, email: a3!.email, role: 'institution_admin', institutionId: c.id }
+  await item(c, 'Tuition I', '500', await ago(c, 40))
+  const r = await api.createLateFee(c.admin, { termId: c.termId, afterDays: 5, amount: '500' })
+  await backdate(c, r.id, 400)
+  await issueAgo(c, 45)
+  const p = await cash(c, c.s1, '500', `${await ago(c, 36)}T06:00:00.000Z`)
+  // The receipt was reversed free-hand in Finance, before Fees owned that act: the ledger still reads it as paid.
+  await withTenant(c.id, async (tx) => {
+    const [e] = (await tx.execute(sql`select id from finance_journal_entries where source_ref = ${'payment:' + p.id}`)).rows as { id: string }[]
+    await reverseWithin(tx, c.id, admin2.id, e!.id, 'free hand', await today(c))
+    await audit(tx, { institutionId: c.id, actorId: admin2.id, actorEmail: admin2.email, moduleId: 'finance', action: 'journal.reverse', entity: 'finance_journal_entries', entityId: e!.id, reason: 'free hand' })
+  })
+  await run(c)
+  assert.equal((await lateCharges(c, c.s1)).length, 0, 'while the receipt reads live it settles the slab')
+
+  const req = await api.requestReceiptRepair({ ...c.admin, idempotencyKey: 'late-repair-0001' }, { paymentId: p.id, reason: 'reversed free-hand before the void existed' })
+  await api.decideReceiptRepair({ ...admin3, idempotencyKey: 'late-repair-0002' }, { repairId: req.id, decision: 'applied', reason: 'checked the journal and the audit trail' })
+  await run(c)
+  assert.equal((await lateCharges(c, c.s1)).length, 1, 'once voided it settles nothing, and the late fee is raised')
+  await reconciled(c)
+})
