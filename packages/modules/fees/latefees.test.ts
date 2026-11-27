@@ -679,3 +679,98 @@ test('a waiver larger than the invoiced line, then revoked, restores the figure 
   assert.equal((await run(c)).charged, 0)
   assert.equal((await lateCharges(c, c.s1)).length, 0)
 })
+
+// --- charge credit notes and the cutoff (P1-03f, decision 1127) ---------------------------
+
+/**
+ * A credit note as an earlier day would have written it: the note, its link and its balanced entry,
+ * dated. The normal writer dates a note today, so a historical day is a fixture.
+ */
+async function noteOn(c: Campus, studentId: string, paise: number, postingDate: string) {
+  const { postChargeCredit } = await import('./api/posting')
+  return withTenant(c.id, async (tx) => {
+    const [row] = (
+      await tx.execute(sql`
+        select i.id as invoice_id, ch.id as charge_id
+          from fee_invoices i join fee_student_charges ch on ch.student_id = i.student_id and ch.term_id = i.term_id
+         where i.student_id = ${studentId} and i.term_id = ${c.termId}::uuid and i.voided_at is null
+           and ch.label = 'Hostel, Sem 1' and ch.cancelled_at is null`)
+    ).rows as { invoice_id: string; charge_id: string }[]
+    const [note] = (
+      await tx.execute(sql`
+        insert into fee_charge_credit_notes (institution_id, invoice_id, charge_id, student_id, term_id, amount_paise, reason, issued_by, posting_date)
+        values (${c.id}::uuid, ${row!.invoice_id}::uuid, ${row!.charge_id}::uuid, ${studentId}, ${c.termId}::uuid, ${paise}, 'unused days', ${c.admin.id}, ${postingDate}::date)
+        returning id`)
+    ).rows as { id: string }[]
+    await postChargeCredit(tx, c.id, c.admin.id, { id: note!.id, amountPaise: paise }, postingDate)
+    return note!.id
+  })
+}
+
+const histories = (c: Campus, studentId: string) =>
+  withTenant(
+    c.id,
+    async (tx) =>
+      (
+        await tx.execute(sql`select versions_issued_at, owed_at, owed_dues from fee_invoices where student_id = ${studentId} and term_id = ${c.termId}::uuid and voided_at is null`)
+      ).rows[0],
+  )
+
+test('a charge credit note counts against a slab only if it was posted by that student’s own cutoff (P1-03f, decision 1127)', async () => {
+  const c = await campus()
+  const section = await academic.createSection(c.admin, { programId: c.programId, label: 'old', admissionYear: 2025 })
+  await academic.addSectionMember(c.admin, { sectionId: section.id, userId: c.s2 })
+  const s1Batch = Number(iso(await today(c), -230).slice(0, 4))
+  await createFeeItem(c.admin, { programId: c.programId, termId: c.termId, label: 'Tuition', amount: '500', dueOn: await ago(c, 40), admissionYear: s1Batch })
+  await createFeeItem(c.admin, { programId: c.programId, termId: c.termId, label: 'Tuition', amount: '450', dueOn: await ago(c, 30), admissionYear: 2025 })
+  for (const s of [c.s1, c.s2]) await chargeStudent(c.clerk, { studentId: s, termId: c.termId, label: 'Hostel, Sem 1', amount: '100' })
+  const r = await api.createLateFee(c.admin, { termId: c.termId, afterDays: 5, amount: '500' })
+  await backdate(c, r.id, 400)
+  await issueAgo(c, 45)
+  // s1's instalment falls due 40 days ago (cutoff 35 days ago), s2's 30 days ago (cutoff 25): each leaves exactly 40 rupees unpaid at its cutoff.
+  await cash(c, c.s1, '460', `${await ago(c, 36)}T06:00:00.000Z`)
+  await cash(c, c.s2, '410', `${await ago(c, 26)}T06:00:00.000Z`)
+  // s1's note came a day after its cutoff; s2's on its cutoff day, which counts.
+  await noteOn(c, c.s1, 4000, await ago(c, 34))
+  await noteOn(c, c.s2, 4000, await ago(c, 25))
+  const before = await histories(c, c.s1)
+
+  const first = await run(c)
+  assert.equal(first.charged, 1)
+  assert.equal((await lateCharges(c, c.s1)).length, 1, 'the note posted after the cutoff does not clear the slab')
+  assert.equal((await lateCharges(c, c.s2)).length, 0, 'the note posted on the cutoff does')
+  assert.equal((await run(c)).charged, 0)
+  assert.deepEqual(await histories(c, c.s1), before, 'a note changes none of the invoice histories')
+  await reconciled(c)
+
+  // The late fee is invoiced; a note dated before the cutoff, recorded after the fact, does not take it back.
+  const [late] = await lateCharges(c, c.s1)
+  await issue(c)
+  await noteOn(c, c.s1, 4000, await ago(c, 36))
+  assert.equal((await run(c)).charged, 0)
+  const after = (await lateCharges(c, c.s1)).filter((x) => x.id === late!.id)
+  assert.equal(after.length, 1)
+  assert.equal(after[0]!.amountPaise, late!.amountPaise)
+  assert.equal(after[0]!.state, 'invoiced')
+  await reconciled(c)
+})
+
+test('a note issued today through the normal writer is dated today and moves no invoice history (P1-03f)', async () => {
+  const c = await campus()
+  await createFeeItem(c.admin, { programId: c.programId, termId: c.termId, label: 'Tuition', amount: '500', dueOn: await ago(c, 40) })
+  await chargeStudent(c.clerk, { studentId: c.s1, termId: c.termId, label: 'Hostel, Sem 1', amount: '100' })
+  const rule = await api.createLateFee(c.admin, { termId: c.termId, afterDays: 5, amount: '500' })
+  await backdate(c, rule.id, 400)
+  await issueAgo(c, 45)
+  const ch = (await listStudentCharges(c.admin, c.termId)).rows.find((x) => x.studentId === c.s1 && x.label === 'Hostel, Sem 1')!
+  await cash(c, c.s1, '460', `${await ago(c, 36)}T06:00:00.000Z`)
+  const before = await histories(c, c.s1)
+  const note = await api.issueChargeCredit({ ...c.admin, idempotencyKey: 'late-note-0001' }, { chargeId: ch.id, amount: '40', reason: 'unused days, left early' })
+  assert.equal(note.postingDate, await today(c))
+  const entry = (await withTenant(c.id, async (tx) => (await tx.execute(sql`select posting_date::text as d from finance_journal_entries where source_ref = ${'charge-credit:' + note.id}`)).rows[0])) as { d: string }
+  assert.equal(entry.d, note.postingDate)
+  assert.deepEqual(await histories(c, c.s1), before)
+  // Dated today, after the cutoff: the unpaid tuition still earns its late fee.
+  assert.equal((await run(c)).charged, 2)
+  assert.equal((await lateCharges(c, c.s1)).length, 1)
+})

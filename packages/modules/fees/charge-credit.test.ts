@@ -167,3 +167,181 @@ test('the credit tables fence tenants, refuse a foreign or fixed row and keep wh
   await assert.rejects(() => sqlRows(c, sql`delete from fee_charge_credit_notes where id = ${String(note!.id)}::uuid`), cause(/retained/))
   await assert.rejects(() => sqlRows(c, sql`delete from fee_invoice_student_charges where invoice_id = ${invoiceId}::uuid`), cause(/retained/))
 })
+
+// --- the rules: refunds, caps, keys, roles, races (P1-03f step 5) ---------------
+
+const credit = (c: Campus, chargeId: string, amount: string, key: string, by: Actor = c.admin) =>
+  api.issueChargeCredit(keyed(by, key), { chargeId, amount, reason: 'unused days, left early' })
+
+const notesOf = (c: Campus) => sqlRows(c, sql`select id, amount_paise::int as paise, posting_date::text as day from fee_charge_credit_notes order by issued_at`)
+
+test('a fully paid charge credited is a refund waiting to happen: the books and the ledger agree at every step (NEW-102)', async () => {
+  const c = await campus(false)
+  const ch = await invoicedCharge(c)
+  const p = await recordPayment(c.clerk, { studentId: c.s1, termId: c.termId, amount: '100', method: 'cash' })
+  await credit(c, ch.id, '40', 'credit-refund-1')
+  const l = await studentLedger(c.admin, c.s1, c.termId)
+  assert.equal(l.balancePaise, -4000)
+  assert.equal(l.overpaidPaise, 4000)
+  assert.equal(await balance(c, RECEIVABLE), -4000)
+  await reconciled(c)
+  // The money goes back through the existing refund against the receipt, by someone else.
+  await api.refundPayment(keyed(c.admin2, 'refund-key-0001'), { paymentId: p.id, amount: '40', reason: 'credit note, unused days' })
+  assert.equal((await studentLedger(c.admin, c.s1, c.termId)).balancePaise, 0)
+  assert.equal(await balance(c, RECEIVABLE), 0)
+  await reconciled(c)
+})
+
+test('an unpaid charge is credited in part, up to its face and no more; an invoice with a credit cannot be voided (NEW-102)', async () => {
+  const c = await campus()
+  const ch = await invoicedCharge(c)
+  await credit(c, ch.id, '40', 'credit-cap-0001')
+  await assert.rejects(() => credit(c, ch.id, '60.01', 'credit-cap-0002'), code('charge_credit_exceeds_limit'))
+  await credit(c, ch.id, '60', 'credit-cap-0003')
+  await assert.rejects(() => credit(c, ch.id, '0.01', 'credit-cap-0004'), code('charge_credit_exceeds_limit'))
+  const l = await studentLedger(c.admin, c.s1, c.termId)
+  assert.equal(l.balancePaise, 0)
+  assert.equal(l.chargedPaise, 10_000)
+  await assert.rejects(() => api.voidInvoice(c.admin, { studentId: c.s1, termId: c.termId, reason: 'issued in error' }), code('invoice_has_credits'))
+  await reconciled(c)
+})
+
+test('a credit needs a key, replays on the same key and refuses the same key with other details', async () => {
+  const c = await campus()
+  const ch = await invoicedCharge(c)
+  await assert.rejects(() => api.issueChargeCredit(c.admin, { chargeId: ch.id, amount: '10', reason: 'unused days' }), code('idempotency_key_required'))
+  const first = await credit(c, ch.id, '10', 'credit-key-0010')
+  assert.equal(first.notice, 'Credit note issued. No money was refunded.')
+  const again = await credit(c, ch.id.toUpperCase(), '10', 'credit-key-0010')
+  assert.equal(again.id, first.id)
+  assert.equal(again.replayed, true)
+  assert.equal(again.notice, 'Credit note already issued.')
+  await assert.rejects(() => credit(c, ch.id, '20', 'credit-key-0010'), code('idempotency_key_reused'))
+  assert.equal((await notesOf(c)).length, 1)
+  await assert.rejects(() => api.issueChargeCredit(keyed(c.admin, 'credit-key-0011'), { chargeId: ch.id, amount: '10', reason: 'no' }))
+  await assert.rejects(() => api.issueChargeCredit(keyed(c.admin, 'credit-key-0012'), { chargeId: ch.id, amount: '0', reason: 'unused days' }))
+})
+
+test('only an administrator of this institution credits, and a charge that is not billed or not ours is refused', async () => {
+  const c = await campus()
+  const other = await campus()
+  const ch = await invoicedCharge(c)
+  await assert.rejects(() => credit(c, ch.id, '10', 'credit-role-0001', c.clerk), code('forbidden'))
+  await assert.rejects(() => credit(c, ch.id, '10', 'credit-role-0002', { id: c.s1, role: 'student', institutionId: c.id }), code('forbidden'))
+  await assert.rejects(() => credit(c, ch.id, '10', 'credit-role-0003', other.admin), code('no_such_charge'))
+  await assert.rejects(() => credit(c, '00000000-0000-4000-8000-000000000000', '10', 'credit-role-0004'), code('no_such_charge'))
+  // Raised but not yet on an invoice: cancel it instead.
+  const pending = await chargeStudent(c.clerk, { studentId: c.s2, termId: c.termId, label: 'Duplicate ID card', amount: '300' })
+  await assert.rejects(() => credit(c, pending.id, '10', 'credit-role-0005'), code('charge_not_creditable'))
+  assert.equal((await notesOf(c)).length, 0)
+  assert.equal((await notesOf(other)).length, 0)
+})
+
+test('a closed period refuses the credit and nothing stays behind', async () => {
+  const { localToday } = await import('@campusos/module-finance/api')
+  const c = await campus()
+  const ch = await invoicedCharge(c)
+  const day = await withTenant(c.id, (tx) => localToday(tx, c.id))
+  // The month in progress cannot be closed through Finance; a closed row, as the owner, stands for a day the books refuse.
+  await authDb.execute(sql`insert into finance_periods (institution_id, year, month, status, closed_at) values (${c.id}::uuid, ${Number(day.slice(0, 4))}, ${Number(day.slice(5, 7))}, 'closed', now())`)
+  await assert.rejects(() => credit(c, ch.id, '40', 'credit-closed-1'), code('period_closed'))
+  assert.equal((await notesOf(c)).length, 0)
+  const entries = await sqlRows(c, sql`select 1 from finance_journal_entries where source_ref like 'charge-credit:%'`)
+  assert.equal(entries.length, 0)
+  assert.equal((await studentLedger(c.admin, c.s1, c.termId)).balancePaise, 10_000)
+})
+
+/** Hold the term's issue lock, as an issue run or a void would. */
+async function holdingTermLock(termId: string, during: () => Promise<void>) {
+  let release!: () => void
+  const held = new Promise<void>((ok) => (release = ok))
+  let holding!: () => void
+  const locked = new Promise<void>((ok) => (holding = ok))
+  const holder = authDb.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'fees.issue:' + termId}, 0))`)
+    holding()
+    await held
+  })
+  await locked
+  try {
+    await during()
+  } finally {
+    release()
+    await holder
+  }
+}
+
+async function waitForLockWaiters(want: number) {
+  const until = Date.now() + 5000
+  for (;;) {
+    const r = await authDb.execute(sql`select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted`)
+    if ((r.rows[0] as { n: number }).n >= want) return
+    if (Date.now() > until) throw new Error(`fewer than ${want} sessions waiting on the term lock after 5 s`)
+    await new Promise((ok) => setTimeout(ok, 50))
+  }
+}
+
+test('two credits racing for one charge wait on the term lock; one lands, the other is told the amount left', async () => {
+  const c = await campus()
+  const ch = await invoicedCharge(c)
+  let a!: Promise<unknown>
+  let b!: Promise<unknown>
+  await holdingTermLock(c.termId, async () => {
+    a = credit(c, ch.id, '60', 'credit-race-0001').then((v: unknown) => ({ ok: v }), (e: unknown) => ({ err: e }))
+    b = credit(c, ch.id, '60', 'credit-race-0002').then((v: unknown) => ({ ok: v }), (e: unknown) => ({ err: e }))
+    await waitForLockWaiters(2)
+  })
+  const results = (await Promise.all([a, b])) as { ok?: unknown; err?: { code?: string } }[]
+  assert.equal(results.filter((r) => r.ok).length, 1)
+  assert.equal(results.find((r) => r.err)!.err!.code, 'charge_credit_exceeds_limit')
+  assert.equal((await notesOf(c)).length, 1)
+  assert.equal((await studentLedger(c.admin, c.s1, c.termId)).outstandingPaise, 4000)
+  await reconciled(c)
+})
+
+test('a credit and a void of the invoice take turns under the term lock: exactly one stands', async () => {
+  const c = await campus()
+  const ch = await invoicedCharge(c)
+  let credited!: Promise<unknown>
+  let voided!: Promise<unknown>
+  await holdingTermLock(c.termId, async () => {
+    credited = credit(c, ch.id, '40', 'credit-void-0001').then((v: unknown) => ({ ok: v }), (e: unknown) => ({ err: e }))
+    voided = api.voidInvoice(c.admin, { studentId: c.s1, termId: c.termId, reason: 'issued in error' }).then((v: unknown) => ({ ok: v }), (e: unknown) => ({ err: e }))
+    await waitForLockWaiters(2)
+  })
+  const [cr, vo] = (await Promise.all([credited, voided])) as { ok?: unknown; err?: { code?: string } }[]
+  assert.equal(Boolean(cr!.ok) !== Boolean(vo!.ok), true, 'one lands and the other is refused')
+  if (cr!.ok) assert.equal(vo!.err!.code, 'invoice_has_credits')
+  else assert.equal(cr!.err!.code, 'charge_not_creditable')
+  await reconciled(c)
+})
+
+// --- a charge invoiced before fees 0014 has no recorded link (decision 1123) ---
+
+/** What an upgrade leaves: the link rows are gone. Done as the owner, with the guards off for the transaction. */
+async function forgetLinks(c: Campus) {
+  await authDb.transaction(async (tx) => {
+    await tx.execute(sql`set local session_replication_role = replica`)
+    await tx.execute(sql`delete from fee_invoice_student_charges where institution_id = ${c.id}::uuid`)
+  })
+}
+
+test('a legacy charge is credited once its invoice is proved, and the link is stored with the first credit', async () => {
+  const c = await campus()
+  const ch = await invoicedCharge(c)
+  await forgetLinks(c)
+  assert.equal((await sqlRows(c, sql`select 1 from fee_invoice_student_charges`)).length, 0)
+  await credit(c, ch.id, '40', 'credit-legacy-01')
+  assert.equal((await sqlRows(c, sql`select 1 from fee_invoice_student_charges`)).length, 1)
+  await reconciled(c)
+})
+
+test('a legacy charge whose invoice was voided and issued afresh cannot be matched, and nothing is guessed', async () => {
+  const c = await campus()
+  const ch = await invoicedCharge(c)
+  await api.voidInvoice(c.admin, { studentId: c.s1, termId: c.termId, reason: 'issued in error' })
+  await issueInvoices(c.admin, { termId: c.termId })
+  await forgetLinks(c)
+  await assert.rejects(() => credit(c, ch.id, '40', 'credit-legacy-02'), code('charge_not_creditable'))
+  assert.equal((await notesOf(c)).length, 0)
+})
