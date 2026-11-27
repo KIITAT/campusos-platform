@@ -85,7 +85,6 @@ async function balance(c: Campus, accountCode: string): Promise<number> {
   return tb.rows.find((r) => r.code === accountCode)?.balancePaise ?? 0
 }
 const RECEIVABLE = '1100'
-const INCOME = '4000'
 
 async function reconciled(c: Campus) {
   const r = await withTenant(c.id, (tx) => receivableReport(tx))
