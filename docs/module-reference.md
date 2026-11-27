@@ -8,32 +8,32 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | Module | Version | Pages | API routes | Dependencies |
 |---|---|---:|---:|---|
 | [Academic Core](#academic) | 0.17.0 | 8 | 46 | None |
-| [Admissions](#admissions) | 0.16.0 | 3 | 9 | academic |
+| [Admissions](#admissions) | 0.17.0 | 3 | 9 | academic |
 | [Alumni and events](#alumni) | 0.5.0 | 4 | 12 | None |
 | [Attendance & QR](#attendance) | 0.22.0 | 8 | 30 | academic, notices |
 | [Student Care](#care) | 0.16.0 | 7 | 24 | academic, notices |
-| [Ceremonies](#ceremonies) | 0.14.0 | 6 | 23 | academic |
+| [Ceremonies](#ceremonies) | 0.15.0 | 6 | 23 | academic |
 | [Sales CRM](#crm) | 0.14.0 | 4 | 32 | finance, notices |
 | [Documents](#documents) | 0.1.0 | 1 | 8 | None |
 | [Enrollment](#enrollment) | 0.11.0 | 3 | 9 | academic |
-| [Examinations & Grading](#examinations) | 0.36.0 | 11 | 44 | academic, notices |
+| [Examinations & Grading](#examinations) | 0.37.0 | 11 | 44 | academic, notices |
 | [Feedback](#feedback) | 0.11.0 | 8 | 19 | academic |
-| [Fees & Finance](#fees) | 0.35.0 | 12 | 52 | academic, finance, notices |
+| [Fees & Finance](#fees) | 0.36.0 | 14 | 56 | academic, finance, notices |
 | [Finance & Books](#finance) | 0.23.0 | 92 | 209 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.5.0 | 2 | 7 | None |
-| [Hostel](#hostel) | 0.19.0 | 5 | 20 | academic |
+| [Hostel](#hostel) | 0.20.0 | 5 | 20 | academic |
 | [HR & Payroll](#hr) | 0.30.0 | 18 | 134 | finance, notices |
-| [Library](#library) | 0.22.0 | 5 | 19 | academic |
-| [Mentoring](#mentoring) | 0.36.0 | 6 | 19 | academic, notices |
+| [Library](#library) | 0.23.0 | 5 | 19 | academic |
+| [Mentoring](#mentoring) | 0.37.0 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.19.0 | 4 | 14 | academic |
-| [Parent Portal](#parents) | 0.36.0 | 4 | 13 | academic |
+| [Parent Portal](#parents) | 0.37.0 | 4 | 13 | academic |
 | [Placement](#placement) | 0.16.0 | 8 | 15 | academic, notices |
 | [Projects and timesheets](#projects) | 0.6.0 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.11.0 | 7 | 22 | academic |
 | [Reports](#reports) | 0.6.0 | 5 | 10 | notices |
 | [Skills](#skills) | 0.5.0 | 5 | 12 | None |
 | [Timetable](#timetable) | 0.13.0 | 12 | 42 | academic |
-| [Transport](#transport) | 0.10.0 | 4 | 14 | None |
+| [Transport](#transport) | 0.11.0 | 4 | 14 | None |
 
 <a id="academic"></a>
 ## Academic Core
@@ -584,6 +584,8 @@ Source: `campusos-platform/packages/modules/fees/`.
 | `/m/fees/transfers` | Reported payments | institution_admin, super_admin, accounts_staff |
 | `/m/fees/accounts` | Accounts and letters | institution_admin, super_admin, accounts_staff |
 | `/m/fees/statement` | Bank statement | institution_admin, accounts_staff |
+| `/m/fees/charge-credit` | Credit a student charge | institution_admin, super_admin |
+| `/m/fees/receipt-repairs` | Repair a reversed receipt | institution_admin, super_admin |
 
 ### Operations
 
@@ -610,6 +612,10 @@ Source: `campusos-platform/packages/modules/fees/`.
 | `GET /api/v1/modules/fees/charges` | Charges on single students -- a backlog paper, a duplicate admit card -- optionally for one term, newest first, a page at a time | See runtime OpenAPI schema |
 | `POST /api/v1/modules/fees/charges` | Charge one student, billed on their next invoice | `studentId`, `termId`, `label`, `amount`, `Idempotency-Key` (header) |
 | `POST /api/v1/modules/fees/charges/cancel` | Cancel a charge not yet invoiced | `chargeId`, `reason` |
+| `POST /api/v1/modules/fees/charges/credit` | Credit an invoiced student charge | `chargeId`, `amount`, `reason`, `Idempotency-Key` (header) |
+| `GET /api/v1/modules/fees/receipt-repairs` | Find a receipt to repair, and the repairs waiting for a decision | `receiptNo` (query) |
+| `POST /api/v1/modules/fees/receipt-repairs/request` | Ask for a legacy reversed receipt to be voided | `paymentId`, `reason` |
+| `POST /api/v1/modules/fees/receipt-repairs/decide` | Apply or reject a receipt repair | `repairId`, `decision`, `reason` |
 | `GET /api/v1/modules/fees/scholarships` | The scholarships this institution funds and defines | See runtime OpenAPI schema |
 | `POST /api/v1/modules/fees/scholarships` | Define a scholarship: who qualifies, and how much | `code`, `name`, `kind`, `basis`, `amountPaise`, `percentBps`, `minCredits`, `minCgpa` |
 | `GET /api/v1/modules/fees/aid` | Every live scholarship against one student's term, with the amount and, where not eligible, why not | See runtime OpenAPI schema |
