@@ -119,3 +119,18 @@ export async function menu(o: Pos) {
     { itemId: burger, variantId: large, qty: 1, sharePaise: 16000 }, { itemId: cola, qty: 1, sharePaise: 4000 }] }))
   return { tea, cola, burger, small, large, group, cheese, egg, combo }
 }
+
+/** Open a register for an actor. */
+export async function till(o: Pos, who: Actor, registerId: string, float = 0) {
+  const api = await import('./api')
+  return (await api.openSession(who, { registerId, openingFloatPaise: float })) as { id: string }
+}
+
+/** A takeaway order with the given items added; returns its id and latest version. */
+export async function order(o: Pos, who: Actor, items: { itemId?: string; variantId?: string; comboId?: string; qty?: number; modifierIds?: string[] }[], channel: 'takeaway' | 'dine_in' = 'takeaway', tableId?: string) {
+  const api = await import('./api')
+  const made = (await api.openOrder(who, { channel, tableId })) as { id: string; version: number }
+  let version = made.version
+  for (const it of items) version = ((await api.addLine(who, { orderId: made.id, expectedVersion: version, qty: 1, ...it })) as { version: number }).version
+  return { id: made.id, version }
+}

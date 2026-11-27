@@ -80,7 +80,8 @@ const OUTLET_COLUMNS = sql`id, code, name, address, fssai_no as "fssaiNo", serie
   min_redeem_points as "minRedeemPoints", max_redeem_bp as "maxRedeemBp", points_expiry_days as "pointsExpiryDays"`
 
 /** Rows of a raw query, typed by the caller. */
-export const rows = async <T>(tx: Tx, query: ReturnType<typeof sql>) => (await tx.execute(query)).rows as unknown as T[]
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const rows = async <T = Record<string, any>>(tx: Tx, query: ReturnType<typeof sql>) => (await tx.execute(query)).rows as unknown as T[]
 export const one = async <T>(tx: Tx, query: ReturnType<typeof sql>) => (await rows<T>(tx, query))[0]
 
 export const tenantOf = (actor: Actor): string => {
@@ -163,3 +164,13 @@ export const sha256 = (text: string) => createHash('sha256').update(text).digest
 
 /** The date a request names, `yyyy-mm-dd`. */
 export const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+
+/** Run a money-moving act once per Idempotency-Key (D1534); a replay reads back what the first call made. */
+export async function idem<T extends { id: string }>(tx: Tx, actor: Actor, operation: string, request: unknown, runFn: () => Promise<T>, replay: (id: string) => Promise<T | undefined>) {
+  const { withIdempotencyKey } = await import('@campusos/db')
+  const { posIdempotencyKeys } = await import('../schema')
+  const r = await withIdempotencyKey(tx, posIdempotencyKeys, { institutionId: actor.institutionId!, actorId: actor.id, operation, key: actor.idempotencyKey, request }, runFn, replay)
+  return r.replayed ? { ...r.value, replayed: true } : r.value
+}
+
+export const hasAdmin = (role: string) => hasRole(role as never, ADMIN)
