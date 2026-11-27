@@ -291,3 +291,56 @@ export const dashboardSchema = z
 
 export type DashboardTotals = z.infer<typeof totalsSchema>
 export type Dashboard = z.infer<typeof dashboardSchema>
+
+export const residentQuerySchema = z.object({ studentId: z.string().min(1) }).meta({ id: 'HostelResidentQuery' })
+
+export const recordDisciplineSchema = z
+  .object({
+    studentId: z.string().min(1),
+    points: z.coerce.number().int().min(1).max(20),
+    action: z.enum(['warning', 'written_warning', 'fine', 'suspension', 'other']),
+    reason: z.string().trim().min(5).max(500),
+  })
+  .meta({ id: 'HostelDisciplineRecord' })
+
+export const withdrawDisciplineSchema = z
+  .object({ id: uuid, reason: z.string().trim().min(5).max(300) })
+  .meta({ id: 'HostelDisciplineWithdraw' })
+
+export const disciplineRowSchema = z
+  .object({
+    id: uuid,
+    points: z.number().int(),
+    action: z.string(),
+    reason: z.string(),
+    createdAt: z.string(),
+    withdrawnAt: z.string().nullable(),
+    withdrawReason: z.string().nullable(),
+  })
+  .meta({ id: 'HostelDisciplineRow' })
+
+export const residentViewSchema = z
+  .object({
+    studentId: z.string(),
+    name: z.string().nullable(),
+    block: z.string().nullable(),
+    room: z.string().nullable(),
+    floor: z.number().int().nullable(),
+    presence: z.object({ status: presenceEnum, label: z.string(), sharing: z.boolean() }),
+    /** Curfew cases of the last 90 days. */
+    lateComing: z.object({
+      count: z.number().int(),
+      cases: z.array(z.object({ night: z.string(), minutesToResolution: z.number().int().nullable(), resolution: z.string().nullable() })),
+    }),
+    discipline: z.object({ activePoints: z.number().int(), records: z.array(disciplineRowSchema) }),
+    onLeaveNow: z.boolean(),
+    leave: z.array(z.object({ fromOn: z.string(), toOn: z.string(), reason: z.string() })),
+    /** Open maintenance tickets of the resident: null until the tickets module of P2-22c exists. */
+    openIssues: z.null(),
+    emergencyContact: z.string().nullable(),
+    canRecordDiscipline: z.boolean(),
+  })
+  .meta({ id: 'HostelResidentView' })
+
+export type ResidentView = z.infer<typeof residentViewSchema>
+export type DisciplineRow = z.infer<typeof disciplineRowSchema>

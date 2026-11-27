@@ -21,6 +21,8 @@ import {
   mark,
   myHostel,
   nightView,
+  recordDiscipline,
+  residentView,
   rollCall,
   removeScope,
   requestPass,
@@ -32,6 +34,7 @@ import {
   setRoomFee,
   studentPresence,
   vacate,
+  withdrawDiscipline,
   visitorIn,
   visitorLog,
   visitorOut,
@@ -147,6 +150,10 @@ export const routes: PluginRoute[] = [
   { method: 'GET', path: '/night', handler: (actor, req) => nightView(actor as Actor, { blockId: param(req, 'blockId'), floor: param(req, 'floor') }) },
 
   { method: 'GET', path: '/dashboard', handler: (actor, req) => dashboard(actor as Actor, { blockId: param(req, 'blockId'), floor: param(req, 'floor'), status: param(req, 'status') }) },
+
+  { method: 'GET', path: '/residents/view', handler: (actor, req) => residentView(actor as Actor, { studentId: requiredParam(req, 'studentId') }) },
+  { method: 'POST', path: '/discipline', handler: async (actor, req) => recordDiscipline(actor as Actor, await jsonBody(req)) },
+  { method: 'POST', path: '/discipline/withdraw', handler: async (actor, req) => withdrawDiscipline(actor as Actor, await jsonBody(req)) },
 
   {
     method: 'GET',

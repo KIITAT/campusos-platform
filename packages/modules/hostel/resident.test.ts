@@ -107,7 +107,7 @@ test('opening the view writes one sensitive read of kind hostel.student_record; 
   const before = await reads()
   await residentView(wb(), { studentId: ids.s1 }, MON)
   assert.equal(await reads(), before + 1)
-  const row = (await withTenant(inst, async (tx) => (await tx.execute(sql`select reader_id, subject_id, purpose, entity from sensitive_reads where kind = 'hostel.student_record'`)).rows))[0] as { reader_id: string; subject_id: string; purpose: string; entity: string }
+  const row = (await withTenant(inst, async (tx) => (await tx.execute(sql`select reader_id, subject_id, purpose, entity from sensitive_reads where kind = 'hostel.student_record' order by at desc limit 1`)).rows))[0] as { reader_id: string; subject_id: string; purpose: string; entity: string }
   assert.deepEqual([row.reader_id, row.subject_id, row.purpose, row.entity], [ids.wb, ids.s1, 'warden follow-up', 'hostel_residents'])
   await assert.rejects(residentView(wf2(), { studentId: ids.s1 }, MON), refused('out_of_scope'))
   await assert.rejects(residentView(wb(), { studentId: ids.s3 }, MON), refused('out_of_scope'))
