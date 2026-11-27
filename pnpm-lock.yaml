@@ -619,9 +619,18 @@ importers:
       '@campusos/module-fees':
         specifier: workspace:*
         version: link:../fees
+      '@campusos/module-finance':
+        specifier: workspace:*
+        version: link:../finance
       '@campusos/module-framework':
         specifier: workspace:*
         version: link:../../module-framework
+      '@campusos/module-library':
+        specifier: workspace:*
+        version: link:../library
+      '@campusos/module-notices':
+        specifier: workspace:*
+        version: link:../notices
       '@campusos/money':
         specifier: workspace:*
         version: link:../../money
@@ -693,6 +702,9 @@ importers:
       '@campusos/module-academic':
         specifier: workspace:*
         version: link:../academic
+      '@campusos/module-attendance':
+        specifier: workspace:*
+        version: link:../attendance
       '@campusos/module-fees':
         specifier: workspace:*
         version: link:../fees
@@ -702,6 +714,9 @@ importers:
       '@campusos/module-framework':
         specifier: workspace:*
         version: link:../../module-framework
+      '@campusos/module-notices':
+        specifier: workspace:*
+        version: link:../notices
       '@campusos/money':
         specifier: workspace:*
         version: link:../../money

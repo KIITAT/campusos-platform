@@ -21,6 +21,9 @@ import {
 import { manifest as attendanceManifest } from '@campusos/module-attendance/manifest'
 import { manifest as hostelManifest } from '../manifest'
 import { allocations, blocks, checkIns, leaves, rooms, visitors } from '../schema'
+import { localParts, nightOf, zoneIn } from './clock'
+import { derivePresence } from './presence-rules'
+import { loadFacts } from './presence'
 import {
   ROLL_CALL_WINDOW_SECONDS,
   decodeQr,
@@ -69,7 +72,7 @@ export class HostelError extends Error {
 
 type Tx = Parameters<Parameters<typeof withTenant>[1]>[0]
 
-const tenantOf = (actor: Actor): string => {
+export const tenantOf = (actor: Actor): string => {
   if (!actor.institutionId) {
     throw new HostelError(400, 'no_institution', 'no institution for this session')
   }
@@ -80,7 +83,7 @@ const tenantOf = (actor: Actor): string => {
 const isWarden = (r: Role) =>
   r === 'hostel_staff' || r === 'institution_admin' || r === 'super_admin'
 
-const requireWarden = (actor: Actor) => {
+export const requireWarden = (actor: Actor) => {
   const tenant = tenantOf(actor)
   if (!isWarden(actor.role)) throw new HostelError(403, 'forbidden', 'not permitted')
   return tenant
@@ -91,7 +94,7 @@ const requireWarden = (actor: Actor) => {
  * (LOW-11, decision 579). Blocks, rooms and who sleeps where stay with the
  * warden's desk.
  */
-const requireAdmin = (actor: Actor) => {
+export const requireAdmin = (actor: Actor) => {
   const tenant = tenantOf(actor)
   if (actor.role !== 'institution_admin' && actor.role !== 'super_admin') {
     throw new HostelError(403, 'forbidden', 'only an administrator may set hostel fees or bill a term')
@@ -522,7 +525,7 @@ export async function rollCallCode(actor: Actor, blockId: string, secret?: strin
   return rollCallQr(secret ?? rollCallSecret(tenant), blockId, await dayOf(tenant))
 }
 
-export async function scanCheckIn(actor: Actor, input: unknown, secret?: string) {
+export async function scanCheckIn(actor: Actor, input: unknown, secret?: string, now = new Date()) {
   const tenant = tenantOf(actor)
   const d = scanSchema.parse(input)
   const night = d.onNight ?? (await dayOf(tenant))
@@ -559,11 +562,12 @@ export async function scanCheckIn(actor: Actor, input: unknown, secret?: string)
     method: 'scan',
     note: null,
     recordedBy: actor.id,
+    now,
   })
 }
 
 /** The manual register: a warden ticking names off a list. */
-export async function mark(actor: Actor, input: unknown) {
+export async function mark(actor: Actor, input: unknown, now = new Date()) {
   const tenant = requireWarden(actor)
   const d = markSchema.parse(input)
   return recordNight(tenant, {
@@ -574,6 +578,7 @@ export async function mark(actor: Actor, input: unknown) {
     method: 'manual',
     note: d.note ?? null,
     recordedBy: actor.id,
+    now,
   })
 }
 
@@ -587,9 +592,14 @@ async function recordNight(
     method: 'scan' | 'manual'
     note: string | null
     recordedBy: string
+    now: Date
   },
 ) {
+  const { now, ...fields } = v
   return withTenant(tenant, async (tx) => {
+    const zone = await zoneIn(tx, tenant)
+    // Noon of the night's own date: a mark stamped on a date before noon belongs to the night before (NEW-231).
+    const noon = sql`((${checkIns.onNight} + time '12:00') at time zone ${zone})`
     // The trigger refuses this too; asking first answers a scan with a reason
     // rather than a server error (NEW-20, decision 580).
     const [lives] = await tx
@@ -608,9 +618,10 @@ async function recordNight(
     if (!lives) {
       throw new HostelError(409, 'not_resident', `that student was not resident in this block on ${v.onNight}`)
     }
+    const [before] = await tx.select().from(checkIns).where(and(eq(checkIns.studentId, v.studentId), eq(checkIns.onNight, v.onNight)))
     const [row] = await tx
       .insert(checkIns)
-      .values({ institutionId: tenant, ...v })
+      .values({ institutionId: tenant, ...fields, recordedAt: now })
       .onConflictDoUpdate({
         target: [checkIns.studentId, checkIns.onNight],
         // A scan cannot overwrite a warden's manual decision: the register is
@@ -620,13 +631,22 @@ async function recordNight(
           method: v.method,
           note: v.note,
           recordedBy: v.recordedBy,
-          recordedAt: new Date(),
+          recordedAt: now,
         },
-        setWhere: sql`${checkIns.method} <> 'manual' or excluded.method = 'manual'`,
+        // A scan after noon also replaces a warden's mark from before noon: that mark was the late return of the
+        // night before, stamped on this date, and must not shut the new night's check-in (review HIGH 2).
+        setWhere: sql`${checkIns.method} <> 'manual' or excluded.method = 'manual' or (${checkIns.recordedAt} < ${noon} and excluded.recorded_at >= ${noon})`,
       })
       .returning()
     if (!row) {
       throw new HostelError(409, 'already_marked', 'that night is already recorded')
+    }
+    if (before && before.method === 'manual' && row.method === 'scan') {
+      // The warden's mark was the register's only record of a late return; keep it on the timeline (review NOTE).
+      await tx.execute(sql`
+        insert into hostel_presence_log (institution_id, student_id, at, kind, source, detail)
+        values (${tenant}, ${v.studentId}, ${now.toISOString()}::timestamptz, 'manual_mark_replaced', 'hostel',
+                ${JSON.stringify({ onNight: v.onNight, status: before.status, recordedAt: before.recordedAt, recordedBy: before.recordedBy })}::jsonb)`)
     }
     return row
   })
@@ -858,6 +878,8 @@ export async function myHostel(actor: Actor, studentId?: string): Promise<MyHost
         allocatedOn: null,
         recentNights: nights,
         upcomingLeave: upcoming,
+        presence: null,
+        policyNotice: PRESENCE_NOTICE,
       }
     }
 
@@ -883,8 +905,26 @@ export async function myHostel(actor: Actor, studentId?: string): Promise<MyHost
       allocatedOn: mine.allocatedOn,
       recentNights: nights,
       upcomingLeave: upcoming,
+      presence: await presenceOf(tx, tenant, target),
+      policyNotice: PRESENCE_NOTICE,
     }
   })
+}
+
+/** What a resident is told about the link between library, class and hostel (NEW-236: counsel to confirm the wording). */
+export const PRESENCE_NOTICE =
+  'Library and class status is used to avoid false alarms and to tell your guardian when you have not checked in. A parent or guardian, or you if you are 18 or over, can switch this on or off in Consents.'
+
+/** The resident's own status line: consent, and what the hostel currently shows. */
+async function presenceOf(tx: Tx, tenant: string, studentId: string): Promise<{ sharing: boolean; status: string; label: string }> {
+  const now = new Date()
+  const zone = await zoneIn(tx, tenant)
+  const night = await nightOf(tx, now, zone)
+  const f = (await loadFacts(tx, tenant, [studentId], now, night)).get(studentId)!
+  const { time } = await localParts(tx, now, zone)
+  const [pol] = (await tx.execute(sql`select curfew_time::text as t from hostel_policy where institution_id = ${tenant}`)).rows as { t: string }[]
+  const shown = derivePresence({ ...f, pastCurfew: time >= (pol?.t ?? '21:30:00') })
+  return { sharing: f.sharing, status: shown.status, label: shown.label }
 }
 
 export type { Tx }

@@ -5,15 +5,15 @@ export const manifest: ModuleManifest = {
   name: 'Library',
   description:
     'Catalogue of titles and physical copies, issue and return at the desk, overdue fines with configurable rules, and a borrowing status view for students.',
-  version: '0.18.0',
+  version: '0.23.0',
   alwaysEnabled: false,
-  dependsOn: ['academic'],
+  dependsOn: ['academic', 'notices'],
   /**
    * finance, softly: a settled fine is posted when the institution keeps books
    * and simply taken when it does not. A library that refuses five rupees
    * because nobody bought the ledger is a library that has stopped working.
    */
-  softDependsOn: ['finance', 'fees'],
+  softDependsOn: ['finance', 'fees', 'attendance'],
   pricing: { model: 'not_priced_yet', priceINR: null },
 
   rolesWithAccess: [
@@ -28,6 +28,8 @@ export const manifest: ModuleManifest = {
   navEntries: [
     { label: 'Library desk', href: '/m/library', roles: ['institution_admin', 'library_staff'] },
     { label: 'Catalogue', href: '/m/library/catalogue', roles: ['institution_admin', 'library_staff', 'faculty', 'student'] },
+    { label: 'Door code', href: '/m/library/door', roles: ['institution_admin', 'library_staff'] },
+    { label: 'Inside now', href: '/m/library/inside', roles: ['institution_admin', 'library_staff'] },
     { label: 'Overdue', href: '/m/library/overdue', roles: ['institution_admin', 'library_staff'] },
     { label: 'My library', href: '/m/library/me', roles: ['student', 'faculty'] },
   ],

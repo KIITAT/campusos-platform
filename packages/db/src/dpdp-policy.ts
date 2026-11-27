@@ -154,6 +154,8 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   exam_marks_history: 'export',
   exam_question_papers: 'export',
   exam_report_card_entries: 'export',
+  // Issued report cards (P1-13b.3): the pupil's own version metadata and printable payload; erasure empties the payload.
+  exam_report_card_versions: 'export',
   exam_windows: 'export',
   exams: 'export',
 
@@ -164,6 +166,7 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   // nothing the person said or did that the receipt does not already record.
   fee_idempotency_keys: 'exclude',
   fee_invoices: 'export',
+  fee_late_fees: 'export',
   fee_payments: { omit: ['receipt_no_key'] },
   fee_refunds: 'export',
   fee_scholarship_awards: 'export',
@@ -211,6 +214,13 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   hostel_check_ins: 'export',
   hostel_leaves: 'export',
   hostel_visitors: 'export',
+  hostel_warden_scopes: 'export',
+  hostel_late_passes: 'export',
+  hostel_curfew_cases: 'export',
+  hostel_presence_log: 'export',
+  hostel_policy: 'exclude',
+  hostel_event_cursors: 'exclude',
+  hostel_late_stay_windows: 'exclude',
 
   // hr
   hr_appraisal_feedback: 'export',
@@ -252,6 +262,8 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   hr_staff: 'export',
 
   library_loans: 'export',
+  library_sessions: 'export',
+  library_events: 'exclude',
 
   // mentoring
   mentor_assignments: 'export',
@@ -264,6 +276,7 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   notices: 'export',
   notifications: 'export',
   notification_opt_outs: 'export',
+  notification_email_opt_outs: 'export',
 
   // parents
   parent_guardian_invites: 'export',
