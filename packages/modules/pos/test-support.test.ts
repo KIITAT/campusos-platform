@@ -76,3 +76,26 @@ export async function rawOutlet(institutionId: string, userId: string) {
   const session = await one(sql`insert into pos_sessions (institution_id, outlet_id, register_id, opened_by, business_date, opening_float_paise) values (${institutionId}, ${outlet}, ${register}, ${userId}, current_date, 0) returning id`)
   return { outlet, register, register2, floor, table, station, session }
 }
+
+export type Pos = Awaited<ReturnType<typeof pos>>
+
+/** `base()` plus an outlet with two registers (A and B), appointments, a floor with tables T1 to T4 and stations KIT and BAR. */
+export async function pos(over: Record<string, unknown> = {}) {
+  const b = await base()
+  const api = await import('./api')
+  const templateId = await withTenant(b.id, async (tx) => ((await tx.execute(sql`select id from finance_tax_templates where name = 'GST 5%'`)).rows[0] as { id: string }).id)
+  await api.saveOutlet(b.admin, { name: 'Test Cafe', code: 'CAFE', address: '1 Test Road', fsaiNo: '12345678901234', taxTemplateId: templateId, ...over })
+  const registerB = (await api.saveRegister(b.admin, { code: 'R2', name: 'Till 2', seriesCode: 'B' })) as { id: string }
+  for (const [u, capability] of [[b.cashierA, 'cashier'], [b.cashierB, 'cashier'], [b.managerA, 'manager'], [b.managerB, 'manager']] as const) {
+    await api.appointStaff(b.admin, { userId: u.id, capability })
+  }
+  const floor = (await api.saveFloor(b.admin, { name: 'Main' })) as { id: string }
+  const tables: Record<string, string> = {}
+  for (const code of ['T1', 'T2', 'T3', 'T4']) tables[code] = ((await api.saveTable(b.admin, { floorId: floor.id, code })) as { id: string }).id
+  const kit = ((await api.saveStation(b.admin, { code: 'KIT', name: 'Kitchen' })) as { id: string }).id
+  const bar = ((await api.saveStation(b.admin, { code: 'BAR', name: 'Bar' })) as { id: string }).id
+  const outlet = (await api.getOutlet(b.admin)).outlet
+  const registers = (await api.getOutlet(b.admin)).registers
+  const regA = registers.find((r) => r.code === 'R1')!.id
+  return { ...b, templateId, outletId: outlet.id, regA, regB: registerB.id, floor: floor.id, tables, kit, bar }
+}
