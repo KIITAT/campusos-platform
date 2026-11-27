@@ -344,3 +344,23 @@ export const residentViewSchema = z
 
 export type ResidentView = z.infer<typeof residentViewSchema>
 export type DisciplineRow = z.infer<typeof disciplineRowSchema>
+
+export const roomQuerySchema = z.object({ roomId: uuid }).meta({ id: 'HostelRoomQuery' })
+
+export const roomViewSchema = z
+  .object({
+    id: uuid,
+    block: z.object({ id: uuid, code: z.string(), name: z.string() }),
+    number: z.string(),
+    floor: z.number().int(),
+    capacity: z.number().int(),
+    occupied: z.number().int(),
+    occupants: z.array(z.object({ studentId: z.string(), name: z.string().nullable(), allocatedOn: z.string() })),
+    /** Open maintenance tickets of the room: always empty until P2-22c. */
+    tickets: z.array(z.object({ id: uuid, title: z.string(), status: z.string() })),
+    /** The condition checklist of the room: null until P2-22d. */
+    inventory: z.null(),
+  })
+  .meta({ id: 'HostelRoomView' })
+
+export type RoomView = z.infer<typeof roomViewSchema>

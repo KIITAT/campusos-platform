@@ -24,6 +24,7 @@ import {
   recordDiscipline,
   residentView,
   rollCall,
+  roomView,
   removeScope,
   requestPass,
   resolveCase,
@@ -152,6 +153,7 @@ export const routes: PluginRoute[] = [
   { method: 'GET', path: '/dashboard', handler: (actor, req) => dashboard(actor as Actor, { blockId: param(req, 'blockId'), floor: param(req, 'floor'), status: param(req, 'status') }) },
 
   { method: 'GET', path: '/residents/view', handler: (actor, req) => residentView(actor as Actor, { studentId: requiredParam(req, 'studentId') }) },
+  { method: 'GET', path: '/rooms/view', handler: (actor, req) => roomView(actor as Actor, { roomId: requiredParam(req, 'roomId') }) },
   { method: 'POST', path: '/discipline', handler: async (actor, req) => recordDiscipline(actor as Actor, await jsonBody(req)) },
   { method: 'POST', path: '/discipline/withdraw', handler: async (actor, req) => withdrawDiscipline(actor as Actor, await jsonBody(req)) },
 

@@ -36,6 +36,7 @@ export const routeRoles: Record<string, readonly Role[]> = {
   'GET /night': HOSTEL,
   'GET /dashboard': HOSTEL,
   'GET /residents/view': HOSTEL,
+  'GET /rooms/view': HOSTEL,
   'POST /discipline': HOSTEL,
   'POST /discipline/withdraw': HOSTEL,
   'GET /policy': HOSTEL,
