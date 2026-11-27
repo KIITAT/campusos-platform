@@ -924,7 +924,7 @@ export async function myQuizzes(actor: Actor) {
       .leftJoin(extensions, and(eq(extensions.quizId, quizzes.id), eq(extensions.studentId, actor.id)))
       .where(and(inArray(quizzes.docstatus, ['submitted', 'cancelled']),
         sql`(${sectionMembers.userId} is not null or exists (select 1 from quiz_attempts a
-          where a.quiz_id = ${quizzes.id} and a.student_id = ${actor.id}))`))
+          where a.quiz_id = quiz_quizzes.id and a.student_id = ${actor.id}))`))
       .orderBy(desc(quizzes.opensAt))
     const mine = rows.length
       ? await tx
