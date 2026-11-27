@@ -132,7 +132,7 @@ async function roomPrice(tx: Tx, roomId: string, unpriced = false): Promise<Pric
 }
 
 const invoicedNotice = (codes: string[]) =>
-  codes.length ? ` Already invoiced for ${codes.join(', ')}: the unused days stay billed, and Fees has no credit for them yet (NEW-102).` : ''
+  codes.length ? ` Already invoiced for ${codes.join(', ')}: an administrator can issue a credit note in Fees → Student charges.` : ''
 
 /** The institution's own day (not the server's UTC date): allocation, roll call and leave must agree on it. */
 const dayOf = (tenant: string) => withTenant(tenant, (tx) => localToday(tx, tenant))
@@ -381,7 +381,7 @@ export async function vacate(actor: Actor, input: unknown) {
     const invoiced = price
       ? (await endStayWithin(tx, tenant, actor.id, { ...stayOf(updated!, price), until: updated!.vacatedOn! })).invoiced
       : []
-    return { ...updated!, invoiced, notice: `Vacated.${invoicedNotice(invoiced)}` }
+    return { ...updated!, invoiced, notice: `Vacated.${invoicedNotice(invoiced)}`, ...(invoiced.length > 0 ? { link: '/m/fees/student-charges' } : {}) }
   })
 }
 
