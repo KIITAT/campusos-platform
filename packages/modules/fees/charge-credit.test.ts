@@ -345,3 +345,45 @@ test('a legacy charge whose invoice was voided and issued afresh cannot be match
   await assert.rejects(() => credit(c, ch.id, '40', 'credit-legacy-02'), code('charge_not_creditable'))
   assert.equal((await notesOf(c)).length, 0)
 })
+
+// --- the office pages (P1-03f step 9) ---------------------------------------------------
+
+test('the office pages: a credit link on invoiced charges for administrators, the form, and the note on the ledgers (P1-03f)', async () => {
+  const { pages } = await import('./pages')
+  const page = (path: string) => pages.find((p) => p.path === path)
+  const credit = page('/charge-credit')
+  assert.ok(credit, 'the credit page is registered')
+  assert.deepEqual([...credit.roles!].sort(), ['institution_admin', 'super_admin'])
+
+  const c = await campus()
+  const ch = await invoicedCharge(c)
+  const list = page('/student-charges')!
+  const rowsFor = async (by: Actor) => {
+    const d = (await list.load!(by as never, new Request('https://x/m/fees/student-charges'))) as { rows: { id: string; creditHref: string; creditText: string }[] }
+    return d.rows.find((r) => r.id === ch.id)!
+  }
+  assert.equal((await rowsFor(c.admin)).creditHref, `/m/fees/charge-credit?chargeId=${ch.id}`)
+  assert.equal((await rowsFor(c.clerk)).creditHref, '', 'the clerk is offered no credit link')
+
+  const data = (await credit.load!(c.admin as never, new Request(`https://x/m/fees/charge-credit?chargeId=${ch.id}`))) as Record<string, unknown>
+  const form = credit.sections(data as never).find((s) => s.kind === 'form') as { path: string; fields: { name: string; value?: string }[] }
+  assert.equal(form.path, '/charges/credit')
+  assert.equal(form.fields.find((f) => f.name === 'chargeId')!.value, ch.id)
+  const nothing = (await credit.load!(c.admin as never, new Request('https://x/m/fees/charge-credit?chargeId=00000000-0000-4000-8000-000000000000'))) as Record<string, unknown>
+  assert.equal(credit.sections(nothing as never).some((s) => s.kind === 'form'), false)
+
+  const note = await api.issueChargeCredit(keyed(c.admin, 'page-credit-0001'), { chargeId: ch.id, amount: '40', reason: 'an internal reason' })
+  const student: Actor = { id: c.s1, role: 'student', institutionId: c.id }
+  const me = page('/me')!
+  const mine = (await me.load!(student as never, new Request('https://x/m/fees/me'))) as Record<string, unknown>
+  const section = me.sections(mine as never).find((s) => s.kind === 'table' && s.title === 'Charge credit notes') as { rows: string } | undefined
+  assert.ok(section, 'the student sees the credit note')
+  const shown = (mine.creditNotes as Record<string, unknown>[])[0]!
+  assert.equal(shown.id, note.id)
+  assert.equal(shown.amountPaise, 4000)
+  assert.equal(shown.chargeLabel, 'Hostel, Sem 1')
+  assert.equal(JSON.stringify(mine).includes('an internal reason'), false, 'the reason stays internal')
+  const office = page('/student')!
+  const theirs = (await office.load!(c.admin as never, new Request(`https://x/m/fees/student?studentId=${c.s1}`))) as Record<string, unknown>
+  assert.equal((theirs.creditNotes as unknown[]).length, 1)
+})

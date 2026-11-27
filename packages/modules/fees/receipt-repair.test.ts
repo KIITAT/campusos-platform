@@ -414,3 +414,33 @@ test('a refund before the request makes the receipt ineligible; a repair before 
   await decide(c, reqB.id, 'applied', c.admin2)
   await assert.rejects(() => api.refundPayment(keyed(c.admin3, 'rr-race-refund-2'), { paymentId: b.id, amount: '10', reason: 'part given back' }), code('payment_not_live'))
 })
+
+test('the repair page finds an exact receipt, offers the request, then the decision, to administrators only (P1-03f)', async () => {
+  const { pages } = await import('./pages')
+  const page = pages.find((p) => p.path === '/receipt-repairs')
+  assert.ok(page, 'the repair page is registered')
+  assert.deepEqual([...page.roles!].sort(), ['institution_admin', 'super_admin'])
+
+  const c = await campus(false)
+  await invoiced(c)
+  const p = await legacyReversed(c)
+  const load = async (by: Actor, no?: string) =>
+    (await page.load!(by as never, new Request('https://x/m/fees/receipt-repairs' + (no ? `?receiptNo=${encodeURIComponent(no)}` : '')))) as Record<string, unknown>
+  const forms = (data: Record<string, unknown>) => page.sections(data as never).filter((s) => s.kind === 'form') as { path: string; fields: { name: string; value?: string }[] }[]
+
+  const found = await load(c.admin, p.receiptNo)
+  const request = forms(found).find((f) => f.path === '/receipt-repairs/request')
+  assert.ok(request, 'a request form for the exact receipt')
+  assert.equal(request.fields.find((f) => f.name === 'paymentId')!.value, p.id)
+  assert.equal(forms(await load(c.admin)).some((f) => f.path === '/receipt-repairs/request'), false, 'no candidate without a number')
+  await assert.rejects(() => load(c.clerk, p.receiptNo), code('forbidden'))
+
+  const req = await api.requestReceiptRepair(keyed(c.admin, 'page-repair-0001'), { paymentId: p.id, reason: 'reversed free-hand before the void existed' })
+  const pending = await load(c.admin2)
+  assert.deepEqual((pending.pending as { id: string }[]).map((x) => x.id), [req.id])
+  assert.ok(forms(pending).some((f) => f.path === '/receipt-repairs/decide'), 'a decision form when something waits')
+  const done = await api.decideReceiptRepair(keyed(c.admin2, 'page-repair-0002'), { repairId: req.id, decision: 'applied', reason: 'checked the journal and the audit trail' })
+  assert.equal(done.decision, 'applied')
+  const l = await studentLedger(c.admin, c.s1, c.termId)
+  assert.equal(JSON.stringify(l).includes('reversed free-hand before'), false, 'the request reason is not shown to the student')
+})
