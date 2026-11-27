@@ -181,6 +181,15 @@ export const chargeCreditSchema = z
   })
   .meta({ id: 'FeeChargeCredit' })
 
+/** A request to void a receipt that was reversed free-hand in Finance (NEW-92, decisions 1131-1133). */
+export const receiptRepairRequestSchema = z
+  .object({ paymentId: uuid, reason: z.string().trim().min(5).max(240) })
+  .meta({ id: 'FeeReceiptRepairRequest' })
+
+export const receiptRepairDecisionSchema = z
+  .object({ repairId: uuid, decision: z.enum(['applied', 'rejected']), reason: z.string().trim().min(5).max(240) })
+  .meta({ id: 'FeeReceiptRepairDecision' })
+
 // --- reads -----------------------------------------------------------------
 
 export const ledgerLineSchema = z
