@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, notLike, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNotNull, isNull, notLike, sql } from 'drizzle-orm'
 import { audit, auditLog, users, withIdempotencyKey, withTenant } from '@campusos/db'
 import {
   assertCanAccessStudent,
@@ -21,6 +21,7 @@ import {
   feePayments,
   feeRefunds,
   feeWaivers,
+  invoiceStudentCharges,
   receiptCounters,
   receiptSeries,
   studentCharges,
@@ -888,6 +889,7 @@ async function issueChunk(
           ),
         )
     }
+    await linkInvoiceChargesWithin(tx, tenant, issued, priced)
     await notify(tx, tenant, {
       userIds: issuedIds,
       moduleId: 'fees',
@@ -899,6 +901,33 @@ async function issueChunk(
   }
 
   return { issued, unchanged }
+}
+
+/**
+ * Which invoice billed which of the student's own charges (P1-03f, decision
+ * 1122): one row per charge each issued invoice priced, older stamped charges
+ * carried again included. A credit note is attributed through it. Only charges
+ * that now carry the stamp and are not cancelled are linked: one cancelled
+ * while the chunk ran was not billed (NEW-91), and the table refuses it.
+ */
+export async function linkInvoiceChargesWithin(
+  tx: Tx,
+  tenant: string,
+  issued: IssuedInvoice[],
+  priced: ReadonlyMap<string, { chargeIds: string[] }>,
+): Promise<void> {
+  const pairs = issued.flatMap((i) => (priced.get(i.studentId)?.chargeIds ?? []).map((chargeId) => ({ invoiceId: i.invoiceId, chargeId })))
+  if (pairs.length === 0) return
+  const billed = new Set(
+    (
+      await tx
+        .select({ id: studentCharges.id })
+        .from(studentCharges)
+        .where(and(inArray(studentCharges.id, [...new Set(pairs.map((p) => p.chargeId))]), isNotNull(studentCharges.invoicedAt), isNull(studentCharges.cancelledAt)))
+    ).map((r) => r.id),
+  )
+  const rows = pairs.filter((p) => billed.has(p.chargeId)).map((p) => ({ institutionId: tenant, ...p }))
+  if (rows.length > 0) await tx.insert(invoiceStudentCharges).values(rows).onConflictDoNothing()
 }
 
 /**
