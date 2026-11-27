@@ -65,7 +65,7 @@ async function today(tx: Tx, tenant: string): Promise<string> {
 /** Promotion records the incoming term start and both destinations in its audit event.
  * The destination membership and source promotion carry the same transaction timestamp.
  * A mark saved before a late promotion stays with the register that took it. */
-async function pupilsOf(tx: Tx, sectionId: string, onDate: string): Promise<Pupil[]> {
+export async function pupilsOf(tx: Tx, sectionId: string, onDate: string): Promise<Pupil[]> {
   return (await tx.execute(sql`
     select u.id, coalesce(u.name, u.email) as name, p.roll_no
       from academic_section_members m
