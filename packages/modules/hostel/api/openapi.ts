@@ -5,14 +5,21 @@ import {
   allocateSchema,
   chargeTermSchema,
   createBlockSchema,
+  dashboardSchema,
+  disciplineRowSchema,
   grantLeaveSchema,
   markSchema,
   myHostelSchema,
+  nightViewSchema,
+  recordDisciplineSchema,
+  residentViewSchema,
   rollCallSchema,
   roomRowSchema,
+  roomViewSchema,
   scanSchema,
   setRoomFeeSchema,
   vacateSchema,
+  withdrawDisciplineSchema,
   visitorInSchema,
   visitorOutSchema,
   visitorRowSchema,
@@ -132,8 +139,66 @@ const presencePaths = {
   },
 }
 
+const scoped = {
+  '403': { description: 'Forbidden; out_of_scope when the resident, room or block is outside your floor or block; no_scope when you have no block assigned', content: json(err) },
+}
+
+/** The warden portal: night view, headcount, resident and room views, discipline (P2-22b). */
+const portalPaths = {
+  [`${base}/night`]: {
+    get: {
+      summary: "Tonight's roll call for a block (and optionally a floor): residents the evidence accounts for, and the exceptions to verify. At most 1,000 residents.",
+      tags: ['hostel'],
+      responses: { '200': { description: 'OK', content: json(nightViewSchema) }, ...scoped, '400': { description: 'Too many residents: choose a floor (too_many)', content: json(err) } },
+    },
+  },
+  [`${base}/dashboard`]: {
+    get: {
+      summary: 'Headcount per block and floor with consent coverage and alerts; ?status= lists the residents with that status (at most 200)',
+      tags: ['hostel'],
+      responses: { '200': { description: 'OK', content: json(dashboardSchema) }, ...scoped },
+    },
+  },
+  [`${base}/residents/view`]: {
+    get: {
+      summary: "One resident for a warden: presence, late-coming, discipline, leave, emergency contact. Logged as a sensitive read.",
+      tags: ['hostel'],
+      responses: { '200': { description: 'OK', content: json(residentViewSchema) }, ...scoped, '404': { description: 'No such resident', content: json(err) } },
+    },
+  },
+  [`${base}/rooms/view`]: {
+    get: {
+      summary: 'One room: who sleeps there and how full it is',
+      tags: ['hostel'],
+      responses: { '200': { description: 'OK', content: json(roomViewSchema) }, ...scoped, '404': { description: 'No such room', content: json(err) } },
+    },
+  },
+  [`${base}/discipline`]: {
+    post: {
+      summary: 'Record a disciplinary point (administrators, the chief warden, or the block warden). A fine raises no charge. Audited.',
+      tags: ['hostel'],
+      requestBody: { content: json(recordDisciplineSchema) },
+      responses: { '200': { description: 'Recorded', content: json(disciplineRowSchema.partial()) }, ...scoped, '404': { description: 'No such resident', content: json(err) } },
+    },
+  },
+  [`${base}/discipline/withdraw`]: {
+    post: {
+      summary: 'Withdraw a disciplinary record (administrators and the chief warden). Audited.',
+      tags: ['hostel'],
+      requestBody: { content: json(withdrawDisciplineSchema) },
+      responses: {
+        '200': { description: 'Withdrawn' },
+        ...scoped,
+        '404': { description: 'No such record', content: json(err) },
+        '409': { description: 'Already withdrawn (already_withdrawn)', content: json(err) },
+      },
+    },
+  },
+}
+
 export const paths = {
   ...presencePaths,
+  ...portalPaths,
   [`${base}/blocks`]: {
     get: {
       summary: 'Hostel blocks',

@@ -216,6 +216,7 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   hostel_visitors: 'export',
   hostel_warden_scopes: 'export',
   hostel_late_passes: 'export',
+  hostel_discipline: 'export',
   hostel_curfew_cases: 'export',
   hostel_presence_log: 'export',
   hostel_policy: 'exclude',
