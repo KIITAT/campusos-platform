@@ -157,102 +157,104 @@ export async function openInvoices(tx: Tx, partyId: string, side: 'receivable' |
 export async function savePayment(actor: Actor, input: unknown) {
   const tenant = requireOperate(actor)
   const data = paymentSchema.parse(input)
-  return withTenant(tenant, (tx) =>
-    named(async () => {
-      const settings = await settingsWithin(tx, tenant)
-      const postingDate = data.postingDate ?? (await localToday(tx, tenant))
-      const bank = await bankAccountWithin(tx, data.accountId, 'the payment')
-      let party: Awaited<ReturnType<typeof partyWithin>> | null = null
-      let side: 'receivable' | 'payable' | null = null
-      if (data.kind === 'transfer') {
-        if (!data.toAccountId) throw new FinanceError(400, 'no_destination', 'say which account it goes to')
-        await bankAccountWithin(tx, data.toAccountId, 'the transfer')
-        if (data.toAccountId === data.accountId) throw new FinanceError(400, 'same_account', 'a transfer goes to another account')
-      } else {
-        if (!data.partyId) throw new FinanceError(400, 'no_party', 'say who it is from or to')
-        party = await partyWithin(tx, data.partyId)
-        side = data.side ?? (data.kind === 'receive' ? 'receivable' : 'payable')
-      }
+  return withTenant(tenant, (tx) => named(() => savePaymentWithin(tx, actor, data)))
+}
 
-      const currency = data.currency ?? bank.currency ?? party?.currency ?? settings.baseCurrency
-      if (bank.currency && bank.currency !== currency) {
-        throw new FinanceError(400, 'bank_currency', `${bank.name} is kept in ${bank.currency}`)
-      }
-      const foreign = currency !== settings.baseCurrency
-      const fcMinor = await minorUnitsOf(tx, tenant, currency)
-      const baseMinor = await minorUnitsOf(tx, tenant, settings.baseCurrency)
-      const exchangeRate = foreign ? (data.exchangeRate ?? (await rateOn(tx, tenant, currency, postingDate))) : '1'
-      const amountFc = amountOf(data.amount, 'the amount', fcMinor)
-      if (amountFc <= 0) throw new FinanceError(400, 'bad_amount', 'the amount is more than nothing')
-      const amountPaise = foreign ? toBase(amountFc, exchangeRate, fcMinor, baseMinor) : amountFc
-      const tdsPaise = amountOf(data.tds, 'the tax deducted')
-      const bankChargesPaise = amountOf(data.bankCharges, 'the bank charges')
-      if (tdsPaise && foreign) throw new FinanceError(400, 'tds_foreign', 'tax is deducted at source in the base currency only')
-      if (tdsPaise && data.kind === 'transfer') throw new FinanceError(400, 'tds_transfer', 'a transfer deducts no tax')
-      if (tdsPaise > 0 && data.kind === 'pay' && !data.tdsSectionId) {
-        throw new FinanceError(400, 'tds_section_required', 'say which TDS section the tax was deducted under')
-      }
+/** A receipt, payment or transfer inside a transaction somebody else opened (P2-24). No role check: the caller has done its own. */
+export async function savePaymentWithin(tx: Tx, actor: Actor, data: z.infer<typeof paymentSchema>) {
+  const tenant = actor.institutionId!
+  const settings = await settingsWithin(tx, tenant)
+  const postingDate = data.postingDate ?? (await localToday(tx, tenant))
+  const bank = await bankAccountWithin(tx, data.accountId, 'the payment')
+  let party: Awaited<ReturnType<typeof partyWithin>> | null = null
+  let side: 'receivable' | 'payable' | null = null
+  if (data.kind === 'transfer') {
+    if (!data.toAccountId) throw new FinanceError(400, 'no_destination', 'say which account it goes to')
+    await bankAccountWithin(tx, data.toAccountId, 'the transfer')
+    if (data.toAccountId === data.accountId) throw new FinanceError(400, 'same_account', 'a transfer goes to another account')
+  } else {
+    if (!data.partyId) throw new FinanceError(400, 'no_party', 'say who it is from or to')
+    party = await partyWithin(tx, data.partyId)
+    side = data.side ?? (data.kind === 'receive' ? 'receivable' : 'payable')
+  }
 
-      // Allocations: as typed, or the oldest open invoices first.
-      const allocations: { invoiceId: string; amountFc: number }[] = []
-      if (party && side) {
-        const typed = data.allocations.filter((a) => a.invoiceId && a.amount)
-        if (typed.length) {
-          for (const a of typed) allocations.push({ invoiceId: a.invoiceId!, amountFc: amountOf(a.amount, 'an allocation', fcMinor) })
-        } else if (data.autoAllocate) {
-          let left = amountFc + tdsPaise
-          for (const o of await openInvoices(tx, party.id, side, currency)) {
-            if (left <= 0) break
-            const take = Math.min(left, o.outstandingFc)
-            allocations.push({ invoiceId: o.id, amountFc: take })
-            left -= take
-          }
-        }
-      }
+  const currency = data.currency ?? bank.currency ?? party?.currency ?? settings.baseCurrency
+  if (bank.currency && bank.currency !== currency) {
+    throw new FinanceError(400, 'bank_currency', `${bank.name} is kept in ${bank.currency}`)
+  }
+  const foreign = currency !== settings.baseCurrency
+  const fcMinor = await minorUnitsOf(tx, tenant, currency)
+  const baseMinor = await minorUnitsOf(tx, tenant, settings.baseCurrency)
+  const exchangeRate = foreign ? (data.exchangeRate ?? (await rateOn(tx, tenant, currency, postingDate))) : '1'
+  const amountFc = amountOf(data.amount, 'the amount', fcMinor)
+  if (amountFc <= 0) throw new FinanceError(400, 'bad_amount', 'the amount is more than nothing')
+  const amountPaise = foreign ? toBase(amountFc, exchangeRate, fcMinor, baseMinor) : amountFc
+  const tdsPaise = amountOf(data.tds, 'the tax deducted')
+  const bankChargesPaise = amountOf(data.bankCharges, 'the bank charges')
+  if (tdsPaise && foreign) throw new FinanceError(400, 'tds_foreign', 'tax is deducted at source in the base currency only')
+  if (tdsPaise && data.kind === 'transfer') throw new FinanceError(400, 'tds_transfer', 'a transfer deducts no tax')
+  if (tdsPaise > 0 && data.kind === 'pay' && !data.tdsSectionId) {
+    throw new FinanceError(400, 'tds_section_required', 'say which TDS section the tax was deducted under')
+  }
 
-      const header = {
-        kind: data.kind,
-        partyId: party?.id ?? null,
-        side,
-        postingDate,
-        accountId: bank.id,
-        toAccountId: data.kind === 'transfer' ? data.toAccountId! : null,
-        currency,
-        exchangeRate,
-        amountFc,
-        amountPaise,
-        tdsPaise,
-        tdsSectionId: data.tdsSectionId ?? null,
-        bankChargesPaise,
-        mode: data.mode,
-        instrumentNo: data.instrumentNo ?? null,
-        instrumentDate: data.instrumentDate ?? null,
-        reference: data.reference ?? null,
-        memo: data.memo ?? (side === 'receivable' && data.kind === 'pay' ? 'Refund' : null),
-        costCenter: data.costCenter ?? null,
-        fundId: data.fundId ?? null,
+  // Allocations: as typed, or the oldest open invoices first.
+  const allocations: { invoiceId: string; amountFc: number }[] = []
+  if (party && side) {
+    const typed = data.allocations.filter((a) => a.invoiceId && a.amount)
+    if (typed.length) {
+      for (const a of typed) allocations.push({ invoiceId: a.invoiceId!, amountFc: amountOf(a.amount, 'an allocation', fcMinor) })
+    } else if (data.autoAllocate) {
+      let left = amountFc + tdsPaise
+      for (const o of await openInvoices(tx, party.id, side, currency)) {
+        if (left <= 0) break
+        const take = Math.min(left, o.outstandingFc)
+        allocations.push({ invoiceId: o.id, amountFc: take })
+        left -= take
       }
-      let id = data.paymentId
-      if (id) {
-        const [row] = await tx.select().from(payments).where(eq(payments.id, id)).for('update')
-        if (!row) throw new FinanceError(404, 'no_such_payment', 'no such payment')
-        if (row.docstatus !== 'draft') throw new FinanceError(409, 'not_a_draft', 'only a draft is edited')
-        await tx.update(payments).set(header).where(eq(payments.id, id))
-        await tx.delete(paymentAllocations).where(eq(paymentAllocations.paymentId, id))
-      } else {
-        const [row] = await tx
-          .insert(payments)
-          .values({ ...header, institutionId: tenant, createdBy: actor.id })
-          .returning({ id: payments.id })
-        id = row!.id
-      }
-      if (allocations.length) {
-        await tx.insert(paymentAllocations).values(allocations.map((a) => ({ ...a, institutionId: tenant, paymentId: id! })))
-      }
-      if (data.submit) return submitPaymentWithin(tx, actor, id!)
-      return { id, notice: 'Saved as a draft.', next: `/m/finance/payment?id=${id}` }
-    }),
-  )
+    }
+  }
+
+  const header = {
+    kind: data.kind,
+    partyId: party?.id ?? null,
+    side,
+    postingDate,
+    accountId: bank.id,
+    toAccountId: data.kind === 'transfer' ? data.toAccountId! : null,
+    currency,
+    exchangeRate,
+    amountFc,
+    amountPaise,
+    tdsPaise,
+    tdsSectionId: data.tdsSectionId ?? null,
+    bankChargesPaise,
+    mode: data.mode,
+    instrumentNo: data.instrumentNo ?? null,
+    instrumentDate: data.instrumentDate ?? null,
+    reference: data.reference ?? null,
+    memo: data.memo ?? (side === 'receivable' && data.kind === 'pay' ? 'Refund' : null),
+    costCenter: data.costCenter ?? null,
+    fundId: data.fundId ?? null,
+  }
+  let id = data.paymentId
+  if (id) {
+    const [row] = await tx.select().from(payments).where(eq(payments.id, id)).for('update')
+    if (!row) throw new FinanceError(404, 'no_such_payment', 'no such payment')
+    if (row.docstatus !== 'draft') throw new FinanceError(409, 'not_a_draft', 'only a draft is edited')
+    await tx.update(payments).set(header).where(eq(payments.id, id))
+    await tx.delete(paymentAllocations).where(eq(paymentAllocations.paymentId, id))
+  } else {
+    const [row] = await tx
+      .insert(payments)
+      .values({ ...header, institutionId: tenant, createdBy: actor.id })
+      .returning({ id: payments.id })
+    id = row!.id
+  }
+  if (allocations.length) {
+    await tx.insert(paymentAllocations).values(allocations.map((a) => ({ ...a, institutionId: tenant, paymentId: id! })))
+  }
+  if (data.submit) return submitPaymentWithin(tx, actor, id!)
+  return { id, notice: 'Saved as a draft.', next: `/m/finance/payment?id=${id}` }
 }
 
 export async function submitPayment(actor: Actor, input: unknown) {
@@ -273,7 +275,7 @@ export function approvalViewOfPayment(p: typeof payments.$inferSelect, allocs: {
   }
 }
 
-async function submitPaymentWithin(tx: Tx, actor: Actor, paymentId: string) {
+export async function submitPaymentWithin(tx: Tx, actor: Actor, paymentId: string) {
   const tenant = actor.institutionId!
   const [p] = await tx.select().from(payments).where(eq(payments.id, paymentId)).for('update')
   if (!p) throw new FinanceError(404, 'no_such_payment', 'no such payment')

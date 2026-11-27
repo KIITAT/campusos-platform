@@ -178,6 +178,8 @@ export interface DraftLine {
   orderLineId?: string | null
   receiptLineId?: string | null
   itcEligible?: boolean
+  /** Used only when the line has no finance item; an item's own code wins. */
+  hsnSac?: string | null
 }
 
 export interface DraftInvoice {
@@ -378,7 +380,7 @@ export async function computeInvoice(
       seq: i + 1,
       itemId: item?.id ?? null,
       description,
-      hsnSac: item?.hsnSac ?? null,
+      hsnSac: item?.hsnSac ?? l.hsnSac ?? null,
       qtyMilli: l.qtyMilli,
       uom: item?.uom ?? null,
       rateFc: l.rateFc,
@@ -670,8 +672,17 @@ function signed(accountId: string, v: number, extra: Omit<GlLine, 'accountId' | 
   return { accountId, debitPaise: v > 0 ? v : 0, creditPaise: v < 0 ? -v : 0, ...extra }
 }
 
-export async function submitWithin(tx: Tx, actor: Actor, invoiceId: string, overrideCreditLimit = false) {
+/** What a caller that numbers its own documents may pass (P2-24): its number, and the totals it printed. */
+export interface SubmitOptions {
+  number?: string
+  expect?: { totalPaise: number; taxPaise: number }
+}
+
+export async function submitWithin(tx: Tx, actor: Actor, invoiceId: string, overrideCreditLimit = false, opts: SubmitOptions = {}) {
   const tenant = actor.institutionId!
+  if (opts.number !== undefined && !/^[A-Z0-9/-]{1,16}$/.test(opts.number)) {
+    throw new FinanceError(400, 'bad_number', 'a document number is up to 16 letters, digits, / and -')
+  }
   const [draftRow] = await tx.select().from(invoices).where(eq(invoices.id, invoiceId)).for('update')
   if (!draftRow) throw new FinanceError(404, 'no_such_invoice', 'no such invoice')
   if (draftRow.docstatus !== 'draft') throw new FinanceError(409, 'not_a_draft', 'that invoice is not a draft')
@@ -705,10 +716,14 @@ export async function submitWithin(tx: Tx, actor: Actor, invoiceId: string, over
         orderLineId: l.orderLineId,
         receiptLineId: l.receiptLineId,
         itcEligible: l.itcEligible,
+        hsnSac: l.hsnSac,
       })),
     },
     invoiceId,
   )
+  if (opts.expect && (c.header.totalPaise !== opts.expect.totalPaise || c.taxes.reduce((n, t) => n + t.taxPaise, 0) !== opts.expect.taxPaise)) {
+    throw new FinanceError(409, 'snapshot_mismatch', 'the books would show different tax from the bill')
+  }
   await tx.update(invoices).set(c.header).where(eq(invoices.id, invoiceId))
   await writeComputed(tx, tenant, invoiceId, c)
   const [inv] = await tx.select().from(invoices).where(eq(invoices.id, invoiceId))
@@ -737,7 +752,7 @@ export async function submitWithin(tx: Tx, actor: Actor, invoiceId: string, over
     }
   }
 
-  const number = await nextNumber(tx, tenant, seriesOf(inv!.kind, inv!.isReturn), inv!.postingDate)
+  const number = opts.number ?? (await nextNumber(tx, tenant, seriesOf(inv!.kind, inv!.isReturn), inv!.postingDate))
   const fc = inv!.currency !== (await settingsWithin(tx, tenant)).baseCurrency
   const partyFc = fc ? { currency: inv!.currency, exchangeRate: inv!.exchangeRate } : {}
   const gl: GlLine[] = []
@@ -1169,77 +1184,87 @@ export const returnSchema = z
 export async function makeReturn(actor: Actor, input: unknown) {
   const tenant = requireOperate(actor)
   const data = returnSchema.parse(input)
-  return withTenant(tenant, (tx) =>
-    named(async () => {
-      const [inv] = await tx.select().from(invoices).where(eq(invoices.id, data.invoiceId))
-      if (!inv) throw new FinanceError(404, 'no_such_invoice', 'no such invoice')
-      if (inv.docstatus !== 'submitted' || inv.isReturn) {
-        throw new FinanceError(409, 'not_returnable', 'only a submitted invoice is returned against')
-      }
-      const ls = await tx.select().from(invoiceLines).where(eq(invoiceLines.invoiceId, inv.id)).orderBy(asc(invoiceLines.seq))
-      // What earlier returns have already taken back, line by line.
-      const back = await tx
-        .select({ itemId: invoiceLines.itemId, description: invoiceLines.description, qty: invoiceLines.qtyMilli })
-        .from(invoiceLines)
-        .innerJoin(invoices, eq(invoices.id, invoiceLines.invoiceId))
-        .where(and(eq(invoices.returnAgainst, inv.id), ne(invoices.docstatus, 'cancelled')))
-      const taken = (l: (typeof ls)[number]) =>
-        back.filter((b) => b.itemId === l.itemId && b.description === l.description).reduce((n, b) => n + b.qty, 0)
+  return withTenant(tenant, (tx) => named(() => makeReturnWithin(tx, actor, data)))
+}
 
-      const wanted = new Map(
-        data.lines.filter((l) => l.lineId && l.qty).map((l) => [l.lineId!, parseQty(l.qty)]),
-      )
-      const lines: DraftLine[] = []
-      for (const l of ls) {
-        const left = l.qtyMilli - taken(l)
-        const qty = data.lines.length ? (wanted.get(l.id) ?? 0) : left
-        if (qty === null || qty < 0) throw new FinanceError(400, 'bad_qty', 'a quantity is not a quantity')
-        if (qty === 0) continue
-        if (qty > left) {
-          throw new FinanceError(409, 'over_return', `only ${formatQty(left)} of ${l.description} is left to return`)
-        }
-        lines.push({
-          itemId: l.itemId,
-          description: l.description,
-          qtyMilli: qty,
-          rateFc: l.rateFc,
-          discountBp: l.discountBp,
-          taxTemplateId: l.taxTemplateId,
-          accountId: l.accountId,
-          costCenter: l.costCenter,
-          fundId: l.fundId,
-          warehouseId: l.warehouseId,
-          batchId: l.batchId,
-          serials: l.serials ? l.serials.slice(0, qty / 1000) : null,
-          orderLineId: l.orderLineId,
-          receiptLineId: l.receiptLineId,
-          itcEligible: l.itcEligible,
-        })
-      }
-      if (lines.length === 0) throw new FinanceError(409, 'nothing_to_return', 'nothing is left to return on it')
+/** A return inside a transaction somebody else opened (P2-24): its own number, a snapshot guard, a source reference. */
+export async function makeReturnWithin(
+  tx: Tx,
+  actor: Actor,
+  data: z.infer<typeof returnSchema>,
+  opts: { number?: string; expect?: { totalPaise: number; taxPaise: number }; sourceModule?: string; sourceRef?: string } = {},
+) {
+  const tenant = actor.institutionId!
+  const [inv] = await tx.select().from(invoices).where(eq(invoices.id, data.invoiceId))
+  if (!inv) throw new FinanceError(404, 'no_such_invoice', 'no such invoice')
+  if (inv.docstatus !== 'submitted' || inv.isReturn) {
+    throw new FinanceError(409, 'not_returnable', 'only a submitted invoice is returned against')
+  }
+  const ls = await tx.select().from(invoiceLines).where(eq(invoiceLines.invoiceId, inv.id)).orderBy(asc(invoiceLines.seq))
+  // What earlier returns have already taken back, line by line.
+  const back = await tx
+    .select({ itemId: invoiceLines.itemId, description: invoiceLines.description, qty: invoiceLines.qtyMilli })
+    .from(invoiceLines)
+    .innerJoin(invoices, eq(invoices.id, invoiceLines.invoiceId))
+    .where(and(eq(invoices.returnAgainst, inv.id), ne(invoices.docstatus, 'cancelled')))
+  const taken = (l: (typeof ls)[number]) =>
+    back.filter((b) => b.itemId === l.itemId && b.description === l.description).reduce((n, b) => n + b.qty, 0)
 
-      const id = await saveDraftWithin(tx, tenant, actor.id, {
-        kind: inv.kind,
-        isReturn: true,
-        returnAgainst: inv.id,
-        partyId: inv.partyId,
-        postingDate: data.postingDate ?? null,
-        currency: inv.currency,
-        exchangeRate: inv.exchangeRate,
-        placeOfSupply: inv.placeOfSupply,
-        reverseCharge: inv.reverseCharge,
-        updateStock: inv.updateStock,
-        warehouseId: inv.warehouseId,
-        tdsSectionId: inv.tdsSectionId,
-        costCenter: inv.costCenter,
-        fundId: inv.fundId,
-        memo: data.memo ?? `Return against ${inv.number}`,
-        lines,
-      })
-      if (data.submit) return submitWithin(tx, actor, id)
-      return { id, notice: 'Return saved as a draft.', next: `/m/finance/invoice?id=${id}` }
-    }),
+  const wanted = new Map(
+    data.lines.filter((l) => l.lineId && l.qty).map((l) => [l.lineId!, parseQty(l.qty)]),
   )
+  const lines: DraftLine[] = []
+  for (const l of ls) {
+    const left = l.qtyMilli - taken(l)
+    const qty = data.lines.length ? (wanted.get(l.id) ?? 0) : left
+    if (qty === null || qty < 0) throw new FinanceError(400, 'bad_qty', 'a quantity is not a quantity')
+    if (qty === 0) continue
+    if (qty > left) {
+      throw new FinanceError(409, 'over_return', `only ${formatQty(left)} of ${l.description} is left to return`)
+    }
+    lines.push({
+      itemId: l.itemId,
+      description: l.description,
+      qtyMilli: qty,
+      rateFc: l.rateFc,
+      discountBp: l.discountBp,
+      taxTemplateId: l.taxTemplateId,
+      accountId: l.accountId,
+      costCenter: l.costCenter,
+      fundId: l.fundId,
+      warehouseId: l.warehouseId,
+      batchId: l.batchId,
+      serials: l.serials ? l.serials.slice(0, qty / 1000) : null,
+      orderLineId: l.orderLineId,
+      receiptLineId: l.receiptLineId,
+      itcEligible: l.itcEligible,
+      hsnSac: l.hsnSac,
+    })
+  }
+  if (lines.length === 0) throw new FinanceError(409, 'nothing_to_return', 'nothing is left to return on it')
+
+  const id = await saveDraftWithin(tx, tenant, actor.id, {
+    kind: inv.kind,
+    isReturn: true,
+    returnAgainst: inv.id,
+    partyId: inv.partyId,
+    postingDate: data.postingDate ?? null,
+    currency: inv.currency,
+    exchangeRate: inv.exchangeRate,
+    placeOfSupply: inv.placeOfSupply,
+    reverseCharge: inv.reverseCharge,
+    updateStock: inv.updateStock,
+    warehouseId: inv.warehouseId,
+    tdsSectionId: inv.tdsSectionId,
+    costCenter: inv.costCenter,
+    fundId: inv.fundId,
+    memo: data.memo ?? `Return against ${inv.number}`,
+    sourceModule: opts.sourceModule ?? null,
+    sourceRef: opts.sourceRef ?? null,
+    lines,
+  })
+  if (data.submit) return submitWithin(tx, actor, id, false, { number: opts.number, expect: opts.expect })
+  return { id, notice: 'Return saved as a draft.', next: `/m/finance/invoice?id=${id}` }
 }
 
 // --- reading -----------------------------------------------------------------------

@@ -85,7 +85,7 @@ async function draft(b: Books, tx: Parameters<Parameters<typeof withTenant>[1]>[
 }
 
 const counterOf = (b: Books) =>
-  withTenant(b.id, async (tx) => Number(((await tx.execute(sql`select coalesce(sum(last_value),0)::int as c from finance_series_counters where institution_id = ${b.id} and series = 'sales_invoice'`)).rows[0] as { c: number }).c))
+  withTenant(b.id, async (tx) => Number(((await tx.execute(sql`select coalesce(sum(last_value),0)::int as c from finance_series_counters where institution_id = ${b.id} and doc_type like 'sales%'`)).rows[0] as { c: number }).c))
 
 test('an invoice submitted with an external number keeps it', async () => {
   const b = await books()
@@ -132,7 +132,7 @@ test('a credit note takes an external number and the guard', async () => {
   const ok = await withTenant(b.id, async (tx) => {
     const id = await draft(b, tx)
     await submitWithin(tx, b.admin, id, false, { number: 'PSA-2627-000003', expect: { totalPaise: 10500, taxPaise: 500 } })
-    const out = await makeReturnWithin(tx, b.admin, { invoiceId: id, submit: true, lines: [] }, {
+    const out = await makeReturnWithin(tx, b.admin, { invoiceId: id, submit: true, lines: [], memo: undefined }, {
       number: 'PSAC-2627-000001',
       expect: { totalPaise: 10500, taxPaise: 500 },
       sourceModule: 'pos',
@@ -148,7 +148,7 @@ test('a credit note takes an external number and the guard', async () => {
     withTenant(b.id, async (tx) => {
       const id = await draft(b, tx)
       await submitWithin(tx, b.admin, id, false, { number: 'PSA-2627-000004' })
-      await makeReturnWithin(tx, b.admin, { invoiceId: id, submit: true, lines: [] }, { number: 'PSAC-2627-000002', expect: { totalPaise: 1, taxPaise: 1 } })
+      await makeReturnWithin(tx, b.admin, { invoiceId: id, submit: true, lines: [], memo: undefined }, { number: 'PSAC-2627-000002', expect: { totalPaise: 1, taxPaise: 1 } })
     }),
     (e) => code(e) === 'snapshot_mismatch',
   )
@@ -217,7 +217,7 @@ test('a line with no item keeps its HSN through submit and return', async () => 
     const [line] = await tx.select().from(invoiceLines).where(eq(invoiceLines.invoiceId, id))
     const today = new Date().toISOString().slice(0, 10)
     const summary = await hsnSummary(tx, 'sales', '2000-01-01', '2999-12-31')
-    const ret = await makeReturnWithin(tx, b.admin, { invoiceId: id, submit: true, lines: [] }, { number: 'PSAC-2627-000003' })
+    const ret = await makeReturnWithin(tx, b.admin, { invoiceId: id, submit: true, lines: [], memo: undefined }, { number: 'PSAC-2627-000003' })
     const [rline] = await tx.select().from(invoiceLines).where(eq(invoiceLines.invoiceId, (ret as { id: string }).id))
     void today
     return { line, summary, rline }
