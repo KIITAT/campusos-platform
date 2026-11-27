@@ -7,7 +7,8 @@ export interface Picked { groupId: string; modifierId: string; name: string; del
 export interface ComboComponent { itemId: string; variantId: string | null; qty: number; sharePaise: number; name: string }
 
 /** The unit rate of one line: the variant's price (or the item's) plus the chosen modifiers, after the item's rules. */
-export function priceLine(item: MenuItem, variant: MenuVariant | null, groups: GroupRule[], picked: Picked[], _qty: number) {
+export function priceLine(item: MenuItem, variant: MenuVariant | null, groups: GroupRule[], picked: Picked[], qty: number) {
+  if (!(qty >= 1)) fail('bad_state')
   if (item.hasVariants && !variant) fail('need_variant')
   const seen = new Set<string>()
   for (const p of picked) {

@@ -77,7 +77,7 @@ export const pages: PluginPage[] = [
       return { items: m.items, variants: flat, combos: m.combos, groups: m.items.flatMap((i) => i.groups), history: await api.menuHistory(actor, {}),
         itemOptions: options(m.items.map((i) => ({ id: i.id, label: i.name }))), stationOptions: options((await api.getLayout(actor)).stations.map((s) => ({ id: s.id as string, label: s.name as string }))) }
     },
-    sections: (data) => [
+    sections: () => [
       table('Items', 'items', [{ key: 'code', label: 'Code' }, { key: 'name', label: 'Item' }, { key: 'category', label: 'Category' }, { key: 'pricePaise', label: 'Price', kind: 'money' }, { key: 'rev', label: 'Revision' }]),
       form('Save item', '/item/save', [field('code', 'Code'), field('name', 'Name'), field('category', 'Category'), field('pricePaise', 'Price (paise, before tax)', 'number'), select('stationId', 'Station', 'stationOptions'), field('hsnSac', 'HSN or SAC', 'text', true), field('taxTemplateId', 'Tax template id', 'text', true), field('financeItemId', 'Finance item id', 'text', true)], ADMIN),
       table('Variants', 'variants', [{ key: 'item', label: 'Item' }, { key: 'name', label: 'Variant' }, { key: 'pricePaise', label: 'Price', kind: 'money' }]),

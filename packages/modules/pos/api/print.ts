@@ -72,8 +72,9 @@ export async function printEstimate(actor: Actor, input: unknown) {
     if (!isManager(cap) && (await sessionIdOf(tx, actor))?.id !== o.sessionId) fail('forbidden')
     const copyNo = await nextCopy(tx, tenant, 'estimate', d.orderId, actor)
     const frozen = await frozenLines(tx, d.orderId, o.discountBp)
-    let preview: number | null = null
-    try { preview = frozen.length ? (await buildBill(tx, tenant, outlet, frozen, (await one<{ d: string }>(tx, sql`select current_date::text as d`))!.d)).totalPaise : null } catch { preview = null }
+    const preview = await (async () => {
+      try { return frozen.length ? (await buildBill(tx, tenant, outlet, frozen, (await one<{ d: string }>(tx, sql`select current_date::text as d`))!.d)).totalPaise : null } catch { return null }
+    })()
     return {
       kind: 'estimate', notATaxInvoice: true, label: 'ESTIMATE - NOT A TAX INVOICE', copyNo, duplicate: copyNo > 1, outlet: { name: outlet.name }, orderNo: o.orderNo, channel: o.channel, tableCode: o.tableCode,
       lines: frozen.map((l) => ({ name: l.name, detail: l.detail, qty: l.qtyMilli / 1000, ratePaise: l.ratePaise })), discountBp: o.discountBp, previewTotalPaise: preview,
