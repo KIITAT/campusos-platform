@@ -129,3 +129,8 @@ export const consentStateSchema = z
 export const documentChallengeSchema = z
   .strictObject({ requestId: z.uuid(), documentId: z.uuid().optional() })
   .meta({ id: 'DocumentChallenge' })
+
+/** The host's mail route for a Restaurant POS receipt (P2-24). The address is never echoed. */
+export const posReceiptEmailSchema = z
+  .strictObject({ billId: z.uuid(), address: z.string().trim().min(3).max(254) })
+  .meta({ id: 'PosReceiptEmailRequest' })

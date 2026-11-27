@@ -26,6 +26,7 @@ import admissions from '@campusos/module-admissions/plugin'
 import alumni from '@campusos/module-alumni/plugin'
 import crm from '@campusos/module-crm/plugin'
 import documents from '@campusos/module-documents/plugin'
+import pos from '@campusos/module-pos/plugin'
 import helpdesk from '@campusos/module-helpdesk/plugin'
 import placement from '@campusos/module-placement/plugin'
 import projects from '@campusos/module-projects/plugin'
@@ -62,6 +63,7 @@ const PLUGINS: Plugin[] = [
   alumni,
   crm,
   documents,
+  pos,
   helpdesk,
   placement,
   projects,
@@ -169,7 +171,8 @@ test('the whole product still answers the same number of endpoints', () => {
   // P1-02b: +1 (notices: POST /preferences/email, the notification e-mail opt-out)
   // P2-23: +2 (finance: approvals feed; academic: years)
   // P1-03d: +3 (fees: late-fee rules, listed, added, removed)
-  assert.equal(total, 885, `expected 885 endpoints across all modules, found ${total}`)
+  // P2-24: +72 (pos: outlet, menu, orders, kitchen, billing, credits, registers, reports, print, guests, posting)
+  assert.equal(total, 957, `expected 957 endpoints across all modules, found ${total}`)
 })
 
 test('a longer path is never swallowed by a shorter one', () => {

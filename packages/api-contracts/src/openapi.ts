@@ -5,6 +5,7 @@ import {
   assignRoleSchema,
   consentStateSchema,
   documentChallengeSchema,
+  posReceiptEmailSchema,
   createInstitutionSchema,
   eraseUserSchema,
   errorSchema,
@@ -229,6 +230,21 @@ export const coreDocument = createDocument({
           '409': { description: 'Request closed, expired, not yet downloaded, or too soon', content: json(errorSchema) },
           '429': { description: 'Too many attempts; see Retry-After', content: json(errorSchema) },
           '503': { description: 'Confirmation email is unavailable', content: json(errorSchema) },
+        },
+      },
+    },
+    '/api/v1/pos/receipt-email': {
+      post: {
+        summary: 'E-mail a Restaurant POS receipt to the address given',
+        description:
+          'A host route: the POS module records the request and builds a plain-text receipt; this sends it over the ' +
+          'existing mail configuration. Same-origin browser requests with a session only. Answers with a fixed notice, never the address.',
+        requestBody: { content: json(posReceiptEmailSchema) },
+        responses: {
+          '200': { description: 'Receipt sent' },
+          '403': { description: 'Forbidden', content: json(errorSchema) },
+          '429': { description: 'Too many attempts; see Retry-After', content: json(errorSchema) },
+          '503': { description: 'Receipt e-mail is unavailable', content: json(errorSchema) },
         },
       },
     },

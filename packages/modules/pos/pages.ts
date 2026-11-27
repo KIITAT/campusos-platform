@@ -21,13 +21,19 @@ export const pages: PluginPage[] = [
       return { rollup, registers: rollup.registers }
     },
     sections: (data) => {
-      const r = data.rollup as { date: string; registers: Record<string, unknown>[]; outlet: Record<string, number> }
+      const r = data.rollup as { date?: string; outlet?: Record<string, number> }
+      const out = r.outlet ?? {}
       return [
         { kind: 'shortcuts', items: [{ label: 'Open the till', href: '/m/pos/till', description: 'Take orders and payments' }, { label: 'Register', href: '/m/pos/session', description: 'Open, count and close the drawer' }] },
-        { kind: 'figures', title: `Trading day ${r.date}`, figures: [{ label: 'Bills', value: String(r.outlet.bills) }, { label: 'Net of credits (paise)', value: String(r.outlet.totalPaise) }, { label: 'Credits (paise)', value: String(r.outlet.creditsTotalPaise) }] },
+        { kind: 'figures', title: `Trading day ${r.date ?? ''}`, figures: [{ label: 'Bills', value: String(out.bills ?? 0) }, { label: 'Net of credits (paise)', value: String(out.totalPaise ?? 0) }, { label: 'Credits (paise)', value: String(out.creditsTotalPaise ?? 0) }] },
         table('Registers', 'registers', [{ key: 'code', label: 'Register' }, { key: 'bills', label: 'Bills' }, { key: 'totalPaise', label: 'Net of credits', kind: 'money' }, { key: 'variancePaise', label: 'Cash difference', kind: 'money' }, status('state')]),
       ]
     },
+  }),
+  screen({
+    path: '/till', title: 'Till', menu: 'Till', roles: [...STAFF],
+    load: async () => ({}),
+    sections: () => [{ kind: 'note', text: 'The till is a full-screen page. If it did not open, use the link below.' }, { kind: 'shortcuts', items: [{ label: 'Open the till', href: '/m/pos/till', description: 'Orders, kitchen tickets and payment' }] }],
   }),
   screen({
     path: '/setup', title: 'POS setup', menu: 'POS setup', roles: [...ADMIN],
@@ -105,7 +111,7 @@ export const pages: PluginPage[] = [
     sections: (data) => {
       const id = data.billId as string
       return [
-        form('Search bills', '/bills', [field('q', 'Bill number starts with', 'text', true), field('from', 'From', 'date', true), field('to', 'To', 'date', true)]),
+        { ...form('Search bills', '/bills', [field('q', 'Bill number starts with', 'text', true), field('from', 'From', 'date', true), field('to', 'To', 'date', true)]), method: 'GET' as const },
         table('Bills', 'bills', [{ key: 'number', label: 'Number', kind: 'code', href: '/m/pos/bills?billId={id}' }, { key: 'businessDate', label: 'Date', kind: 'date' }, { key: 'channel', label: 'Channel' }, { key: 'totalPaise', label: 'Total', kind: 'money' },
           { key: 'registerCode', label: 'Register' }, { key: 'postingStatus', label: 'Books', kind: 'status' }, { key: 'creditedPaise', label: 'Credited', kind: 'money' }]),
         ...(id ? [
@@ -165,7 +171,7 @@ export const pages: PluginPage[] = [
       return { ...r, sales: await api.salesReport(actor, r), items: await api.itemsReport(actor, r), tenders: (await api.tendersReport(actor, r)).methods, tax: await api.taxReport(actor, r), series: await api.seriesReport(actor, { registerId: r.registerId }), loyalty: [await api.loyaltyReport(actor, { from: r.from, to: r.to })] }
     },
     sections: () => [
-      form('Date range', '/reports', [field('from', 'From', 'date', true), field('to', 'To', 'date', true), field('registerId', 'Register id', 'text', true)]),
+      { ...form('Date range', '/reports', [field('from', 'From', 'date', true), field('to', 'To', 'date', true), field('registerId', 'Register id', 'text', true)]), method: 'GET' as const },
       table('Sales', 'sales', [{ key: 'date', label: 'Date', kind: 'date' }, { key: 'channel', label: 'Channel' }, { key: 'register', label: 'Register' }, { key: 'bills', label: 'Bills' }, { key: 'totalPaise', label: 'Total', kind: 'money' }, { key: 'creditPaise', label: 'Credits', kind: 'money' }, { key: 'netOfCreditsPaise', label: 'Net of credits', kind: 'money' }]),
       table('Items', 'items', [{ key: 'name', label: 'Item' }, { key: 'qtyMilli', label: 'Quantity (thousandths)' }, { key: 'netPaise', label: 'Value', kind: 'money' }]),
       table('Tenders', 'tenders', [{ key: 'date', label: 'Date', kind: 'date' }, { key: 'register', label: 'Register' }, { key: 'method', label: 'Method' }, { key: 'amountPaise', label: 'Amount', kind: 'money' }, { key: 'unmatched', label: 'Unmatched' }]),
