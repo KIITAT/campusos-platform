@@ -194,7 +194,7 @@ export const summaryPages: PluginPage[] = [
         ...(v.kept.length
           ? [{
               kind: 'note' as const,
-              text: `Marks saved here before the class was promoted stay as they are and cannot be changed here: ${v.kept.map((k) => `${k.label} (${k.present ? 'present' : 'absent'})`).join(', ')}.`,
+              text: `Marks saved here for pupils no longer on this register stay as they are and cannot be changed here: ${v.kept.map((k) => `${k.label} (${k.present ? 'present' : 'absent'})`).join(', ')}.`,
             }]
           : []),
         {
