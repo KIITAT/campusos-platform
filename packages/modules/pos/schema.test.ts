@@ -20,6 +20,7 @@ const says = (e: unknown, what: RegExp) => {
 }
 
 /** An issued bill of the given total with its cash tender, in one owner transaction (the deferred trigger checks at commit). */
+let orderNo = 0
 async function bill(b: Awaited<ReturnType<typeof base>>, r: Awaited<ReturnType<typeof rawOutlet>>, o: { number: string; seq: number; register?: string; total?: number; tender?: number; lines?: number }) {
   const total = o.total ?? 10500
   const net = Math.round(total / 1.05)
@@ -28,7 +29,7 @@ async function bill(b: Awaited<ReturnType<typeof base>>, r: Awaited<ReturnType<t
   const checkoutId = crypto.randomUUID()
   await authDb.transaction(async (tx) => {
     await tx.execute(sql`insert into pos_orders (id, institution_id, outlet_id, channel, status, business_date, order_no, created_by, opened_session_id)
-      values (${orderId}, ${b.id}, ${r.outlet}, 'takeaway', 'billed', current_date, ${o.seq}, ${b.admin.id}, ${r.session})`)
+      values (${orderId}, ${b.id}, ${r.outlet}, 'takeaway', 'billed', current_date, ${++orderNo}, ${b.admin.id}, ${r.session})`)
     await tx.execute(sql`insert into pos_checkouts (id, institution_id, outlet_id, order_id, order_version, session_id, register_id, total_paise, status, created_by, closed_at)
       values (${checkoutId}, ${b.id}, ${r.outlet}, ${orderId}, 2, ${r.session}, ${r.register}, ${total}, 'completed', ${b.admin.id}, now())`)
     await tx.execute(sql`insert into pos_bills (id, institution_id, outlet_id, register_id, session_id, order_id, checkout_id, number, series_scope, seq, business_date, issued_by,
@@ -37,6 +38,8 @@ async function bill(b: Awaited<ReturnType<typeof base>>, r: Awaited<ReturnType<t
         'takeaway', ${o.seq}, 'Raw', '29AABCU9603R1ZM', '29', '12345678901234', '29', ${net}, ${total - net}, 0, ${total}, ${'a'.repeat(64)})`)
     await tx.execute(sql`insert into pos_bill_lines (institution_id, bill_id, seq, name, hsn_sac, qty_milli, rate_paise, taxable_paise)
       values (${b.id}, ${id}, 1, 'Tea', '9963', 2000, ${Math.round(net / 2)}, ${net})`)
+    await tx.execute(sql`insert into pos_bill_taxes (institution_id, bill_id, template_id, component, rate_bp, taxable_paise, tax_paise)
+      values (${b.id}, ${id}, gen_random_uuid(), 'CGST', 250, ${net}, ${total - net})`)
     await tx.execute(sql`insert into pos_tenders (institution_id, outlet_id, bill_id, session_id, method, amount_paise, recorded_by)
       values (${b.id}, ${r.outlet}, ${id}, ${r.session}, 'cash', ${o.tender ?? total}, ${b.admin.id})`)
   })
@@ -141,7 +144,7 @@ const credit = (tx: { execute: typeof authDb.execute }, b: Awaited<ReturnType<ty
   const creditId = crypto.randomUUID()
   creditSeq += 1
   return tx.execute(sql`with n as (insert into pos_credit_notes (id, institution_id, outlet_id, bill_id, register_id, number, series_scope, seq, business_date, issued_by, approval_id, reason, net_paise, tax_paise, rounding_paise, total_paise, snapshot_hash)
-      values (${creditId}, ${b.id}, ${r.outlet}, ${c.id}, ${r.register}, ${'XXAC-' + creditSeq + '-' + creditId.slice(0, 4)}, '2627', ${creditSeq + Math.floor(Math.random() * 1e6)}, current_date, ${b.admin.id}, ${c.approval}, 'a spill on the table', ${net}, 0, 0, ${net}, ${'d'.repeat(64)}) returning id)
+      values (${creditId}, ${b.id}, ${r.outlet}, ${c.id}, ${r.register}, ${'XXAC' + String(creditSeq).padStart(6, '0')}, '2627', ${creditSeq + Math.floor(Math.random() * 1e6)}, current_date, ${b.admin.id}, ${c.approval}, 'a spill on the table', ${net}, 0, 0, ${net}, ${'d'.repeat(64)}) returning id)
     insert into pos_credit_lines (institution_id, credit_id, bill_line_id, qty_milli, taxable_paise) select ${b.id}, id, ${c.line}, ${qty}, ${net} from n`)
 }
 
