@@ -24,6 +24,7 @@ interface Campus {
   id: string
   admin: Actor
   admin2: Actor
+  admin3: Actor
   clerk: Actor
   s1: string
   s2: string
@@ -46,6 +47,7 @@ async function campus(solo = true): Promise<Campus> {
       { email: `clerk@${tag}.test`, institutionId: id, role: 'accounts_staff', name: 'Clerk' },
       { email: `s1@${tag}.test`, institutionId: id, role: 'student', name: 'One Student' },
       { email: `s2@${tag}.test`, institutionId: id, role: 'student', name: 'Two Student' },
+      { email: `adm3@${tag}.test`, institutionId: id, role: 'institution_admin', name: 'Adm Three' },
     ])
     .returning({ id: users.id })
   const actor = (k: number, email: string, role: Actor['role']): Actor => ({ id: people[k]!.id, email, role, institutionId: id })
@@ -63,6 +65,7 @@ async function campus(solo = true): Promise<Campus> {
     id,
     admin,
     admin2: actor(1, `adm2@${tag}.test`, 'institution_admin'),
+    admin3: actor(5, `adm3@${tag}.test`, 'institution_admin'),
     clerk: actor(2, `clerk@${tag}.test`, 'accounts_staff'),
     s1: people[3]!.id,
     s2: people[4]!.id,
@@ -401,4 +404,39 @@ test('a charge stamped invoiced but never priced into the invoice is not credite
   await assert.rejects(() => credit(c, raised.id, '50', 'credit-unpriced-1'), code('charge_not_creditable'))
   assert.equal((await notesOf(c)).length, 0)
   assert.equal((await studentLedger(c.admin, c.s1, c.termId)).balancePaise, 10_000, 'the debt is not understated')
+})
+
+test('refunds are capped by the credit the student holds as well as by the receipt (orchestrator decision, review NOTE on NEW-193)', async () => {
+  const c = await campus(false)
+  const ch = await invoicedCharge(c)
+  const p = await recordPayment(c.clerk, { studentId: c.s1, termId: c.termId, amount: '100', method: 'cash' })
+  await credit(c, ch.id, '40', 'credit-refcap-01')
+  const refund = (by: Actor, key: string, amount: string, paymentId = p.id) =>
+    api.refundPayment(keyed(by, key), { paymentId, amount, reason: 'credit note, unused days' })
+  await assert.rejects(() => refund(c.admin2, 'refund-cap-0001', '40.01'), code('refund_exceeds_credit'))
+  await refund(c.admin2, 'refund-cap-0002', '40')
+  // The same credit is not refunded twice, under another key.
+  await assert.rejects(() => refund(c.admin3, 'refund-cap-0003', '40'), code('refund_exceeds_credit'))
+  assert.equal((await studentLedger(c.admin, c.s1, c.termId)).balancePaise, 0)
+  await reconciled(c)
+})
+
+test('two refunds of one credit against two receipts, started together, pay out once', async () => {
+  const c = await campus(false)
+  const ch = await invoicedCharge(c)
+  const a = await recordPayment(c.clerk, { studentId: c.s1, termId: c.termId, amount: '50', method: 'cash' })
+  const b = await recordPayment(c.clerk, { studentId: c.s1, termId: c.termId, amount: '50', method: 'cash' })
+  await credit(c, ch.id, '40', 'credit-refcap-02')
+  let r1!: Promise<unknown>
+  let r2!: Promise<unknown>
+  await holdingTermLock(c.termId, async () => {
+    r1 = api.refundPayment(keyed(c.admin2, 'refund-race-0001'), { paymentId: a.id, amount: '40', reason: 'credit note, unused days' }).then((v: unknown) => ({ ok: v }), (e: unknown) => ({ err: e }))
+    r2 = api.refundPayment(keyed(c.admin3, 'refund-race-0002'), { paymentId: b.id, amount: '40', reason: 'credit note, unused days' }).then((v: unknown) => ({ ok: v }), (e: unknown) => ({ err: e }))
+    await waitForLockWaiters(2)
+  })
+  const results = (await Promise.all([r1, r2])) as { ok?: unknown; err?: { code?: string } }[]
+  assert.equal(results.filter((r) => r.ok).length, 1)
+  assert.equal(results.find((r) => r.err)!.err!.code, 'refund_exceeds_credit')
+  assert.equal((await studentLedger(c.admin, c.s1, c.termId)).balancePaise, 0)
+  await reconciled(c)
 })
