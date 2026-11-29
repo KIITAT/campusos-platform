@@ -763,6 +763,7 @@ export async function visitorIn(actor: Actor, input: unknown) {
 
   return withTenant(tenant, async (tx) => {
     await assertBlockInScope(tx, tenant, actor, d.blockId)
+    if (d.studentId) await assertStudentInScope(tx, tenant, actor, d.studentId)
     const [row] = await tx
       .insert(visitors)
       .values({
