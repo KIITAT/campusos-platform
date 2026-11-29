@@ -387,3 +387,18 @@ test('the office pages: a credit link on invoiced charges for administrators, th
   const theirs = (await office.load!(c.admin as never, new Request(`https://x/m/fees/student?studentId=${c.s1}`))) as Record<string, unknown>
   assert.equal((theirs.creditNotes as unknown[]).length, 1)
 })
+
+test('a charge stamped invoiced but never priced into the invoice is not credited (review NEW-330)', async () => {
+  const c = await campus()
+  await invoicedCharge(c)
+  // What Fees did before NEW-91: a charge raised while the issue priced inherited the invoiced stamp, and was never billed.
+  const raised = await chargeStudent(c.clerk, { studentId: c.s1, termId: c.termId, label: 'Bus, Sem 1', amount: '50' })
+  await authDb.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('app.audit_reason', 'test legacy stamp', true)`)
+    await tx.execute(sql`update fee_student_charges set invoiced_at = now() where id = ${raised.id}::uuid`)
+  })
+  await forgetLinks(c)
+  await assert.rejects(() => credit(c, raised.id, '50', 'credit-unpriced-1'), code('charge_not_creditable'))
+  assert.equal((await notesOf(c)).length, 0)
+  assert.equal((await studentLedger(c.admin, c.s1, c.termId)).balancePaise, 10_000, 'the debt is not understated')
+})
