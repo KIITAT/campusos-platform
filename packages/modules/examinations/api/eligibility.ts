@@ -23,7 +23,7 @@ type Tx = Parameters<Parameters<typeof withTenant>[1]>[0]
 
 export type EligibilityCheck = 'attendance' | 'dues'
 export type EligibilityState = 'not_applicable' | 'passed' | 'failed' | 'unavailable' | 'waived'
-export type Blocker = 'exam_attendance_short' | 'exam_attendance_unavailable' | 'exam_dues_outstanding'
+export type Blocker = 'exam_attendance_short' | 'exam_attendance_unavailable' | 'exam_dues_outstanding' | 'exam_dues_unavailable'
 export type Eligibility = {
   attendance: { state: EligibilityState; held: number; counted: number; percent: number | null; minimumPercent: number | null }
   dues: EligibilityState
@@ -83,6 +83,12 @@ async function enabledWithin(tx: Tx, moduleId: string, tenant: string): Promise<
   return rows[0]?.enabled === true
 }
 
+/** Whether the tables the bundled `postedSql` reads are all there: fees below 0014 has no credit notes. */
+async function feesReadable(tx: Tx): Promise<boolean> {
+  const [r] = (await tx.execute(sql`select to_regclass('public.fee_charge_credit_notes') is not null as ok`)).rows as { ok: boolean }[]
+  return r?.ok === true
+}
+
 /** Where a student stands for a term, inside the caller's tenant transaction. Reads only; the caller locks when it must. */
 export async function eligibilityWithin(tx: Tx, tenant: string, studentId: string, termId: string): Promise<Eligibility> {
   const attendanceOn = await enabledWithin(tx, 'attendance', tenant)
@@ -94,7 +100,10 @@ export async function eligibilityWithin(tx: Tx, tenant: string, studentId: strin
     attendance = attendanceDecision(lines, rules, scope)
   }
   let dues: EligibilityState = 'not_applicable'
-  if (feesOn) {
+  if (feesOn && !(await feesReadable(tx))) {
+    // The bundled books read needs fees 0014 (credit notes). A hub where fees has not reached it refuses, rather than failing the read.
+    dues = 'unavailable'
+  } else if (feesOn) {
     const rows = (await tx.execute(sql`select balance_paise::text as balance from (${postedSql({ termId, studentId })}) as dues`)).rows as { balance: string }[]
     dues = rows.length && BigInt(rows[0]!.balance) > 0n ? 'failed' : 'passed'
   }
@@ -114,7 +123,9 @@ export async function eligibilityWithin(tx: Tx, tenant: string, studentId: strin
         ? 'exam_attendance_unavailable'
         : dues === 'failed'
           ? 'exam_dues_outstanding'
-          : null
+          : dues === 'unavailable'
+            ? 'exam_dues_unavailable'
+            : null
   return { attendance, dues, blocker }
 }
 
@@ -122,6 +133,7 @@ export const BLOCKER_TEXT: Record<Blocker, string> = {
   exam_attendance_short: 'Attendance is below the required minimum.',
   exam_attendance_unavailable: 'Attendance is not available for this term.',
   exam_dues_outstanding: 'Posted fees are outstanding for this term.',
+  exam_dues_unavailable: 'Fees are not available for this term yet; try again after the upgrade finishes.',
 }
 
 export function assertEligible(value: Eligibility): void {

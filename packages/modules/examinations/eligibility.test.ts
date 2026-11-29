@@ -548,5 +548,5 @@ test('a fees module not yet at 0014 fails the dues check closed, with its own re
   assert.equal(code(seen), 'exam_dues_unavailable')
   assert.equal(status(seen), 409)
   // With the table back, the same student is judged on the books again.
-  await exams.admitCard(c.asha, c.ashaId, c.termId)
+  await enrolWith(c)
 })
