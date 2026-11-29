@@ -391,7 +391,8 @@ export const paths = {
       summary: 'Return money against the payment it came in on',
       description:
         'The payment itself is never deleted or amended. Never more can go ' +
-        'back than came in, which the database enforces as well as this module.',
+        'back than came in, which the database enforces as well as this module. In a term that carries a credit ' +
+        'note, no more goes back than the student holds in credit (409 refund_exceeds_credit).',
       tags: ['fees'],
       ...idempotent('refund'),
       requestBody: { content: json(refundPaymentSchema) },
