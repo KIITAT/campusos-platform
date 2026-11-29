@@ -14,7 +14,7 @@ const ids = { adm: '', chief: '', wa: '', wf2: '', nos: '', s1: '', s2: '', s3: 
 let blockA = ''
 let blockB = ''
 const room: Record<string, string> = {}
-const NIGHT = '2026-11-26'
+let NIGHT = '' // the database's today: listPasses looks only at recent nights
 
 const A = (id: string, role: Actor['role'], extra: Partial<Actor> = {}): Actor => ({ id, email: `${id}@hscopeenf.test`, role, institutionId: inst, ...extra })
 const admin = () => A(ids.adm, 'institution_admin')
@@ -41,6 +41,7 @@ before(async () => {
     .values([{ slug: SLUG, name: 'Enforce College', allowedEmailDomains: ['hscopeenf.test'] }])
     .returning({ id: institutions.id })
   inst = rows[0]!.id
+  NIGHT = ((await authDb.execute(sql`select current_date::text as d`)).rows[0] as { d: string }).d
   const people = await authDb
     .insert(users)
     .values([
@@ -135,6 +136,9 @@ test('wf2 visitorLog shows block A only; visitorIn for block B 403', async () =>
   assert.deepEqual((await visitorLog(admin())).rows.map((v) => v.name).sort(), ['Visitor A', 'Visitor B'])
   await assert.rejects(visitorIn(wf2(), { blockId: blockB, name: 'Nope' }), refused('out_of_scope'))
   await visitorIn(wf2(), { blockId: blockA, name: 'Visitor A2' })
+  // The visited resident must be inside the scope too (NEW-345).
+  await assert.rejects(visitorIn(wf2(), { blockId: blockA, name: 'Nope', studentId: ids.s3 }), refused('out_of_scope'))
+  await visitorIn(wf2(), { blockId: blockA, name: 'Fine', studentId: ids.s2 })
 })
 
 test('wf2 myHostel for an A3 student 403; for an A2 student fine', async () => {

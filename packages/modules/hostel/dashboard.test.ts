@@ -187,6 +187,24 @@ test('alerts: open_case, library_after_close, absent_three_nights each appear on
   assert.equal((await dashboard(wf2(), {}, MON)).alerts.length, 0)
 })
 
+test('library_after_close follows the hostel night across midnight and clears on a later check-in (NEW-341)', async () => {
+  const log = (hhmm: string, day: string, kind: string) =>
+    withTenant(inst, (tx) => tx.execute(sql`insert into hostel_presence_log (institution_id, student_id, at, kind, source) values (${inst}, ${res[5]!}, ${at(hhmm, day).toISOString()}::timestamptz, ${kind}, 'library')`))
+  await log('23:30', '29', 'library_unconfirmed')
+  const count = async (now: Date) => (await dashboard(admin(), {}, now)).alerts.filter((a) => a.kind === 'library_after_close').length
+  assert.equal(await count(at('23:45')), 1)
+  assert.equal(await count(at('00:15', '30')), 1, 'still raised after midnight, in the same night')
+  assert.equal(await count(at('12:30', '30')), 0, 'a new night')
+  await checkIn(res[5]!, blockB, NIGHT, 'present', at('23:40'))
+  assert.equal(await count(at('23:50')), 0, 'cleared by a later check-in')
+})
+
+test('a bed that starts after tonight is not a resident yet', async () => {
+  const room = (await withTenant(inst, (tx) => tx.select().from(rooms).where(eq(rooms.number, '101'))))[0]!
+  await allocate(admin(), { roomId: room.id, studentId: ids.st, allocatedOn: '2026-12-15' })
+  assert.equal((await dashboard(admin(), {}, MON)).totals.residents, 7)
+})
+
 test('an administrator sees all blocks', async () => {
   const v = await dashboard(admin(), {}, MON)
   assert.deepEqual(v.blocks.map((b) => b.code), ['a', 'b'])

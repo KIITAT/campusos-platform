@@ -85,7 +85,7 @@ test('the view shows presence, 90-day cases, active points and leave', async () 
              (${inst}, ${ids.s1}, ${blockA}, '2026-05-01', '2026-05-01T16:00:00Z', '2026-05-01T16:10:00Z', '2026-05-01T16:40:00Z', 'warden_verified'),
              (${inst}, ${ids.s2}, ${blockA}, '2026-11-20', '2026-11-20T16:00:00Z', '2026-11-20T16:10:00Z', null, null)`)
   })
-  await disc(ids.s1, `now() - interval '10 days'`)
+  await disc(ids.s1, `'2026-11-20T00:00:00Z'::timestamptz`)
   const v = await residentView(chief(), { studentId: ids.s1 }, MON)
   assert.equal(v.studentId, ids.s1)
   assert.equal(v.name, 'S One')
@@ -190,4 +190,29 @@ test('the emergency contact appears only for in-scope staff', async () => {
   assert.equal((await residentView(wf2(), { studentId: ids.s2 }, MON)).emergencyContact, 'Mother, 98765 43210')
   await assert.rejects(residentView(wf2(), { studentId: ids.s1 }, MON), refused('out_of_scope'))
   assert.equal((await residentView(wb(), { studentId: ids.s1 }, MON)).emergencyContact, null)
+})
+
+test('an unscoped hostel_staff user, switch off, can neither record nor withdraw discipline (NEW-340)', async () => {
+  const input = { studentId: ids.s1, points: 5, action: 'warning', reason: 'noise after lights out' }
+  const made = await recordDiscipline(admin(), input)
+  const nos = A(ids.nos, 'hostel_staff')
+  await assert.rejects(recordDiscipline(nos, input), refused('forbidden'))
+  await assert.rejects(withdrawDiscipline(nos, { id: made.id, reason: 'recorded in error' }), refused('forbidden'))
+  // Reading stays as it was while the switch is off.
+  assert.equal((await residentView(nos, { studentId: ids.s1 }, MON)).canRecordDiscipline, false)
+  // A block row records whatever the switch says; the chief withdraws.
+  await recordDiscipline(wb(), input)
+  await withdrawDiscipline(chief(), { id: made.id, reason: 'recorded in error' })
+})
+
+test('discipline is recorded only against a resident with a bed (NEW-343)', async () => {
+  await assert.rejects(recordDiscipline(admin(), { studentId: ids.s4, points: 2, action: 'warning', reason: 'noise after lights out' }), refused('not_a_resident'))
+})
+
+test('a second erasure blanks a withdraw_reason written after the first (NEW-344)', async () => {
+  await authDb.execute(sql`insert into hostel_discipline (institution_id, student_id, points, action, reason, withdrawn_at, withdraw_reason)
+    values (${inst}, ${ids.s1}, 3, 'warning', '[erased]', now(), 'withdrawn after the first erasure')`)
+  await withTenant(inst, (tx) => tx.execute(sql`select dpdp_subject.erase_hostel(${ids.s1})`))
+  const row = (await authDb.execute(sql`select withdraw_reason from hostel_discipline where student_id = ${ids.s1}`)).rows[0] as { withdraw_reason: string }
+  assert.equal(row.withdraw_reason, '[erased]')
 })
