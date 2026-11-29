@@ -443,3 +443,38 @@ test('the repair page finds an exact receipt, offers the request, then the decis
   const l = await studentLedger(c.admin, c.s1, c.termId)
   assert.equal(JSON.stringify(l).includes('reversed free-hand before'), false, 'the request reason is not shown to the student')
 })
+
+test('a repair is refused when the books no longer differ from the ledger by the receipt (a later entry put the money back)', async () => {
+  const c = await campus(false)
+  await invoiced(c)
+  const p = await legacyReversed(c)
+  const req = await request(c, p.id)
+  // After the free-hand reversal, a later entry of Fees' own kind posted the same money to the receivable again.
+  await withTenant(c.id, async (tx) => {
+    const { postWithin } = await import('@campusos/module-finance/api')
+    await postWithin(tx, c.id, c.admin2.id, {
+      memo: 'free-hand re-post',
+      sourceModule: 'fees',
+      sourceRef: `payment:${p.id}:repost`,
+      lines: [
+        { purpose: 'cash', debitPaise: 10_000 },
+        { purpose: 'fees_receivable', creditPaise: 10_000 },
+      ],
+    })
+  })
+  await assert.rejects(() => decide(c, req.id, 'applied', c.admin3), code('receipt_repair_ineligible'))
+  assert.equal((await studentLedger(c.admin, c.s1, c.termId)).payments.every((x) => (x as { status?: string }).status === 'live'), true)
+  assert.equal(await auditCount(c, 'fee.receipt_repair_applied'), 0)
+})
+
+test('two legacy receipts of one student can both be repaired, in either order', async () => {
+  const c = await campus(false)
+  await invoiced(c)
+  const a = await legacyReversed(c)
+  const b = await legacyReversed(c)
+  const ra = await request(c, a.id)
+  const rb = await request(c, b.id)
+  await decide(c, rb.id, 'applied', c.admin3)
+  await decide(c, ra.id, 'applied', c.admin3)
+  await reconciled(c)
+})
