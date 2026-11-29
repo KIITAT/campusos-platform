@@ -240,7 +240,21 @@ test('a dashboard for 5,000 residents answers in under 1,500 ms', async () => {
       from (select id from users where institution_id = ${load} and role = 'student' order by email limit 2000) s`)
   await authDb.execute(sql`
     insert into users (id, email, institution_id, role, name) values (gen_random_uuid()::text, 'adm@hdashload.test', ${load}, 'institution_admin', 'Load Admin')`)
-  for (const t of ['hostel_blocks', 'hostel_rooms', 'hostel_allocations', 'users', 'guardian_consents']) await authDb.execute(sql.raw(`analyze ${t}`))
+  // Facts the rules read: 1,500 check-ins tonight, 500 residents on leave, 300 approved late passes (the load is meaningful only with them).
+  await authDb.execute(sql`
+    insert into hostel_check_ins (institution_id, block_id, student_id, on_night, status, method, recorded_at)
+    select ${load}, r.block_id, a.student_id, '2026-11-29'::date, 'present', 'manual', '2026-11-29T20:00:00+05:30'
+      from (select student_id, room_id, row_number() over (order by student_id) rn from hostel_allocations where institution_id = ${load}) a
+      join hostel_rooms r on r.id = a.room_id where a.rn <= 1500`)
+  await authDb.execute(sql`
+    insert into hostel_leaves (institution_id, student_id, from_on, to_on, reason)
+    select ${load}, student_id, '2026-11-28', '2026-12-02', 'family function'
+      from (select student_id, row_number() over (order by student_id desc) rn from hostel_allocations where institution_id = ${load}) a where a.rn <= 500`)
+  await authDb.execute(sql`
+    insert into hostel_late_passes (institution_id, student_id, night, until_at, reason, status)
+    select ${load}, student_id, '2026-11-29'::date, '2026-11-29T23:30:00+05:30', 'practical examination', 'approved'
+      from (select student_id, row_number() over (order by student_id) rn from hostel_allocations where institution_id = ${load}) a where a.rn between 1501 and 1800`)
+  for (const t of ['hostel_check_ins', 'hostel_leaves', 'hostel_late_passes', 'hostel_blocks', 'hostel_rooms', 'hostel_allocations', 'users', 'guardian_consents']) await authDb.execute(sql.raw(`analyze ${t}`))
   const [adm] = (await authDb.execute(sql`select id from users where institution_id = ${load} and role = 'institution_admin'`)).rows as { id: string }[]
   const actor: Actor = { id: adm!.id, email: 'adm@hdashload.test', role: 'institution_admin', institutionId: load }
 
