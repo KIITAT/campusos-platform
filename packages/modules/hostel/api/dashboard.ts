@@ -40,7 +40,7 @@ export async function dashboard(actor: Actor, input: unknown, now = new Date()):
 
     const zone = await zoneIn(tx, tenant)
     const night = await nightOf(tx, now, zone)
-    const { day, time } = await localParts(tx, now, zone)
+    const { time } = await localParts(tx, now, zone)
     const p = await loadPolicy(tx, tenant)
 
     const residents = (await tx.execute(sql`
@@ -48,7 +48,7 @@ export async function dashboard(actor: Actor, input: unknown, now = new Date()):
         from hostel_allocations a
         join hostel_rooms r on r.id = a.room_id
         join users u on u.id = a.student_id
-       where a.institution_id = ${tenant} and a.vacated_on is null and ${where}
+       where a.institution_id = ${tenant} and a.vacated_on is null and a.allocated_on <= ${night}::date and ${where}
        order by u.name, a.student_id`)).rows as { studentId: string; name: string | null; room: string; floor: number; blockId: string }[]
     const studentIds = residents.map((r) => r.studentId)
     const facts = await loadFacts(tx, tenant, studentIds, now, night)
@@ -102,11 +102,14 @@ export async function dashboard(actor: Actor, input: unknown, now = new Date()):
       for (const c of cases) note('open_case', c.student_id, new Date(c.opened_at).toISOString())
 
       // Seen in the library today with no confirmed exit, and no exit since.
+      // The hostel night runs noon to noon (D1321), so the alert lives through midnight; a later check-in clears it.
       const lib = (await tx.execute(sql`
         select distinct on (l.student_id) l.student_id, l.at from hostel_presence_log l
          where l.institution_id = ${tenant} and l.kind = 'library_unconfirmed' and l.student_id = any(${ids}::text[])
-           and (l.at at time zone ${zone})::date = ${day}::date
+           and l.at >= ((${night}::date + time '12:00') at time zone ${zone}) and l.at < ((${night}::date + 1 + time '12:00') at time zone ${zone})
            and not exists (select 1 from hostel_presence_log x where x.student_id = l.student_id and x.kind = 'library_exited' and x.at > l.at)
+           and not exists (select 1 from hostel_check_ins c where c.student_id = l.student_id and c.status in ('present', 'on_leave') and c.recorded_at > l.at
+                            and c.on_night between ${night}::date and ${night}::date + 1)
          order by l.student_id, l.at desc`)).rows as { student_id: string; at: Date | string }[]
       for (const l of lib) note('library_after_close', l.student_id, new Date(l.at).toISOString())
 
