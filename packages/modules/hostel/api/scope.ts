@@ -12,15 +12,18 @@ export interface WardenScope {
   unrestricted: boolean
   /** scoped_access is on and the user has no floor or block row (estate rows do not count). */
   none: boolean
+  /** An administrator or a chief-level row: the people who may withdraw discipline (D1358). Not implied by `unrestricted`. */
+  chief: boolean
   blocks: ReadonlySet<string>
   floors: ReadonlyMap<string, ReadonlySet<number>>
 }
 
-const OPEN: WardenScope = { unrestricted: true, none: false, blocks: new Set(), floors: new Map() }
-const CLOSED: WardenScope = { unrestricted: false, none: true, blocks: new Set(), floors: new Map() }
+const OPEN: WardenScope = { unrestricted: true, none: false, chief: false, blocks: new Set(), floors: new Map() }
+const CHIEF: WardenScope = { ...OPEN, chief: true }
+const CLOSED: WardenScope = { unrestricted: false, none: true, chief: false, blocks: new Set(), floors: new Map() }
 
 export async function scopeOf(tx: Tx, tenant: string, actor: Actor): Promise<WardenScope> {
-  if (actor.role === 'institution_admin' || actor.role === 'super_admin') return OPEN
+  if (actor.role === 'institution_admin' || actor.role === 'super_admin') return CHIEF
   // Callers check the role first; anyone else who gets here sees nothing.
   if (actor.role !== 'hostel_staff') return CLOSED
 
@@ -30,7 +33,7 @@ export async function scopeOf(tx: Tx, tenant: string, actor: Actor): Promise<War
     block_id: string | null
     floor: number | null
   }[]
-  if (rows.some((r) => r.level === 'chief')) return OPEN
+  if (rows.some((r) => r.level === 'chief')) return CHIEF
 
   const blocks = new Set<string>()
   const floors = new Map<string, Set<number>>()
@@ -38,7 +41,7 @@ export async function scopeOf(tx: Tx, tenant: string, actor: Actor): Promise<War
     if (r.level === 'block' && r.block_id) blocks.add(r.block_id)
     if (r.level === 'floor' && r.block_id && r.floor != null) floors.set(r.block_id, (floors.get(r.block_id) ?? new Set()).add(Number(r.floor)))
   }
-  if (blocks.size > 0 || floors.size > 0) return { unrestricted: false, none: false, blocks, floors }
+  if (blocks.size > 0 || floors.size > 0) return { unrestricted: false, none: false, chief: false, blocks, floors }
 
   // No usable row: estate rows mean no resident access by design; no rows at all follows the switch.
   if (rows.length > 0) return CLOSED

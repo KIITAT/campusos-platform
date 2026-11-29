@@ -20,8 +20,9 @@ const POINT_DAYS = 365
  * block-level scope over the resident's block. A floor warden may not. Called after the scope guard.
  */
 async function mayRecord(tx: Tx, tenant: string, actor: Actor, studentId: string): Promise<boolean> {
+  // An unscoped warden is "unrestricted" for reading only (D1350); writing a record is for the chief or a block row (NEW-340).
   const s = await scopeOf(tx, tenant, actor)
-  if (s.unrestricted) return true
+  if (s.chief) return true
   const [home] = (await tx.execute(sql`
     select r.block_id from hostel_allocations a join hostel_rooms r on r.id = a.room_id
      where a.student_id = ${studentId} and a.vacated_on is null limit 1`)).rows as { block_id: string }[]
@@ -126,6 +127,8 @@ export async function recordDiscipline(actor: Actor, input: unknown) {
     await assertStudentInScope(tx, tenant, actor, d.studentId)
     const [who] = (await tx.execute(sql`select id from users where id = ${d.studentId} and role = 'student'`)).rows
     if (!who) throw new HostelError(404, 'no_such_resident', 'no such resident')
+    const [bed] = (await tx.execute(sql`select 1 from hostel_allocations where student_id = ${d.studentId} and vacated_on is null limit 1`)).rows
+    if (!bed) throw new HostelError(400, 'not_a_resident', 'that student has no bed in the hostel')
     if (!(await mayRecord(tx, tenant, actor, d.studentId))) {
       throw new HostelError(403, 'forbidden', 'only a block warden, the chief warden or an administrator may record discipline')
     }
@@ -158,7 +161,7 @@ export async function withdrawDiscipline(actor: Actor, input: unknown) {
   return withTenant(tenant, async (tx) => {
     const s = await scopeOf(tx, tenant, actor)
     if (s.none) throw new HostelError(403, 'no_scope', 'you have no hostel block assigned')
-    if (!s.unrestricted) throw new HostelError(403, 'forbidden', 'only the chief warden or an administrator may withdraw a record')
+    if (!s.chief) throw new HostelError(403, 'forbidden', 'only the chief warden or an administrator may withdraw a record')
     const [rec] = (await tx.execute(sql`select id, student_id, withdrawn_at from hostel_discipline where id = ${d.id} for update`)).rows as { id: string; student_id: string; withdrawn_at: Date | null }[]
     if (!rec) throw new HostelError(404, 'no_such_record', 'no such record')
     if (rec.withdrawn_at) throw new HostelError(409, 'already_withdrawn', 'this record is already withdrawn')

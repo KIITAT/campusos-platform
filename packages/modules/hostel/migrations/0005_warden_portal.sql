@@ -77,7 +77,7 @@ BEGIN
   UPDATE hostel_late_passes SET reason = '[erased]' WHERE student_id = who AND reason <> '[erased]';
   GET DIAGNOSTICS n_hostel_late_passes = ROW_COUNT;
   UPDATE hostel_discipline SET reason = '[erased]', withdraw_reason = CASE WHEN withdraw_reason IS NULL THEN NULL ELSE '[erased]' END
-   WHERE student_id = who AND reason <> '[erased]';
+   WHERE student_id = who AND (reason <> '[erased]' OR (withdraw_reason IS NOT NULL AND withdraw_reason <> '[erased]'));
   GET DIAGNOSTICS n_hostel_discipline = ROW_COUNT;
   RETURN jsonb_build_object(
     'hostel_leaves', n_hostel_leaves, 'hostel_check_ins', n_hostel_check_ins, 'hostel_visitors', n_hostel_visitors,
