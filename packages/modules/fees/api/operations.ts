@@ -1004,6 +1004,9 @@ export async function refundPayment(actor: Actor, input: unknown) {
 type RefundInput = ReturnType<typeof refundPaymentSchema.parse>
 
 async function refundWithin(tx: Tx, tenant: string, actor: Actor, data: RefundInput) {
+  // The term's issue lock first, as a payment and a credit take it: two refunds of one student's credit, against two receipts, take turns.
+  const [seen] = await tx.select({ termId: feePayments.termId }).from(feePayments).where(eq(feePayments.id, data.paymentId))
+  if (seen) await lockTermIssue(tx, seen.termId)
   // Locked: a refund and a void of one receipt take turns (D7).
   const [payment] = await tx
     .select()
@@ -1030,6 +1033,18 @@ async function refundWithin(tx: Tx, tenant: string, actor: Actor, data: RefundIn
       'refund_exceeds_payment',
       `receipt ${payment.receiptNo} has ${payment.amountPaise - already} paise left to refund`,
     )
+  }
+
+  // Where the term carries a credit note (P1-03f review), money goes back only as far as the student holds credit: the note
+  // leaves an overpayment, and that overpayment is not refunded twice, whichever receipt it is refunded against. A refund of
+  // a receipt in a term with no note keeps its old rule (the debt comes back on), which the office relies on.
+  const [noted] = (await tx.execute(sql`select 1 from fee_charge_credit_notes where student_id = ${payment.studentId} and term_id = ${payment.termId}::uuid limit 1`)).rows
+  if (noted) {
+    const [posted] = (await tx.execute(sql`select * from (${postedSql({ termId: payment.termId, studentId: payment.studentId })}) p`)).rows
+    const held = Math.max(0, -postedOf(posted as Record<string, unknown> | undefined).balancePaise)
+    if (data.amount > held) {
+      throw new FeeError(409, 'refund_exceeds_credit', `the student holds ${rupees(held)} of credit for this term, which is all that can be refunded`)
+    }
   }
 
   const [row] = await tx
