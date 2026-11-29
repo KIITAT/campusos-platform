@@ -3,6 +3,7 @@ import { audit, withTenant } from '@campusos/db'
 import { notify } from '@campusos/module-notices/api'
 import { feePayments, receiptRepairs } from '../schema'
 import { FeeError, requireAdmin, type Actor } from './operations'
+import { studentBooksMismatch } from './books'
 import { receiptRepairDecisionSchema, receiptRepairRequestSchema } from './schemas'
 
 /**
@@ -244,6 +245,14 @@ export async function decideReceiptRepair(actor: Actor, input: unknown): Promise
     }
     const e = await legacyReversal(tx, p)
     if (!e || e.reversalId !== repair.reversalId) throw ineligible()
+    // The books must still differ from the ledger by at least what is left to repair for this student: this receipt, and
+    // any other live receipt of theirs with a proved legacy reversal. Less (a later entry that put the same money back, say)
+    // means voiding would open a gap the other way. More is allowed: a legacy receipt that was refunded cannot be repaired,
+    // and its gap must not block the others.
+    const others = await tx.select().from(feePayments).where(and(eq(feePayments.studentId, p.studentId), eq(feePayments.status, 'live')))
+    let expected = 0
+    for (const o of others) if (o.id === p.id || (await legacyReversal(tx, o))) expected += o.amountPaise
+    if ((await studentBooksMismatch(tx, p.studentId)) < expected) throw ineligible()
 
     // The audit row carries the approval reason and satisfies the amend guard on a recorded payment (fees 0013).
     await audit(tx, {

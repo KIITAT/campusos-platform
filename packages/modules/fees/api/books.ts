@@ -133,6 +133,18 @@ const BOOKS_BY_STUDENT = sql`
     left join fee_charge_credit_notes cn on split_part(r.ref, ':', 1) = 'charge-credit' and cn.id::text = split_part(r.ref, ':', 2)
    group by 1`
 
+/**
+ * What the books say a student owes less what the student ledger says, over every term (the receivable report's
+ * mismatch for one student): zero when the two agree, and the receipt's amount for a receipt reversed in the
+ * books alone (P1-03f).
+ */
+export async function studentBooksMismatch(tx: Tx, studentId: string): Promise<number> {
+  const [r] = (await tx.execute(sql`
+    select (select coalesce(sum(books_paise), 0) from (${BOOKS_BY_STUDENT}) b where b.student_id = ${studentId})::bigint
+         - (select coalesce(sum(balance_paise), 0) from (${postedSql({ studentId })}) l)::bigint as mismatch`)).rows as { mismatch: string | number }[]
+  return Number(r!.mismatch)
+}
+
 export interface ReceivableReport {
   booksPaise: number
   ledgerPaise: number
