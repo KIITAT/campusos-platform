@@ -121,8 +121,9 @@ async function creditWithin(tx: Tx, tenant: string, actor: Actor, data: { charge
  * A charge invoiced before fees 0014 has no recorded link to an invoice
  * (decision 1123). Credit it only when the history proves one: the live
  * invoice was issued by the charge's first stamp, the charge existed by then,
- * and no invoice for the student and term was voided from that moment on (a
- * void at the stamp is ambiguous). Anything else is refused, never guessed.
+ * no invoice for the student and term was voided from that moment on (a
+ * void at the stamp is ambiguous), and the invoice's entry in the books was
+ * posted after the charge existed (a charge stamped but never priced was not billed). Anything else is refused, never guessed.
  * The proved link is stored with the first credit.
  */
 async function proveLegacyLink(tx: Tx, tenant: string, invoice: typeof feeInvoices.$inferSelect, charge: typeof studentCharges.$inferSelect) {
@@ -131,7 +132,11 @@ async function proveLegacyLink(tx: Tx, tenant: string, invoice: typeof feeInvoic
     await tx.execute(sql`
       select (i.issued_at <= c.invoiced_at and c.created_at <= c.invoiced_at
               and not exists (select 1 from fee_invoices v
-                               where v.student_id = c.student_id and v.term_id = c.term_id and v.voided_at >= c.invoiced_at)) as proved
+                               where v.student_id = c.student_id and v.term_id = c.term_id and v.voided_at >= c.invoiced_at)
+              -- Before NEW-91 a charge raised while the issue priced was stamped without being billed: the invoice's books entry (any version) must postdate the charge.
+              and exists (select 1 from finance_journal_entries e
+                           where e.institution_id = i.institution_id and e.source_module = 'fees'
+                             and e.source_ref like 'invoice:' || i.id || ':v%' and e.created_at >= c.created_at)) as proved
         from fee_invoices i, fee_student_charges c
        where i.id = ${invoice.id}::uuid and c.id = ${charge.id}::uuid`)
   ).rows as { proved: boolean }[]
