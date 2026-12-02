@@ -235,3 +235,16 @@ test('billing a term charges each subscription once and repeating it charges not
   assert.deepEqual([again.charged, again.alreadyCharged], [0, 2])
   assert.equal((await charges(c.id)).filter((r) => !r.cancelled_at).length, 2)
 })
+
+test('the retention purge drops ratings older than a year and keeps recent ones', async () => {
+  const c = await campus()
+  await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' })
+  await rate(c.s1, { meal: 'lunch', stars: 4 })
+  await authDb.execute(sql`
+    insert into hostel_mess_ratings (institution_id, student_id, mess_id, on_date, meal, stars)
+    values (${c.id}, ${c.s1.id}, ${c.mess.id}, current_date - 400, 'dinner', 2)`)
+  const r = (await authDb.execute(sql`select dpdp_retention.purge_hostel(${c.id}::uuid) as r`)).rows[0] as { r: Record<string, number> }
+  assert.equal(r.r.hostel_mess_ratings, 1)
+  const left = (await withTenant(c.id, (tx) => tx.execute(sql`select meal from hostel_mess_ratings`))).rows as { meal: string }[]
+  assert.deepEqual(left.map((x) => x.meal), ['lunch'])
+})
