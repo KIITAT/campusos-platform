@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import { cancelDocument, submitDocument, withTenant } from '@campusos/db'
 import type { Role } from '@campusos/module-framework'
+import { sectionRosterOn } from '@campusos/module-academic/api'
 import { courses, offerings, sections, terms } from '@campusos/module-academic/schema'
 import { answers, forms, questions, responses, submissions, windows, type Question, type Window } from '../schema'
 import {
@@ -349,20 +350,21 @@ export async function withdrawWindow(actor: Actor, input: unknown) {
  */
 const owedSql = (windowId: string) => sql`
   with w as (
-    select fw.id, fw.term_id, ff.audience from feedback_windows fw
+    select fw.id, fw.term_id, ff.audience, t.starts_on from feedback_windows fw
+      join academic_terms t on t.id = fw.term_id
       join feedback_forms ff on ff.id = fw.form_id where fw.id = ${windowId}
   ), pairs as (
     select m.user_id as student_id, ao.id as offering_id
       from w join academic_offerings ao on ao.term_id = w.term_id
       join academic_section_members m on m.section_id = ao.section_id
       join users u on u.id = m.user_id and u.role = 'student'
-     where w.audience = 'teaching'
+     where w.audience = 'teaching' and ${sectionRosterOn(sql`m.section_id`, sql`w.starts_on`)}
     union
     select distinct m.user_id, null::uuid
       from w join academic_offerings ao on ao.term_id = w.term_id
       join academic_section_members m on m.section_id = ao.section_id
       join users u on u.id = m.user_id and u.role = 'student'
-     where w.audience = 'general'
+     where w.audience = 'general' and ${sectionRosterOn(sql`m.section_id`, sql`w.starts_on`)}
   )`
 
 export async function listWindows(actor: Actor) {
@@ -677,7 +679,8 @@ async function itemsFor(tx: Tx, studentId: string, termId?: string) {
            and (${termId ?? null}::uuid is null or fw.term_id = ${termId ?? null}::uuid)
            and exists (select 1 from academic_offerings ao
                          join academic_section_members m on m.section_id = ao.section_id
-                        where ao.term_id = fw.term_id and m.user_id = ${studentId})
+                        where ao.term_id = fw.term_id and m.user_id = ${studentId}
+                          and ${sectionRosterOn(sql`m.section_id`, sql`t.starts_on`)})
          order by fw.closes_at`,
   )
   const out: (Owed & { phase: Phase; required: boolean; opens: string; closes: string; term: string; termId: string })[] = []
@@ -710,7 +713,8 @@ async function itemsFor(tx: Tx, studentId: string, termId?: string) {
             join academic_section_members m on m.section_id = ao.section_id and m.user_id = ${studentId}
             join academic_courses c on c.id = ao.course_id
             left join users fu on fu.id = ao.faculty_user_id
-           where ao.term_id = ${w.term_id}
+            join academic_terms t on t.id = ao.term_id
+           where ao.term_id = ${w.term_id} and ${sectionRosterOn(sql`m.section_id`, sql`t.starts_on`)}
            order by c.code`,
     )
     for (const c of cls) out.push({ ...base, offeringId: c.id, course: `${c.code} ${c.title}`, teacher: c.teacher, done: c.done })
@@ -748,11 +752,16 @@ export async function completion(actor: Actor, studentId: string, termId: string
   })
 }
 
+async function itemFor(tx: Tx, studentId: string, windowId: string, offeringId: string | null) {
+  const item = (await itemsFor(tx, studentId)).find((i) => i.windowId === windowId.toLowerCase() && i.offeringId === (offeringId?.toLowerCase() ?? null))
+  if (!item) throw new FeedbackError(404, 'not_yours', 'there is no such feedback for you to give')
+  return item
+}
+
 export async function giveView(actor: Actor, windowId: string, offeringId: string | null) {
   const tenant = requireStudent(actor)
   return withTenant(tenant, async (tx) => {
-    const item = (await itemsFor(tx, actor.id)).find((i) => i.windowId === windowId && i.offeringId === offeringId)
-    if (!item) throw new FeedbackError(404, 'not_yours', 'there is no such feedback for you to give')
+    const item = await itemFor(tx, actor.id, windowId, offeringId)
     const w = await windowIn(tx, windowId)
     const [f] = await tx.select().from(forms).where(eq(forms.id, w.formId))
     const qs = await tx.select().from(questions).where(eq(questions.formId, w.formId)).orderBy(asc(questions.position))
@@ -772,6 +781,8 @@ export async function give(actor: Actor, input: unknown) {
       const w = await windowIn(tx, d.windowId)
       const [f] = await tx.select().from(forms).where(eq(forms.id, w.formId))
       const qs = await tx.select().from(questions).where(eq(questions.formId, w.formId)).orderBy(asc(questions.position))
+
+      await itemFor(tx, actor.id, w.id, d.offeringId ?? null)
 
       const rowsToWrite: { questionId: string; score?: number; choice?: string; comment?: string }[] = []
       for (const q of qs) {

@@ -36,7 +36,7 @@ let n = 0
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
 const at = (offset: number, hhmm: string) => `${day(offset)}T${hhmm}`
 
-async function campus() {
+async function campus(school = false) {
   const tag = `${SLUG}${++n}`
   const [i] = await authDb
     .insert(institutions)
@@ -58,7 +58,8 @@ async function campus() {
   const admin: Actor = { id: adm, email: `adm@${tag}.test`, role: 'institution_admin', institutionId: id }
   const a = admin as unknown as academic.Actor
   const dept = await academic.createDepartment(a, { code: 'CSE', name: 'Computing' })
-  const prog = await academic.createProgram(a, { departmentId: dept.id, code: 'BTCS', name: 'B.Tech', level: 'undergraduate', durationTerms: 8 })
+  const prog = await academic.createProgram(a, { departmentId: dept.id, code: school ? 'VI' : 'BTCS',
+    name: school ? 'Class VI' : 'B.Tech', level: school ? 'school' : 'undergraduate', durationTerms: 8 })
   const sec = await academic.createSection(a, { programId: prog.id, label: 'A', admissionYear: 2025 })
   for (const s of [asha, bilal]) await academic.addSectionMember(a, { sectionId: sec.id, userId: s })
   await academic.setStudentProfile(a, { studentId: asha, rollNo: `R${n}1`, phone: '+91 98765 43210' })
@@ -73,6 +74,7 @@ async function campus() {
     asha: { id: asha, role: 'student', institutionId: id } as Actor,
     bilal: { id: bilal, role: 'student', institutionId: id } as Actor,
     sectionId: sec.id,
+    programId: prog.id,
     home: home.id,
     medical: medical.id,
   }
@@ -139,6 +141,21 @@ test('a mentor sees the whole of their mentee, and only their mentees', async ()
   await assert.rejects(menteeView(c.sen, c.asha.id), (e) => code(e) === 'not_your_mentee')
   assert.equal((await menteeView(c.admin, c.asha.id)).profile.name, 'Asha Roy', 'and the office')
   assert.deepEqual((await myMentees(c.rout)).map((m) => m.student), ['Asha Roy'])
+})
+
+test('current section labels and batch mentoring follow promotion while an explicit mentor stays', async () => {
+  const c = await campus(true)
+  const next = await academic.createSection(c.admin, { programId: c.programId, label: 'New', admissionYear: 2026 })
+  await academic.addSectionMember(c.admin, { sectionId: next.id, userId: c.asha.id })
+  await assignMentor(c.admin, { studentIds: [c.asha.id], mentorId: c.rout.id })
+  await withTenant(c.id, (tx) => tx.execute(sql`update academic_sections set school_promoted_at = now() where id = ${c.sectionId}`))
+  await assert.rejects(assignMentor(c.admin, { sectionId: c.sectionId, mentorId: c.das.id }), (e) => code(e) === 'nobody')
+  const list = await assignmentList(c.admin)
+  assert.equal(list.find((p) => p.studentId === c.asha.id)?.section, 'NEW VI')
+  assert.equal(list.find((p) => p.studentId === c.bilal.id)?.mentor, null)
+  const view = await menteeView(c.rout, c.asha.id)
+  assert.equal(view.programme, 'VI Class VI, section NEW')
+  assert.equal(view.mentor, 'Dr Rout')
 })
 
 test('notes are private unless shared; the conversation is the student’s and their mentors’', async () => {
