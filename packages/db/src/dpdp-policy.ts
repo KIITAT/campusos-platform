@@ -221,6 +221,15 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   hostel_policy: 'exclude',
   hostel_event_cursors: 'exclude',
   hostel_late_stay_windows: 'exclude',
+  // The mess and room requests (P2-22d, P2-22e): what a resident said or was charged goes in the export; the kitchen's own setup does not.
+  hostel_mess_subscriptions: 'export',
+  hostel_mess_rebates: 'export',
+  hostel_mess_ratings: 'export',
+  hostel_room_requests: 'export',
+  hostel_condition_checks: 'export',
+  hostel_messes: 'exclude',
+  hostel_mess_plans: 'exclude',
+  hostel_mess_menu: 'exclude',
 
   // hr
   hr_appraisal_feedback: 'export',

@@ -20,6 +20,14 @@ import {
 import { setPolicySchema, setBlockCurfewSchema } from './policy'
 import { addScopeSchema, removeScopeSchema } from './wardens'
 import { resolveCaseSchema } from './curfew'
+import {
+  createMessSchema, createPlanSchema, decideRebateSchema, endSubscriptionSchema, rateSchema, requestRebateSchema,
+  setMenuSlotSchema, subscribeSchema,
+} from './mess'
+import {
+  cancelRoomRequestSchema, chargeDamageSchema, decideRoomRequestSchema, recordConditionSchema, requestRoomSchema,
+  respondToSwapSchema,
+} from './room-requests'
 import { cancelWindowSchema, createWindowSchema, decidePassSchema, requestPassSchema } from './late-stay'
 
 const base = manifest.apiBasePath
@@ -132,8 +140,56 @@ const presencePaths = {
   },
 }
 
+const get = (summary: string) => ({ get: { summary, tags: ['hostel'], responses: { '200': { description: 'OK' }, ...gated } } })
+const post = (summary: string, schema: z.ZodType, extra: Record<string, unknown> = {}) => ({
+  post: { summary, tags: ['hostel'], requestBody: { content: json(schema) }, responses: { '200': { description: 'Done' }, ...gated, ...extra } },
+})
+
+/** The mess, room requests, the condition checklist and the damage charge (P2-22d, P2-22e). */
+const messPaths = {
+  [`${base}/mess/messes`]: { ...get('The messes (kitchens)'), ...post('Add a mess, for one block or the whole campus', createMessSchema) },
+  [`${base}/mess/menu`]: {
+    ...get('The weekly menu of a mess (?messId=), by weekday and meal, each line tagged veg, non_veg or jain; a resident gets their own mess'),
+    put: { summary: 'Set one slot of the weekly menu; empty items clear it', tags: ['hostel'], requestBody: { content: json(setMenuSlotSchema) }, responses: { '200': { description: 'Saved' }, ...gated } },
+  },
+  [`${base}/mess/plans`]: { ...get('Meal plans with their monthly fee'), ...post('Create a meal plan (administrators)', createPlanSchema, { '409': { description: 'A plan with that name exists', content: json(err) } }) },
+  [`${base}/mess/subscriptions`]: {
+    ...post('Take a plan: a resident for themself, a warden for a named resident. The fee is charged through Fees in the same transaction', subscribeSchema, {
+      '409': { description: 'Already subscribed (already_subscribed)', content: json(err) },
+    }),
+  },
+  [`${base}/mess/subscriptions/end`]: { ...post('End a plan; a charge not yet invoiced shrinks to the days used', endSubscriptionSchema) },
+  [`${base}/mess/charges`]: {
+    ...post('Charge every mess subscription covering a term that has no charge for it yet (administrators); safe to repeat', z.object({ termId: z.uuid() })),
+  },
+  [`${base}/mess/counts`]: { ...get('Expected diners at each meal on a day (?date=): subscribed residents less those on leave or on an approved rebate') },
+  [`${base}/mess/me`]: { ...get("The resident's own plan") },
+  [`${base}/mess/ratings`]: { ...get('Averages by meal and the latest comments, without names (?days=)'), ...post('A resident rates a meal, one to five, once a day; a second rating replaces the first', rateSchema) },
+  [`${base}/mess/rebates`]: { ...get('Rebate requests: the queue for wardens, their own for a resident'), ...post('A resident asks for a rebate for days away', requestRebateSchema) },
+  [`${base}/mess/rebates/decide`]: {
+    ...post('Approve or refuse a rebate. An approval records the amount; nothing is posted to Fees until Fees has credit notes', decideRebateSchema, {
+      '409': { description: 'Already decided (already_decided)', content: json(err) },
+    }),
+  },
+  [`${base}/room-requests`]: { ...get('Room requests: the open queue for wardens; for a resident, their own and swaps asked of them'), ...post('A resident asks to change rooms or to swap with a named resident', requestRoomSchema, { '409': { description: 'A request is already open (request_open)', content: json(err) } }) },
+  [`${base}/room-requests/peer`]: { ...post('The named resident accepts or declines a swap', respondToSwapSchema) },
+  [`${base}/room-requests/cancel`]: { ...post('A resident withdraws an open request', cancelRoomRequestSchema) },
+  [`${base}/room-requests/decide`]: {
+    ...post('Approve or refuse. Approval vacates and allocates in one transaction, fees following; refusal needs a reason', decideRoomRequestSchema, {
+      '409': { description: 'Decided already, the other resident has not accepted, or the room is full', content: json(err) },
+    }),
+  },
+  [`${base}/conditions`]: { ...get('The room condition checklist of one stay (?allocationId=); a resident sees only their own'), ...post('Record one item of the room condition at check-in or check-out', recordConditionSchema) },
+  [`${base}/conditions/damage`]: {
+    ...post('Charge a damaged item found at check-out to the fee account (administrators); once per line, reason audited', chargeDamageSchema, {
+      '409': { description: 'Already charged (already_charged)', content: json(err) },
+    }),
+  },
+}
+
 export const paths = {
   ...presencePaths,
+  ...messPaths,
   [`${base}/blocks`]: {
     get: {
       summary: 'Hostel blocks',

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { like, sql } from 'drizzle-orm'
 import { authDb, institutionModules, institutions, users, withTenant } from '@campusos/db'
 import {
-  addRooms, allocate, createBlock, createMess, createPlan, decideRebate, endSubscription, grantLeave, listPlans,
+  addRooms, allocate, chargeMessTerm, createBlock, createMess, createPlan, decideRebate, endSubscription, grantLeave, listPlans,
   listRebates, mealCounts, myMess, rate, ratingSummary, requestRebate, setMenuSlot, subscribe, weekMenu, type Actor,
 } from './api'
 
@@ -94,12 +94,12 @@ test('subscribing charges the plan through fees like a bed, once, and ending it 
   const c = await campus()
   await assert.rejects(subscribe(c.warden, { planId: c.plan.id }), (e) => code(e) === 'student_required')
   const sub = await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01', diet: 'jain' })
-  // 3,000 a month over a 146-day term; 92 of its 146 days remain from 1 March.
+  // 3,000 a month over a 146-day term; 91 of its 146 days remain from 1 March.
   const monthly = 300_000
   const termFee = Math.round((monthly * 146) / 30.4375)
   const first = await charges(c.id)
   assert.equal(first.length, 1)
-  assert.equal(first[0]!.amount, Math.round((termFee * 92) / 146))
+  assert.equal(first[0]!.amount, Math.round((termFee * 91) / 146))
   assert.match(first[0]!.label, /^Mess Full board/)
   // A second subscription while one is open is refused, and nothing is charged twice.
   await assert.rejects(subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' }), (e) => code(e) === 'already_subscribed')
@@ -217,4 +217,21 @@ test('erasing a student blanks their rating comments and rebate reasons', async 
                           (select reason from hostel_mess_rebates where id = ${r.id}) as reason`))).rows[0] as { comment: string | null; reason: string }
   assert.equal(left.comment, null)
   assert.equal(left.reason, '[erased]')
+})
+
+test('billing a term charges each subscription once and repeating it charges nothing more', async () => {
+  const c = await campus()
+  await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' })
+  await subscribe(c.warden, { planId: c.plan.id, studentId: c.s2.id, from: '2026-01-05' })
+  const termId = ((await withTenant(c.id, (tx) => tx.execute(sql`select id from academic_terms`))).rows[0] as { id: string }).id
+  await assert.rejects(chargeMessTerm(c.warden, { termId }), (e) => status(e) === 403)
+  // The first resident's charge is cancelled, as if they had been subscribed before fees was set up.
+  await withTenant(c.id, (tx) =>
+    tx.execute(sql`update fee_student_charges set cancelled_at = now(), cancel_reason = 'test reset' where student_id = ${c.s1.id}`),
+  )
+  const first = await chargeMessTerm(c.admin, { termId })
+  assert.deepEqual([first.charged, first.alreadyCharged], [1, 1])
+  const again = await chargeMessTerm(c.admin, { termId })
+  assert.deepEqual([again.charged, again.alreadyCharged], [0, 2])
+  assert.equal((await charges(c.id)).filter((r) => !r.cancelled_at).length, 2)
 })

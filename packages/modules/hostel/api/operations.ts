@@ -890,6 +890,7 @@ export async function myHostel(actor: Actor, studentId?: string): Promise<MyHost
     if (!mine) {
       return {
         allocated: false,
+        allocationId: null,
         blockCode: null,
         blockName: null,
         roomNumber: null,
@@ -918,6 +919,7 @@ export async function myHostel(actor: Actor, studentId?: string): Promise<MyHost
 
     return {
       allocated: true,
+      allocationId: mine.allocationId,
       blockCode: mine.blockCode,
       blockName: mine.blockName,
       roomNumber: mine.roomNumber,

@@ -16,11 +16,12 @@ import {
   visitorPage,
   type Actor,
 } from './api'
+import { messPages } from './pages-mess'
 
 const WARDEN = ['institution_admin', 'super_admin', 'hostel_staff'] as const
 const ADMIN = ['institution_admin', 'super_admin'] as const
 
-export const pages: PluginPage[] = [
+const hostelPages: PluginPage[] = [
   {
     path: '/',
     title: 'Hostel',
@@ -733,6 +734,9 @@ export const pages: PluginPage[] = [
         presence: s.presence ? s.presence.label : '',
         sharing: s.presence ? (s.presence.sharing ? 'on' : 'off') : '',
         notice: s.policyNotice,
+        request: s.roomRequest
+          ? `Your room ${s.roomRequest.kind} request is ${s.roomRequest.status}${s.roomRequest.peerStatus && s.roomRequest.status === 'requested' ? ` (the other resident: ${s.roomRequest.peerStatus})` : ''}${s.roomRequest.decisionReason ? `: ${s.roomRequest.decisionReason}` : ''}.`
+          : '',
       }
     },
     sections: (data) =>
@@ -758,7 +762,15 @@ export const pages: PluginPage[] = [
               ],
             },
             { kind: 'note' as const, text: String(data.notice) },
-            { kind: 'links' as const, links: [{ label: 'Ask for a late-stay pass', href: '/m/hostel/late-stay' }] },
+            ...(data.request ? [{ kind: 'note' as const, text: String(data.request) }] : []),
+            {
+              kind: 'links' as const,
+              links: [
+                { label: 'Ask for a late-stay pass', href: '/m/hostel/late-stay' },
+                { label: 'Room requests', href: '/m/hostel/requests' },
+                { label: 'Mess', href: '/m/hostel/mess' },
+              ],
+            },
             {
               kind: 'table',
               title: 'Leave on record',
@@ -792,3 +804,5 @@ export const pages: PluginPage[] = [
           ],
   },
 ]
+
+export const pages: PluginPage[] = [...hostelPages, ...messPages]

@@ -166,6 +166,8 @@ export const visitorRowSchema = z
 export const myHostelSchema = z
   .object({
     allocated: z.boolean(),
+    /** The open allocation, which the condition checklist hangs from (P2-22d). */
+    allocationId: z.string().nullable(),
     blockCode: z.string().nullable(),
     blockName: z.string().nullable(),
     roomNumber: z.string().nullable(),

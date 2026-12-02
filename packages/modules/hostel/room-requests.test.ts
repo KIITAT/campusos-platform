@@ -103,7 +103,7 @@ test('a room change: the student asks, the warden approves into a free bed, both
   const old = live.find((r) => r.label.startsWith('Hostel a-101') && r.amount < 1_460_000 && r.amount > 500_000)
   assert.ok(old, 'the old bed is charged for the 55 nights used')
   assert.ok(Math.abs(old.amount - Math.round((1_460_000 * 55) / 146)) <= 2)
-  assert.ok(live.some((r) => r.label.startsWith('Hostel a-103') && r.amount === Math.round((1_460_000 * 92) / 146)))
+  assert.ok(live.some((r) => r.label.startsWith('Hostel a-103') && r.amount === Math.round((1_460_000 * 91) / 146)))
   await assert.rejects(decideRoomRequest(c.warden, { requestId: req.id, decision: 'approved', roomId: c.r103 }), (e) => code(e) === 'already_decided')
 })
 

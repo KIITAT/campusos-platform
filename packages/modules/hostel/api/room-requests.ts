@@ -382,3 +382,30 @@ export async function chargeDamage(actor: Actor, input: unknown) {
     return { checkId: c.id, chargeId: charge.id, amountPaise, notice: 'Charged. It is billed on the next invoice.' }
   })
 }
+
+/** Rooms with a free bed, as picker options: a resident choosing where to ask to move sees numbers and free beds, never who lives there. */
+export async function freeRoomChoices(actor: Actor): Promise<{ value: string; label: string }[]> {
+  const tenant = tenantOf(actor)
+  return withTenant(tenant, async (tx) =>
+    (
+      (await tx.execute(sql`
+        select r.id, b.code || '-' || r.number as label, r.capacity - count(a.id)::int as free
+          from hostel_rooms r join hostel_blocks b on b.id = r.block_id
+          left join hostel_allocations a on a.room_id = r.id and a.vacated_on is null
+         group by r.id, b.code, r.number, r.capacity having r.capacity - count(a.id) > 0
+         order by b.code, r.number`)).rows as { id: string; label: string; free: number }[]
+    ).map((r) => ({ value: r.id, label: `${r.label}, ${r.free} free` })),
+  )
+}
+
+/** Damaged check-out lines nobody has charged yet, for the administrator's form. */
+export async function damagedLines(actor: Actor): Promise<{ value: string; label: string }[]> {
+  const tenant = requireAdmin(actor)
+  return withTenant(tenant, async (tx) =>
+    (
+      (await tx.execute(sql`
+        select c.id, u.name, c.item from hostel_condition_checks c join users u on u.id = c.student_id
+         where c.condition = 'damaged' and c.phase = 'check_out' and c.damage_charged_at is null order by c.created_at desc limit 100`)).rows as { id: string; name: string | null; item: string }[]
+    ).map((r) => ({ value: r.id, label: `${r.name ?? 'Resident'}: ${r.item}` })),
+  )
+}

@@ -5,6 +5,7 @@ import { formatPaise, parseRupeesToPaise } from '@campusos/money'
 import { chargeStayWithin, endStayWithin, localToday, stayDays, termOnWithin, type Stay, type TermSpan } from '@campusos/module-fees/api'
 import { notify } from '@campusos/module-notices/api'
 import { DIETS, MEALS } from '../schema'
+import { chargeTermSchema } from './schemas'
 import { HostelError, feesOn, requireAdmin, requireWarden, tenantOf, type Actor, type Tx } from './operations'
 
 /**
@@ -473,6 +474,45 @@ export async function decideRebate(actor: Actor, input: unknown) {
       amountPaise: amount,
       posted: false,
       notice: d.decision === 'approved' ? `Approved: ${formatPaise(amount!)}. It is recorded here; Fees has no credit note yet, so the office applies it by hand.` : 'Refused.',
+    }
+  })
+}
+
+/**
+ * Charge every mess subscription that covers a term and has no charge for it yet: residents who stayed on from last
+ * term, and anyone subscribed before the term was set up. Safe to repeat; takes the same lock as the bed charges.
+ */
+export async function chargeMessTerm(actor: Actor, input: unknown) {
+  const tenant = requireAdmin(actor)
+  const d = chargeTermSchema.parse(input)
+  if (!(await feesOn(tenant))) throw new HostelError(409, 'fees_not_enabled', 'mess charges need the Fees module')
+  return withTenant(tenant, async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'hostel.charge:' + d.termId}, 0))`)
+    const [term] = (await tx.execute(sql`select id, code, starts_on::text as "startsOn", ends_on::text as "endsOn" from academic_terms where id = ${d.termId}`)).rows as unknown as TermSpan[]
+    if (!term) throw new HostelError(404, 'no_such_term', 'no such term')
+    const subs = (await tx.execute(sql`
+      select s.id, s.student_id as "studentId", s.from_on::text as "fromOn", s.to_on::text as "toOn", p.name as "planName", p.monthly_fee_paise::int as fee
+        from hostel_mess_subscriptions s join hostel_mess_plans p on p.id = s.plan_id
+       where s.from_on <= ${term.endsOn}::date and (s.to_on is null or s.to_on > ${term.startsOn}::date)`)).rows as {
+      id: string; studentId: string; fromOn: string; toOn: string | null; planName: string; fee: number
+    }[]
+    let charged = 0
+    let alreadyCharged = 0
+    let amountPaise = 0
+    for (const s of subs) {
+      const r = await chargeStayWithin(tx, tenant, actor.id, stayOfSub(s, termFeeOf(s.fee, term)), term.id)
+      if (r?.existing) alreadyCharged++
+      else if (r) {
+        charged++
+        amountPaise += r.amountPaise
+      }
+    }
+    return {
+      termCode: term.code,
+      charged,
+      alreadyCharged,
+      amountPaise,
+      notice: `Charged ${charged} residents ${formatPaise(amountPaise)} for the mess in ${term.code}. ${alreadyCharged} already had their charge. Billed on the next invoice.`,
     }
   })
 }

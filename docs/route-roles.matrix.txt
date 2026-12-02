@@ -554,7 +554,7 @@ POST /api/v1/modules/helpdesk/cases/messages                             SIHFALO
 POST /api/v1/modules/helpdesk/cases/resolve                              SIHFALOs.. op
 POST /api/v1/modules/helpdesk/cases/reopen                               SIHFALOs.. op
 
-## hostel 0.20.0
+## hostel 0.21.0
 GET /api/v1/modules/hostel/blocks                                        SI....O... gate
 POST /api/v1/modules/hostel/blocks                                       SI....O... op
 GET /api/v1/modules/hostel/rooms                                         SI....O... op
@@ -586,6 +586,30 @@ POST /api/v1/modules/hostel/blocks/curfew                                SI.....
 GET /api/v1/modules/hostel/scopes                                        SI........ op
 POST /api/v1/modules/hostel/scopes                                       SI........ op
 POST /api/v1/modules/hostel/scopes/remove                                SI........ op
+GET /api/v1/modules/hostel/mess/messes                                   SI....Os.. gate
+POST /api/v1/modules/hostel/mess/messes                                  SI....O... op
+GET /api/v1/modules/hostel/mess/menu                                     SI....Os.. gate
+PUT /api/v1/modules/hostel/mess/menu                                     SI....O... op
+GET /api/v1/modules/hostel/mess/plans                                    SI....Os.. gate
+POST /api/v1/modules/hostel/mess/plans                                   SI........ op
+POST /api/v1/modules/hostel/mess/subscriptions                           SI....Os.. op
+POST /api/v1/modules/hostel/mess/subscriptions/end                       SI....Os.. op
+POST /api/v1/modules/hostel/mess/charges                                 SI........ op
+GET /api/v1/modules/hostel/mess/counts                                   SI....O... op
+GET /api/v1/modules/hostel/mess/me                                       .......s.. gate
+POST /api/v1/modules/hostel/mess/ratings                                 .......s.. op
+GET /api/v1/modules/hostel/mess/ratings                                  SI....O... op
+GET /api/v1/modules/hostel/mess/rebates                                  SI....Os.. op
+POST /api/v1/modules/hostel/mess/rebates                                 .......s.. op
+POST /api/v1/modules/hostel/mess/rebates/decide                          SI....O... op
+GET /api/v1/modules/hostel/room-requests                                 SI....Os.. op
+POST /api/v1/modules/hostel/room-requests                                .......s.. op
+POST /api/v1/modules/hostel/room-requests/peer                           .......s.. op
+POST /api/v1/modules/hostel/room-requests/cancel                         .......s.. op
+POST /api/v1/modules/hostel/room-requests/decide                         SI....O... op
+GET /api/v1/modules/hostel/conditions                                    SI....Os.. gate
+POST /api/v1/modules/hostel/conditions                                   SI....O... op
+POST /api/v1/modules/hostel/conditions/damage                            SI........ op
 GET /api/v1/modules/hostel/me                                            SI....Os.. gate
 GET /api/v1/modules/hostel/imports                                       SI....O... gate
 GET /api/v1/modules/hostel/imports/template                              SI....O... gate
