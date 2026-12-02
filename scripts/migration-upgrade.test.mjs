@@ -424,6 +424,15 @@ test('academic 0011 and attendance 0005 apply as an upgrade: the school level, t
   })
 })
 
+test('academic 0013 supplies the promotion date and school membership index after upgrade (NEW-167)', { skip: !url && 'MIGRATION_DATABASE_URL is not set' }, async () => {
+  await withClient(at(DB), async (c) => {
+    const { rows } = await c.query(`select school_promoted_at from academic_sections limit 0`)
+    assert.deepEqual(rows, [])
+    const index = await c.query("select to_regclass('academic_school_member_one_section') is not null as installed")
+    assert.equal(index.rows[0].installed, true)
+  })
+})
+
 test('timetable 0001 applies as an upgrade: one solve per institution, a 120-second cap (REL-01)', { skip: !url && 'MIGRATION_DATABASE_URL is not set' }, async () => {
   await withClient(at(DB), async (c) => {
     const { rows } = await c.query(`
