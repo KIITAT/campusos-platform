@@ -99,6 +99,7 @@ const NEW_FILES = new Set([
   'examinations/0008_issued_report_cards.sql',
   'library/0005_library_sessions.sql',
   'hostel/0004_presence_and_curfew.sql',
+  'hostel/0006_mess_room_requests.sql',
 ])
 const NEW_CORE_FROM = 5
 
@@ -542,5 +543,42 @@ test('examinations 0008 applies as an upgrade: issued versions survive grant rep
     await c.query('delete from institutions where id = $1', [a])
     assert.equal((await c.query('select count(*)::int as n from exam_report_card_versions')).rows[0].n, 0)
     await c.query('delete from institutions where id = $1', [b])
+  })
+})
+
+test('hostel 0006 applies as an upgrade: the mess and request tables are isolated per institution, and erase and purge cover them (P2-22d, P2-22e)', { skip: !url && 'MIGRATION_DATABASE_URL is not set' }, async () => {
+  await withClient(at(DB), async (c) => {
+    await c.query('grant select, insert, update, delete on all tables in schema public to campusos_app')
+    const [{ a, b }] = (await c.query(`
+      with i as (insert into institutions (slug, name) values ('mess-a', 'A'), ('mess-b', 'B') returning id, slug)
+      select (select id from i where slug = 'mess-a') as a, (select id from i where slug = 'mess-b') as b`)).rows
+    const [{ id: student }] = (await c.query(
+      "insert into users (id, email, institution_id, role, name) values (gen_random_uuid()::text, 'm@mess-a.test', $1, 'student', 'Resident') returning id", [a])).rows
+    const as = async (inst, fn, keep = false) => {
+      await c.query('begin')
+      try {
+        await c.query('set local role campusos_app')
+        await c.query("select set_config('app.institution_id', $1, true)", [inst])
+        return await fn()
+      } finally {
+        await c.query(keep ? 'commit' : 'rollback')
+      }
+    }
+    const [{ id: mess }] = (await as(a, () => c.query("insert into hostel_messes (institution_id, name) values ($1, 'Main') returning id", [a]), true)).rows
+    await as(a, () => c.query("insert into hostel_mess_ratings (institution_id, student_id, mess_id, on_date, meal, stars, comment) values ($1, $2, $3, current_date, 'lunch', 3, 'Cold')", [a, student, mess]), true)
+    assert.equal((await as(a, () => c.query('select count(*)::int as n from hostel_mess_ratings'))).rows[0].n, 1)
+    for (const t of ['hostel_messes', 'hostel_mess_plans', 'hostel_mess_menu', 'hostel_mess_subscriptions', 'hostel_mess_rebates', 'hostel_mess_ratings', 'hostel_room_requests', 'hostel_condition_checks']) {
+      assert.equal((await as(b, () => c.query(`select count(*)::int as n from ${t}`))).rows[0].n, 0, `${t}: another tenant sees nothing`)
+    }
+    await assert.rejects(as(b, () => c.query("insert into hostel_messes (institution_id, name) values ($1, 'Sneak')", [a])), /row-level security/)
+    await assert.rejects(as(a, () => c.query("insert into hostel_mess_ratings (institution_id, student_id, mess_id, on_date, meal, stars) values ($1, $2, $3, current_date, 'lunch', 5)", [a, student, mess])), /duplicate key/)
+    await assert.rejects(as(a, () => c.query("insert into hostel_mess_ratings (institution_id, student_id, mess_id, on_date, meal, stars) values ($1, $2, $3, current_date, 'dinner', 6)", [a, student, mess])), /check constraint/)
+    // The erase function now blanks the comment; the purge function reports the new tables.
+    const erased = (await c.query('select dpdp_subject.erase_hostel($1) as r', [student])).rows[0].r
+    assert.equal(erased.hostel_mess_ratings, 1)
+    assert.equal((await c.query('select comment from hostel_mess_ratings where student_id = $1', [student])).rows[0].comment, null)
+    const purged = (await c.query('select dpdp_retention.purge_hostel($1) as r', [a])).rows[0].r
+    assert.ok('hostel_mess_ratings' in purged && 'hostel_room_requests' in purged)
+    await c.query('delete from institutions where id in ($1, $2)', [a, b])
   })
 })

@@ -56,7 +56,7 @@ test('the mess and room-request pages load for a student, a warden and an admini
         if (section.method === 'GET') continue
         const method = section.method ?? 'POST'
         assert.ok(routes.some((r) => r.method === method && r.path === section.path), `${method} ${section.path}`)
-        assert.ok(paths[`/api/v1/modules/hostel${section.path}`]?.[method.toLowerCase() as 'post'], `spec ${method} ${section.path}`)
+        assert.ok((paths as Record<string, Record<string, unknown>>)[`/api/v1/modules/hostel${section.path}`]?.[method.toLowerCase()], `spec ${method} ${section.path}`)
         // The form is offered only to roles the route lets in.
         const allowed = routeRoles[`${method} ${section.path}`] as readonly string[]
         assert.ok(allowed.includes(actor.role), `${actor.role} may ${method} ${section.path}`)
