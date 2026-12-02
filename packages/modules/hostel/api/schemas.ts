@@ -185,6 +185,10 @@ export const myHostelSchema = z
     /** Where the hostel believes the resident is, and whether library and class status are shared (P2-22a). */
     presence: z.object({ sharing: z.boolean(), status: z.string(), label: z.string() }).nullable(),
     policyNotice: z.string(),
+    /** The resident's latest room request, so My hostel can say where it stands (P2-22d). */
+    roomRequest: z
+      .object({ id: z.string(), kind: z.string(), status: z.string(), peerStatus: z.string().nullable(), decisionReason: z.string().nullable() })
+      .nullable(),
   })
   .meta({ id: 'HostelMyStatus' })
 

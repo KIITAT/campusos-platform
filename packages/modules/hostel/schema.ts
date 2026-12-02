@@ -435,6 +435,250 @@ export const eventCursors = pgTable(
   (t) => [primaryKey({ columns: [t.institutionId, t.source] }), tenantPolicy('hostel_event_cursors')],
 )
 
+// --- mess, room requests and the condition checklist (P2-22d, P2-22e) --------
+
+/** A kitchen: one block's, or the campus's when `blockId` is null. */
+export const messes = pgTable(
+  'hostel_messes',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    blockId: uuid('block_id').references(() => blocks.id, { onDelete: 'set null' }),
+    name: text().notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('hostel_messes_name_once').on(t.institutionId, sql`lower(name)`),
+    check('hostel_messes_name', sql`length(trim(name)) between 2 and 80`),
+    tenantPolicy('hostel_messes'),
+  ],
+)
+
+export const MEALS = ['breakfast', 'lunch', 'snacks', 'dinner'] as const
+export const DIETS = ['veg', 'non_veg', 'jain'] as const
+
+/** A meal plan: a monthly fee and the meals it includes. Charged through Fees like a bed (D1372). */
+export const messPlans = pgTable(
+  'hostel_mess_plans',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    messId: uuid('mess_id')
+      .notNull()
+      .references(() => messes.id, { onDelete: 'cascade' }),
+    name: text().notNull(),
+    monthlyFeePaise: bigint('monthly_fee_paise', { mode: 'number' }).notNull(),
+    meals: text().array().notNull().default(sql`ARRAY['breakfast', 'lunch', 'snacks', 'dinner']`),
+    createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('hostel_mess_plans_name_once').on(t.messId, sql`lower(name)`),
+    check('hostel_mess_plans_name', sql`length(trim(name)) between 2 and 60`),
+    check('hostel_mess_plans_fee', sql`monthly_fee_paise > 0`),
+    check('hostel_mess_plans_meals', sql`cardinality(meals) between 1 and 4 and meals <@ ARRAY['breakfast', 'lunch', 'snacks', 'dinner']`),
+    tenantPolicy('hostel_mess_plans'),
+  ],
+)
+
+/** One dish line of the weekly menu: a weekday, a meal and a diet (D1370). */
+export const messMenu = pgTable(
+  'hostel_mess_menu',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    messId: uuid('mess_id')
+      .notNull()
+      .references(() => messes.id, { onDelete: 'cascade' }),
+    weekday: smallint().notNull(),
+    meal: text().notNull(),
+    diet: text().notNull(),
+    items: text().notNull(),
+    updatedBy: text('updated_by').references(() => users.id, { onDelete: 'set null' }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('hostel_mess_menu_slot').on(t.messId, t.weekday, t.meal, t.diet),
+    check('hostel_mess_menu_weekday', sql`weekday between 1 and 7`),
+    check('hostel_mess_menu_meal', sql`meal in ('breakfast', 'lunch', 'snacks', 'dinner')`),
+    check('hostel_mess_menu_diet', sql`diet in ('veg', 'non_veg', 'jain')`),
+    check('hostel_mess_menu_items', sql`length(trim(items)) between 2 and 300`),
+    tenantPolicy('hostel_mess_menu'),
+  ],
+)
+
+/** A resident on a plan; one open at a time. `toOn` is exclusive, as a stay's end is in Fees. */
+export const messSubscriptions = pgTable(
+  'hostel_mess_subscriptions',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    planId: uuid('plan_id')
+      .notNull()
+      .references(() => messPlans.id, { onDelete: 'restrict' }),
+    diet: text().notNull().default('veg'),
+    fromOn: date('from_on').notNull(),
+    toOn: date('to_on'),
+    createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('hostel_mess_subs_one_open')
+      .on(t.studentId)
+      .where(sql`to_on is null`),
+    index('hostel_mess_subs_plan').on(t.planId),
+    check('hostel_mess_subs_diet', sql`diet in ('veg', 'non_veg', 'jain')`),
+    check('hostel_mess_subs_dates', sql`to_on is null or to_on >= from_on`),
+    tenantPolicy('hostel_mess_subscriptions'),
+  ],
+)
+
+/** A rebate for days away; recorded with its amount, posted to Fees when Fees has credit notes (D1376). */
+export const messRebates = pgTable(
+  'hostel_mess_rebates',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    subscriptionId: uuid('subscription_id')
+      .notNull()
+      .references(() => messSubscriptions.id, { onDelete: 'cascade' }),
+    fromOn: date('from_on').notNull(),
+    toOn: date('to_on').notNull(),
+    reason: text().notNull(),
+    status: text().notNull().default('requested'),
+    amountPaise: bigint('amount_paise', { mode: 'number' }),
+    decidedBy: text('decided_by').references(() => users.id, { onDelete: 'set null' }),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    decisionNote: text('decision_note'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('hostel_mess_rebates_student').on(t.studentId, t.fromOn),
+    index('hostel_mess_rebates_open')
+      .on(t.institutionId)
+      .where(sql`status = 'requested'`),
+    check('hostel_mess_rebates_dates', sql`to_on >= from_on and to_on - from_on < 31`),
+    check('hostel_mess_rebates_status', sql`status in ('requested', 'approved', 'refused', 'cancelled')`),
+    check('hostel_mess_rebates_reason', sql`length(trim(reason)) >= 5`),
+    check('hostel_mess_rebates_amount', sql`(status = 'approved') = (amount_paise is not null) and (amount_paise is null or amount_paise >= 0)`),
+    tenantPolicy('hostel_mess_rebates'),
+  ],
+)
+
+/** One rating per resident, meal and day; a second replaces the first. */
+export const messRatings = pgTable(
+  'hostel_mess_ratings',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    messId: uuid('mess_id')
+      .notNull()
+      .references(() => messes.id, { onDelete: 'cascade' }),
+    onDate: date('on_date').notNull(),
+    meal: text().notNull(),
+    stars: smallint().notNull(),
+    comment: text(),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('hostel_mess_ratings_once').on(t.studentId, t.onDate, t.meal),
+    index('hostel_mess_ratings_mess').on(t.messId, t.onDate),
+    check('hostel_mess_ratings_meal', sql`meal in ('breakfast', 'lunch', 'snacks', 'dinner')`),
+    check('hostel_mess_ratings_stars', sql`stars between 1 and 5`),
+    check('hostel_mess_ratings_comment', sql`comment is null or length(comment) between 1 and 300`),
+    tenantPolicy('hostel_mess_ratings'),
+  ],
+)
+
+/** A resident's request to move or swap beds; the warden decides, and approval runs allocate and vacate (D1380). */
+export const roomRequests = pgTable(
+  'hostel_room_requests',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    kind: text().notNull(),
+    reason: text().notNull(),
+    fromAllocationId: uuid('from_allocation_id')
+      .notNull()
+      .references(() => allocations.id, { onDelete: 'cascade' }),
+    preferredBlockId: uuid('preferred_block_id').references(() => blocks.id, { onDelete: 'set null' }),
+    preferredRoomId: uuid('preferred_room_id').references(() => rooms.id, { onDelete: 'set null' }),
+    peerId: text('peer_id').references(() => users.id, { onDelete: 'set null' }),
+    peerAllocationId: uuid('peer_allocation_id').references(() => allocations.id, { onDelete: 'set null' }),
+    peerStatus: text('peer_status'),
+    status: text().notNull().default('requested'),
+    decidedBy: text('decided_by').references(() => users.id, { onDelete: 'set null' }),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    decisionReason: text('decision_reason'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('hostel_room_requests_one_open')
+      .on(t.studentId)
+      .where(sql`status = 'requested'`),
+    index('hostel_room_requests_peer')
+      .on(t.peerId)
+      .where(sql`status = 'requested'`),
+    index('hostel_room_requests_queue')
+      .on(t.institutionId, t.createdAt)
+      .where(sql`status = 'requested'`),
+    check('hostel_room_requests_kind', sql`kind in ('change', 'swap')`),
+    check('hostel_room_requests_status', sql`status in ('requested', 'approved', 'refused', 'cancelled')`),
+    check('hostel_room_requests_peer_status', sql`peer_status is null or peer_status in ('pending', 'accepted', 'declined')`),
+    check('hostel_room_requests_swap_shape', sql`(kind = 'swap') = (peer_status is not null) and (kind = 'swap' or peer_id is null)`),
+    check('hostel_room_requests_reason', sql`length(trim(reason)) >= 5`),
+    check('hostel_room_requests_decided', sql`(status = 'requested') = (decided_at is null) or status = 'cancelled'`),
+    tenantPolicy('hostel_room_requests'),
+  ],
+)
+
+/** An item of a room's condition at check-in or check-out; a damaged one may carry a charge (D1383, D1385). */
+export const conditionChecks = pgTable(
+  'hostel_condition_checks',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    allocationId: uuid('allocation_id')
+      .notNull()
+      .references(() => allocations.id, { onDelete: 'cascade' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    phase: text().notNull(),
+    item: text().notNull(),
+    condition: text().notNull(),
+    note: text(),
+    recordedBy: text('recorded_by').references(() => users.id, { onDelete: 'set null' }),
+    damagePaise: bigint('damage_paise', { mode: 'number' }),
+    damageReason: text('damage_reason'),
+    damageChargedBy: text('damage_charged_by').references(() => users.id, { onDelete: 'set null' }),
+    damageChargedAt: timestamp('damage_charged_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('hostel_condition_once').on(t.allocationId, t.phase, sql`lower(item)`),
+    check('hostel_condition_phase', sql`phase in ('check_in', 'check_out')`),
+    check('hostel_condition_item', sql`length(trim(item)) between 2 and 60`),
+    check('hostel_condition_condition', sql`condition in ('good', 'fair', 'damaged')`),
+    check('hostel_condition_note', sql`note is null or length(note) between 1 and 300`),
+    check('hostel_condition_damage', sql`damage_paise is null or (damage_paise > 0 and condition = 'damaged' and phase = 'check_out')`),
+    tenantPolicy('hostel_condition_checks'),
+  ],
+)
+
 export type Block = typeof blocks.$inferSelect
 export type Room = typeof rooms.$inferSelect
 export type Allocation = typeof allocations.$inferSelect

@@ -103,7 +103,7 @@ export const requireAdmin = (actor: Actor) => {
 }
 
 /** Whether beds are charged through the student's fee account here. */
-const feesOn = (institutionId: string) =>
+export const feesOn = (institutionId: string) =>
   moduleEnabled([hostelManifest, attendanceManifest, feesManifest], 'fees', institutionId)
 
 interface Priced {
@@ -289,8 +289,18 @@ export async function allocate(actor: Actor, input: unknown) {
   const tenant = requireWarden(actor)
   const d = allocateSchema.parse(input)
   const billed = await feesOn(tenant)
+  return withTenant(tenant, (tx) => allocateWithin(tx, tenant, actor, d, billed))
+}
 
-  return withTenant(tenant, async (tx) => {
+/** The bed and its fee in the caller's transaction, so a move can vacate and allocate as one (P2-22d). */
+export async function allocateWithin(
+  tx: Tx,
+  tenant: string,
+  actor: Actor,
+  d: { roomId: string; studentId: string; allocatedOn?: string | null | undefined },
+  billed: boolean,
+) {
+  {
     const [student] = await tx
       .select({ role: users.role })
       .from(users)
@@ -340,7 +350,7 @@ export async function allocate(actor: Actor, input: unknown) {
     const term = price ? await termOnWithin(tx, row!.allocatedOn) : null
     if (price && term) await chargeStayWithin(tx, tenant, actor.id, stayOf(row!, price), term.id)
     return row!
-  })
+  }
 }
 
 /**
@@ -351,8 +361,18 @@ export async function vacate(actor: Actor, input: unknown) {
   const tenant = requireWarden(actor)
   const d = vacateSchema.parse(input)
   const billed = await feesOn(tenant)
+  return withTenant(tenant, (tx) => vacateWithin(tx, tenant, actor, d, billed))
+}
 
-  return withTenant(tenant, async (tx) => {
+/** The vacate in the caller's transaction (P2-22d). */
+export async function vacateWithin(
+  tx: Tx,
+  tenant: string,
+  actor: Actor,
+  d: { allocationId: string; reason: string; vacatedOn?: string | null | undefined },
+  billed: boolean,
+) {
+  {
     const [row] = await tx
       .select()
       .from(allocations)
@@ -385,7 +405,7 @@ export async function vacate(actor: Actor, input: unknown) {
       ? (await endStayWithin(tx, tenant, actor.id, { ...stayOf(updated!, price), until: updated!.vacatedOn! })).invoiced
       : []
     return { ...updated!, invoiced, notice: `Vacated.${invoicedNotice(invoiced)}` }
-  })
+  }
 }
 
 // --- hostel fees (ACC-28, decisions 576, 577) ---------------------------------
@@ -880,6 +900,7 @@ export async function myHostel(actor: Actor, studentId?: string): Promise<MyHost
         upcomingLeave: upcoming,
         presence: null,
         policyNotice: PRESENCE_NOTICE,
+        roomRequest: await latestRoomRequest(tx, target),
       }
     }
 
@@ -907,8 +928,16 @@ export async function myHostel(actor: Actor, studentId?: string): Promise<MyHost
       upcomingLeave: upcoming,
       presence: await presenceOf(tx, tenant, target),
       policyNotice: PRESENCE_NOTICE,
+      roomRequest: await latestRoomRequest(tx, target),
     }
   })
+}
+
+async function latestRoomRequest(tx: Tx, studentId: string): Promise<MyHostel['roomRequest']> {
+  const [r] = (await tx.execute(sql`
+    select id, kind, status, peer_status as "peerStatus", decision_reason as "decisionReason"
+      from hostel_room_requests where student_id = ${studentId} order by created_at desc limit 1`)).rows as NonNullable<MyHostel['roomRequest']>[]
+  return r ?? null
 }
 
 /** What a resident is told about the link between library, class and hostel (NEW-236: counsel to confirm the wording). */
