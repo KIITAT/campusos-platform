@@ -1,0 +1,478 @@
+import { sql } from 'drizzle-orm'
+import * as z from 'zod'
+import { audit, withTenant } from '@campusos/db'
+import { formatPaise, parseRupeesToPaise } from '@campusos/money'
+import { chargeStayWithin, endStayWithin, localToday, stayDays, termOnWithin, type Stay, type TermSpan } from '@campusos/module-fees/api'
+import { notify } from '@campusos/module-notices/api'
+import { DIETS, MEALS } from '../schema'
+import { HostelError, feesOn, requireAdmin, requireWarden, tenantOf, type Actor, type Tx } from './operations'
+
+/**
+ * The mess (P2-22e): kitchens, a weekly menu with diet tags, meal plans charged
+ * through the student's fee account like a bed, a count of who is expected at
+ * each meal, rebates for days away and ratings. The mess manager is the warden's
+ * desk (hostel_staff); no new role (D1371).
+ */
+
+const MODULE = 'hostel'
+const meal = z.enum(MEALS)
+const diet = z.enum(DIETS)
+const day = z.iso.date()
+const blank = <T extends z.ZodType>(s: T) => z.preprocess((v) => (v === '' || v === null ? undefined : v), s.optional())
+
+export const createMessSchema = z.object({ name: z.string().trim().min(2).max(80), blockId: blank(z.uuid()) }).meta({ id: 'HostelMessCreate' })
+
+export const setMenuSlotSchema = z
+  .object({
+    messId: z.uuid(),
+    weekday: z.coerce.number().int().min(1).max(7),
+    meal,
+    diet,
+    /** Empty clears the slot. */
+    items: z.string().trim().max(300).refine((v) => v.length === 0 || v.length >= 2, 'at least two characters, or empty to clear'),
+  })
+  .meta({ id: 'HostelMessMenuSlot' })
+
+export const createPlanSchema = z
+  .object({
+    messId: z.uuid(),
+    name: z.string().trim().min(2).max(60),
+    /** Rupees, as typed: "3,000" or "3000.00". */
+    monthlyFee: z.string().trim().min(1),
+    meals: z.array(meal).min(1).max(4).default([...MEALS]),
+  })
+  .meta({ id: 'HostelMessPlanCreate' })
+
+export const subscribeSchema = z
+  .object({
+    planId: z.uuid(),
+    /** A warden names the resident; a student always means themself. */
+    studentId: blank(z.string().min(1)),
+    diet: z.preprocess((v) => (v === '' ? undefined : v), diet.default('veg')),
+    /** A warden may backdate; for a student the plan starts today. */
+    from: blank(day),
+  })
+  .meta({ id: 'HostelMessSubscribe' })
+
+export const endSubscriptionSchema = z
+  .object({ studentId: blank(z.string().min(1)), on: blank(day) })
+  .meta({ id: 'HostelMessSubscriptionEnd' })
+
+export const rateSchema = z
+  .object({
+    meal,
+    stars: z.coerce.number().int().min(1).max(5),
+    comment: blank(z.string().trim().max(300)),
+    date: blank(day),
+  })
+  .meta({ id: 'HostelMessRate' })
+
+export const requestRebateSchema = z
+  .object({ fromOn: day, toOn: day, reason: z.string().trim().min(5).max(300) })
+  .refine((d) => d.toOn >= d.fromOn && (Date.parse(d.toOn) - Date.parse(d.fromOn)) / 86_400_000 < 31, {
+    message: 'a rebate covers at most 31 days, and ends on or after it starts',
+    path: ['toOn'],
+  })
+  .meta({ id: 'HostelMessRebateRequest' })
+
+export const decideRebateSchema = z
+  .object({ rebateId: z.uuid(), decision: z.enum(['approved', 'refused']), note: blank(z.string().trim().max(300)) })
+  .meta({ id: 'HostelMessRebateDecide' })
+
+const MEAL_LABEL: Record<(typeof MEALS)[number], string> = { breakfast: 'Breakfast', lunch: 'Lunch', snacks: 'Snacks', dinner: 'Dinner' }
+export const mealLabel = (m: string) => MEAL_LABEL[m as keyof typeof MEAL_LABEL] ?? m
+
+// --- kitchens, menus, plans ------------------------------------------------
+
+export async function createMess(actor: Actor, input: unknown) {
+  const tenant = requireWarden(actor)
+  const d = createMessSchema.parse(input)
+  return withTenant(tenant, async (tx) => {
+    if (d.blockId && (await tx.execute(sql`select 1 from hostel_blocks where id = ${d.blockId}`)).rows.length === 0) {
+      throw new HostelError(404, 'no_such_block', 'no such block')
+    }
+    const [row] = (await tx.execute(sql`
+      insert into hostel_messes (institution_id, block_id, name) values (${tenant}, ${d.blockId ?? null}, ${d.name})
+      on conflict do nothing returning id, name, block_id as "blockId"`)).rows as { id: string; name: string; blockId: string | null }[]
+    if (!row) throw new HostelError(409, 'exists', 'a mess with that name exists')
+    return row
+  })
+}
+
+export async function listMesses(actor: Actor) {
+  const tenant = tenantOf(actor)
+  return withTenant(tenant, async (tx) =>
+    (await tx.execute(sql`
+      select m.id, m.name, m.block_id as "blockId", b.code as "blockCode"
+        from hostel_messes m left join hostel_blocks b on b.id = m.block_id order by m.name`)).rows as { id: string; name: string; blockId: string | null; blockCode: string | null }[],
+  )
+}
+
+export async function createPlan(actor: Actor, input: unknown) {
+  const tenant = requireAdmin(actor)
+  const d = createPlanSchema.parse(input)
+  const fee = parseRupeesToPaise(d.monthlyFee)
+  if (fee === null || fee <= 0) throw new HostelError(400, 'bad_amount', 'enter the monthly fee in rupees, more than nothing')
+  return withTenant(tenant, async (tx) => {
+    if ((await tx.execute(sql`select 1 from hostel_messes where id = ${d.messId}`)).rows.length === 0) throw new HostelError(404, 'no_such_mess', 'no such mess')
+    const [row] = (await tx.execute(sql`
+      insert into hostel_mess_plans (institution_id, mess_id, name, monthly_fee_paise, meals, created_by)
+      values (${tenant}, ${d.messId}, ${d.name}, ${fee}, ${sql.raw(`ARRAY[${d.meals.map((m) => `'${m}'`).join(',')}]::text[]`)}, ${actor.id})
+      on conflict do nothing
+      returning id, mess_id as "messId", name, monthly_fee_paise::int as "monthlyFeePaise", meals`)).rows as { id: string }[]
+    if (!row) throw new HostelError(409, 'exists', 'that mess already has a plan with that name')
+    await audit(tx, {
+      institutionId: tenant,
+      actorId: actor.id,
+      actorEmail: actor.email ?? null,
+      moduleId: MODULE,
+      action: 'hostel.mess_plan_created',
+      entity: 'hostel_mess_plans',
+      entityId: row.id,
+      reason: 'mess plan created',
+      detail: { name: d.name, monthlyFeePaise: fee, meals: d.meals },
+    })
+    return row
+  })
+}
+
+export async function listPlans(actor: Actor) {
+  const tenant = tenantOf(actor)
+  return withTenant(tenant, async (tx) =>
+    (
+      await tx.execute(sql`
+        select p.id, p.mess_id as "messId", m.name as "messName", p.name, p.monthly_fee_paise::int as "monthlyFeePaise", p.meals
+          from hostel_mess_plans p join hostel_messes m on m.id = p.mess_id order by m.name, p.monthly_fee_paise`)
+    ).rows.map((r) => ({ ...(r as object), fee: formatPaise(Number((r as { monthlyFeePaise: number }).monthlyFeePaise)) })) as {
+      id: string; messId: string; messName: string; name: string; monthlyFeePaise: number; meals: string[]; fee: string
+    }[],
+  )
+}
+
+/** One slot of the weekly menu, replaced if it was there; empty items clear it. */
+export async function setMenuSlot(actor: Actor, input: unknown) {
+  const tenant = requireWarden(actor)
+  const d = setMenuSlotSchema.parse(input)
+  return withTenant(tenant, async (tx) => {
+    if ((await tx.execute(sql`select 1 from hostel_messes where id = ${d.messId}`)).rows.length === 0) throw new HostelError(404, 'no_such_mess', 'no such mess')
+    if (d.items === '') {
+      await tx.execute(sql`delete from hostel_mess_menu where mess_id = ${d.messId} and weekday = ${d.weekday} and meal = ${d.meal} and diet = ${d.diet}`)
+      return { cleared: true }
+    }
+    await tx.execute(sql`
+      insert into hostel_mess_menu (institution_id, mess_id, weekday, meal, diet, items, updated_by)
+      values (${tenant}, ${d.messId}, ${d.weekday}, ${d.meal}, ${d.diet}, ${d.items}, ${actor.id})
+      on conflict (mess_id, weekday, meal, diet) do update set items = excluded.items, updated_by = excluded.updated_by, updated_at = now()`)
+    return { cleared: false }
+  })
+}
+
+/** The weekly menu of one mess: the named one, else the resident's own, else the first. */
+export async function weekMenu(actor: Actor, q: { messId?: string | undefined } = {}) {
+  const tenant = tenantOf(actor)
+  return withTenant(tenant, async (tx) => {
+    let messId = q.messId ?? null
+    if (!messId && actor.role === 'student') {
+      const [own] = (await tx.execute(sql`
+        select p.mess_id from hostel_mess_subscriptions s join hostel_mess_plans p on p.id = s.plan_id
+         where s.student_id = ${actor.id} and s.to_on is null`)).rows as { mess_id: string }[]
+      messId = own?.mess_id ?? null
+    }
+    const [mess] = (await tx.execute(sql`select id, name from hostel_messes where ${messId ? sql`id = ${messId}` : sql`true`} order by name limit 1`)).rows as { id: string; name: string }[]
+    if (!mess) return { messId: null as string | null, messName: null as string | null, days: [] as MenuDay[] }
+    const lines = (await tx.execute(sql`
+      select weekday, meal, diet, items from hostel_mess_menu where mess_id = ${mess.id}`)).rows as { weekday: number; meal: string; diet: string; items: string }[]
+    const days: MenuDay[] = [1, 2, 3, 4, 5, 6, 7].map((weekday) => ({
+      weekday,
+      meals: MEALS.map((m) => ({
+        meal: m,
+        items: DIETS.flatMap((dt) => lines.filter((l) => l.weekday === weekday && l.meal === m && l.diet === dt).map((l) => ({ diet: dt, items: l.items }))),
+      })),
+    }))
+    return { messId: mess.id, messName: mess.name, days }
+  })
+}
+export interface MenuDay {
+  weekday: number
+  meals: { meal: (typeof MEALS)[number]; items: { diet: (typeof DIETS)[number]; items: string }[] }[]
+}
+export const WEEKDAYS = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+
+// --- subscriptions, charged through Fees ------------------------------------
+
+/** What the plan costs for a whole term: the monthly fee over the term's days (30.4375 days a month). */
+const termFeeOf = (monthlyPaise: number, term: TermSpan) => Math.round((monthlyPaise * stayDays(term, term.startsOn, null).termDays) / 30.4375)
+
+const stayOfSub = (s: { id: string; studentId: string; planName: string; fromOn: string; toOn: string | null }, termFeePaise: number): Stay => ({
+  sourceModule: MODULE,
+  stayId: s.id,
+  studentId: s.studentId,
+  label: `Mess ${s.planName}`,
+  termFeePaise,
+  from: s.fromOn,
+  until: s.toOn,
+})
+
+const lockStudent = (tx: Tx, studentId: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'hostel.mess:' + studentId}, 0))`)
+
+/** A resident takes a plan. The fee lands in the same transaction, as a bed's does (D1372). */
+export async function subscribe(actor: Actor, input: unknown) {
+  const tenant = tenantOf(actor)
+  const own = actor.role === 'student'
+  if (!own) requireWarden(actor)
+  const d = subscribeSchema.parse(input)
+  const studentId = own ? actor.id : d.studentId
+  if (!studentId) throw new HostelError(400, 'student_required', 'name the resident')
+  const billed = await feesOn(tenant)
+
+  return withTenant(tenant, async (tx) => {
+    const [plan] = (await tx.execute(sql`select id, name, monthly_fee_paise::int as fee from hostel_mess_plans where id = ${d.planId}`)).rows as { id: string; name: string; fee: number }[]
+    if (!plan) throw new HostelError(404, 'no_such_plan', 'no such plan')
+    const [who] = (await tx.execute(sql`select role from users where id = ${studentId}`)).rows as { role: string }[]
+    if (!who || who.role !== 'student') throw new HostelError(400, 'not_a_student', 'only students take a mess plan')
+    if ((await tx.execute(sql`select 1 from hostel_allocations where student_id = ${studentId} and vacated_on is null`)).rows.length === 0) {
+      throw new HostelError(400, 'not_housed', 'a mess plan is for residents with a bed')
+    }
+    await lockStudent(tx, studentId)
+    if ((await tx.execute(sql`select 1 from hostel_mess_subscriptions where student_id = ${studentId} and to_on is null`)).rows.length > 0) {
+      throw new HostelError(409, 'already_subscribed', 'that resident already has a mess plan; end it first')
+    }
+    const from = (own ? null : d.from) ?? (await localToday(tx, tenant))
+    const [sub] = (await tx.execute(sql`
+      insert into hostel_mess_subscriptions (institution_id, student_id, plan_id, diet, from_on, created_by)
+      values (${tenant}, ${studentId}, ${plan.id}, ${d.diet}, ${from}::date, ${actor.id})
+      returning id, student_id as "studentId", plan_id as "planId", diet, from_on::text as "fromOn"`)).rows as { id: string; studentId: string; planId: string; diet: string; fromOn: string }[]
+    const term = billed ? await termOnWithin(tx, from) : null
+    if (term) await chargeStayWithin(tx, tenant, actor.id, stayOfSub({ ...sub!, planName: plan.name, toOn: null }, termFeeOf(plan.fee, term)), term.id)
+    await audit(tx, {
+      institutionId: tenant,
+      actorId: actor.id,
+      actorEmail: actor.email ?? null,
+      moduleId: MODULE,
+      action: 'hostel.mess_subscribed',
+      entity: 'hostel_mess_subscriptions',
+      entityId: sub!.id,
+      reason: 'mess plan taken',
+      detail: { studentId, planId: plan.id, from },
+    })
+    return sub!
+  })
+}
+
+/** The plan ends. A charge not yet invoiced shrinks to the days used; an invoiced one stays and is named. */
+export async function endSubscription(actor: Actor, input: unknown) {
+  const tenant = tenantOf(actor)
+  const own = actor.role === 'student'
+  if (!own) requireWarden(actor)
+  const d = endSubscriptionSchema.parse(input)
+  const studentId = own ? actor.id : d.studentId
+  if (!studentId) throw new HostelError(400, 'student_required', 'name the resident')
+  const billed = await feesOn(tenant)
+
+  return withTenant(tenant, async (tx) => {
+    await lockStudent(tx, studentId)
+    const [sub] = (await tx.execute(sql`
+      select s.id, s.student_id as "studentId", s.from_on::text as "fromOn", p.name as "planName", p.monthly_fee_paise::int as fee
+        from hostel_mess_subscriptions s join hostel_mess_plans p on p.id = s.plan_id
+       where s.student_id = ${studentId} and s.to_on is null for update of s`)).rows as { id: string; studentId: string; fromOn: string; planName: string; fee: number }[]
+    if (!sub) throw new HostelError(404, 'no_subscription', 'no open mess plan')
+    const on = (own ? null : d.on) ?? (await localToday(tx, tenant))
+    if (on < sub.fromOn) throw new HostelError(400, 'bad_date', 'a plan cannot end before it starts')
+    await tx.execute(sql`update hostel_mess_subscriptions set to_on = ${on}::date where id = ${sub.id}`)
+    await tx.execute(sql`update hostel_mess_rebates set status = 'cancelled' where subscription_id = ${sub.id} and status = 'requested'`)
+    const invoiced = billed
+      ? (await endStayWithin(tx, tenant, actor.id, { ...stayOfSub({ ...sub, toOn: on }, 0), until: on })).invoiced
+      : []
+    await audit(tx, {
+      institutionId: tenant,
+      actorId: actor.id,
+      actorEmail: actor.email ?? null,
+      moduleId: MODULE,
+      action: 'hostel.mess_ended',
+      entity: 'hostel_mess_subscriptions',
+      entityId: sub.id,
+      reason: 'mess plan ended',
+      detail: { studentId, on },
+    })
+    return {
+      id: sub.id,
+      endedOn: on,
+      invoiced,
+      notice: `Ended.${invoiced.length ? ` Already invoiced for ${invoiced.join(', ')}: those days stay billed, and Fees has no credit for them yet (NEW-102).` : ''}`,
+    }
+  })
+}
+
+/** The resident's own plan and what they may do with it. */
+export async function myMess(actor: Actor) {
+  const tenant = tenantOf(actor)
+  return withTenant(tenant, async (tx) => {
+    const [s] = (await tx.execute(sql`
+      select s.id, s.diet, s.from_on::text as "fromOn", p.name as "planName", p.id as "planId", p.meals,
+             p.monthly_fee_paise::int as fee, m.id as "messId", m.name as "messName"
+        from hostel_mess_subscriptions s join hostel_mess_plans p on p.id = s.plan_id join hostel_messes m on m.id = p.mess_id
+       where s.student_id = ${actor.id} and s.to_on is null`)).rows as {
+      id: string; diet: string; fromOn: string; planName: string; planId: string; meals: string[]; fee: number; messId: string; messName: string
+    }[]
+    return { subscription: s ? { ...s, monthlyFee: formatPaise(s.fee) } : null }
+  })
+}
+
+// --- the daily count --------------------------------------------------------
+
+/** Expected diners at each meal on a day: residents on a plan that includes it, less those on leave or on an approved rebate. */
+export async function mealCounts(actor: Actor, q: { date?: string | undefined } = {}) {
+  const tenant = requireWarden(actor)
+  const date = q.date ? day.parse(q.date) : undefined
+  return withTenant(tenant, async (tx) => {
+    const on = date ?? (await localToday(tx, tenant))
+    const rows = (await tx.execute(sql`
+      select p.meals, s.diet,
+             (exists (select 1 from hostel_leaves l where l.student_id = s.student_id and ${on}::date between l.from_on and l.to_on)
+              or exists (select 1 from hostel_mess_rebates r where r.student_id = s.student_id and r.status = 'approved' and ${on}::date between r.from_on and r.to_on)) as away
+        from hostel_mess_subscriptions s join hostel_mess_plans p on p.id = s.plan_id
+       where s.from_on <= ${on}::date and (s.to_on is null or s.to_on > ${on}::date)`)).rows as { meals: string[]; diet: string; away: boolean }[]
+    return {
+      date: on,
+      meals: MEALS.map((m) => {
+        const eating = rows.filter((r) => r.meals.includes(m))
+        const here = eating.filter((r) => !r.away)
+        return {
+          meal: m,
+          subscribed: eating.length,
+          onLeave: eating.length - here.length,
+          expected: here.length,
+          byDiet: { veg: here.filter((r) => r.diet === 'veg').length, non_veg: here.filter((r) => r.diet === 'non_veg').length, jain: here.filter((r) => r.diet === 'jain').length },
+        }
+      }),
+    }
+  })
+}
+
+// --- ratings -----------------------------------------------------------------
+
+/** A resident rates a meal they were on a plan for, up to a week back; a second rating replaces the first. */
+export async function rate(actor: Actor, input: unknown) {
+  const tenant = tenantOf(actor)
+  if (actor.role !== 'student') throw new HostelError(403, 'forbidden', 'not permitted')
+  const d = rateSchema.parse(input)
+  return withTenant(tenant, async (tx) => {
+    const today = await localToday(tx, tenant)
+    const on = d.date ?? today
+    if (on > today || (Date.parse(today) - Date.parse(on)) / 86_400_000 > 7) throw new HostelError(400, 'bad_date', 'rate a meal from the last seven days')
+    const [sub] = (await tx.execute(sql`
+      select p.mess_id from hostel_mess_subscriptions s join hostel_mess_plans p on p.id = s.plan_id
+       where s.student_id = ${actor.id} and s.from_on <= ${on}::date and (s.to_on is null or s.to_on > ${on}::date) and ${d.meal} = any(p.meals)`)).rows as { mess_id: string }[]
+    if (!sub) throw new HostelError(400, 'not_subscribed', 'you were not on a plan that includes that meal that day')
+    const [row] = (await tx.execute(sql`
+      insert into hostel_mess_ratings (institution_id, student_id, mess_id, on_date, meal, stars, comment)
+      values (${tenant}, ${actor.id}, ${sub.mess_id}, ${on}::date, ${d.meal}, ${d.stars}, ${d.comment ?? null})
+      on conflict (student_id, on_date, meal) do update set stars = excluded.stars, comment = excluded.comment, mess_id = excluded.mess_id, updated_at = now()
+      returning id, on_date::text as "onDate", meal, stars`)).rows as { id: string }[]
+    return row!
+  })
+}
+
+/** Averages by meal and the latest comments. The kitchen does not see who wrote them (D1375). */
+export async function ratingSummary(actor: Actor, q: { days?: number | undefined } = {}) {
+  const tenant = requireWarden(actor)
+  const days = Math.min(Math.max(Number(q.days) || 30, 1), 365)
+  return withTenant(tenant, async (tx) => {
+    const per = (await tx.execute(sql`
+      select meal, count(*)::int as count, round(avg(stars), 2)::float8 as average
+        from hostel_mess_ratings where on_date >= current_date - ${days}::int group by meal`)).rows as { meal: string; count: number; average: number }[]
+    const recent = (await tx.execute(sql`
+      select on_date::text as "onDate", meal, stars, comment from hostel_mess_ratings
+       where comment is not null and on_date >= current_date - ${days}::int order by updated_at desc limit 20`)).rows as { onDate: string; meal: string; stars: number; comment: string }[]
+    return { days, meals: MEALS.map((m) => per.find((p) => p.meal === m) ?? { meal: m, count: 0, average: 0 }), recent }
+  })
+}
+
+// --- rebates ----------------------------------------------------------------
+
+/** A resident asks for money back for days away; only days on their plan count. */
+export async function requestRebate(actor: Actor, input: unknown) {
+  const tenant = tenantOf(actor)
+  if (actor.role !== 'student') throw new HostelError(403, 'forbidden', 'not permitted')
+  const d = requestRebateSchema.parse(input)
+  return withTenant(tenant, async (tx) => {
+    await lockStudent(tx, actor.id)
+    const [sub] = (await tx.execute(sql`
+      select id from hostel_mess_subscriptions
+       where student_id = ${actor.id} and from_on <= ${d.fromOn}::date and (to_on is null or to_on > ${d.toOn}::date)`)).rows as { id: string }[]
+    if (!sub) throw new HostelError(400, 'not_subscribed', 'a rebate is for days you were on a mess plan')
+    const clash = (await tx.execute(sql`
+      select 1 from hostel_mess_rebates where student_id = ${actor.id} and status in ('requested', 'approved') and from_on <= ${d.toOn}::date and to_on >= ${d.fromOn}::date`)).rows
+    if (clash.length > 0) throw new HostelError(409, 'rebate_overlaps', 'those days overlap another rebate request')
+    const [row] = (await tx.execute(sql`
+      insert into hostel_mess_rebates (institution_id, student_id, subscription_id, from_on, to_on, reason)
+      values (${tenant}, ${actor.id}, ${sub.id}, ${d.fromOn}::date, ${d.toOn}::date, ${d.reason})
+      returning id, status, from_on::text as "fromOn", to_on::text as "toOn"`)).rows as { id: string; status: string }[]
+    return row!
+  })
+}
+
+/** Wardens: requests first, then the latest decided; a resident: their own. */
+export async function listRebates(actor: Actor) {
+  const tenant = tenantOf(actor)
+  const own = actor.role === 'student'
+  if (!own) requireWarden(actor)
+  return withTenant(tenant, async (tx) =>
+    (await tx.execute(sql`
+      select r.id, r.student_id as "studentId", u.name, r.from_on::text as "fromOn", r.to_on::text as "toOn", r.reason, r.status,
+             r.amount_paise::int as "amountPaise", r.decision_note as "decisionNote"
+        from hostel_mess_rebates r join users u on u.id = r.student_id
+       where ${own ? sql`r.student_id = ${actor.id}` : sql`true`}
+       order by (r.status = 'requested') desc, r.created_at desc limit 100`)).rows as {
+      id: string; studentId: string; name: string | null; fromOn: string; toOn: string; reason: string; status: string; amountPaise: number | null; decisionNote: string | null
+    }[],
+  )
+}
+
+/**
+ * A warden approves or refuses. An approval works out the rebate (the monthly fee over thirty days, for the days asked)
+ * and records it. Nothing is posted: Fees has no credit note on this branch (D1376), so the office applies it by hand.
+ */
+export async function decideRebate(actor: Actor, input: unknown) {
+  const tenant = requireWarden(actor)
+  const d = decideRebateSchema.parse(input)
+  if (d.decision === 'refused' && (d.note ?? '').length < 5) throw new HostelError(400, 'reason_needed', 'say why, in at least five characters')
+  return withTenant(tenant, async (tx) => {
+    const [r] = (await tx.execute(sql`
+      select r.id, r.student_id, r.status, r.from_on::text as from_on, r.to_on::text as to_on, p.monthly_fee_paise::int as fee
+        from hostel_mess_rebates r join hostel_mess_subscriptions s on s.id = r.subscription_id join hostel_mess_plans p on p.id = s.plan_id
+       where r.id = ${d.rebateId} for update of r`)).rows as { id: string; student_id: string; status: string; from_on: string; to_on: string; fee: number }[]
+    if (!r) throw new HostelError(404, 'no_such_rebate', 'no such rebate request')
+    if (r.status !== 'requested') throw new HostelError(409, 'already_decided', 'this request is already decided')
+    const days = (Date.parse(r.to_on) - Date.parse(r.from_on)) / 86_400_000 + 1
+    const amount = d.decision === 'approved' ? Math.min(r.fee, Math.round((r.fee * days) / 30)) : null
+    await tx.execute(sql`
+      update hostel_mess_rebates set status = ${d.decision}, amount_paise = ${amount}, decided_by = ${actor.id}, decided_at = now(), decision_note = ${d.note ?? null}
+       where id = ${r.id}`)
+    await notify(tx, tenant, {
+      userIds: [r.student_id],
+      moduleId: 'hostel',
+      title: `Mess rebate ${d.decision}`,
+      body: d.decision === 'approved' ? `Your mess rebate for ${r.from_on} to ${r.to_on} was approved: ${formatPaise(amount!)}.` : `Your mess rebate for ${r.from_on} to ${r.to_on} was refused.`,
+      link: '/m/hostel/mess',
+    })
+    await audit(tx, {
+      institutionId: tenant,
+      actorId: actor.id,
+      actorEmail: actor.email ?? null,
+      moduleId: MODULE,
+      action: 'hostel.mess_rebate_decided',
+      entity: 'hostel_mess_rebates',
+      entityId: r.id,
+      reason: d.note ?? 'mess rebate approved',
+      detail: { studentId: r.student_id, decision: d.decision, amountPaise: amount, days },
+    })
+    return {
+      id: r.id,
+      status: d.decision,
+      amountPaise: amount,
+      posted: false,
+      notice: d.decision === 'approved' ? `Approved: ${formatPaise(amount!)}. It is recorded here; Fees has no credit note yet, so the office applies it by hand.` : 'Refused.',
+    }
+  })
+}
