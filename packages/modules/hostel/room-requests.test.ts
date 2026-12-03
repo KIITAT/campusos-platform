@@ -5,7 +5,7 @@ import { like, sql } from 'drizzle-orm'
 import { authDb, institutionModules, institutions, users, withTenant } from '@campusos/db'
 import {
   addRooms, addScope, allocate, cancelRoomRequest, vacate, chargeDamage, createBlock, decideRoomRequest, listConditions,
-  listRoomRequests, myHostel, recordCondition, requestRoom, respondToSwap, setRoomFee, type Actor,
+  listRoomRequests, myHostel, recordCondition, requestRoom, respondToSwap, setRoomFee, cancelDamage, type Actor,
 } from './api'
 
 /**
@@ -279,4 +279,42 @@ test('a plain vacate racing another writer of the same bed cannot report success
   // The bed's charge was cut once, to 55 nights... not shrunk a second time by the loser.
   const live = (await hostelCharges(c.id, 'Hostel a-101%')).filter((r) => !r.cancelled_at)
   assert.ok(live.every((r) => r.amount === 1_460_000 || r.amount > 0))
+})
+
+// --- damage charge: confirmation and cancellation (P2-22de review) ---------------------
+
+async function damagedLine(c: Awaited<ReturnType<typeof campus>>, item = 'Window') {
+  return recordCondition(c.warden, { allocationId: c.a1.id, phase: 'check_out', item, condition: 'damaged', note: 'Broken' })
+}
+
+test('a damage charge above five thousand rupees needs the administrator to confirm it', async () => {
+  const c = await campus()
+  const big = await damagedLine(c)
+  await assert.rejects(chargeDamage(c.admin, { checkId: big.id, amount: '5,000.01', reason: 'Replace the whole frame', on: '2026-03-01' }), (e) => code(e) === 'confirm_needed')
+  assert.equal((await hostelCharges(c.id, 'Hostel damage%')).length, 0)
+  const r = await chargeDamage(c.admin, { checkId: big.id, amount: '6000', reason: 'Replace the whole frame', on: '2026-03-01', confirm: true })
+  assert.equal(r.amountPaise, 600_000)
+  const edge = await damagedLine(c, 'Door')
+  const ok = await chargeDamage(c.admin, { checkId: edge.id, amount: '5000', reason: 'Replace the door lock', on: '2026-03-01' })
+  assert.equal(ok.amountPaise, 500_000)
+})
+
+test('an administrator can cancel a damage charge, with a reason on the trail, and charge the line again (P2-22de review)', async () => {
+  const c = await campus()
+  const line = await damagedLine(c)
+  await assert.rejects(cancelDamage(c.admin, { checkId: line.id, reason: 'Charged by mistake' }), (e) => code(e) === 'not_charged')
+  await chargeDamage(c.admin, { checkId: line.id, amount: '900', reason: 'Replace the window pane', on: '2026-03-01' })
+  await assert.rejects(cancelDamage(c.warden, { checkId: line.id, reason: 'Charged by mistake' }), (e) => status(e) === 403)
+  await assert.rejects(cancelDamage(c.admin, { checkId: line.id, reason: 'no' }), (e) => status(e) === 400)
+  const r = await cancelDamage(c.admin, { checkId: line.id, reason: 'Charged by mistake' })
+  assert.equal(r.checkId, line.id)
+  const rows = await hostelCharges(c.id, 'Hostel damage%')
+  assert.equal(rows.length, 1)
+  assert.ok(rows[0]!.cancelled_at, 'the charge is cancelled')
+  const trail = (await withTenant(c.id, (tx) => tx.execute(sql`select reason from audit_log where action = 'hostel.damage_cancelled'`))).rows as { reason: string }[]
+  assert.deepEqual(trail.map((t) => t.reason), ['Charged by mistake'])
+  await assert.rejects(cancelDamage(c.admin, { checkId: line.id, reason: 'Charged by mistake' }), (e) => code(e) === 'not_charged')
+  const again = await chargeDamage(c.admin, { checkId: line.id, amount: '400', reason: 'Only the pane', on: '2026-03-01' })
+  assert.equal(again.amountPaise, 40_000)
+  assert.equal((await hostelCharges(c.id, 'Hostel damage%')).filter((x) => !x.cancelled_at).length, 1)
 })
