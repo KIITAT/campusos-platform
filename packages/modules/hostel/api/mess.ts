@@ -230,17 +230,23 @@ export async function subscribe(actor: Actor, input: unknown) {
   return withTenant(tenant, async (tx) => {
     const [plan] = (await tx.execute(sql`select id, name, monthly_fee_paise::int as fee from hostel_mess_plans where id = ${d.planId}`)).rows as { id: string; name: string; fee: number }[]
     if (!plan) throw new HostelError(404, 'no_such_plan', 'no such plan')
+    // Scope first: an out-of-scope warden learns nothing about whether an id is a housed student.
+    if (!own) await assertStudentInScope(tx, tenant, actor, studentId)
     const [who] = (await tx.execute(sql`select role from users where id = ${studentId}`)).rows as { role: string }[]
     if (!who || who.role !== 'student') throw new HostelError(400, 'not_a_student', 'only students take a mess plan')
     if ((await tx.execute(sql`select 1 from hostel_allocations where student_id = ${studentId} and vacated_on is null`)).rows.length === 0) {
       throw new HostelError(400, 'not_housed', 'a mess plan is for residents with a bed')
     }
-    if (!own) await assertStudentInScope(tx, tenant, actor, studentId)
     await lockStudent(tx, studentId)
     if ((await tx.execute(sql`select 1 from hostel_mess_subscriptions where student_id = ${studentId} and to_on is null`)).rows.length > 0) {
       throw new HostelError(409, 'already_subscribed', 'that resident already has a mess plan; end it first')
     }
     const from = (own ? null : d.from) ?? (await localToday(tx, tenant))
+    // A plan runs from the day asked for ever, so no earlier plan may reach past that day: the database refuses an overlap too (NEW-360).
+    if ((await tx.execute(sql`
+      select 1 from hostel_mess_subscriptions where student_id = ${studentId} and (to_on is null or to_on > ${from}::date)`)).rows.length > 0) {
+      throw new HostelError(409, 'overlaps', 'that resident has a mess plan on or after that day; end it or choose another day')
+    }
     const [sub] = (await tx.execute(sql`
       insert into hostel_mess_subscriptions (institution_id, student_id, plan_id, diet, from_on, created_by)
       values (${tenant}, ${studentId}, ${plan.id}, ${d.diet}, ${from}::date, ${actor.id})
@@ -282,6 +288,7 @@ export async function endSubscription(actor: Actor, input: unknown) {
     if (!sub) throw new HostelError(404, 'no_subscription', 'no open mess plan')
     const on = (own ? null : d.on) ?? (await localToday(tx, tenant))
     if (on < sub.fromOn) throw new HostelError(400, 'bad_date', 'a plan cannot end before it starts')
+    if (on > (await localToday(tx, tenant))) throw new HostelError(400, 'bad_date', 'a plan cannot be ended on a day that has not come')
     await tx.execute(sql`update hostel_mess_subscriptions set to_on = ${on}::date where id = ${sub.id}`)
     await tx.execute(sql`update hostel_mess_rebates set status = 'cancelled' where subscription_id = ${sub.id} and status = 'requested'`)
     const invoiced = billed

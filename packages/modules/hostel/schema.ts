@@ -589,6 +589,10 @@ export const messRebates = pgTable(
     decidedBy: text('decided_by').references(() => users.id, { onDelete: 'set null' }),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     decisionNote: text('decision_note'),
+    /** When an administrator posted it to Fees, and one entry per term it touched (D1376 revised). */
+    postedAt: timestamp('posted_at', { withTimezone: true }),
+    postedBy: text('posted_by').references(() => users.id, { onDelete: 'set null' }),
+    postings: jsonb(),
     createdAt: createdAt(),
   },
   (t) => [

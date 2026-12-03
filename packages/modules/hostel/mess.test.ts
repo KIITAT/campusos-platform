@@ -277,7 +277,7 @@ test('plans of one student cannot overlap, however the dates were reached (NEW-3
       tx.execute(sql`insert into hostel_mess_subscriptions (institution_id, student_id, plan_id, from_on, to_on)
                      values (${c.id}, ${c.s1.id}, ${c.plan.id}, '2026-03-10', '2026-03-20')`),
     ),
-    /no_overlap|exclusion/,
+    (e) => (e as { cause?: { constraint?: string } }).cause?.constraint === 'hostel_mess_subs_no_overlap',
   )
 })
 
