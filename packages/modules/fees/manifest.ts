@@ -37,7 +37,7 @@ export const manifest: ModuleManifest = {
     {
       label: 'Aid',
       href: '/m/fees/aid',
-      roles: ['institution_admin', 'accounts_staff'],
+      roles: ['institution_admin', 'super_admin'],
     },
     { label: 'Fees', href: '/m/fees', roles: ['institution_admin', 'accounts_staff'] },
     { label: 'Dues', href: '/m/fees/dues', roles: ['institution_admin', 'accounts_staff'] },
