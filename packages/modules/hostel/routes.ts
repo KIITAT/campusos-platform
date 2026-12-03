@@ -1,5 +1,13 @@
 import { flag, jsonBody, param, requiredParam, type PluginRoute } from '@campusos/module-framework'
 import {
+  addPhoto,
+  categories,
+  listTickets,
+  raiseTicket,
+  setCategories,
+  ticketPage,
+  ticketPhoto,
+  ticketView,
   addRooms,
   addScope,
   allocate,
@@ -156,6 +164,50 @@ export const routes: PluginRoute[] = [
   { method: 'GET', path: '/rooms/view', handler: (actor, req) => roomView(actor as Actor, { roomId: requiredParam(req, 'roomId') }) },
   { method: 'POST', path: '/discipline', handler: async (actor, req) => recordDiscipline(actor as Actor, await jsonBody(req)) },
   { method: 'POST', path: '/discipline/withdraw', handler: async (actor, req) => withdrawDiscipline(actor as Actor, await jsonBody(req)) },
+
+  // Maintenance tickets (P2-22c).
+  {
+    method: 'GET',
+    path: '/tickets',
+    handler: (actor, req) =>
+      listTickets(
+        actor as Actor,
+        {
+          status: param(req, 'status'),
+          level: param(req, 'level'),
+          category: param(req, 'category'),
+          blockId: param(req, 'blockId'),
+          floor: param(req, 'floor'),
+          overdue: param(req, 'overdue') === undefined ? undefined : flag(req, 'overdue'),
+          mine: param(req, 'mine') === undefined ? undefined : flag(req, 'mine'),
+        },
+        ticketPage(req, ''),
+      ),
+  },
+  { method: 'GET', path: '/tickets/view', handler: (actor, req) => ticketView(actor as Actor, { id: requiredParam(req, 'id') }) },
+  { method: 'POST', path: '/tickets', handler: async (actor, req) => raiseTicket(actor as Actor, await jsonBody(req)) },
+  { method: 'POST', path: '/tickets/photos', handler: async (actor, req) => addPhoto(actor as Actor, await jsonBody(req)) },
+  {
+    // A photo of the fault, for whoever may see the ticket. Served as the checked type, never sniffed, and sandboxed.
+    method: 'GET',
+    path: '/tickets/photo',
+    raw: true,
+    handler: async (actor, req) => {
+      const p = await ticketPhoto(actor as Actor, requiredParam(req, 'id'))
+      return new Response(new Uint8Array(p.content) as unknown as BodyInit, {
+        headers: {
+          'content-type': p.type,
+          'content-disposition': `inline; filename="${p.name.replace(/[^a-zA-Z0-9._-]/g, '_')}"`,
+          'content-length': String(p.size),
+          'cache-control': 'private, no-store',
+          'x-content-type-options': 'nosniff',
+          'content-security-policy': 'sandbox',
+        },
+      })
+    },
+  },
+  { method: 'GET', path: '/tickets/categories', handler: (actor) => categories(actor as Actor) },
+  { method: 'PUT', path: '/tickets/categories', handler: async (actor, req) => setCategories(actor as Actor, await jsonBody(req)) },
 
   {
     method: 'GET',

@@ -45,4 +45,11 @@ export const routeRoles: Record<string, readonly Role[]> = {
   'GET /scopes': ADMIN,
   'POST /scopes': ADMIN,
   'POST /scopes/remove': ADMIN,
+  'GET /tickets': [...HOSTEL, 'student'],
+  'GET /tickets/view': [...HOSTEL, 'student'],
+  'POST /tickets': [...HOSTEL, 'student'],
+  'POST /tickets/photos': [...HOSTEL, 'student'],
+  'GET /tickets/photo': [...HOSTEL, 'student'],
+  'GET /tickets/categories': [...HOSTEL, 'student'],
+  'PUT /tickets/categories': ADMIN,
 }

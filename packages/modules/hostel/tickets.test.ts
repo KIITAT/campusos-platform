@@ -183,7 +183,7 @@ test('urgent halves the service time and low multiplies it by one and a half', a
 
 test('visibility: reporter, resident, guardian, floor and block staff, estate at level 3, admin', async () => {
   const r = await raiseTicket(s1(), water())
-  const other = await raiseTicket(wb(), { category: 'water', title: 'B tap', description: 'B tap is dry', roomId: room.B1 })
+  const other = await raiseTicket(wb(), { category: 'water', title: 'B tap', description: 'B tap is dry', roomId: room.B1, forStudentId: ids.s2 })
   const seen = async (a: Actor) => (await listTickets(a)).rows.map((x) => x.id)
   assert.deepEqual(await seen(s1()), [r.id])
   assert.deepEqual(await seen(s2()), [other.id])
@@ -300,6 +300,8 @@ test('a student with 10 open tickets cannot raise an 11th; after one is cancelle
 // --- categories --------------------------------------------------------------
 
 test('categories: admin sets 120 and 30; escalate above resolve 400; deactivating all 400; a warden 403; defaults appear with no rows', async () => {
+  const audited = async () => (await authDb.execute(sql`select 1 from audit_log where institution_id = ${inst} and action = 'hostel.ticket_categories_set'`)).rows.length
+  const before = await audited()
   const defaults = await categories(wf2())
   assert.deepEqual(defaults.map((c) => c.code), ['water', 'electrical', 'plumbing', 'cleaning', 'internet', 'pest', 'furniture', 'other'])
   await setCategories(admin(), { categories: [{ code: 'water', label: 'Water supply', resolveMinutes: 120, escalateAfterMinutes: 30, active: true }] })
@@ -312,8 +314,7 @@ test('categories: admin sets 120 and 30; escalate above resolve 400; deactivatin
   await assert.rejects(() => setCategories(admin(), { categories: all }), rejectsWith('bad_input'))
   await assert.rejects(() => setCategories(wf2(), { categories: all }), rejectsWith('forbidden'))
   await assert.rejects(() => setCategories(admin(), { categories: [{ code: 'Bad Code', label: 'Water supply', resolveMinutes: 100, escalateAfterMinutes: 40, active: true }] }), isZod)
-  const audits = (await authDb.execute(sql`select 1 from audit_log where institution_id = ${inst} and action = 'hostel.ticket_categories_set'`)).rows
-  assert.equal(audits.length, 1)
+  assert.equal((await audited()) - before, 1)
 })
 
 // --- holders -----------------------------------------------------------------

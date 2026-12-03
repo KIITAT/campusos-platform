@@ -364,3 +364,75 @@ export const roomViewSchema = z
   .meta({ id: 'HostelRoomView' })
 
 export type RoomView = z.infer<typeof roomViewSchema>
+
+// --- maintenance tickets (P2-22c) -------------------------------------------
+
+const reasonText = (min: number, max: number) => z.string().trim().min(min).max(max)
+
+export const raiseTicketSchema = z
+  .object({
+    category: z.string().trim().min(2).max(30),
+    priority: z.enum(['low', 'normal', 'high', 'urgent']).default('normal'),
+    title: reasonText(3, 120),
+    description: reasonText(5, 2000),
+    roomId: uuid.nullish(),
+    blockId: uuid.nullish(),
+    floor: z.coerce.number().int().min(-2).max(60).nullish(),
+    forStudentId: z.string().min(1).nullish(),
+  })
+  .refine((d) => (d.roomId ? !d.blockId && d.floor == null : !!d.blockId && d.floor != null), {
+    message: 'give a room, or a block and a floor for a common area',
+  })
+  .meta({ id: 'HostelTicketRaise' })
+
+export const ticketPhotoSchema = z.object({ ticketId: uuid, file: z.unknown() }).meta({ id: 'HostelTicketPhoto' })
+
+export const ticketCategoriesSchema = z
+  .object({
+    categories: z
+      .array(
+        z.object({
+          code: z.string().regex(/^[a-z][a-z_]{1,29}$/),
+          label: z.string().trim().min(2).max(60),
+          resolveMinutes: z.coerce.number().int().min(30).max(43200),
+          escalateAfterMinutes: z.coerce.number().int().min(15).max(43200),
+          active: z.boolean().default(true),
+        }),
+      )
+      .min(1)
+      .max(40),
+  })
+  .meta({ id: 'HostelTicketCategories' })
+
+export const ticketIdSchema = z.object({ ticketId: uuid }).meta({ id: 'HostelTicketId' })
+
+export const ticketStatusSchema = z
+  .object({ ticketId: uuid, status: z.enum(['in_progress', 'resolved']), note: z.string().trim().max(500).nullish() })
+  .meta({ id: 'HostelTicketStatus' })
+
+export const ticketAssignSchema = z.object({ ticketId: uuid, userId: z.string().min(1) }).meta({ id: 'HostelTicketAssign' })
+
+export const ticketCancelSchema = z.object({ ticketId: uuid, reason: reasonText(5, 300).nullish() }).meta({ id: 'HostelTicketCancel' })
+
+export const ticketConfirmSchema = z
+  .object({ ticketId: uuid, rating: z.coerce.number().int().min(1).max(5), comment: z.string().trim().max(500).nullish() })
+  .meta({ id: 'HostelTicketConfirm' })
+
+export const ticketReopenSchema = z.object({ ticketId: uuid, reason: reasonText(5, 500) }).meta({ id: 'HostelTicketReopen' })
+
+export const ticketEscalateSchema = z
+  .object({ ticketId: uuid, reason: reasonText(5, 500), toLevel: z.coerce.number().int().min(1).max(4).nullish() })
+  .meta({ id: 'HostelTicketEscalate' })
+
+export const ticketFiltersSchema = z.object({
+  status: z.enum(['open', 'acknowledged', 'in_progress', 'resolved', 'closed', 'cancelled']).nullish(),
+  level: z.coerce.number().int().min(0).max(4).nullish(),
+  category: z.string().max(30).nullish(),
+  blockId: uuid.nullish(),
+  floor: z.coerce.number().int().min(-2).max(60).nullish(),
+  overdue: z.boolean().nullish(),
+  mine: z.boolean().nullish(),
+})
+export type TicketFilters = z.infer<typeof ticketFiltersSchema>
+
+export const ticketQuerySchema = z.object({ id: uuid }).meta({ id: 'HostelTicketQuery' })
