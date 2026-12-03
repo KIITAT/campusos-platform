@@ -856,8 +856,13 @@ export const chargeCreditNotes = pgTable(
     issuedBy: text('issued_by').references(() => users.id, { onDelete: 'set null' }),
     issuedAt: timestamp('issued_at', { withTimezone: true }).notNull().defaultNow(),
     postingDate: date('posting_date', { mode: 'string' }).notNull(),
+    /** Who asked for it when a module credits on its own account (a mess rebate); once per source (NEW-362). */
+    sourceRef: text('source_ref'),
   },
   (t) => [
+    uniqueIndex('fee_charge_credit_notes_source_ref')
+      .on(t.institutionId, t.sourceRef)
+      .where(sql`source_ref is not null`),
     foreignKey({ columns: [t.invoiceId, t.chargeId], foreignColumns: [invoiceStudentCharges.invoiceId, invoiceStudentCharges.chargeId] }).onDelete('no action'),
     index('fee_charge_credit_notes_charge').on(t.institutionId, t.chargeId),
     index('fee_charge_credit_notes_term').on(t.institutionId, t.termId, t.studentId, t.postingDate),

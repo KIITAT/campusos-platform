@@ -158,7 +158,7 @@ test('a rebate is asked by the student and decided by the warden; the amount is 
 
   const done = await decideRebate(c.warden, { rebateId: r.id, decision: 'approved' })
   assert.equal(done.status, 'approved')
-  assert.equal(done.amountPaise, Math.round((Math.round((Math.round((300_000 * 146) / 30.4375) * 91) / 146) * 10) / 91)) // ten of the 91 days charged, at the charge's own rate
+  assert.equal(done.amountPaise, Math.round((300_000 * 10) / 30.4375)) // ten days at the rate the charge was raised
   assert.equal(done.posted, false)
   assert.equal((await charges(c.id)).length, before)
   await assert.rejects(decideRebate(c.warden, { rebateId: r.id, decision: 'approved' }), (e) => code(e) === 'already_decided')
@@ -326,8 +326,9 @@ test('a room change keeps the mess plan: the resident is moved, not leaving (NEW
 const MONTHLY = 300_000
 const TERM_FEE = Math.round((MONTHLY * 146) / 30.4375)
 const CHARGE_FROM_MARCH = Math.round((TERM_FEE * 91) / 146)
-/** Ten of the 91 days charged, at the rate the charge was raised. */
-const TEN_DAYS = Math.round((CHARGE_FROM_MARCH * 10) / 91)
+/** A day of rebate is worth the monthly fee over 30.4375 days, the rate the charge was raised at. */
+const days = (n: number) => Math.round((MONTHLY * n) / 30.4375)
+const TEN_DAYS = days(10)
 
 /** Residents declared to a programme, so the term can be invoiced. */
 async function enrol(c: Awaited<ReturnType<typeof campus>>) {
@@ -415,9 +416,10 @@ test("a rebate across two terms posts one entry in each, at each charge's own ra
   const r = await postRebate(c.admin, { rebateId: done.id })
   assert.equal(r.postings.length, 2)
   const [one, two] = r.postings
-  assert.equal(one!.amountPaise, Math.round((CHARGE_FROM_MARCH * 6) / 91))
+  assert.equal(one!.amountPaise, days(6))
   const t2Charge = before.find((x) => x.label.includes('T2'))!
-  assert.equal(two!.amountPaise, Math.round((t2Charge.amount * 4) / 184))
+  assert.equal(two!.amountPaise, days(4))
+  assert.ok(t2Charge.amount > days(4))
   assert.equal(r.amountPaise, one!.amountPaise + two!.amountPaise)
 })
 

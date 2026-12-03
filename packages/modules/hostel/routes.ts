@@ -8,6 +8,7 @@ import {
   createMess,
   createPlan,
   decideRebate,
+  postRebate,
   decideRoomRequest,
   endSubscription,
   listConditions,
@@ -188,6 +189,7 @@ export const routes: PluginRoute[] = [
   { method: 'GET', path: '/mess/rebates', handler: (actor) => listRebates(actor as Actor) },
   { method: 'POST', path: '/mess/rebates', handler: async (actor, req) => requestRebate(actor as Actor, await jsonBody(req)) },
   { method: 'POST', path: '/mess/rebates/decide', handler: async (actor, req) => decideRebate(actor as Actor, await jsonBody(req)) },
+  { method: 'POST', path: '/mess/rebates/post', handler: async (actor, req) => postRebate(actor as Actor, await jsonBody(req)) },
 
   // Room requests, the condition checklist and the damage charge (P2-22d).
   { method: 'GET', path: '/room-requests', handler: (actor) => listRoomRequests(actor as Actor) },

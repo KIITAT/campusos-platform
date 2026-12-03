@@ -28,7 +28,7 @@ import { setPolicySchema, setBlockCurfewSchema } from './policy'
 import { addScopeSchema, removeScopeSchema } from './wardens'
 import { resolveCaseSchema } from './curfew'
 import {
-  createMessSchema, createPlanSchema, decideRebateSchema, endSubscriptionSchema, rateSchema, requestRebateSchema,
+  createMessSchema, createPlanSchema, decideRebateSchema, postRebateSchema, endSubscriptionSchema, rateSchema, requestRebateSchema,
   setMenuSlotSchema, subscribeSchema,
 } from './mess'
 import {
@@ -174,8 +174,13 @@ const messPaths = {
   [`${base}/mess/ratings`]: { ...get('Averages by meal and the latest comments, without names (?days=)'), ...post('A resident rates a meal, one to five, once a day; a second rating replaces the first', rateSchema) },
   [`${base}/mess/rebates`]: { ...get('Rebate requests: the queue for wardens, their own for a resident'), ...post('A resident asks for a rebate for days away', requestRebateSchema) },
   [`${base}/mess/rebates/decide`]: {
-    ...post('Approve or refuse a rebate. An approval records the amount; nothing is posted to Fees until Fees has credit notes', decideRebateSchema, {
+    ...post('Approve or refuse a rebate. An approval records what the days are worth against the charge as it stands; an administrator posts it', decideRebateSchema, {
       '409': { description: 'Already decided (already_decided)', content: json(err) },
+    }),
+  },
+  [`${base}/mess/rebates/post`]: {
+    ...post('Post an approved rebate to Fees (administrators): an uninvoiced charge is shrunk, an invoiced one is credited; once only', postRebateSchema, {
+      '409': { description: 'Already posted (already_posted) or not approved (not_approved)', content: json(err) },
     }),
   },
   [`${base}/room-requests`]: { ...get('Room requests: the open queue for wardens; for a resident, their own and swaps asked of them'), ...post('A resident asks to change rooms or to swap with a named resident', requestRoomSchema, { '409': { description: 'A request is already open (request_open)', content: json(err) } }) },

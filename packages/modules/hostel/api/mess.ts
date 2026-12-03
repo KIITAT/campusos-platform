@@ -2,7 +2,19 @@ import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { audit, withTenant } from '@campusos/db'
 import { formatPaise, parseRupeesToPaise } from '@campusos/money'
-import { chargeStayWithin, endStayWithin, localToday, stayDays, termOnWithin, type Stay, type TermSpan } from '@campusos/module-fees/api'
+import {
+  cancelChargeForSourceWithin,
+  chargeStayWithin,
+  chargeStudentWithin,
+  creditChargeWithin,
+  endStayWithin,
+  localToday,
+  lockTermIssue,
+  stayDays,
+  termOnWithin,
+  type Stay,
+  type TermSpan,
+} from '@campusos/module-fees/api'
 import { notify } from '@campusos/module-notices/api'
 import { DIETS, MEALS } from '../schema'
 import { chargeTermSchema } from './schemas'
@@ -80,6 +92,8 @@ export const requestRebateSchema = z
 export const decideRebateSchema = z
   .object({ rebateId: z.uuid(), decision: z.enum(['approved', 'refused']), note: blank(z.string().trim().max(300)) })
   .meta({ id: 'HostelMessRebateDecide' })
+
+export const postRebateSchema = z.object({ rebateId: z.uuid() }).meta({ id: 'HostelMessRebatePost' })
 
 const MEAL_LABEL: Record<(typeof MEALS)[number], string> = { breakfast: 'Breakfast', lunch: 'Lunch', snacks: 'Snacks', dinner: 'Dinner' }
 export const mealLabel = (m: string) => MEAL_LABEL[m as keyof typeof MEAL_LABEL] ?? m
@@ -312,8 +326,9 @@ export async function endMessWithin(tx: Tx, tenant: string, actor: Actor, studen
     if (on > (await localToday(tx, tenant))) throw new HostelError(400, 'bad_date', 'a plan cannot be ended on a day that has not come')
   } else if (on < sub.fromOn) on = sub.fromOn
   await tx.execute(sql`update hostel_mess_subscriptions set to_on = ${on}::date where id = ${sub.id}`)
-  await cutRebatesAt(tx, sub.id, on)
   const invoiced = billed ? (await endStayWithin(tx, tenant, actor.id, { ...stayOfSub({ ...sub, toOn: on }, 0), until: on })).invoiced : []
+  // After the charges are cut, so an approved rebate is worked out again against the charge as it now stands.
+  await cutRebatesAt(tx, sub.id, sub.fee, on)
   await audit(tx, {
     institutionId: tenant,
     actorId: actor.id,
@@ -329,13 +344,47 @@ export async function endMessWithin(tx: Tx, tenant: string, actor: Actor, studen
 }
 
 /** Rebates not yet posted that run past the plan's last day: cancelled when they start at or after it, cut to the day before when they straddle it (D1379 revised). */
-async function cutRebatesAt(tx: Tx, subscriptionId: string, end: string) {
+async function cutRebatesAt(tx: Tx, subscriptionId: string, fee: number, end: string) {
   await tx.execute(sql`
     update hostel_mess_rebates set status = 'cancelled', amount_paise = null, decision_note = 'the mess plan ended on ' || ${end}
      where subscription_id = ${subscriptionId} and status in ('requested', 'approved') and posted_at is null and from_on >= ${end}::date`)
-  await tx.execute(sql`
+  const cut = (await tx.execute(sql`
     update hostel_mess_rebates set to_on = (${end}::date - 1)
-     where subscription_id = ${subscriptionId} and status in ('requested', 'approved') and posted_at is null and to_on >= ${end}::date`)
+     where subscription_id = ${subscriptionId} and status in ('requested', 'approved') and posted_at is null and to_on >= ${end}::date
+    returning id, status, from_on::text as "fromOn", to_on::text as "toOn"`)).rows as { id: string; status: string; fromOn: string; toOn: string }[]
+  for (const r of cut) {
+    if (r.status !== 'approved') continue
+    const est = await estimateRebate(tx, subscriptionId, fee, r.fromOn, r.toOn)
+    await tx.execute(sql`update hostel_mess_rebates set amount_paise = ${est.total} where id = ${r.id}`)
+  }
+}
+
+const dayNo = (d: string) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10))) / 86_400_000
+/** The mess is charged at the monthly fee over 30.4375 days (D1372); a day of rebate is worth the same fraction. */
+const dayRate = (monthlyPaise: number, days: number) => Math.round((monthlyPaise * days) / 30.4375)
+
+/**
+ * What a rebate is worth, term by term: the days it covers in the term, at the rate the charge was raised, and never more
+ * than the live charge for that term less what has already been credited (NEW-362). A term with no live charge is worth
+ * nothing: those days were never billed. Whole days (a half-day absence is not a rebate).
+ */
+async function estimateRebate(tx: Tx, subscriptionId: string, fee: number, from: string, to: string) {
+  const termRows = (await tx.execute(sql`
+    select t.id, t.code, t.starts_on::text as "startsOn", t.ends_on::text as "endsOn",
+           c.id as "chargeId", c.amount_paise::int as "chargePaise", c.invoiced_at is not null as invoiced, c.label,
+           coalesce((select sum(n.amount_paise) from fee_charge_credit_notes n where n.charge_id = c.id), 0)::int as credited
+      from academic_terms t
+      left join fee_student_charges c on c.source_module = 'hostel' and c.source_id = ${subscriptionId} || ':' || t.id::text and c.cancelled_at is null
+     where t.starts_on <= ${to}::date and t.ends_on >= ${from}::date
+     order by t.id`)).rows as {
+    id: string; code: string; startsOn: string; endsOn: string; chargeId: string | null; chargePaise: number | null; invoiced: boolean | null; label: string | null; credited: number
+  }[]
+  const terms = termRows.map((t) => {
+    const days = Math.min(dayNo(to), dayNo(t.endsOn)) - Math.max(dayNo(from), dayNo(t.startsOn)) + 1
+    const left = t.chargeId ? Math.max(0, t.chargePaise! - t.credited) : 0
+    return { ...t, days, want: Math.min(dayRate(fee, days), left) }
+  })
+  return { terms, total: terms.reduce((a, t) => a + t.want, 0) }
 }
 
 /** The resident's own plan and what they may do with it. */
@@ -457,18 +506,18 @@ export async function listRebates(actor: Actor) {
     const inScope = own ? sql`true` : studentSql(await requireScope(tx, tenant, actor), sql.raw('r.student_id'))
     return (await tx.execute(sql`
       select r.id, r.student_id as "studentId", u.name, r.from_on::text as "fromOn", r.to_on::text as "toOn", r.reason, r.status,
-             r.amount_paise::int as "amountPaise", r.decision_note as "decisionNote"
+             r.amount_paise::int as "amountPaise", r.decision_note as "decisionNote", r.posted_at is not null as posted
         from hostel_mess_rebates r join users u on u.id = r.student_id
        where ${own ? sql`r.student_id = ${actor.id}` : inScope}
        order by (r.status = 'requested') desc, r.created_at desc limit 100`)).rows as {
-      id: string; studentId: string; name: string | null; fromOn: string; toOn: string; reason: string; status: string; amountPaise: number | null; decisionNote: string | null
+      id: string; studentId: string; name: string | null; fromOn: string; toOn: string; reason: string; status: string; amountPaise: number | null; decisionNote: string | null; posted: boolean
     }[]
   })
 }
 
 /**
- * A warden approves or refuses. An approval works out the rebate (the monthly fee over thirty days, for the days asked)
- * and records it. Nothing is posted: Fees has no credit note on this branch (D1376), so the office applies it by hand.
+ * A warden approves or refuses. An approval works out what the rebate is worth against the charge as it stands (NEW-362)
+ * and records it; the money moves when an administrator posts it (postRebate, D1376 revised).
  */
 export async function decideRebate(actor: Actor, input: unknown) {
   const tenant = requireWarden(actor)
@@ -476,14 +525,14 @@ export async function decideRebate(actor: Actor, input: unknown) {
   if (d.decision === 'refused' && (d.note ?? '').length < 5) throw new HostelError(400, 'reason_needed', 'say why, in at least five characters')
   return withTenant(tenant, async (tx) => {
     const [r] = (await tx.execute(sql`
-      select r.id, r.student_id, r.status, r.from_on::text as from_on, r.to_on::text as to_on, p.monthly_fee_paise::int as fee
+      select r.id, r.student_id, r.status, r.subscription_id, r.from_on::text as from_on, r.to_on::text as to_on, p.monthly_fee_paise::int as fee
         from hostel_mess_rebates r join hostel_mess_subscriptions s on s.id = r.subscription_id join hostel_mess_plans p on p.id = s.plan_id
-       where r.id = ${d.rebateId} for update of r`)).rows as { id: string; student_id: string; status: string; from_on: string; to_on: string; fee: number }[]
+       where r.id = ${d.rebateId} for update of r`)).rows as { id: string; student_id: string; status: string; subscription_id: string; from_on: string; to_on: string; fee: number }[]
     if (!r) throw new HostelError(404, 'no_such_rebate', 'no such rebate request')
     await assertStudentInScope(tx, tenant, actor, r.student_id)
     if (r.status !== 'requested') throw new HostelError(409, 'already_decided', 'this request is already decided')
     const days = (Date.parse(r.to_on) - Date.parse(r.from_on)) / 86_400_000 + 1
-    const amount = d.decision === 'approved' ? Math.min(r.fee, Math.round((r.fee * days) / 30)) : null
+    const amount = d.decision === 'approved' ? (await estimateRebate(tx, r.subscription_id, r.fee, r.from_on, r.to_on)).total : null
     await tx.execute(sql`
       update hostel_mess_rebates set status = ${d.decision}, amount_paise = ${amount}, decided_by = ${actor.id}, decided_at = now(), decision_note = ${d.note ?? null}
        where id = ${r.id}`)
@@ -510,7 +559,101 @@ export async function decideRebate(actor: Actor, input: unknown) {
       status: d.decision,
       amountPaise: amount,
       posted: false,
-      notice: d.decision === 'approved' ? `Approved: ${formatPaise(amount!)}. It is recorded here; Fees has no credit note yet, so the office applies it by hand.` : 'Refused.',
+      notice: d.decision === 'approved' ? `Approved: ${formatPaise(amount!)}, for whole days. An administrator posts it to Fees.` : 'Refused.',
+    }
+  })
+}
+
+type Posting = { termId: string; termCode: string; kind: 'shrunk' | 'credited'; amountPaise: number; creditNoteId?: string }
+
+/**
+ * An administrator posts an approved rebate to Fees. Per term the amount is worked out again from the live charge: an
+ * uninvoiced charge is shrunk (cancelled and raised again for less), an invoiced one is credited through the same
+ * credit note an administrator would issue, with every check it carries. Once only: a second call is refused, and two
+ * at once credit once (the rebate row is locked, and the note carries a source reference that is unique).
+ */
+export async function postRebate(actor: Actor, input: unknown) {
+  const tenant = requireAdmin(actor)
+  const d = postRebateSchema.parse(input)
+  if (!(await feesOn(tenant))) throw new HostelError(409, 'fees_not_enabled', 'rebates are posted to the Fees module')
+  return withTenant(tenant, async (tx) => {
+    const [seen] = (await tx.execute(sql`select student_id from hostel_mess_rebates where id = ${d.rebateId}`)).rows as { student_id: string }[]
+    if (!seen) throw new HostelError(404, 'no_such_rebate', 'no such rebate request')
+    await lockStudent(tx, seen.student_id)
+    const [r] = (await tx.execute(sql`
+      select r.id, r.student_id, r.status, r.subscription_id, r.from_on::text as from_on, r.to_on::text as to_on, r.posted_at is not null as posted,
+             p.monthly_fee_paise::int as fee
+        from hostel_mess_rebates r join hostel_mess_subscriptions s on s.id = r.subscription_id join hostel_mess_plans p on p.id = s.plan_id
+       where r.id = ${d.rebateId} for update of r`)).rows as {
+      id: string; student_id: string; status: string; subscription_id: string; from_on: string; to_on: string; posted: boolean; fee: number
+    }[]
+    if (!r) throw new HostelError(404, 'no_such_rebate', 'no such rebate request')
+    if (r.posted) throw new HostelError(409, 'already_posted', 'this rebate is already posted to Fees')
+    if (r.status !== 'approved') throw new HostelError(409, 'not_approved', 'only an approved rebate is posted')
+    // The terms it touches, locked as an invoice run and a stay's end lock them: the term lock first, then the hostel one.
+    const touched = (await estimateRebate(tx, r.subscription_id, r.fee, r.from_on, r.to_on)).terms
+    for (const t of touched) {
+      await lockTermIssue(tx, t.id)
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'hostel.charge:' + t.id}, 0))`)
+    }
+    const { terms } = await estimateRebate(tx, r.subscription_id, r.fee, r.from_on, r.to_on)
+    const postings: Posting[] = []
+    for (const t of terms) {
+      if (t.want <= 0 || !t.chargeId) continue
+      const reason = `Mess rebate for ${r.from_on} to ${r.to_on}`
+      if (!t.invoiced) {
+        const sourceId = `${r.subscription_id}:${t.id}`
+        await cancelChargeForSourceWithin(tx, MODULE, sourceId, `mess rebate ${r.from_on} to ${r.to_on}`)
+        // ponytail: a charge shrunk to nothing is not raised again, but a later chargeMessTerm would raise it whole; a rebate is at most 31 days, so only a one-month term can reach it.
+        if (t.chargePaise! - t.want > 0) {
+          await chargeStudentWithin(tx, tenant, actor.id, {
+            studentId: r.student_id,
+            termId: t.id,
+            label: t.label!,
+            amountPaise: t.chargePaise! - t.want,
+            sourceModule: MODULE,
+            sourceId,
+          })
+        }
+        postings.push({ termId: t.id, termCode: t.code, kind: 'shrunk', amountPaise: t.want })
+      } else {
+        const note = await creditChargeWithin(tx, tenant, { ...actor, institutionId: tenant } as never, {
+          chargeId: t.chargeId,
+          amountPaise: t.want,
+          reason,
+          sourceRef: `mess-rebate:${r.id}:${t.id}`,
+        })
+        postings.push({ termId: t.id, termCode: t.code, kind: 'credited', amountPaise: t.want, creditNoteId: note.id })
+      }
+    }
+    const total = postings.reduce((a, p) => a + p.amountPaise, 0)
+    await tx.execute(sql`
+      update hostel_mess_rebates set posted_at = now(), posted_by = ${actor.id}, amount_paise = ${total}, postings = ${JSON.stringify(postings)}::jsonb
+       where id = ${r.id}`)
+    await notify(tx, tenant, {
+      userIds: [r.student_id],
+      moduleId: 'hostel',
+      title: 'Mess rebate posted',
+      body: `Your mess rebate for ${r.from_on} to ${r.to_on} was posted to your fee account: ${formatPaise(total)}.`,
+      link: '/m/hostel/mess',
+    })
+    await audit(tx, {
+      institutionId: tenant,
+      actorId: actor.id,
+      actorEmail: actor.email ?? null,
+      moduleId: MODULE,
+      action: 'hostel.mess_rebate_posted',
+      entity: 'hostel_mess_rebates',
+      entityId: r.id,
+      reason: 'mess rebate posted to Fees',
+      detail: { studentId: r.student_id, amountPaise: total, postings },
+    })
+    return {
+      id: r.id,
+      posted: true as const,
+      amountPaise: total,
+      postings,
+      notice: postings.length === 0 ? 'Nothing to post: none of those days had been charged.' : `Posted ${formatPaise(total)} to the student's fee account.`,
     }
   })
 }

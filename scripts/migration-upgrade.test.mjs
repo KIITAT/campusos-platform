@@ -101,6 +101,8 @@ const NEW_FILES = new Set([
   'library/0005_library_sessions.sql',
   'hostel/0004_presence_and_curfew.sql',
   'hostel/0006_mess_room_requests.sql',
+  'hostel/0007_mess_fixes.sql',
+  'fees/0015_charge_credit_source_ref.sql',
   'hostel/0005_warden_portal.sql',
 ])
 const NEW_CORE_FROM = 5
@@ -582,6 +584,10 @@ test('hostel 0006 applies as an upgrade: the mess and request tables are isolate
     assert.equal((await c.query('select comment from hostel_mess_ratings where student_id = $1', [student])).rows[0].comment, null)
     const purged = (await c.query('select dpdp_retention.purge_hostel($1) as r', [a])).rows[0].r
     assert.ok('hostel_mess_ratings' in purged && 'hostel_room_requests' in purged)
+    // 0007 (NEW-360, NEW-362): plans of one student cannot overlap; a credit note's source is unique.
+    const exclusion = (await c.query("select 1 from pg_constraint where conname = 'hostel_mess_subs_no_overlap' and contype = 'x'")).rowCount
+    const sourceIndex = (await c.query("select 1 from pg_indexes where indexname = 'fee_charge_credit_notes_source_ref'")).rowCount
+    assert.deepEqual([exclusion, sourceIndex], [1, 1])
     await c.query('delete from institutions where id in ($1, $2)', [a, b])
   })
 })

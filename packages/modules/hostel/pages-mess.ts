@@ -76,7 +76,7 @@ export const messPages: PluginPage[] = [
           menu: menuRows(menu.days),
           messName: menu.messName ?? '',
           planOptions: plans.map((p) => ({ value: p.id, label: `${p.messName}: ${p.name}, ${p.fee} a month` })),
-          rebates: rebates.map((r) => ({ ...r, amount: r.amountPaise === null ? '-' : formatPaise(r.amountPaise) })),
+          rebates: rebates.map((r) => ({ ...r, amount: r.amountPaise === null ? '-' : formatPaise(r.amountPaise), posted: r.posted ? 'posted' : '' })),
         }
       }
       const counts = await mealCounts(a, { date: param(req, 'date') })
@@ -94,7 +94,8 @@ export const messPages: PluginPage[] = [
         counts: counts.meals.map((m) => ({ meal: mealLabel(m.meal), expected: m.expected, onLeave: m.onLeave, veg: m.byDiet.veg, nonVeg: m.byDiet.non_veg, jain: m.byDiet.jain })),
         ratings: summary.meals.map((m) => ({ meal: mealLabel(m.meal), count: m.count, average: m.count ? m.average.toFixed(2) : '-' })),
         comments: summary.recent.map((r) => ({ ...r, meal: mealLabel(r.meal) })),
-        rebates: rebates.map((r) => ({ ...r, amount: r.amountPaise === null ? '-' : formatPaise(r.amountPaise), who: r.name ?? '-' })),
+        rebates: rebates.map((r) => ({ ...r, amount: r.amountPaise === null ? '-' : formatPaise(r.amountPaise), who: r.name ?? '-', posted: r.posted ? 'posted' : '' })),
+        approvedRebates: rebates.filter((r) => r.status === 'approved' && !r.posted).map((r) => ({ value: r.id, label: `${r.name ?? 'Resident'}, ${r.fromOn} to ${r.toOn}, ${formatPaise(r.amountPaise ?? 0)}` })),
         pendingRebates: rebates.filter((r) => r.status === 'requested').map((r) => ({ value: r.id, label: `${r.name ?? 'Resident'}, ${r.fromOn} to ${r.toOn}` })),
         residentOptions: rooms.flatMap((r) => r.residents.map((p) => ({ value: p.studentId, label: `${r.blockCode}-${r.number}: ${p.name ?? p.email}` }))),
         feesOn: fees.on,
@@ -133,7 +134,7 @@ export const messPages: PluginPage[] = [
                   {
                     kind: 'form' as const,
                     title: 'Ask for a rebate',
-                    note: 'For days you are away. A warden decides; an approved rebate is recorded with its amount and the office applies it.',
+                    note: 'For days you are away. A warden decides; an approved rebate is worked out in whole days against what you were charged, and an administrator posts it to your fee account.',
                     submit: 'Ask',
                     path: '/mess/rebates',
                     fields: [
@@ -166,6 +167,7 @@ export const messPages: PluginPage[] = [
                 { key: 'toOn', label: 'To', kind: 'date' },
                 { key: 'status', label: 'Status', kind: 'status' },
                 { key: 'amount', label: 'Rebate' },
+                { key: 'posted', label: 'Posted' },
                 { key: 'decisionNote', label: 'Note' },
               ],
             },
@@ -248,12 +250,13 @@ export const messPages: PluginPage[] = [
                 { key: 'reason', label: 'Reason' },
                 { key: 'status', label: 'Status', kind: 'status' },
                 { key: 'amount', label: 'Rebate' },
+                { key: 'posted', label: 'Posted' },
               ],
             },
             {
               kind: 'form',
               title: 'Decide a rebate',
-              note: 'An approval works out the rebate and records it. Fees has no credit note yet, so nothing is posted: the office applies it.',
+              note: 'An approval works out the rebate in whole days against the charge as it stands and records it. An administrator posts it below.',
               submit: 'Decide',
               path: '/mess/rebates/decide',
               fields: [
@@ -261,6 +264,15 @@ export const messPages: PluginPage[] = [
                 { name: 'decision', label: 'Decision', kind: 'select', options: [{ value: 'approved', label: 'approve' }, { value: 'refused', label: 'refuse' }] },
                 { name: 'note', label: 'Note (needed to refuse)', optional: true },
               ],
+            },
+            {
+              kind: 'form',
+              title: 'Post an approved rebate to Fees',
+              note: 'An uninvoiced charge is made smaller; an invoiced one gets a credit note. Once only.',
+              submit: 'Post',
+              path: '/mess/rebates/post',
+              roles: [...ADMIN],
+              fields: [{ name: 'rebateId', label: 'Approved rebate', kind: 'select', options: 'approvedRebates' }],
             },
             { kind: 'table', title: 'Plans', rows: 'plans', empty: 'No plans yet.', columns: [{ key: 'messName', label: 'Mess' }, { key: 'name', label: 'Plan' }, { key: 'fee', label: 'A month' }, { key: 'meals', label: 'Meals' }] },
             {

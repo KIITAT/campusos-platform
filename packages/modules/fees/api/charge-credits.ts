@@ -32,7 +32,7 @@ export async function issueChargeCredit(actor: Actor, input: unknown): Promise<C
       tx,
       feeIdempotencyKeys,
       { institutionId: tenant, actorId: actor.id, operation: 'charge-credit', key: actor.idempotencyKey, request: data },
-      () => creditWithin(tx, tenant, actor, data),
+      async () => (await creditWithin(tx, tenant, actor, data)).note,
       async (id) => (await tx.select().from(chargeCreditNotes).where(eq(chargeCreditNotes.id, id)))[0],
     )
     return replayed
@@ -43,7 +43,29 @@ export async function issueChargeCredit(actor: Actor, input: unknown): Promise<C
 
 const notCreditable = () => new FeeError(409, 'charge_not_creditable', 'This charge cannot be matched to a live invoice.')
 
-async function creditWithin(tx: Tx, tenant: string, actor: Actor, data: { chargeId: string; amount: number; reason: string }): Promise<Note> {
+/**
+ * A credit note in the caller's transaction, for another module that credits a charge of its own (a mess rebate,
+ * NEW-362). Every check of the administrator's credit stands: the term's issue lock, the live invoice, the charge lock,
+ * the proof of a legacy link, the per-charge and per-term limits, and the posting. The caller decides who may ask.
+ * Idempotent by `sourceRef`: a second call for the same source returns the first note, marked `existing`.
+ */
+export async function creditChargeWithin(
+  tx: Tx,
+  tenant: string,
+  actor: Actor,
+  c: { chargeId: string; amountPaise: number; reason: string; sourceRef: string },
+): Promise<Note & { existing: boolean }> {
+  const r = await creditWithin(tx, tenant, actor, { chargeId: c.chargeId.toLowerCase(), amount: c.amountPaise, reason: c.reason }, c.sourceRef)
+  return { ...r.note, existing: r.existing }
+}
+
+async function creditWithin(
+  tx: Tx,
+  tenant: string,
+  actor: Actor,
+  data: { chargeId: string; amount: number; reason: string },
+  sourceRef?: string,
+): Promise<{ note: Note; existing: boolean }> {
   const [seen] = await tx.select({ termId: studentCharges.termId }).from(studentCharges).where(eq(studentCharges.id, data.chargeId))
   if (!seen) throw new FeeError(404, 'no_such_charge', 'No such student charge.')
 
@@ -60,6 +82,11 @@ async function creditWithin(tx: Tx, tenant: string, actor: Actor, data: { charge
   const [charge] = await tx.select().from(studentCharges).where(eq(studentCharges.id, data.chargeId)).for('update')
   if (!charge || charge.cancelledAt || !charge.invoicedAt || !invoice || charge.studentId !== charge0.studentId || charge.termId !== charge0.termId) {
     throw notCreditable()
+  }
+
+  if (sourceRef) {
+    const [was] = await tx.select().from(chargeCreditNotes).where(and(eq(chargeCreditNotes.institutionId, tenant), eq(chargeCreditNotes.sourceRef, sourceRef)))
+    if (was) return { note: was, existing: true }
   }
 
   const [link] = await tx
@@ -92,6 +119,7 @@ async function creditWithin(tx: Tx, tenant: string, actor: Actor, data: { charge
       reason: data.reason,
       issuedBy: actor.id,
       postingDate,
+      sourceRef: sourceRef ?? null,
     })
     .returning()
   await audit(tx, {
@@ -114,7 +142,7 @@ async function creditWithin(tx: Tx, tenant: string, actor: Actor, data: { charge
     },
   })
   await postChargeCredit(tx, tenant, actor.id, { id: note!.id, amountPaise: data.amount }, postingDate)
-  return note!
+  return { note: note!, existing: false }
 }
 
 /**
