@@ -463,12 +463,14 @@ export async function ratingSummary(actor: Actor, q: { days?: number | undefined
   const tenant = requireWarden(actor)
   const days = Math.min(Math.max(Number(q.days) || 30, 1), 365)
   return withTenant(tenant, async (tx) => {
+    // The institution's day, not the session's (review note).
+    const since = new Date(Date.parse(await localToday(tx, tenant)) - days * 86_400_000).toISOString().slice(0, 10)
     const per = (await tx.execute(sql`
       select meal, count(*)::int as count, round(avg(stars), 2)::float8 as average
-        from hostel_mess_ratings where on_date >= current_date - ${days}::int group by meal`)).rows as { meal: string; count: number; average: number }[]
+        from hostel_mess_ratings where on_date >= ${since}::date group by meal`)).rows as { meal: string; count: number; average: number }[]
     const recent = (await tx.execute(sql`
       select on_date::text as "onDate", meal, stars, comment from hostel_mess_ratings
-       where comment is not null and on_date >= current_date - ${days}::int order by updated_at desc limit 20`)).rows as { onDate: string; meal: string; stars: number; comment: string }[]
+       where comment is not null and on_date >= ${since}::date order by updated_at desc limit 20`)).rows as { onDate: string; meal: string; stars: number; comment: string }[]
     return { days, meals: MEALS.map((m) => per.find((p) => p.meal === m) ?? { meal: m, count: 0, average: 0 }), recent }
   })
 }

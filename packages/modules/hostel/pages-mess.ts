@@ -201,7 +201,7 @@ export const messPages: PluginPage[] = [
             {
               kind: 'table',
               title: `Expected diners, ${String(data.countsDate)}`,
-              note: 'Residents on a plan that includes the meal, less those on leave or on an approved rebate.',
+              note: 'Residents on a plan that includes the meal, less those on leave or on an approved rebate. Counted in whole days: a resident on leave for part of a day is left out for all of it, and late passes are not considered, so read it as a lower bound.',
               rows: 'counts',
               empty: 'Nobody is on a plan.',
               fixedOrder: true,

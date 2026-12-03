@@ -8,22 +8,22 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | Module | Version | Pages | API routes | Dependencies |
 |---|---|---:|---:|---|
 | [Academic Core](#academic) | 0.19.0 | 8 | 46 | None |
-| [Admissions](#admissions) | 0.18.0 | 3 | 9 | academic |
+| [Admissions](#admissions) | 0.19.0 | 3 | 9 | academic |
 | [Alumni and events](#alumni) | 0.5.0 | 4 | 12 | None |
 | [Attendance & QR](#attendance) | 0.24.0 | 8 | 30 | academic, notices |
 | [Student Care](#care) | 0.17.0 | 7 | 24 | academic, notices |
-| [Ceremonies](#ceremonies) | 0.16.0 | 6 | 23 | academic |
+| [Ceremonies](#ceremonies) | 0.17.0 | 6 | 23 | academic |
 | [Sales CRM](#crm) | 0.15.0 | 4 | 32 | finance, notices |
 | [Documents](#documents) | 0.1.0 | 1 | 8 | None |
 | [Enrollment](#enrollment) | 0.12.0 | 3 | 9 | academic |
 | [Examinations & Grading](#examinations) | 0.40.0 | 11 | 44 | academic, notices |
 | [Feedback](#feedback) | 0.13.0 | 8 | 19 | academic |
-| [Fees & Finance](#fees) | 0.37.0 | 14 | 56 | academic, finance, notices |
+| [Fees & Finance](#fees) | 0.38.0 | 14 | 56 | academic, finance, notices |
 | [Finance & Books](#finance) | 0.23.0 | 92 | 209 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.5.0 | 2 | 7 | None |
-| [Hostel](#hostel) | 0.24.0 | 14 | 65 | academic, notices |
+| [Hostel](#hostel) | 0.24.0 | 14 | 67 | academic, notices |
 | [HR & Payroll](#hr) | 0.31.0 | 18 | 134 | finance, notices |
-| [Library](#library) | 0.24.0 | 7 | 26 | academic, notices |
+| [Library](#library) | 0.25.0 | 7 | 26 | academic, notices |
 | [Mentoring](#mentoring) | 0.41.0 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.20.0 | 4 | 14 | academic |
 | [Parent Portal](#parents) | 0.41.0 | 4 | 13 | academic |
@@ -33,7 +33,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Reports](#reports) | 0.7.0 | 5 | 10 | notices |
 | [Skills](#skills) | 0.5.0 | 5 | 12 | None |
 | [Timetable](#timetable) | 0.15.0 | 12 | 42 | academic |
-| [Transport](#transport) | 0.11.0 | 4 | 14 | None |
+| [Transport](#transport) | 0.12.0 | 4 | 14 | None |
 
 <a id="academic"></a>
 ## Academic Core
@@ -1081,7 +1081,8 @@ Source: `campusos-platform/packages/modules/hostel/`.
 | `GET /api/v1/modules/hostel/mess/ratings` | Averages by meal and the latest comments, without names (?days=) | See runtime OpenAPI schema |
 | `GET /api/v1/modules/hostel/mess/rebates` | Rebate requests: the queue for wardens, their own for a resident | See runtime OpenAPI schema |
 | `POST /api/v1/modules/hostel/mess/rebates` | A resident asks for a rebate for days away | `fromOn`, `toOn`, `reason` |
-| `POST /api/v1/modules/hostel/mess/rebates/decide` | Approve or refuse a rebate. An approval records the amount; nothing is posted to Fees until Fees has credit notes | `rebateId`, `decision`, `note` |
+| `POST /api/v1/modules/hostel/mess/rebates/decide` | Approve or refuse a rebate. An approval records what the days are worth against the charge as it stands; an administrator posts it | `rebateId`, `decision`, `note` |
+| `POST /api/v1/modules/hostel/mess/rebates/post` | Post an approved rebate to Fees (administrators): an uninvoiced charge is shrunk, an invoiced one is credited; once only | `rebateId` |
 | `GET /api/v1/modules/hostel/room-requests` | Room requests: the open queue for wardens; for a resident, their own and swaps asked of them | See runtime OpenAPI schema |
 | `POST /api/v1/modules/hostel/room-requests` | A resident asks to change rooms or to swap with a named resident | `kind`, `reason`, `preferredBlockId`, `preferredRoomId`, `peerEmail` |
 | `POST /api/v1/modules/hostel/room-requests/peer` | The named resident accepts or declines a swap | `requestId`, `accept` |
@@ -1089,7 +1090,8 @@ Source: `campusos-platform/packages/modules/hostel/`.
 | `POST /api/v1/modules/hostel/room-requests/decide` | Approve or refuse. Approval vacates and allocates in one transaction, fees following; refusal needs a reason | `requestId`, `decision`, `roomId`, `reason`, `on` |
 | `GET /api/v1/modules/hostel/conditions` | The room condition checklist of one stay (?allocationId=); a resident sees only their own | See runtime OpenAPI schema |
 | `POST /api/v1/modules/hostel/conditions` | Record one item of the room condition at check-in or check-out | `allocationId`, `phase`, `item`, `condition`, `note` |
-| `POST /api/v1/modules/hostel/conditions/damage` | Charge a damaged item found at check-out to the fee account (administrators); once per line, reason audited | `checkId`, `amount`, `reason`, `on` |
+| `POST /api/v1/modules/hostel/conditions/damage` | Charge a damaged item found at check-out to the fee account (administrators); once per line, reason audited | `checkId`, `amount`, `reason`, `on`, `confirm` |
+| `POST /api/v1/modules/hostel/conditions/damage/cancel` | Cancel a damage charge not yet invoiced, with a reason (administrators); the line can be charged again | `checkId`, `reason` |
 | `GET /api/v1/modules/hostel/night` | Tonight's roll call for a block (and optionally a floor): residents the evidence accounts for, and the exceptions to verify. At most 1,000 residents. | See runtime OpenAPI schema |
 | `GET /api/v1/modules/hostel/dashboard` | Headcount per block and floor with consent coverage and alerts; ?status= lists the residents with that status (at most 200) | See runtime OpenAPI schema |
 | `GET /api/v1/modules/hostel/residents/view` | One resident for a warden: presence, late-coming, discipline, leave, emergency contact. Logged as a sensitive read. | See runtime OpenAPI schema |
