@@ -219,3 +219,55 @@ test('category bounds', async () => {
   await assert.rejects(() => category(inst, 'okc', 'Label', 60, 14), saysDb(/hostel_ticket_categories_times/))
   await category(inst, 'okc', 'Label', 60, 60)
 })
+
+// --- privacy (P2-22c, D1383) -------------------------------------------------
+
+test("erasure blanks a person's tickets and deletes their photos; staff events and the ticket rows remain", async () => {
+  const t = await ticket({ status: 'closed', closed_at: new Date().toISOString(), closed_reason: 'confirmed', rating: 4, rating_comment: 'good', resolution_note: 'fixed it', resolved_at: new Date().toISOString() })
+  const other = await ticket({}, inst, ids.staff)
+  await photo(inst, t)
+  await event(inst, t, 'escalated_manual', ids.s1, 'my own typed reason')
+  await event(inst, t, 'escalated_manual', ids.staff, 'a warden typed this')
+  await photo(inst, other)
+  const [r] = (await withTenant(inst, (tx) => tx.execute(sql`select dpdp_subject.erase_hostel(${ids.s1}) as r`))).rows as { r: Record<string, number> }[]
+  assert.equal(r!.r.hostel_tickets, 1)
+  assert.equal(r!.r.hostel_ticket_photos, 1)
+  assert.equal(r!.r.hostel_ticket_events, 1)
+  const [row] = (await withTenant(inst, (tx) => tx.execute(sql`select title, description, resolution_note, rating_comment, status, rating from hostel_tickets where id = ${t}`))).rows as Record<string, unknown>[]
+  assert.deepEqual([row!.title, row!.description, row!.resolution_note, row!.rating_comment, row!.status, row!.rating], ['[erased]', '[erased]', '[erased]', '[erased]', 'closed', 4])
+  assert.equal((await withTenant(inst, (tx) => tx.execute(sql`select 1 from hostel_ticket_photos where ticket_id = ${t}`))).rows.length, 0)
+  assert.equal((await withTenant(inst, (tx) => tx.execute(sql`select 1 from hostel_ticket_photos where ticket_id = ${other}`))).rows.length, 1)
+  const ev = (await withTenant(inst, (tx) => tx.execute(sql`select actor_id, reason from hostel_ticket_events where ticket_id = ${t} order by reason`))).rows as { actor_id: string; reason: string }[]
+  assert.deepEqual(ev.map((e) => e.reason).sort(), ['[erased]', 'a warden typed this'])
+  // A second erasure changes nothing and still runs.
+  const [again] = (await withTenant(inst, (tx) => tx.execute(sql`select dpdp_subject.erase_hostel(${ids.s1}) as r`))).rows as { r: Record<string, number> }[]
+  assert.equal(again!.r.hostel_tickets, 0)
+})
+
+test('purge deletes tickets closed over 3 years ago with their events, keeps recent and active ones, and drops photos after 365 days', async () => {
+  const at = (interval: string, status = 'closed') => ticket({ status, closed_at: status === 'closed' ? new Date(Date.now() - ms(interval)).toISOString() : null, closed_reason: status === 'closed' ? 'auto' : null })
+  const ms = (i: string) => Number(i) * 86_400_000
+  const old = await at('1200')
+  const mid = await at('400')
+  const fresh = await at('10')
+  const active = await ticket({})
+  for (const t of [old, mid, fresh, active]) await photo(inst, t)
+  await event(inst, old)
+  const [r] = (await authDb.execute(sql`select dpdp_retention.purge_hostel(${inst}::uuid) as r`)).rows as { r: Record<string, number> }[]
+  assert.equal(r!.r.hostel_tickets, 1)
+  assert.equal(r!.r.hostel_ticket_photos, 2)
+  const left = (await authDb.execute(sql`select id from hostel_tickets where institution_id = ${inst}`)).rows.map((x) => (x as { id: string }).id).sort()
+  assert.deepEqual(left, [mid, fresh, active].sort())
+  assert.equal((await authDb.execute(sql`select 1 from hostel_ticket_events where ticket_id = ${old}`)).rows.length, 0)
+  const photos = async (t: string) => (await authDb.execute(sql`select 1 from hostel_ticket_photos where ticket_id = ${t}`)).rows.length
+  assert.deepEqual([await photos(mid), await photos(fresh), await photos(active)], [0, 1, 1])
+})
+
+test("purge for one institution leaves another's tickets alone", async () => {
+  const old = new Date(Date.now() - 1200 * 86_400_000).toISOString()
+  const a = await ticket({ status: 'closed', closed_at: old, closed_reason: 'auto' })
+  const b = await ticket({ status: 'closed', closed_at: old, closed_reason: 'auto' }, instB, ids.sB, blockB)
+  await authDb.execute(sql`select dpdp_retention.purge_hostel(${inst}::uuid)`)
+  assert.equal((await authDb.execute(sql`select 1 from hostel_tickets where id = ${a}`)).rows.length, 0)
+  assert.equal((await authDb.execute(sql`select 1 from hostel_tickets where id = ${b}`)).rows.length, 1)
+})
