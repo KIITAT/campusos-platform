@@ -1,7 +1,7 @@
 import { after, before, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { eq, sql } from 'drizzle-orm'
-import { authDb, institutions, users, withTenant } from '@campusos/db'
+import { authDb, institutionModules, institutions, users, withTenant } from '@campusos/db'
 import {
   HostelError,
   addRooms,
@@ -36,6 +36,7 @@ const MIN = 60_000
 before(async () => {
   const [i] = await authDb.insert(institutions).values({ slug: SLUG, name: 'Escalation College', allowedEmailDomains: ['hte.test'] }).returning({ id: institutions.id })
   inst = i!.id
+  await authDb.insert(institutionModules).values({ institutionId: inst, moduleId: 'hostel', enabled: true }).onConflictDoUpdate({ target: [institutionModules.institutionId, institutionModules.moduleId], set: { enabled: true } })
   const people = await authDb
     .insert(users)
     .values([
@@ -73,7 +74,8 @@ after(async () => {
 
 const raise = async () => (await raiseTicket(s1(), { category: 'water', title: 'No water', description: 'The tap is dry', roomId: room.A2 })).id
 const row = async (id: string) => (await withTenant(inst, (tx) => tx.execute(sql`select * from hostel_tickets where id = ${id}`))).rows[0] as Record<string, unknown>
-const created = async (id: string) => new Date((await row(id)).created_at as string)
+// Postgres keeps microseconds and a Date milliseconds: round up so a due time is never a hair ahead of the test clock.
+const created = async (id: string) => new Date(new Date((await row(id)).created_at as string).getTime() + 1)
 const sweep = (now: Date) => withTenant(inst, (tx) => ticketSweep(tx, inst, now))
 const events = async (id: string) =>
   (await withTenant(inst, (tx) => tx.execute(sql`select kind, actor_id, from_level, to_level, reason from hostel_ticket_events where ticket_id = ${id} order by at, id`))).rows as {
@@ -183,7 +185,7 @@ test('manual: a floor warden escalates with a reason; the event carries actor, r
   await escalateTicket(wa(), { ticketId: id, reason: 'needs the chief now', toLevel: 2 })
   assert.equal((await row(id)).level, 2)
   assert.equal((await events(id)).filter((e) => e.kind === 'escalated_manual').length, 2)
-  await assert.rejects(() => escalateTicket(wa(), { ticketId: id, reason: 'going backwards', toLevel: 1 }), rejectsWith('bad_input'))
+  await assert.rejects(() => escalateTicket(admin(), { ticketId: id, reason: 'going backwards', toLevel: 1 }), rejectsWith('bad_input'))
 })
 
 test('the reporter may escalate only after 60 minutes at the level, and may not pick a level', async () => {
@@ -257,7 +259,7 @@ test('a reopened ticket gets half the service time and escalates on its new leve
   await setTicketStatus(wf2(), { ticketId: id, status: 'resolved', note: 'tap washer replaced' })
   await reopenTicket(s1(), { ticketId: id, reason: 'leaking once more' })
   const t = await row(id)
-  const level = new Date(t.level_due_at as string)
+  const level = new Date(new Date(t.level_due_at as string).getTime() + 1)
   assert.equal((await sweep(new Date(level.getTime() - MIN))).escalated, 0)
   assert.equal((await sweep(level)).escalated, 1)
   assert.equal((await row(id)).level, 1)
@@ -269,7 +271,7 @@ test('the job is registered, runs every 5 minutes and sweeps the tenant it is gi
   const id = await raise()
   await withTenant(inst, (tx) => tx.execute(sql`update hostel_tickets set level_due_at = now() - interval '1 minute' where id = ${id}`))
   await withTenant(inst, async (tx) => {
-    await j.run(admin() as never, tx as never)
+    await j.run(admin() as never, tx as never, {})
   })
   assert.equal((await row(id)).level, 1)
 })

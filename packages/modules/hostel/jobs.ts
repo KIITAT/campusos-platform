@@ -1,6 +1,7 @@
 import type { PluginJob } from '@campusos/module-framework'
 import { consumeLibraryEvents } from './api/consume'
 import { curfewSweep } from './api/curfew'
+import { ticketSweep } from './api/ticket-escalation'
 
 /**
  * The hostel's minute jobs (P2-22a). Each checks its own entitlement on the
@@ -20,5 +21,12 @@ export const jobs: PluginJob[] = [
     roles,
     everyMinutes: 1,
     run: async (actor, tx) => curfewSweep(tx, actor.institutionId!),
+  },
+  {
+    // Maintenance tickets: escalate past their service time, flag the overdue at the top, close what nobody answered (P2-22c, D1385).
+    kind: 'hostel.ticket-sweep',
+    roles: ['institution_admin', 'super_admin'],
+    everyMinutes: 5,
+    run: async (actor, tx) => ticketSweep(tx, actor.institutionId!),
   },
 ]

@@ -119,10 +119,11 @@ export interface EventInput {
   detail?: Record<string, unknown>
 }
 
+/** Events within one transaction must sort in the order written, so `at` is the clock, or the given time plus the time spent so far. */
 export async function addEvent(tx: Tx, tenant: string, ticketId: string, e: EventInput, now?: Date): Promise<void> {
   await tx.execute(sql`
     insert into hostel_ticket_events (institution_id, ticket_id, at, actor_id, kind, from_level, to_level, from_status, to_status, reason, detail)
-    values (${tenant}, ${ticketId}, ${now ? sql`${now.toISOString()}::timestamptz` : sql`now()`}, ${e.actorId}, ${e.kind}, ${e.fromLevel ?? null}, ${e.toLevel ?? null},
+    values (${tenant}, ${ticketId}, ${now ? sql`${now.toISOString()}::timestamptz + (clock_timestamp() - transaction_timestamp())` : sql`clock_timestamp()`}, ${e.actorId}, ${e.kind}, ${e.fromLevel ?? null}, ${e.toLevel ?? null},
             ${e.fromStatus ?? null}, ${e.toStatus ?? null}, ${e.reason ?? null}, ${JSON.stringify(e.detail ?? {})}::jsonb)`)
 }
 
