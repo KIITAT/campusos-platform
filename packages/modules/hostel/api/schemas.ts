@@ -335,8 +335,8 @@ export const residentViewSchema = z
     discipline: z.object({ activePoints: z.number().int(), records: z.array(disciplineRowSchema) }),
     onLeaveNow: z.boolean(),
     leave: z.array(z.object({ fromOn: z.string(), toOn: z.string(), reason: z.string() })),
-    /** Open maintenance tickets of the resident: null until the tickets module of P2-22c exists. */
-    openIssues: z.null(),
+    /** Open maintenance tickets of the resident (P2-22c, D1388). */
+    openIssues: z.array(z.object({ id: uuid, ref: z.string(), category: z.string(), status: z.string(), dueAt: z.string() })),
     emergencyContact: z.string().nullable(),
     canRecordDiscipline: z.boolean(),
   })
@@ -356,8 +356,8 @@ export const roomViewSchema = z
     capacity: z.number().int(),
     occupied: z.number().int(),
     occupants: z.array(z.object({ studentId: z.string(), name: z.string().nullable(), allocatedOn: z.string() })),
-    /** Open maintenance tickets of the room: always empty until P2-22c. */
-    tickets: z.array(z.object({ id: uuid, title: z.string(), status: z.string() })),
+    /** Open maintenance tickets of the room (P2-22c, D1388). */
+    tickets: z.array(z.object({ id: uuid, ref: z.string(), category: z.string(), status: z.string(), priority: z.string(), dueAt: z.string(), overdue: z.boolean() })),
     /** The condition checklist of the room: null until P2-22d. */
     inventory: z.null(),
   })

@@ -217,7 +217,7 @@ test('a second erasure blanks a withdraw_reason written after the first (NEW-344
   assert.equal(row.withdraw_reason, '[erased]')
 })
 
-test('resident view lists the resident's open tickets', async () => {
+test("resident view lists the resident's open tickets", async () => {
   const mine = await raiseTicket(admin(), { category: 'water', title: 'No water', description: 'The tap is dry', roomId: (await withTenant(inst, (tx) => tx.execute(sql`select room_id from hostel_allocations where student_id = ${ids.s1} and vacated_on is null`))).rows[0]!.room_id as string, forStudentId: ids.s1 })
   const closed = await raiseTicket(admin(), { category: 'water', title: 'Old', description: 'An old issue', roomId: (await withTenant(inst, (tx) => tx.execute(sql`select room_id from hostel_allocations where student_id = ${ids.s1} and vacated_on is null`))).rows[0]!.room_id as string, forStudentId: ids.s1 })
   await withTenant(inst, (tx) => tx.execute(sql`update hostel_tickets set status = 'cancelled', closed_at = now(), closed_reason = 'cancelled' where id = ${closed.id}`))
