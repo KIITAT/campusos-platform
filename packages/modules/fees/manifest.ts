@@ -5,7 +5,7 @@ export const manifest: ModuleManifest = {
   name: 'Fees & Finance',
   description:
     'Fee structures per programme and term, scholarships and waivers, payment recording with manual reconciliation, receipts and defaulter reporting.',
-  version: '0.36.0',
+  version: '0.37.0',
   alwaysEnabled: false,
   /**
    * finance, because every charge, payment, waiver and refund posts a balanced
@@ -47,6 +47,7 @@ export const manifest: ModuleManifest = {
     { label: 'Demand letter', href: '/m/fees/letter', roles: ['student'] },
     { label: 'Reported payments', href: '/m/fees/transfers', roles: ['institution_admin', 'accounts_staff'] },
     { label: 'Bank statement', href: '/m/fees/statement', roles: ['institution_admin', 'accounts_staff'] },
+    { label: 'Receipt repairs', href: '/m/fees/receipt-repairs', roles: ['institution_admin'] },
   ],
 
   routeRoles: true,

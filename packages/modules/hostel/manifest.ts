@@ -5,7 +5,7 @@ export const manifest: ModuleManifest = {
   name: 'Hostel',
   description:
     'Blocks and rooms, allocation with occupancy limits, room-change and swap requests, a condition checklist, the mess (menus, plans, rebates, ratings), nightly roll call, leave records and the visitor register. Uses the Attendance module for scan-based roll call when it is enabled, and a manual register when it is not.',
-  version: '0.23.0',
+  version: '0.24.0',
   alwaysEnabled: false,
   dependsOn: ['academic', 'notices'],
   // Not a hard dependency: roll call degrades to a manual register without it.

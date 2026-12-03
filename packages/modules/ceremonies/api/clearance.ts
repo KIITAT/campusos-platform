@@ -42,6 +42,7 @@ export async function checkCertificateClearanceWithin(tx: Tx, institutionId: str
     fee_items: ['id', 'term_id'],
     fee_scholarship_awards: ['student_id', 'term_id', 'amount_paise', 'status'],
     fee_drop_credits: ['student_id', 'term_id', 'amount_paise'],
+    fee_charge_credit_notes: ['student_id', 'term_id', 'amount_paise'],
     finance_journal_entries: ['institution_id', 'source_module', 'source_ref', 'created_at'],
   }
   const LIBRARY: Record<string, string[]> = {

@@ -4,6 +4,7 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -800,6 +801,103 @@ export const letterSettings = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   () => [tenantPolicy('fee_letter_settings')],
+)
+
+// --- credit notes and receipt repairs (P1-03f) ---------------------------------
+
+/**
+ * Which invoice billed which student charge (decision 1122), written when a
+ * positive invoice issue posts. A credit note is attributed through it.
+ * Retained and fixed (fees 0014): a link is evidence of what was billed.
+ */
+export const invoiceStudentCharges = pgTable(
+  'fee_invoice_student_charges',
+  {
+    institutionId: tenantId(),
+    invoiceId: uuid('invoice_id')
+      .notNull()
+      .references(() => feeInvoices.id, { onDelete: 'no action' }),
+    chargeId: uuid('charge_id')
+      .notNull()
+      .references(() => studentCharges.id, { onDelete: 'no action' }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.invoiceId, t.chargeId] }),
+    index('fee_invoice_student_charges_charge').on(t.institutionId, t.chargeId),
+    tenantPolicy('fee_invoice_student_charges'),
+  ],
+)
+
+/**
+ * A noncash correction of one invoiced student charge: Dr fee income, Cr fees
+ * receivable, journal ref `charge-credit:<id>` (decisions 1120, 1125). Final
+ * once written (decision 1144); `postingDate` is the institution's local day
+ * the journal carries, which late fees compare with a student's own cutoff.
+ */
+export const chargeCreditNotes = pgTable(
+  'fee_charge_credit_notes',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    invoiceId: uuid('invoice_id')
+      .notNull()
+      .references(() => feeInvoices.id, { onDelete: 'no action' }),
+    chargeId: uuid('charge_id')
+      .notNull()
+      .references(() => studentCharges.id, { onDelete: 'no action' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'no action' }),
+    termId: uuid('term_id')
+      .notNull()
+      .references(() => terms.id, { onDelete: 'no action' }),
+    amountPaise: paise('amount_paise').notNull(),
+    reason: text().notNull(),
+    issuedBy: text('issued_by').references(() => users.id, { onDelete: 'set null' }),
+    issuedAt: timestamp('issued_at', { withTimezone: true }).notNull().defaultNow(),
+    postingDate: date('posting_date', { mode: 'string' }).notNull(),
+  },
+  (t) => [
+    foreignKey({ columns: [t.invoiceId, t.chargeId], foreignColumns: [invoiceStudentCharges.invoiceId, invoiceStudentCharges.chargeId] }).onDelete('no action'),
+    index('fee_charge_credit_notes_charge').on(t.institutionId, t.chargeId),
+    index('fee_charge_credit_notes_term').on(t.institutionId, t.termId, t.studentId, t.postingDate),
+    check('fee_charge_credit_notes_amount', sql`amount_paise > 0 AND amount_paise <= 9007199254740991`),
+    check('fee_charge_credit_notes_reason', sql`length(btrim(reason)) BETWEEN 5 AND 240`),
+    tenantPolicy('fee_charge_credit_notes'),
+  ],
+)
+
+/**
+ * A request to void a receipt whose journal entry was reversed free-hand in
+ * Finance before Fees owned that act (NEW-92, decisions 1131-1136). Two
+ * administrators: the requester and the decider differ. The apply changes the
+ * receipt only; the reversal already in the books is not repeated.
+ */
+export const receiptRepairs = pgTable(
+  'fee_receipt_repairs',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    paymentId: uuid('payment_id')
+      .notNull()
+      .references(() => feePayments.id, { onDelete: 'no action' }),
+    reversalId: uuid('reversal_id').notNull(),
+    requestedBy: text('requested_by').notNull(),
+    requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+    requestReason: text('request_reason').notNull(),
+    decidedBy: text('decided_by'),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    decisionReason: text('decision_reason'),
+    decision: text(),
+  },
+  (t) => [
+    uniqueIndex('fee_receipt_repairs_open').on(t.institutionId, t.paymentId).where(sql`decision IS NULL OR decision = 'applied'`),
+    uniqueIndex('fee_receipt_repairs_reversal').on(t.institutionId, t.reversalId).where(sql`decision IS NULL OR decision = 'applied'`),
+    check('fee_receipt_repairs_request_reason', sql`length(btrim(request_reason)) BETWEEN 5 AND 240`),
+    check('fee_receipt_repairs_decision_reason', sql`length(btrim(decision_reason)) BETWEEN 5 AND 240`),
+    check('fee_receipt_repairs_decision', sql`decision IN ('applied', 'rejected')`),
+    tenantPolicy('fee_receipt_repairs'),
+  ],
 )
 
 // --- one act per idempotency key ---------------------------------------------
