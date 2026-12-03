@@ -220,6 +220,7 @@ test('only the document routes return bytes instead of JSON', () => {
     'finance/tds/quarter',
     'finance/tds/statement',
     'hostel/imports/template',
+    'hostel/tickets/photo',
     'hr/imports/template',
     'hr/payroll/bank-advice',
     'hr/payroll/ecr',
