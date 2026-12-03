@@ -2,7 +2,7 @@
 # rewrite with UPDATE_MATRIX=1. Columns: S=super_admin I=institution_admin H=hod F=faculty A=accounts_staff L=library_staff O=hostel_staff s=student p=parent n=pending.
 # Last column: op = the operation also refuses every undeclared role; gate = the gate is its only role check.
 
-## academic 0.17.0
+## academic 0.19.0
 POST /api/v1/modules/academic/departments                                SI........ op
 POST /api/v1/modules/academic/programs                                   SI........ op
 POST /api/v1/modules/academic/courses                                    SI........ op
@@ -75,7 +75,7 @@ GET /api/v1/modules/alumni/imports                                       SI.....
 GET /api/v1/modules/alumni/imports/template                              SI........ gate
 POST /api/v1/modules/alumni/imports/run                                  SI........ gate
 
-## attendance 0.22.0
+## attendance 0.24.0
 POST /api/v1/modules/attendance/scan/signed                              .......s.. op
 POST /api/v1/modules/attendance/devices/key                              .......s.. op
 GET /api/v1/modules/attendance/devices/mine                              .......s.. gate
@@ -107,7 +107,7 @@ POST /api/v1/modules/attendance/devices/approve                          SI.....
 POST /api/v1/modules/attendance/geofences                                SI........ op
 GET /api/v1/modules/attendance/me                                        .......s.. gate
 
-## care 0.16.0
+## care 0.17.0
 GET /api/v1/modules/care/home                                            .......s.. op
 GET /api/v1/modules/care/instruments                                     .......s.. gate
 GET /api/v1/modules/care/check                                           .......s.. gate
@@ -158,7 +158,7 @@ POST /api/v1/modules/ceremonies/transfer-certificates/reissue            SI.....
 GET /api/v1/modules/ceremonies/transfer-certificate.pdf                  SI........ gate
 GET /api/v1/modules/ceremonies/verify                                    SIHF...... gate
 
-## crm 0.14.0
+## crm 0.15.0
 GET /api/v1/modules/crm/settings                                         SIHFALO... op
 GET /api/v1/modules/crm/pipeline                                         SIHFALO... op
 GET /api/v1/modules/crm/leads/detail                                     SIHFALO... op
@@ -202,7 +202,7 @@ POST /api/v1/modules/documents/request                                   SI.....
 POST /api/v1/modules/documents/sign                                      SIHFALOsp. op
 POST /api/v1/modules/documents/close                                     SIHFALOsp. op
 
-## enrollment 0.11.0
+## enrollment 0.12.0
 POST /api/v1/modules/enrollment/register                                 SIH....s.. gate
 POST /api/v1/modules/enrollment/drop                                     SIH....s.. gate
 POST /api/v1/modules/enrollment/seats                                    SIH....... op
@@ -213,7 +213,7 @@ GET /api/v1/modules/enrollment/registrations                             SIHF...
 GET /api/v1/modules/enrollment/credit-load                               SIHF...s.. gate
 GET /api/v1/modules/enrollment/events                                    SIH....s.. gate
 
-## examinations 0.37.0
+## examinations 0.38.0
 GET /api/v1/modules/examinations/exams                                   SIHF...... gate
 POST /api/v1/modules/examinations/exams                                  SIHF...... op
 POST /api/v1/modules/examinations/exams/publish                          SIHF...... op
@@ -259,7 +259,7 @@ GET /api/v1/modules/examinations/imports                                 SIHF...
 GET /api/v1/modules/examinations/imports/template                        SIHF...... gate
 POST /api/v1/modules/examinations/imports/run                            SIHF...... gate
 
-## feedback 0.11.0
+## feedback 0.13.0
 GET /api/v1/modules/feedback/forms                                       SIH....... op
 POST /api/v1/modules/feedback/forms                                      SIH....... op
 GET /api/v1/modules/feedback/form                                        SIH....... gate
@@ -302,10 +302,6 @@ GET /api/v1/modules/fees/demand-letter.pdf                               SI..A..
 GET /api/v1/modules/fees/charges                                         SI..A..... op
 POST /api/v1/modules/fees/charges                                        SI..A..... op
 POST /api/v1/modules/fees/charges/cancel                                 SI..A..... op
-POST /api/v1/modules/fees/charges/credit                                 SI........ op
-GET /api/v1/modules/fees/receipt-repairs                                 SI........ op
-POST /api/v1/modules/fees/receipt-repairs/request                        SI........ op
-POST /api/v1/modules/fees/receipt-repairs/decide                         SI........ op
 GET /api/v1/modules/fees/scholarships                                    SI........ op
 POST /api/v1/modules/fees/scholarships                                   SI........ op
 GET /api/v1/modules/fees/aid                                             SI........ gate
@@ -558,7 +554,7 @@ POST /api/v1/modules/helpdesk/cases/messages                             SIHFALO
 POST /api/v1/modules/helpdesk/cases/resolve                              SIHFALOs.. op
 POST /api/v1/modules/helpdesk/cases/reopen                               SIHFALOs.. op
 
-## hostel 0.20.0
+## hostel 0.22.0
 GET /api/v1/modules/hostel/blocks                                        SI....O... gate
 POST /api/v1/modules/hostel/blocks                                       SI....O... op
 GET /api/v1/modules/hostel/rooms                                         SI....O... op
@@ -575,12 +571,33 @@ POST /api/v1/modules/hostel/rollcall/mark                                SI....O
 GET /api/v1/modules/hostel/visitors                                      SI....O... op
 POST /api/v1/modules/hostel/visitors                                     SI....O... op
 POST /api/v1/modules/hostel/visitors/out                                 SI....O... op
+GET /api/v1/modules/hostel/presence/cases                                SI....O... op
+POST /api/v1/modules/hostel/presence/cases/resolve                       SI....O... op
+GET /api/v1/modules/hostel/presence/student                              SI....O... gate
+GET /api/v1/modules/hostel/late-stay/windows                             SI....O... op
+POST /api/v1/modules/hostel/late-stay/windows                            SI....O... op
+POST /api/v1/modules/hostel/late-stay/windows/cancel                     SI....O... op
+GET /api/v1/modules/hostel/late-stay/passes                              SI....Os.. op
+POST /api/v1/modules/hostel/late-stay/passes                             .......s.. op
+POST /api/v1/modules/hostel/late-stay/passes/decide                      SI....O... op
+GET /api/v1/modules/hostel/policy                                        SI....O... op
+PUT /api/v1/modules/hostel/policy                                        SI........ op
+POST /api/v1/modules/hostel/blocks/curfew                                SI........ op
+GET /api/v1/modules/hostel/scopes                                        SI........ op
+POST /api/v1/modules/hostel/scopes                                       SI........ op
+POST /api/v1/modules/hostel/scopes/remove                                SI........ op
+GET /api/v1/modules/hostel/night                                         SI....O... op
+GET /api/v1/modules/hostel/dashboard                                     SI....O... op
+GET /api/v1/modules/hostel/residents/view                                SI....O... gate
+GET /api/v1/modules/hostel/rooms/view                                    SI....O... gate
+POST /api/v1/modules/hostel/discipline                                   SI....O... op
+POST /api/v1/modules/hostel/discipline/withdraw                          SI....O... op
 GET /api/v1/modules/hostel/me                                            SI....Os.. gate
 GET /api/v1/modules/hostel/imports                                       SI....O... gate
 GET /api/v1/modules/hostel/imports/template                              SI....O... gate
 POST /api/v1/modules/hostel/imports/run                                  SI....O... gate
 
-## hr 0.30.0
+## hr 0.31.0
 GET /api/v1/modules/hr/staff                                             SI..A..... op
 POST /api/v1/modules/hr/staff                                            SI........ op
 POST /api/v1/modules/hr/staff/end                                        SI........ op
@@ -723,6 +740,13 @@ POST /api/v1/modules/library/titles                                      SI...L.
 GET /api/v1/modules/library/copies                                       SIHF.L.s.. gate
 POST /api/v1/modules/library/copies                                      SI...L.... op
 POST /api/v1/modules/library/copies/status                               SI...L.... op
+GET /api/v1/modules/library/door/qr                                      SI...L.... op
+POST /api/v1/modules/library/door/scan                                   .......s.. op
+POST /api/v1/modules/library/sessions/enter                              SI...L.... op
+POST /api/v1/modules/library/sessions/exit                               SI...L.... op
+GET /api/v1/modules/library/sessions                                     SI...L.... op
+GET /api/v1/modules/library/occupancy                                    SI...L.... op
+GET /api/v1/modules/library/sessions/mine                                .......s.. op
 GET /api/v1/modules/library/loans                                        SI...L.... op
 POST /api/v1/modules/library/loans/issue                                 SI...L.... op
 POST /api/v1/modules/library/loans/return                                SI...L.... op
@@ -737,7 +761,7 @@ GET /api/v1/modules/library/imports                                      SI...L.
 GET /api/v1/modules/library/imports/template                             SI...L.... gate
 POST /api/v1/modules/library/imports/run                                 SI...L.... gate
 
-## mentoring 0.37.0
+## mentoring 0.39.0
 GET /api/v1/modules/mentoring/assignments                                SIH....... op
 POST /api/v1/modules/mentoring/assign                                    SIH....... op
 POST /api/v1/modules/mentoring/assignments/end                           SIH....... op
@@ -758,7 +782,7 @@ GET /api/v1/modules/mentoring/imports                                    SIH....
 GET /api/v1/modules/mentoring/imports/template                           SIH....... gate
 POST /api/v1/modules/mentoring/imports/run                               SIH....... gate
 
-## notices 0.19.0
+## notices 0.20.0
 GET /api/v1/modules/notices/board                                        SIHFALOsp. gate
 POST /api/v1/modules/notices/board                                       SIHFALO... op
 POST /api/v1/modules/notices/board/publish                               SIHFALO... op
@@ -774,7 +798,7 @@ POST /api/v1/modules/notices/preferences                                 SIHFALO
 POST /api/v1/modules/notices/preferences/email                           SIHFALOsp. op
 POST /api/v1/modules/notices/preferences/mandatory                       SI........ op
 
-## parents 0.37.0
+## parents 0.39.0
 GET /api/v1/modules/parents/links                                        SI........ op
 POST /api/v1/modules/parents/links                                       SI......p. gate
 POST /api/v1/modules/parents/links/decide                                SI........ op
@@ -789,7 +813,7 @@ POST /api/v1/modules/parents/guardians/withdraw                          SI.....
 GET /api/v1/modules/parents/children                                     SI......p. gate
 GET /api/v1/modules/parents/child                                        SI......p. gate
 
-## placement 0.16.0
+## placement 0.17.0
 GET /api/v1/modules/placement/workspace                                  SI.....s.. op
 GET /api/v1/modules/placement/statistics                                 SI........ op
 POST /api/v1/modules/placement/officers                                  SI........ op
@@ -835,7 +859,7 @@ POST /api/v1/modules/projects/costings                                   SI..A..
 POST /api/v1/modules/projects/costings/reverse                           SI..A..... op
 GET /api/v1/modules/projects/profitability                               SI..A..... op
 
-## quizzes 0.11.0
+## quizzes 0.13.0
 GET /api/v1/modules/quizzes/courses                                      SIHF...... op
 GET /api/v1/modules/quizzes/questions                                    SIHF...... gate
 POST /api/v1/modules/quizzes/questions                                   SIHF...... op
@@ -859,7 +883,7 @@ POST /api/v1/modules/quizzes/attempts/submit                             .......
 GET /api/v1/modules/quizzes/attempt                                      SIHF...s.. gate
 POST /api/v1/modules/quizzes/responses/override                          SIHF...... op
 
-## reports 0.6.0
+## reports 0.7.0
 GET /api/v1/modules/reports/datasets                                     SI........ op
 GET /api/v1/modules/reports/reports                                      SIHFALO... op
 GET /api/v1/modules/reports/reports/detail                               SIHFALO... op
@@ -885,7 +909,7 @@ POST /api/v1/modules/skills/assess                                       SIHF...
 POST /api/v1/modules/skills/self-assess                                  .......s.. op
 GET /api/v1/modules/skills/coverage                                      SIHF...... op
 
-## timetable 0.13.0
+## timetable 0.15.0
 GET /api/v1/modules/timetable/settings                                   SIHF...... op
 POST /api/v1/modules/timetable/settings                                  SI........ op
 GET /api/v1/modules/timetable/periods                                    SIHF...... op
@@ -929,7 +953,7 @@ GET /api/v1/modules/timetable/live/pdf                                   SIHF...
 GET /api/v1/modules/timetable/my                                         SIHF...... op
 GET /api/v1/modules/timetable/my/pdf                                     SIHF...... op
 
-## transport 0.11.0
+## transport 0.10.0
 GET /api/v1/modules/transport/vehicles                                   SI........ op
 GET /api/v1/modules/transport/routes                                     SIHFALOs.. op
 GET /api/v1/modules/transport/stops                                      SIHFALOs.. op

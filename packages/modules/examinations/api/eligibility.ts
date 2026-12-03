@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { audit, withTenant } from '@campusos/db'
 import { getManifest } from '@campusos/module-framework'
+import { sectionRosterOn } from '@campusos/module-academic/api'
 import { attendanceSummaryWithin, type AttendanceLine, type AttendanceRules } from '@campusos/module-attendance/api'
 import { manifest as attendanceManifest } from '@campusos/module-attendance/manifest'
 import { postedSql } from '@campusos/module-fees/api'
@@ -68,7 +69,8 @@ async function scopeOf(tx: Tx, studentId: string, termId: string): Promise<Atten
         join academic_section_members m on m.section_id = o.section_id and m.user_id = ${studentId}
         join academic_sections s on s.id = o.section_id
         join academic_programs p on p.id = s.program_id
-       where o.term_id = ${termId}`)
+        join academic_terms t on t.id = o.term_id
+       where o.term_id = ${termId} and ${sectionRosterOn(sql`m.section_id`, sql`t.starts_on`)}`)
   ).rows as { offering_id: string; section_id: string; level: string }[]
   const school = new Set(rows.filter((r) => r.level === 'school').map((r) => r.section_id))
   if (school.size === 0) return { kind: 'period', offeringIds: rows.map((r) => r.offering_id) }
@@ -167,7 +169,8 @@ export async function setEligibilityWaiver(actor: Actor, input: unknown) {
         await tx.execute(sql`
           select 1 from academic_offerings o
             join academic_section_members m on m.section_id = o.section_id and m.user_id = ${d.studentId}
-           where o.term_id = ${d.termId} limit 1`)
+            join academic_terms t on t.id = o.term_id
+           where o.term_id = ${d.termId} and ${sectionRosterOn(sql`m.section_id`, sql`t.starts_on`)} limit 1`)
       ).rows
       if (!rostered) throw none()
     }

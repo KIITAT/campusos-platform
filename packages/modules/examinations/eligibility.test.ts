@@ -352,6 +352,15 @@ test('only the examination cell waives, and only for its own students and terms'
   assert.equal(after.length, before.length, 'a refusal writes no audit event')
 })
 
+test('retained membership gives no waiver eligibility for a term starting on the promotion day', async () => {
+  const c = await campus({ school: true })
+  const successor = await academic.createSection(c.a, { programId: c.programId, label: 'A', admissionYear: 2027 })
+  await academic.addSectionMember(c.a, { sectionId: successor.id, userId: c.ashaId })
+  await withTenant(c.id, (tx) => tx.execute(sql`update academic_sections
+    set school_promoted_at = ${day(-1)}::date::timestamp at time zone 'Asia/Kolkata' where id = ${c.sectionId}`))
+  await assert.rejects(waive(c, 'attendance', 'grant'), (e) => code(e) === 'no_such_exam_candidate')
+})
+
 // --- 6. isolation, audit, concurrency ---------------------------------------------------------
 
 test('waivers are tenant-private and a repeat changes and audits nothing', async () => {

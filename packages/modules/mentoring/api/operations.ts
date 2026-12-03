@@ -4,7 +4,7 @@ import { audit, users, withTenant } from '@campusos/db'
 import { logSensitiveRead } from '@campusos/db/sensitive-reads'
 import { assertCanAccessStudent, canAccessStudent, moduleEnabled, readUpload, UploadError, type Role } from '@campusos/module-framework'
 import { sectionMembers, sections, programs, terms } from '@campusos/module-academic/schema'
-import { studentProfile } from '@campusos/module-academic/api'
+import { rosterDateIST, sectionRosterOn, studentProfile } from '@campusos/module-academic/api'
 import { attendanceSummary, totalLines, excuseWithin, revokeExcuseForSourceWithin } from '@campusos/module-attendance/api'
 import { manifest as attendanceManifest } from '@campusos/module-attendance/manifest'
 import { officialTranscript } from '@campusos/module-examinations/api'
@@ -151,7 +151,7 @@ export async function assignMentor(actor: Actor, input: unknown) {
           .select({ id: sectionMembers.userId })
           .from(sectionMembers)
           .innerJoin(users, and(eq(users.id, sectionMembers.userId), eq(users.role, 'student')))
-          .where(eq(sectionMembers.sectionId, d.sectionId))
+          .where(and(eq(sectionMembers.sectionId, d.sectionId), sectionRosterOn(sectionMembers.sectionId, rosterDateIST(sql`now()`))))
         ids = [...new Set([...ids, ...members.map((m) => m.id)])]
       }
       if (!ids.length) throw new MentorError(400, 'nobody', 'that section has no students')
@@ -210,7 +210,8 @@ export async function assignmentList(actor: Actor) {
              a.from_on, coalesce(m.name, m.email) as mentor, coalesce(cm.name, cm.email) as co_mentor,
              (select string_agg(distinct s.label || ' ' || pr.code, ', ')
                 from academic_section_members sm join academic_sections s on s.id = sm.section_id
-                join academic_programs pr on pr.id = s.program_id where sm.user_id = u.id) as section
+                join academic_programs pr on pr.id = s.program_id where sm.user_id = u.id
+                  and ${sectionRosterOn(sql`sm.section_id`, rosterDateIST(sql`now()`))}) as section
         from users u
         left join academic_student_profiles p on p.student_id = u.id
         left join mentor_assignments a on a.student_id = u.id and a.to_on is null
@@ -347,7 +348,7 @@ export async function menteeView(actor: Actor, studentId: string) {
       .from(sectionMembers)
       .innerJoin(sections, eq(sections.id, sectionMembers.sectionId))
       .innerJoin(programs, eq(programs.id, sections.programId))
-      .where(eq(sectionMembers.userId, studentId))
+      .where(and(eq(sectionMembers.userId, studentId), sectionRosterOn(sectionMembers.sectionId, rosterDateIST(sql`now()`))))
       .limit(1)
     const history = await tx
       .select({ a: assignments, mentor: users.name })

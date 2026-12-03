@@ -1,11 +1,21 @@
 import { formatPaise } from '@campusos/money'
 import { param, type PluginPage } from '@campusos/module-framework'
 import {
+  casePage,
+  dashboard,
   feeChoices,
+  getPolicy,
   listBlocks,
+  listCases,
+  listPasses,
   listRooms,
+  listScopes,
+  listWindows,
   myHostel,
+  nightView,
+  residentView,
   rollCall,
+  roomView,
   visitorLog,
   visitorPage,
   type Actor,
@@ -381,6 +391,745 @@ export const pages: PluginPage[] = [
   },
 
   {
+    path: '/presence',
+    title: 'Curfew cases',
+    menu: 'Curfew cases',
+    roles: [...WARDEN],
+    async load(actor, req) {
+      const a = actor as Actor
+      const [open, closed] = await Promise.all([
+        listCases(a, { resolved: false }, casePage(req, 'open')),
+        listCases(a, { resolved: true }, casePage(req, 'done')),
+      ])
+      const row = (c: (typeof open.rows)[number]) => ({
+        ...c,
+        curfewAt: c.curfewAt.toISOString(),
+        openedAt: c.openedAt.toISOString(),
+        steps: [c.nudgeAt ? 'nudged' : '', c.wardenAt ? 'warden told' : '', c.guardianAt ? 'guardians told' : ''].filter(Boolean).join(', ') || '-',
+        resolvedAt: c.resolvedAt ? c.resolvedAt.toISOString() : null,
+        how: c.resolution ? c.resolution.replace(/_/g, ' ') : '',
+        open: !c.resolvedAt,
+      })
+      return {
+        open: open.rows.map(row),
+        openPage: { total: open.total, next: open.next },
+        done: closed.rows.map(row),
+        donePage: { total: closed.total, next: closed.next },
+        count: open.total,
+        caseOptions: open.rows.map((c) => ({ value: c.id, label: `${c.name} (${c.blockCode}), night ${c.night}` })),
+      }
+    },
+    sections: (data) => [
+      {
+        kind: 'note',
+        text:
+          'A case opens when a resident has not checked in after curfew and nothing accounts for them (a check-in, leave, a late-stay pass, or, with consent, the library or a class). ' +
+          'The resident is nudged first, then the floor warden, then guardians (with consent) and the block and chief wardens.',
+      },
+      { kind: 'figures', figures: [{ label: 'Open cases', value: String(data.count), tone: Number(data.count) > 0 ? 'due' : 'clear' }] },
+      {
+        kind: 'table',
+        title: 'Open',
+        rows: 'open',
+        paging: { data: 'openPage', sorts: ['opened'] },
+        empty: 'No open cases.',
+        columns: [
+          { key: 'name', label: 'Resident' },
+          { key: 'blockCode', label: 'Block', kind: 'code' },
+          { key: 'night', label: 'Night', kind: 'date' },
+          { key: 'curfewAt', label: 'Curfew', kind: 'when' },
+          { key: 'steps', label: 'So far', alertWhen: 'open' },
+        ],
+      },
+      {
+        kind: 'form',
+        title: 'Resolve a case',
+        note: 'Verified in person, or closed with a note. Audited.',
+        submit: 'Resolve',
+        path: '/presence/cases/resolve',
+        fields: [
+          { name: 'caseId', label: 'Case', kind: 'select', options: 'caseOptions' },
+          {
+            name: 'resolution',
+            label: 'Outcome',
+            kind: 'select',
+            options: [
+              { value: 'warden_verified', label: 'verified in person' },
+              { value: 'warden_closed', label: 'closed with a note' },
+            ],
+          },
+          { name: 'note', label: 'Note', optional: true, hint: 'Required when closing; 5 to 300 characters' },
+        ],
+      },
+      {
+        kind: 'table',
+        title: 'Resolved',
+        rows: 'done',
+        paging: { data: 'donePage', sorts: ['opened'] },
+        empty: 'Nothing resolved yet.',
+        columns: [
+          { key: 'name', label: 'Resident' },
+          { key: 'night', label: 'Night', kind: 'date' },
+          { key: 'how', label: 'Resolved by' },
+          { key: 'note', label: 'Note' },
+        ],
+      },
+    ],
+  },
+
+  {
+    path: '/late-stay',
+    title: 'Late stay',
+    menu: 'Late stay',
+    roles: [...WARDEN, 'student'],
+    async load(actor) {
+      const a = actor as Actor
+      const student = a.role === 'student'
+      const [passes, windows, blocks] = await Promise.all([
+        listPasses(a),
+        student ? Promise.resolve([]) : listWindows(a),
+        student ? Promise.resolve([]) : listBlocks(a),
+      ])
+      const rows = passes as { id: string; name: string; night: string; untilAt: Date | string; reason: string; status: string }[]
+      return {
+        student,
+        passes: rows.map((p) => ({ ...p, untilAt: new Date(p.untilAt).toISOString() })),
+        windows: windows as Record<string, unknown>[],
+        blockOptions: [{ value: '', label: 'all blocks' }, ...blocks.map((b) => ({ value: b.id, label: `${b.code} - ${b.name}` }))],
+        windowOptions: (windows as { id: string; fromOn: string; toOn: string; untilTime: string; cancelledAt: unknown }[])
+          .filter((w) => !w.cancelledAt)
+          .map((w) => ({ value: w.id, label: `${w.fromOn} to ${w.toOn}, until ${w.untilTime.slice(0, 5)}` })),
+        pendingOptions: rows
+          .filter((p) => p.status === 'requested')
+          .map((p) => ({ value: p.id, label: `${p.name}, night ${p.night}, until ${new Date(p.untilAt).toISOString().slice(11, 16)} UTC` })),
+      }
+    },
+    sections: (data) =>
+      data.student
+        ? [
+            {
+              kind: 'note',
+              text: 'Ask for a late-stay pass for tonight. A warden approves it; nothing is automatic. Your curfew alerts start from the end of an approved pass.',
+            },
+            {
+              kind: 'form',
+              title: 'Ask for a pass',
+              submit: 'Ask',
+              path: '/late-stay/passes',
+              fields: [
+                { name: 'untilTime', label: 'Back by (HH:MM)', hint: 'e.g. 23:30' },
+                { name: 'nextDay', label: 'That time is after midnight', kind: 'checkbox', optional: true },
+                { name: 'reason', label: 'Reason' },
+              ],
+            },
+            {
+              kind: 'table',
+              title: 'My passes',
+              rows: 'passes',
+              empty: 'None.',
+              columns: [
+                { key: 'night', label: 'Night', kind: 'date' },
+                { key: 'untilAt', label: 'Until', kind: 'when' },
+                { key: 'status', label: 'Status', kind: 'status' },
+                { key: 'reason', label: 'Reason' },
+              ],
+            },
+          ]
+        : [
+            {
+              kind: 'note',
+              text: 'A window moves curfew for a block, or all blocks, on given nights: exam week. Administrators and chief wardens set them. A resident asks for a pass for one night, and a warden decides.',
+            },
+            {
+              kind: 'table',
+              title: 'Windows',
+              rows: 'windows',
+              empty: 'None.',
+              columns: [
+                { key: 'blockCode', label: 'Block' },
+                { key: 'fromOn', label: 'From', kind: 'date' },
+                { key: 'toOn', label: 'To', kind: 'date' },
+                { key: 'untilTime', label: 'Curfew moves to' },
+                { key: 'reason', label: 'Reason' },
+              ],
+            },
+            {
+              kind: 'form',
+              title: 'Add a window',
+              submit: 'Add',
+              path: '/late-stay/windows',
+              fields: [
+                { name: 'blockId', label: 'Block', kind: 'select', options: 'blockOptions', optional: true },
+                { name: 'fromOn', label: 'From', kind: 'date' },
+                { name: 'toOn', label: 'To', kind: 'date', hint: 'Inclusive; at most 60 days' },
+                { name: 'untilTime', label: 'Curfew moves to (HH:MM)', hint: '21:00 to 23:59' },
+                { name: 'reason', label: 'Reason' },
+              ],
+            },
+            {
+              kind: 'form',
+              title: 'Cancel a window',
+              submit: 'Cancel',
+              path: '/late-stay/windows/cancel',
+              fields: [{ name: 'windowId', label: 'Window', kind: 'select', options: 'windowOptions' }],
+            },
+            {
+              kind: 'table',
+              title: 'Passes',
+              rows: 'passes',
+              empty: 'None.',
+              columns: [
+                { key: 'name', label: 'Resident' },
+                { key: 'night', label: 'Night', kind: 'date' },
+                { key: 'untilAt', label: 'Until', kind: 'when' },
+                { key: 'status', label: 'Status', kind: 'status' },
+                { key: 'reason', label: 'Reason' },
+              ],
+            },
+            {
+              kind: 'form',
+              title: 'Decide a pass',
+              submit: 'Decide',
+              path: '/late-stay/passes/decide',
+              fields: [
+                { name: 'passId', label: 'Pass', kind: 'select', options: 'pendingOptions' },
+                {
+                  name: 'decision',
+                  label: 'Decision',
+                  kind: 'select',
+                  options: [
+                    { value: 'approved', label: 'approve' },
+                    { value: 'refused', label: 'refuse' },
+                  ],
+                },
+              ],
+            },
+          ],
+  },
+
+  {
+    path: '/wardens',
+    title: 'Wardens and curfew',
+    menu: 'Wardens',
+    roles: [...ADMIN],
+    async load(actor) {
+      const a = actor as Actor
+      const [scopes, policy, blocks] = await Promise.all([listScopes(a), getPolicy(a), listBlocks(a)])
+      const t = (v: string) => v.slice(0, 5)
+      return {
+        scopes: scopes.map((s) => ({ ...s, where: s.blockCode ? (s.floor != null ? `${s.blockCode}, floor ${s.floor}` : s.blockCode) : 'all' })),
+        scopeOptions: scopes.map((s) => ({ value: s.id, label: `${s.name}: ${s.level}${s.blockCode ? ' ' + s.blockCode : ''}${s.floor != null ? ' floor ' + s.floor : ''}` })),
+        blockOptions: blocks.map((b) => ({ value: b.id, label: `${b.code} - ${b.name}` })),
+        blockCurfews: blocks.map((b) => ({ code: b.code, name: b.name })),
+        policy: {
+          curfewTime: t(policy.curfewTime),
+          nudgeAfterMin: String(policy.nudgeAfterMin),
+          wardenAfterMin: String(policy.wardenAfterMin),
+          womensWardenAfterMin: String(policy.womensWardenAfterMin),
+          guardianAfterMin: String(policy.guardianAfterMin),
+          walkBackMin: String(policy.walkBackMin),
+          caseWindowHours: String(policy.caseWindowHours),
+          latePassLatestTime: t(policy.latePassLatestTime),
+          presenceRetentionDays: String(policy.presenceRetentionDays),
+          notifyWardenOnLibraryEntry: policy.notifyWardenOnLibraryEntry ? 'true' : 'false',
+          scopedAccess: policy.scopedAccess ? 'true' : 'false',
+        },
+      }
+    },
+    sections: (data) => {
+      const p = data.policy as Record<string, string>
+      return [
+        {
+          kind: 'note',
+          text: 'Scopes name who is told about which residents, and what a warden can see: a floor warden sees only that floor, a block warden only that block, the chief warden and administrators everything. Estate officers see no residents.',
+        },
+        {
+          kind: 'table',
+          title: 'Scopes',
+          rows: 'scopes',
+          empty: 'No scopes: every hostel staff member is told, then the administrators.',
+          columns: [
+            { key: 'name', label: 'Warden' },
+            { key: 'level', label: 'Level', kind: 'status' },
+            { key: 'where', label: 'Where' },
+          ],
+        },
+        {
+          kind: 'form',
+          title: 'Add a scope',
+          note: 'Floor needs a block and a floor; block needs a block; chief and estate need neither. The person must be hostel staff.',
+          submit: 'Add',
+          path: '/scopes',
+          fields: [
+            { name: 'userId', label: 'Warden', hint: 'Their user id' },
+            {
+              name: 'level',
+              label: 'Level',
+              kind: 'select',
+              options: [
+                { value: 'floor', label: 'floor' },
+                { value: 'block', label: 'block' },
+                { value: 'chief', label: 'chief' },
+                { value: 'estate', label: 'estate' },
+              ],
+            },
+            { name: 'blockId', label: 'Block', kind: 'select', options: 'blockOptions', optional: true },
+            { name: 'floor', label: 'Floor', kind: 'number', optional: true },
+          ],
+        },
+        {
+          kind: 'form',
+          title: 'Remove a scope',
+          submit: 'Remove',
+          path: '/scopes/remove',
+          fields: [{ name: 'scopeId', label: 'Scope', kind: 'select', options: 'scopeOptions' }],
+        },
+        {
+          kind: 'form',
+          title: 'Curfew and ladder',
+          note: 'Minutes count from the effective curfew. Library and class status counts only for residents whose hostel presence consent is given.',
+          submit: 'Save',
+          path: '/policy',
+          method: 'PUT',
+          fields: [
+            { name: 'curfewTime', label: 'Curfew (HH:MM)', value: p.curfewTime },
+            { name: 'nudgeAfterMin', label: 'Nudge the resident after (minutes)', kind: 'number', value: p.nudgeAfterMin },
+            { name: 'wardenAfterMin', label: 'Tell the floor warden after', kind: 'number', value: p.wardenAfterMin },
+            { name: 'womensWardenAfterMin', label: "Tell the floor warden in a women's block after", kind: 'number', value: p.womensWardenAfterMin },
+            { name: 'guardianAfterMin', label: 'Tell guardians and chief wardens after', kind: 'number', value: p.guardianAfterMin },
+            { name: 'walkBackMin', label: 'Library exit counts for (minutes)', kind: 'number', value: p.walkBackMin },
+            { name: 'caseWindowHours', label: 'Cases open for (hours after curfew)', kind: 'number', value: p.caseWindowHours },
+            { name: 'latePassLatestTime', label: 'Latest late pass (next day, HH:MM)', value: p.latePassLatestTime },
+            { name: 'presenceRetentionDays', label: 'Keep presence history (days)', kind: 'number', value: p.presenceRetentionDays },
+            { name: 'notifyWardenOnLibraryEntry', label: 'Tell the floor warden on every library entry', kind: 'select', options: [{ value: 'false', label: 'no' }, { value: 'true', label: 'yes' }], value: p.notifyWardenOnLibraryEntry },
+            { name: 'scopedAccess', label: 'Scoped access', kind: 'select', options: [{ value: 'false', label: 'off' }, { value: 'true', label: 'on' }], value: p.scopedAccess, hint: 'When on, hostel staff without an assigned block or floor see no residents.' },
+            { name: 'reason', label: 'Reason' },
+          ],
+        },
+        {
+          kind: 'form',
+          title: 'A block\'s own curfew',
+          submit: 'Set',
+          path: '/blocks/curfew',
+          fields: [
+            { name: 'blockId', label: 'Block', kind: 'select', options: 'blockOptions' },
+            { name: 'curfewTime', label: 'Curfew (HH:MM)' },
+          ],
+        },
+      ]
+    },
+  },
+
+  // --- the warden portal (P2-22b) -------------------------------------------------
+
+  {
+    path: '/night',
+    title: 'Night attendance',
+    menu: 'Night attendance',
+    roles: [...WARDEN],
+    async load(actor, req) {
+      const a = actor as Actor
+      const blocks = await listBlocks(a)
+      const block = blocks.find((b) => b.id === param(req, 'blockId')) ?? blocks[0]
+      if (!block) return { blocks: [], floors: [], exceptions: [], prefilled: [], residents: [] }
+      const floorParam = param(req, 'floor')
+      const floor = floorParam !== undefined && floorParam !== '' ? Number(floorParam) : undefined
+      const [view, rooms] = await Promise.all([nightView(a, { blockId: block.id, floor }), listRooms(a, block.id)])
+      const floors = [...new Set(rooms.map((r) => r.floor))].sort((x, y) => x - y)
+      const rowOf = (r: (typeof view.exceptions)[number]) => ({
+        ...r,
+        who: r.name ?? r.studentId,
+        past: r.minutesPastCurfew === null ? '' : `${r.minutesPastCurfew} min`,
+        evidenceWords: r.evidence ? r.evidence.replace(/_/g, ' ') : '',
+        open: r.caseId !== null,
+      })
+      return {
+        blockId: block.id,
+        night: view.night,
+        curfewAt: view.curfewAt,
+        summary: view.summary,
+        exceptions: view.exceptions.map(rowOf),
+        prefilled: view.prefilled.map(rowOf),
+        residents: view.exceptions.map((r) => ({ value: r.studentId, label: `${r.room} — ${r.name ?? r.studentId}` })),
+        blocks: blocks.map((b) => ({ label: b.code, href: `/m/hostel/night?blockId=${b.id}`, active: b.id === block.id })),
+        floors: [
+          { label: 'All floors', href: `/m/hostel/night?blockId=${block.id}`, active: floor === undefined },
+          ...floors.map((f) => ({ label: `Floor ${f}`, href: `/m/hostel/night?blockId=${block.id}&floor=${f}`, active: f === floor })),
+        ],
+      }
+    },
+    sections: (data) => {
+      const s = (data.summary ?? { residents: 0, accounted: 0, exceptions: 0 }) as { residents: number; accounted: number; exceptions: number }
+      return [
+        { kind: 'links', title: 'Block', links: data.blocks as never },
+        { kind: 'links', title: 'Floor', links: data.floors as never },
+        {
+          kind: 'note',
+          text:
+            'Residents already accounted for by a check-in, leave, a late pass or, with consent, the library or a class are filled in. Only the exceptions below need you: verify each one at the door and mark them.',
+        },
+        {
+          kind: 'figures',
+          figures: [
+            { label: 'Residents', value: String(s.residents) },
+            { label: 'Accounted for', value: String(s.accounted), tone: 'clear' },
+            { label: 'Exceptions', value: String(s.exceptions), tone: s.exceptions > 0 ? 'due' : 'clear' },
+          ],
+        },
+        {
+          kind: 'table',
+          title: 'Exceptions',
+          rows: 'exceptions',
+          empty: 'Everybody is accounted for.',
+          columns: [
+            { key: 'room', label: 'Room', kind: 'code' },
+            { key: 'who', label: 'Resident' },
+            { key: 'label', label: 'Shown as' },
+            { key: 'past', label: 'Past curfew', alertWhen: 'open' },
+            { key: 'caseId', label: 'Case', kind: 'code' },
+          ],
+        },
+        {
+          kind: 'form',
+          title: 'Mark an exception',
+          note: 'Present or absent, after you have seen the bed. The register is the record of last resort.',
+          submit: 'Record',
+          path: '/rollcall/mark',
+          fields: [
+            { name: 'blockId', kind: 'hidden', label: '', value: String(data.blockId ?? '') },
+            { name: 'studentId', label: 'Resident', kind: 'select', options: 'residents' },
+            { name: 'status', label: 'Status', kind: 'select', options: [{ value: 'present', label: 'present' }, { value: 'absent', label: 'absent' }] },
+            { name: 'note', label: 'Note', optional: true },
+          ],
+        },
+        {
+          kind: 'table',
+          title: 'Accounted for',
+          rows: 'prefilled',
+          empty: 'Nobody yet.',
+          columns: [
+            { key: 'room', label: 'Room', kind: 'code' },
+            { key: 'who', label: 'Resident' },
+            { key: 'evidenceWords', label: 'Because' },
+            { key: 'label', label: 'Shown as' },
+          ],
+        },
+      ]
+    },
+  },
+
+  {
+    path: '/dashboard',
+    title: 'Headcount',
+    menu: 'Headcount',
+    roles: [...WARDEN],
+    async load(actor, req) {
+      const a = actor as Actor
+      const blockId = param(req, 'blockId') || undefined
+      const status = param(req, 'status') || undefined
+      const [view, blocks] = await Promise.all([dashboard(a, { blockId, status }), listBlocks(a)])
+      const rows = view.blocks.flatMap((b) => [
+        { block: b.code, floor: 'all', ...b.totals, emphasis: true },
+        ...b.floors.map((f) => ({ block: b.code, floor: String(f.floor), ...f.totals, emphasis: false })),
+      ])
+      return {
+        generatedAt: view.generatedAt,
+        totals: view.totals,
+        coverage: view.coverage,
+        openCases: view.openCases,
+        rows,
+        alerts: view.alerts.map((x) => ({ ...x, kindWords: x.kind.replace(/_/g, ' ') })),
+        listed: (view.residents ?? []).map((r) => ({ ...r })),
+        status: status ?? '',
+        blocks: [
+          { label: 'All blocks', href: '/m/hostel/dashboard', active: !blockId },
+          ...blocks.map((b) => ({ label: b.code, href: `/m/hostel/dashboard?blockId=${b.id}`, active: b.id === blockId })),
+        ],
+        statuses: ['in_hostel', 'in_library', 'in_class', 'out_of_campus', 'unknown'].map((v) => ({
+          label: v.replace(/_/g, ' '),
+          href: `/m/hostel/dashboard?${blockId ? `blockId=${blockId}&` : ''}status=${v}`,
+          active: v === status,
+        })),
+      }
+    },
+    sections: (data) => {
+      const t = data.totals as Record<string, number>
+      const c = data.coverage as { given: number; total: number }
+      return [
+        { kind: 'links', title: 'Block', links: data.blocks as never },
+        {
+          kind: 'figures',
+          figures: [
+            { label: 'Residents', value: String(t.residents) },
+            { label: 'In hostel', value: String(t.inHostel) },
+            { label: 'In library', value: String(t.inLibrary) },
+            { label: 'In class', value: String(t.inClass) },
+            { label: 'Out of campus', value: String(t.outOfCampus) },
+            { label: 'Unknown', value: String(t.unknown), tone: Number(t.unknown) > 0 ? 'due' : 'clear' },
+          ],
+        },
+        { kind: 'note', text: `Presence consent recorded for ${c.given} of ${c.total} residents. Library and class status shows only for those residents.` },
+        {
+          kind: 'table',
+          title: 'By block and floor',
+          rows: 'rows',
+          fixedOrder: true,
+          emphasis: 'emphasis',
+          empty: 'No residents in your blocks.',
+          columns: [
+            { key: 'block', label: 'Block', kind: 'code' },
+            { key: 'floor', label: 'Floor' },
+            { key: 'residents', label: 'Residents' },
+            { key: 'inHostel', label: 'In hostel' },
+            { key: 'inLibrary', label: 'In library' },
+            { key: 'inClass', label: 'In class' },
+            { key: 'outOfCampus', label: 'Out' },
+            { key: 'unknown', label: 'Unknown' },
+          ],
+        },
+        {
+          kind: 'table',
+          title: 'Alerts',
+          rows: 'alerts',
+          empty: 'No alerts.',
+          columns: [
+            { key: 'kindWords', label: 'Alert', alertWhen: 'name' },
+            { key: 'name', label: 'Resident', href: '/m/hostel/resident?studentId={studentId}' },
+            { key: 'room', label: 'Room', kind: 'code' },
+            { key: 'since', label: 'Since', kind: 'when' },
+          ],
+        },
+        { kind: 'links', title: 'List residents by status', links: data.statuses as never },
+        ...(data.status
+          ? [
+              {
+                kind: 'table' as const,
+                title: `Residents: ${String(data.status).replace(/_/g, ' ')} (at most 200)`,
+                rows: 'listed',
+                empty: 'Nobody has this status.',
+                columns: [
+                  { key: 'name', label: 'Resident', href: '/m/hostel/resident?studentId={studentId}' },
+                  { key: 'room', label: 'Room', kind: 'code' as const },
+                  { key: 'label', label: 'Shown as' },
+                ],
+              },
+            ]
+          : []),
+      ]
+    },
+  },
+
+  {
+    path: '/resident',
+    title: 'Resident',
+    menu: 'Resident',
+    roles: [...WARDEN],
+    async load(actor, req) {
+      const a = actor as Actor
+      const blocks = await listBlocks(a)
+      const block = blocks.find((b) => b.id === param(req, 'blockId')) ?? blocks[0]
+      const studentId = param(req, 'studentId')
+      const rooms = block ? await listRooms(a, block.id) : []
+      const base = {
+        blocks: blocks.map((b) => ({ label: b.code, href: `/m/hostel/resident?blockId=${b.id}`, active: b.id === block?.id })),
+        residents: rooms.flatMap((r) => r.residents.map((x) => ({ studentId: x.studentId, name: x.name ?? x.email, room: r.number, floor: r.floor }))),
+      }
+      if (!studentId) return { ...base, view: null }
+      const v = await residentView(a, { studentId })
+      return {
+        ...base,
+        view: true,
+        studentId,
+        name: v.name,
+        where: v.block ? `${v.block}-${v.room}, floor ${v.floor}` : 'no bed',
+        presence: v.presence.label,
+        sharing: v.presence.sharing ? 'yes' : 'no',
+        activePoints: v.discipline.activePoints,
+        lateCount: v.lateComing.count,
+        lateCases: v.lateComing.cases.map((c) => ({ ...c, minutes: c.minutesToResolution === null ? 'open' : `${c.minutesToResolution} min`, how: (c.resolution ?? '').replace(/_/g, ' ') })),
+        records: v.discipline.records.map((r) => ({ ...r, state: r.withdrawnAt ? 'withdrawn' : 'active', actionWords: r.action.replace(/_/g, ' ') })),
+        recordOptions: v.discipline.records.filter((r) => !r.withdrawnAt).map((r) => ({ value: r.id, label: `${r.points} points, ${r.action.replace(/_/g, ' ')}: ${r.reason.slice(0, 40)}` })),
+        leave: v.leave,
+        onLeaveNow: v.onLeaveNow ? 'yes' : 'no',
+        emergencyContact: v.emergencyContact ?? 'not recorded',
+        canRecord: v.canRecordDiscipline,
+      }
+    },
+    sections: (data) => {
+      if (!data.view) {
+        return [
+          { kind: 'links', title: 'Block', links: data.blocks as never },
+          {
+            kind: 'table',
+            title: 'Residents',
+            rows: 'residents',
+            empty: 'Nobody is resident here (or in your scope).',
+            columns: [
+              { key: 'room', label: 'Room', kind: 'code' },
+              { key: 'name', label: 'Resident', href: '/m/hostel/resident?studentId={studentId}' },
+              { key: 'floor', label: 'Floor' },
+            ],
+          },
+        ]
+      }
+      return [
+        {
+          kind: 'note',
+          text: `${String(data.name)} lives in ${String(data.where)}. Shown as: ${String(data.presence)}. Library and class status shared: ${String(data.sharing)}. On leave now: ${String(data.onLeaveNow)}. Emergency contact: ${String(data.emergencyContact)}. Opening this page is logged.`,
+        },
+        {
+          kind: 'figures',
+          figures: [
+            { label: 'Disciplinary points (last year)', value: String(data.activePoints), tone: Number(data.activePoints) > 0 ? 'due' : 'clear' },
+            { label: 'Late-coming cases (90 days)', value: String(data.lateCount) },
+          ],
+        },
+        {
+          kind: 'table',
+          title: 'Late-coming, last 90 days',
+          rows: 'lateCases',
+          empty: 'None.',
+          columns: [
+            { key: 'night', label: 'Night', kind: 'date' },
+            { key: 'minutes', label: 'Time to resolution' },
+            { key: 'how', label: 'Resolved by' },
+          ],
+        },
+        {
+          kind: 'table',
+          title: 'Disciplinary records',
+          rows: 'records',
+          empty: 'None.',
+          columns: [
+            { key: 'createdAt', label: 'Recorded', kind: 'date' },
+            { key: 'points', label: 'Points' },
+            { key: 'actionWords', label: 'Action' },
+            { key: 'reason', label: 'Reason' },
+            { key: 'state', label: 'State', kind: 'status' },
+            { key: 'withdrawReason', label: 'Withdrawn because' },
+          ],
+        },
+        {
+          kind: 'table',
+          title: 'Leave',
+          rows: 'leave',
+          empty: 'No leave now or coming.',
+          columns: [
+            { key: 'fromOn', label: 'From', kind: 'date' },
+            { key: 'toOn', label: 'To', kind: 'date' },
+            { key: 'reason', label: 'Reason' },
+          ],
+        },
+        ...(data.canRecord
+          ? [
+              {
+                kind: 'form' as const,
+                title: 'Record discipline',
+                note: 'Block wardens, the chief warden and administrators only. A fine is only a record: no charge is raised. Audited.',
+                submit: 'Record',
+                path: '/discipline',
+                fields: [
+                  { name: 'studentId', kind: 'hidden' as const, label: '', value: String(data.studentId) },
+                  { name: 'points', label: 'Points (1 to 20)', kind: 'number' as const },
+                  {
+                    name: 'action',
+                    label: 'Action',
+                    kind: 'select' as const,
+                    options: [
+                      { value: 'warning', label: 'warning' },
+                      { value: 'written_warning', label: 'written warning' },
+                      { value: 'fine', label: 'fine' },
+                      { value: 'suspension', label: 'suspension' },
+                      { value: 'other', label: 'other' },
+                    ],
+                  },
+                  { name: 'reason', label: 'Reason' },
+                ],
+              },
+              {
+                kind: 'form' as const,
+                title: 'Withdraw a record',
+                note: 'Chief warden and administrators only. The record stays on file but stops counting.',
+                submit: 'Withdraw',
+                path: '/discipline/withdraw',
+                fields: [
+                  { name: 'id', label: 'Record', kind: 'select' as const, options: 'recordOptions' },
+                  { name: 'reason', label: 'Reason' },
+                ],
+              },
+            ]
+          : []),
+      ]
+    },
+  },
+
+  {
+    path: '/room',
+    title: 'Room',
+    menu: 'Room',
+    roles: [...WARDEN],
+    async load(actor, req) {
+      const a = actor as Actor
+      const blocks = await listBlocks(a)
+      const block = blocks.find((b) => b.id === param(req, 'blockId')) ?? blocks[0]
+      const roomId = param(req, 'roomId')
+      const rooms = block ? await listRooms(a, block.id) : []
+      const base = {
+        blocks: blocks.map((b) => ({ label: b.code, href: `/m/hostel/room?blockId=${b.id}`, active: b.id === block?.id })),
+        rooms: rooms.map((r) => ({ id: r.id, number: r.number, floor: r.floor, occupied: `${r.occupied} of ${r.capacity}` })),
+      }
+      if (!roomId) return { ...base, view: null }
+      const v = await roomView(a, { roomId })
+      return {
+        ...base,
+        view: true,
+        title: `${v.block.code}-${v.number}`,
+        floor: v.floor,
+        capacity: v.capacity,
+        occupied: v.occupied,
+        occupants: v.occupants,
+      }
+    },
+    sections: (data) => {
+      if (!data.view) {
+        return [
+          { kind: 'links', title: 'Block', links: data.blocks as never },
+          {
+            kind: 'table',
+            title: 'Rooms',
+            rows: 'rooms',
+            empty: 'No rooms in your scope.',
+            columns: [
+              { key: 'number', label: 'Room', kind: 'code', href: '/m/hostel/room?roomId={id}' },
+              { key: 'floor', label: 'Floor' },
+              { key: 'occupied', label: 'Beds taken' },
+            ],
+          },
+        ]
+      }
+      return [
+        {
+          kind: 'figures',
+          figures: [
+            { label: `Room ${String(data.title)}, floor ${String(data.floor)}`, value: `${String(data.occupied)} of ${String(data.capacity)}` },
+          ],
+        },
+        {
+          kind: 'table',
+          title: 'Who sleeps here',
+          rows: 'occupants',
+          empty: 'Nobody.',
+          columns: [
+            { key: 'name', label: 'Resident', href: '/m/hostel/resident?studentId={studentId}' },
+            { key: 'allocatedOn', label: 'Since', kind: 'date' },
+          ],
+        },
+        { kind: 'note', text: 'Open maintenance tickets and the condition checklist of the room are not available yet.' },
+      ]
+    },
+  },
+
+  {
     path: '/me',
     title: 'My hostel',
     menu: 'My hostel',
@@ -396,6 +1145,9 @@ export const pages: PluginPage[] = [
         roommates: s.roommates.map((r) => r.name).filter(Boolean).join(', '),
         nights: s.recentNights,
         leave: s.upcomingLeave,
+        presence: s.presence ? s.presence.label : '',
+        sharing: s.presence ? (s.presence.sharing ? 'on' : 'off') : '',
+        notice: s.policyNotice,
       }
     },
     sections: (data) =>
@@ -412,6 +1164,16 @@ export const pages: PluginPage[] = [
             ...(data.roommates
               ? [{ kind: 'note' as const, text: `Sharing with ${String(data.roommates)}.` }]
               : []),
+            {
+              kind: 'figures' as const,
+              title: 'Presence',
+              figures: [
+                { label: 'Where the hostel thinks you are', value: String(data.presence || 'Unknown') },
+                { label: 'Library and class status shared', value: String(data.sharing || 'off') },
+              ],
+            },
+            { kind: 'note' as const, text: String(data.notice) },
+            { kind: 'links' as const, links: [{ label: 'Ask for a late-stay pass', href: '/m/hostel/late-stay' }] },
             {
               kind: 'table',
               title: 'Leave on record',

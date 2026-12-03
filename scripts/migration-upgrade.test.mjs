@@ -98,6 +98,9 @@ const NEW_FILES = new Set([
   'documents/0000_document_store.sql',
   'examinations/0008_issued_report_cards.sql',
   'fees/0014_charge_credit_notes_and_receipt_repairs.sql',
+  'library/0005_library_sessions.sql',
+  'hostel/0004_presence_and_curfew.sql',
+  'hostel/0005_warden_portal.sql',
 ])
 const NEW_CORE_FROM = 5
 
@@ -421,6 +424,15 @@ test('academic 0011 and attendance 0005 apply as an upgrade: the school level, t
         (select relrowsecurity from pg_class where oid = to_regclass('public.attendance_daily_marks')) as rls,
         (select count(*)::int from pg_policy where polrelid = to_regclass('public.attendance_daily_marks')) as policies`)
     assert.deepEqual(rows[0], { school: 1, house: 1, rls: true, policies: 1 })
+  })
+})
+
+test('academic 0013 supplies the promotion date and school membership index after upgrade (NEW-167)', { skip: !url && 'MIGRATION_DATABASE_URL is not set' }, async () => {
+  await withClient(at(DB), async (c) => {
+    const { rows } = await c.query(`select school_promoted_at from academic_sections limit 0`)
+    assert.deepEqual(rows, [])
+    const index = await c.query("select to_regclass('academic_school_member_one_section') is not null as installed")
+    assert.equal(index.rows[0].installed, true)
   })
 })
 
