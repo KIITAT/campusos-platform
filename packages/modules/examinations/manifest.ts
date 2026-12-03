@@ -21,14 +21,14 @@ export const manifest: ModuleManifest = {
   ],
 
   navEntries: [
-    { label: 'Examinations', href: '/m/examinations', roles: ['institution_admin', 'hod', 'faculty'] },
-    { label: 'Exam cycle', href: '/m/examinations/cycle', roles: ['institution_admin', 'hod'] },
+    { label: 'Examinations', href: '/m/examinations', roles: ['super_admin', 'institution_admin', 'hod', 'faculty'] },
+    { label: 'Exam cycle', href: '/m/examinations/cycle', roles: ['super_admin', 'institution_admin', 'hod'] },
     { label: 'Exam booking', href: '/m/examinations/booking', roles: ['student'] },
     { label: 'My results', href: '/m/examinations/me', roles: ['student'] },
     { label: 'My performance', href: '/m/examinations/performance', roles: ['student'] },
-    { label: 'School report cards', href: '/m/examinations/report-cards', roles: ['institution_admin', 'hod', 'faculty'] },
+    { label: 'School report cards', href: '/m/examinations/report-cards', roles: ['super_admin', 'institution_admin', 'hod', 'faculty'] },
     { label: 'School report cards', href: '/m/examinations/my-report-cards', roles: ['student', 'parent'] },
-    { label: 'Grade scales', href: '/m/examinations/scales', roles: ['institution_admin'] },
+    { label: 'Grade scales', href: '/m/examinations/scales', roles: ['super_admin', 'institution_admin'] },
   ],
 
   routeRoles: true,
