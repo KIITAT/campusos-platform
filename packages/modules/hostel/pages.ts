@@ -1,6 +1,11 @@
 import { formatPaise } from '@campusos/money'
 import { param, type PluginPage } from '@campusos/module-framework'
 import {
+  categories,
+  listTickets,
+  myPlace,
+  ticketPage,
+  ticketView,
   casePage,
   dashboard,
   feeChoices,
@@ -1206,4 +1211,196 @@ export const pages: PluginPage[] = [
             },
           ],
   },
+  // Maintenance tickets (P2-22c).
+  {
+    path: '/tickets',
+    title: 'Maintenance',
+    menu: 'Maintenance',
+    roles: [...WARDEN, 'student'],
+    async load(actor, req) {
+      const a = actor as Actor
+      const student = a.role === 'student'
+      const id = param(req, 'id')
+      const detail = id ? await ticketView(a, { id }) : null
+      const [cats, list, place, rooms, blocks] = await Promise.all([
+        categories(a),
+        detail ? Promise.resolve(null) : listTickets(a, { status: param(req, 'status'), category: param(req, 'category') }, ticketPage(req, 'tickets')),
+        student ? myPlace(a) : Promise.resolve(null),
+        student || detail ? Promise.resolve([]) : listRooms(a),
+        student || detail ? Promise.resolve([]) : listBlocks(a),
+      ])
+      const catOptions = cats.filter((c) => c.active).map((c) => ({ value: c.code, label: c.label }))
+      const left = detail?.sla.minutesLeft ?? 0
+      const span = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`)
+      return {
+        student,
+        detail: detail ? true : null,
+        ticketId: id ?? '',
+        catOptions,
+        statusOptions: ['open', 'acknowledged', 'in_progress', 'resolved', 'closed', 'cancelled'].map((s) => ({ value: s, label: s.replace('_', ' ') })),
+        tickets: (list?.rows ?? []).map((t) => ({ ...t, place: `${t.blockCode}-${t.room}`, href: `/m/hostel/tickets?id=${t.id}` })),
+        ticketsPage: { total: list?.total ?? 0, next: list?.next ?? null },
+        roomId: place?.roomId ?? '',
+        blockId: place?.blockId ?? '',
+        floor: place ? String(place.floor) : '',
+        placeLabel: place?.label ?? '',
+        roomOptions: rooms.map((r) => ({ value: r.id, label: `${r.blockCode}-${r.number}` })),
+        blockOptions: blocks.map((b) => ({ value: b.id, label: `${b.code} - ${b.name}` })),
+        priorityOptions: ['low', 'normal', 'high', 'urgent'].map((p) => ({ value: p, label: p })),
+        ...(detail
+          ? {
+              t: detail.ticket,
+              can: detail.can,
+              summary: `${detail.ticket.ref}: ${detail.ticket.title}. ${detail.ticket.categoryLabel}, ${detail.ticket.priority}, at ${detail.ticket.blockCode}-${detail.ticket.room}, floor ${detail.ticket.floor}. Status ${detail.ticket.status.replace('_', ' ')}, now with the ${detail.ticket.levelLabel}. Raised by ${detail.ticket.raisedByName ?? 'unknown'}.`,
+              slaLine: ['closed', 'cancelled'].includes(detail.ticket.status) ? 'Finished.' : left >= 0 ? `Due in ${span(left)}` : `Overdue by ${span(-left)}`,
+              events: detail.events.map((e) => ({ ...e, who: e.actorName ?? 'the system', what: e.kind.replace(/_/g, ' '), levels: e.toLevel === null ? '' : `${e.fromLevel ?? ''} to ${e.toLevel}` })),
+              photoLinks: detail.photos.map((p, i) => ({ label: `Photo ${i + 1}: ${p.name}`, href: `/api/v1/modules/hostel/tickets/photo?id=${p.id}` })),
+            }
+          : {}),
+      }
+    },
+    sections: (data) => {
+      const ticketField = { name: 'ticketId', kind: 'hidden' as const, label: '', value: String(data.ticketId) }
+      if (data.detail) {
+        const can = data.can as Record<string, boolean>
+        return [
+          { kind: 'note' as const, text: String(data.summary) },
+          { kind: 'note' as const, tone: String(data.slaLine).startsWith('Overdue') ? ('warn' as const) : ('info' as const), text: String(data.slaLine) },
+          { kind: 'prose' as const, title: 'What is wrong', text: String((data.t as { description: string }).description) },
+          { kind: 'links' as const, title: 'Photos', links: data.photoLinks as never },
+          {
+            kind: 'table' as const,
+            title: 'History',
+            rows: 'events',
+            fixedOrder: true,
+            empty: 'Nothing yet.',
+            columns: [
+              { key: 'at', label: 'When', kind: 'when' as const },
+              { key: 'what', label: 'What' },
+              { key: 'who', label: 'By' },
+              { key: 'levels', label: 'Level' },
+              { key: 'reason', label: 'Reason' },
+            ],
+          },
+          { kind: 'form' as const, title: 'Add a photo', submit: 'Add', path: '/tickets/photos', placement: 'inline' as const, fields: [ticketField, { name: 'file', label: 'Photo', kind: 'file' as const, accept: 'image/png,image/jpeg', hint: 'PNG or JPEG, up to 5 MB; its location data is removed' }] },
+          ...(can.acknowledge ? [{ kind: 'form' as const, title: 'Take this ticket', submit: 'Take it', path: '/tickets/acknowledge', placement: 'inline' as const, fields: [ticketField] }] : []),
+          ...(can.setStatus ? [{ kind: 'form' as const, title: 'Work has started', submit: 'In progress', path: '/tickets/status', placement: 'inline' as const, fields: [ticketField, { name: 'status', kind: 'hidden' as const, label: '', value: 'in_progress' }] }] : []),
+          ...(can.resolve ? [{ kind: 'form' as const, title: 'Resolve', submit: 'Resolve', path: '/tickets/status', placement: 'inline' as const, fields: [ticketField, { name: 'status', kind: 'hidden' as const, label: '', value: 'resolved' }, { name: 'note', label: 'What was done', kind: 'textarea' as const, hint: '5 to 500 characters' }] }] : []),
+          ...(can.escalate ? [{ kind: 'form' as const, title: 'Pass it up', submit: 'Escalate', path: '/tickets/escalate', placement: 'inline' as const, fields: [ticketField, { name: 'reason', label: 'Why', kind: 'textarea' as const, hint: '5 to 500 characters' }] }] : []),
+          ...(can.cancel ? [{ kind: 'form' as const, title: 'Cancel', submit: 'Cancel ticket', path: '/tickets/cancel', placement: 'inline' as const, fields: [ticketField, { name: 'reason', label: 'Why', optional: true, hint: 'Wardens must give a reason' }] }] : []),
+          ...(can.confirm ? [{ kind: 'form' as const, title: 'It is fixed', submit: 'Confirm', path: '/tickets/confirm', placement: 'inline' as const, fields: [ticketField, { name: 'rating', label: 'Rating', kind: 'select' as const, options: [5, 4, 3, 2, 1].map((n) => ({ value: String(n), label: `${n} of 5` })) }, { name: 'comment', label: 'Comment', optional: true }] }] : []),
+          ...(can.reopen ? [{ kind: 'form' as const, title: 'It is not fixed', submit: 'Reopen', path: '/tickets/reopen', placement: 'inline' as const, fields: [ticketField, { name: 'reason', label: 'What is still wrong', kind: 'textarea' as const, hint: '5 to 500 characters' }] }] : []),
+        ]
+      }
+      const raise = (title: string, where: { name: string; label: string; kind?: 'select' | 'hidden' | 'number'; options?: string; value?: string }[]) => ({
+        kind: 'form' as const,
+        title,
+        submit: 'Report',
+        path: '/tickets',
+        placement: 'inline' as const,
+        fields: [
+          { name: 'category', label: 'Kind of problem', kind: 'select' as const, options: 'catOptions' },
+          { name: 'priority', label: 'How urgent', kind: 'select' as const, options: 'priorityOptions', value: 'normal' },
+          { name: 'title', label: 'Short title' },
+          { name: 'description', label: 'What is wrong', kind: 'textarea' as const },
+          ...where,
+        ],
+      })
+      return [
+        {
+          kind: 'form' as const,
+          title: 'Filter',
+          submit: 'Show',
+          path: '/tickets',
+          method: 'GET' as const,
+          fields: [
+            { name: 'status', label: 'Status', kind: 'select' as const, options: 'statusOptions', optional: true },
+            { name: 'category', label: 'Kind', kind: 'select' as const, options: 'catOptions', optional: true },
+          ],
+        },
+        {
+          kind: 'table' as const,
+          title: data.student ? 'My tickets' : 'Tickets',
+          rows: 'tickets',
+          paging: { data: 'ticketsPage', sorts: ['created', 'due', 'status'] },
+          empty: 'None.',
+          columns: [
+            { key: 'ref', label: 'Ticket', kind: 'code' as const, href: '{href}' },
+            { key: 'title', label: 'Problem' },
+            { key: 'categoryLabel', label: 'Kind' },
+            { key: 'place', label: 'Where' },
+            { key: 'status', label: 'Status', kind: 'status' as const },
+            { key: 'dueAt', label: 'Due', kind: 'when' as const, alertWhen: 'overdue' },
+          ],
+        },
+        ...(data.student
+          ? [
+              ...(data.roomId ? [raise(`Report a problem in my room (${String(data.placeLabel)})`, [{ name: 'roomId', kind: 'hidden' as const, label: '', value: String(data.roomId) }])] : []),
+              ...(data.roomId
+                ? [raise('Report a problem in the common area of my floor', [{ name: 'blockId', kind: 'hidden' as const, label: '', value: String(data.blockId) }, { name: 'floor', kind: 'hidden' as const, label: '', value: String(data.floor) }])]
+                : []),
+            ]
+          : [
+              raise('Report a problem in a room', [{ name: 'roomId', label: 'Room', kind: 'select' as const, options: 'roomOptions' }]),
+              raise('Report a problem in a common area', [{ name: 'blockId', label: 'Block', kind: 'select' as const, options: 'blockOptions' }, { name: 'floor', label: 'Floor', kind: 'number' as const }]),
+            ]),
+      ]
+    },
+  },
+
+  {
+    path: '/ticket-settings',
+    title: 'Maintenance settings',
+    menu: 'Maintenance settings',
+    roles: [...ADMIN],
+    async load(actor) {
+      const cats = await categories(actor as Actor)
+      return {
+        cats: cats.map((c) => ({ ...c, active: c.active ? 'yes' : 'no' })),
+        existing: cats.map((c) => ({ code: c.code, label: c.label, resolveMinutes: String(c.resolveMinutes), escalateAfterMinutes: String(c.escalateAfterMinutes), active: c.active ? 'yes' : 'no' })),
+      }
+    },
+    sections: () => [
+      { kind: 'note', text: 'How long each kind of problem may take, and how long it waits at one level of the chain before it is passed up (floor warden, block warden, chief warden, estate officer, administrator). Urgent halves both times, low adds half again. The clock runs day and night.' },
+      {
+        kind: 'table',
+        title: 'Kinds of problem',
+        rows: 'cats',
+        fixedOrder: true,
+        columns: [
+          { key: 'code', label: 'Code', kind: 'code' },
+          { key: 'label', label: 'Name' },
+          { key: 'resolveMinutes', label: 'Fix within (minutes)' },
+          { key: 'escalateAfterMinutes', label: 'Pass up after (minutes)' },
+          { key: 'active', label: 'In use' },
+        ],
+      },
+      {
+        kind: 'form',
+        title: 'Change service times',
+        note: 'Each row replaces the kind with that code, or adds a new one. Fix within is 30 to 43,200 minutes; pass up after is 15 minutes up to the fix time.',
+        submit: 'Save',
+        method: 'PUT',
+        path: '/tickets/categories',
+        placement: 'inline',
+        fields: [
+          {
+            name: 'categories',
+            label: 'Kinds',
+            kind: 'lines',
+            value: 'existing',
+            lineCount: 10,
+            columns: [
+              { name: 'code', label: 'Code' },
+              { name: 'label', label: 'Name' },
+              { name: 'resolveMinutes', label: 'Fix within (min)', kind: 'number' },
+              { name: 'escalateAfterMinutes', label: 'Pass up after (min)', kind: 'number' },
+              { name: 'active', label: 'In use', kind: 'select', options: [{ value: 'yes', label: 'yes' }, { value: 'no', label: 'no' }] },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+
 ]

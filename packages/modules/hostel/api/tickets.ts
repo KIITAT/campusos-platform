@@ -493,3 +493,15 @@ export async function ticketPhoto(actor: Actor, id: string) {
   })
 }
 
+
+/** A student's own bed, as the raise form needs it: the room, and the block and floor for its common area. */
+export async function myPlace(actor: Actor): Promise<{ roomId: string; blockId: string; floor: number; label: string } | null> {
+  const tenant = tenantOf(actor)
+  return withTenant(tenant, async (tx) => {
+    const [h] = (await tx.execute(sql`
+      select r.id as room_id, r.block_id, r.floor::int as floor, r.number, b.code
+        from hostel_allocations a join hostel_rooms r on r.id = a.room_id join hostel_blocks b on b.id = r.block_id
+       where a.student_id = ${actor.id} and a.vacated_on is null limit 1`)).rows as { room_id: string; block_id: string; floor: number; number: string; code: string }[]
+    return h ? { roomId: h.room_id, blockId: h.block_id, floor: Number(h.floor), label: `${h.code}-${h.number}` } : null
+  })
+}

@@ -396,7 +396,8 @@ export const ticketCategoriesSchema = z
           label: z.string().trim().min(2).max(60),
           resolveMinutes: z.coerce.number().int().min(30).max(43200),
           escalateAfterMinutes: z.coerce.number().int().min(15).max(43200),
-          active: z.boolean().default(true),
+          // A page form posts yes or no; only an explicit no switches a kind off.
+          active: z.preprocess((v) => !(v === false || v === 'false' || v === 'no' || v === '0'), z.boolean()),
         }),
       )
       .min(1)

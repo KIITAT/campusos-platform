@@ -31,6 +31,8 @@ export const manifest: ModuleManifest = {
     { label: 'Late stay', href: '/m/hostel/late-stay', roles: ['institution_admin', 'hostel_staff', 'student'] },
     { label: 'Wardens', href: '/m/hostel/wardens', roles: ['institution_admin'] },
     { label: 'Visitors', href: '/m/hostel/visitors', roles: ['institution_admin', 'hostel_staff'] },
+    { label: 'Maintenance', href: '/m/hostel/tickets', roles: ['institution_admin', 'hostel_staff', 'student'] },
+    { label: 'Maintenance settings', href: '/m/hostel/ticket-settings', roles: ['institution_admin'] },
     { label: 'My hostel', href: '/m/hostel/me', roles: ['student'] },
   ],
 
