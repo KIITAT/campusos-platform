@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { like, sql } from 'drizzle-orm'
 import { authDb, institutionModules, institutions, users, withTenant } from '@campusos/db'
 import {
-  addRooms, allocate, cancelRoomRequest, chargeDamage, createBlock, decideRoomRequest, listConditions,
+  addRooms, addScope, allocate, cancelRoomRequest, chargeDamage, createBlock, decideRoomRequest, listConditions,
   listRoomRequests, myHostel, recordCondition, requestRoom, respondToSwap, setRoomFee, type Actor,
 } from './api'
 
@@ -236,4 +236,17 @@ test('erasing a student blanks the reasons and notes about them', async () => {
                           (select note from hostel_condition_checks where id = ${chk.id}) as note`))).rows[0] as { reason: string; note: string | null }
   assert.equal(left.reason, '[erased]')
   assert.equal(left.note, null)
+})
+
+test('a warden whose scope is another block cannot decide, record or list for these residents (P2-22b scope)', async () => {
+  const c = await campus()
+  const other = (await authDb.insert(users).values({ email: `w2@${SLUG}${n}.test`, institutionId: c.id, role: 'hostel_staff', name: 'Other Warden' }).returning({ id: users.id }))[0]!
+  const w2: Actor = { id: other.id, email: `w2@${SLUG}${n}.test`, role: 'hostel_staff', institutionId: c.id }
+  const farBlock = await createBlock(c.warden, { code: 'b', name: 'B Block' })
+  await addScope(c.admin, { userId: other.id, level: 'block', blockId: farBlock.id })
+  const req = await requestRoom(c.s1, { kind: 'change', reason: 'Too noisy near the stairs', preferredRoomId: c.r103 })
+  await assert.rejects(decideRoomRequest(w2, { requestId: req.id, decision: 'approved', roomId: c.r103 }), (e) => code(e) === 'out_of_scope')
+  await assert.rejects(recordCondition(w2, { allocationId: c.a1.id, phase: 'check_in', item: 'Mattress', condition: 'good' }), (e) => code(e) === 'out_of_scope')
+  assert.equal((await listRoomRequests(w2)).length, 0)
+  assert.equal((await listRoomRequests(c.warden)).length, 1)
 })

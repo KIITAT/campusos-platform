@@ -5,7 +5,7 @@ export const manifest: ModuleManifest = {
   name: 'Hostel',
   description:
     'Blocks and rooms, allocation with occupancy limits, room-change and swap requests, a condition checklist, the mess (menus, plans, rebates, ratings), nightly roll call, leave records and the visitor register. Uses the Attendance module for scan-based roll call when it is enabled, and a manual register when it is not.',
-  version: '0.22.0',
+  version: '0.23.0',
   alwaysEnabled: false,
   dependsOn: ['academic', 'notices'],
   // Not a hard dependency: roll call degrades to a manual register without it.
@@ -23,6 +23,10 @@ export const manifest: ModuleManifest = {
   navEntries: [
     { label: 'Hostel', href: '/m/hostel', roles: ['institution_admin', 'hostel_staff'] },
     { label: 'Roll call', href: '/m/hostel/rollcall', roles: ['institution_admin', 'hostel_staff'] },
+    { label: 'Night attendance', href: '/m/hostel/night', roles: ['institution_admin', 'hostel_staff'] },
+    { label: 'Headcount', href: '/m/hostel/dashboard', roles: ['institution_admin', 'hostel_staff'] },
+    { label: 'Resident', href: '/m/hostel/resident', roles: ['institution_admin', 'hostel_staff'] },
+    { label: 'Room', href: '/m/hostel/room', roles: ['institution_admin', 'hostel_staff'] },
     { label: 'Curfew cases', href: '/m/hostel/presence', roles: ['institution_admin', 'hostel_staff'] },
     { label: 'Late stay', href: '/m/hostel/late-stay', roles: ['institution_admin', 'hostel_staff', 'student'] },
     { label: 'Mess', href: '/m/hostel/mess', roles: ['institution_admin', 'hostel_staff', 'student'] },

@@ -6,6 +6,7 @@ import { chargeStayWithin, endStayWithin, localToday, stayDays, termOnWithin, ty
 import { notify } from '@campusos/module-notices/api'
 import { DIETS, MEALS } from '../schema'
 import { chargeTermSchema } from './schemas'
+import { assertStudentInScope, requireScope, studentSql } from './scope'
 import { HostelError, feesOn, requireAdmin, requireWarden, tenantOf, type Actor, type Tx } from './operations'
 
 /**
@@ -234,6 +235,7 @@ export async function subscribe(actor: Actor, input: unknown) {
     if ((await tx.execute(sql`select 1 from hostel_allocations where student_id = ${studentId} and vacated_on is null`)).rows.length === 0) {
       throw new HostelError(400, 'not_housed', 'a mess plan is for residents with a bed')
     }
+    if (!own) await assertStudentInScope(tx, tenant, actor, studentId)
     await lockStudent(tx, studentId)
     if ((await tx.execute(sql`select 1 from hostel_mess_subscriptions where student_id = ${studentId} and to_on is null`)).rows.length > 0) {
       throw new HostelError(409, 'already_subscribed', 'that resident already has a mess plan; end it first')
@@ -271,6 +273,7 @@ export async function endSubscription(actor: Actor, input: unknown) {
   const billed = await feesOn(tenant)
 
   return withTenant(tenant, async (tx) => {
+    if (!own) await assertStudentInScope(tx, tenant, actor, studentId)
     await lockStudent(tx, studentId)
     const [sub] = (await tx.execute(sql`
       select s.id, s.student_id as "studentId", s.from_on::text as "fromOn", p.name as "planName", p.monthly_fee_paise::int as fee
@@ -327,12 +330,13 @@ export async function mealCounts(actor: Actor, q: { date?: string | undefined } 
   const date = q.date ? day.parse(q.date) : undefined
   return withTenant(tenant, async (tx) => {
     const on = date ?? (await localToday(tx, tenant))
+    const inScope = studentSql(await requireScope(tx, tenant, actor), sql.raw('s.student_id'))
     const rows = (await tx.execute(sql`
       select p.meals, s.diet,
              (exists (select 1 from hostel_leaves l where l.student_id = s.student_id and ${on}::date between l.from_on and l.to_on)
               or exists (select 1 from hostel_mess_rebates r where r.student_id = s.student_id and r.status = 'approved' and ${on}::date between r.from_on and r.to_on)) as away
         from hostel_mess_subscriptions s join hostel_mess_plans p on p.id = s.plan_id
-       where s.from_on <= ${on}::date and (s.to_on is null or s.to_on > ${on}::date)`)).rows as { meals: string[]; diet: string; away: boolean }[]
+       where s.from_on <= ${on}::date and (s.to_on is null or s.to_on > ${on}::date) and ${inScope}`)).rows as { meals: string[]; diet: string; away: boolean }[]
     return {
       date: on,
       meals: MEALS.map((m) => {
@@ -418,16 +422,17 @@ export async function listRebates(actor: Actor) {
   const tenant = tenantOf(actor)
   const own = actor.role === 'student'
   if (!own) requireWarden(actor)
-  return withTenant(tenant, async (tx) =>
-    (await tx.execute(sql`
+  return withTenant(tenant, async (tx) => {
+    const inScope = own ? sql`true` : studentSql(await requireScope(tx, tenant, actor), sql.raw('r.student_id'))
+    return (await tx.execute(sql`
       select r.id, r.student_id as "studentId", u.name, r.from_on::text as "fromOn", r.to_on::text as "toOn", r.reason, r.status,
              r.amount_paise::int as "amountPaise", r.decision_note as "decisionNote"
         from hostel_mess_rebates r join users u on u.id = r.student_id
-       where ${own ? sql`r.student_id = ${actor.id}` : sql`true`}
+       where ${own ? sql`r.student_id = ${actor.id}` : inScope}
        order by (r.status = 'requested') desc, r.created_at desc limit 100`)).rows as {
       id: string; studentId: string; name: string | null; fromOn: string; toOn: string; reason: string; status: string; amountPaise: number | null; decisionNote: string | null
-    }[],
-  )
+    }[]
+  })
 }
 
 /**
@@ -444,6 +449,7 @@ export async function decideRebate(actor: Actor, input: unknown) {
         from hostel_mess_rebates r join hostel_mess_subscriptions s on s.id = r.subscription_id join hostel_mess_plans p on p.id = s.plan_id
        where r.id = ${d.rebateId} for update of r`)).rows as { id: string; student_id: string; status: string; from_on: string; to_on: string; fee: number }[]
     if (!r) throw new HostelError(404, 'no_such_rebate', 'no such rebate request')
+    await assertStudentInScope(tx, tenant, actor, r.student_id)
     if (r.status !== 'requested') throw new HostelError(409, 'already_decided', 'this request is already decided')
     const days = (Date.parse(r.to_on) - Date.parse(r.from_on)) / 86_400_000 + 1
     const amount = d.decision === 'approved' ? Math.min(r.fee, Math.round((r.fee * days) / 30)) : null

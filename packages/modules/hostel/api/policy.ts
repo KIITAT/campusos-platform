@@ -20,6 +20,8 @@ export interface Policy {
   latePassLatestTime: string
   notifyWardenOnLibraryEntry: boolean
   presenceRetentionDays: number
+  /** When on, hostel staff with no floor or block assigned see no residents (P2-22b, D1350). */
+  scopedAccess: boolean
 }
 
 export const DEFAULT_POLICY: Policy = {
@@ -33,6 +35,7 @@ export const DEFAULT_POLICY: Policy = {
   latePassLatestTime: '01:00:00',
   notifyWardenOnLibraryEntry: false,
   presenceRetentionDays: 90,
+  scopedAccess: false,
 }
 
 /** The institution's policy, or the defaults when no row has been written. */
@@ -63,6 +66,8 @@ export const setPolicySchema = z
     latePassLatestTime: clock.refine((v) => v <= '04:00', 'the latest pass time is at most 04:00'),
     notifyWardenOnLibraryEntry: z.preprocess((v) => (v === 'false' ? false : v === 'on' || v === 'true' ? true : v), z.boolean()),
     presenceRetentionDays: z.coerce.number().int().min(30).max(730),
+    // Left out, it stays as it is: the policy form of 22a does not carry it.
+    scopedAccess: z.preprocess((v) => (v === 'false' ? false : v === 'on' || v === 'true' ? true : v), z.boolean()).optional(),
     reason: z.string().trim().min(5).max(500),
   })
   .refine(

@@ -1,13 +1,12 @@
 -- P2-22d and P2-22e: the mess (menus, plans, subscriptions, rebates, ratings) and room requests
 -- (change and swap requests, the room condition checklist and the damage charge).
 --
--- Pre-flight: hostel 0004 (the blocks, rooms and allocations these tables refer to) and core 0012 and
+-- Pre-flight: hostel 0005 (whose erase and purge functions, with the discipline step, this migration extends), hostel 0004 (the blocks, rooms and allocations these tables refer to) and core 0012 and
 -- 0016 (dpdp_subject and dpdp_retention, which the privacy functions below replace). New tables only;
--- nothing existing is altered, so no data can violate a new constraint. hostel 0005 (P2-22b) is not
--- required: this migration does not touch what it adds.
+-- nothing existing is altered, so no data can violate a new constraint.
 --
--- Rollback (reverse order; the privacy functions go back to their 0004 bodies, which is to say: re-run
--- the CREATE OR REPLACE FUNCTION statements of hostel 0004 for dpdp_subject.erase_hostel(text) and
+-- Rollback (reverse order; the privacy functions go back to their 0005 bodies, which is to say: re-run
+-- the CREATE OR REPLACE FUNCTION statements of hostel 0005 for dpdp_subject.erase_hostel(text) and
 -- dpdp_retention.purge_hostel(uuid)):
 --   DROP TABLE hostel_condition_checks; DROP TABLE hostel_room_requests;
 --   DROP TABLE hostel_mess_ratings; DROP TABLE hostel_mess_rebates; DROP TABLE hostel_mess_subscriptions;
@@ -16,8 +15,8 @@
 -- cancel them there before dropping, or they bill a student for a subscription that no longer exists.
 DO $$
 BEGIN
-  IF to_regclass('public.hostel_allocations') IS NULL OR to_regclass('public.hostel_late_passes') IS NULL THEN
-    RAISE EXCEPTION 'hostel migration 0004 must be applied first';
+  IF to_regclass('public.hostel_allocations') IS NULL OR to_regclass('public.hostel_discipline') IS NULL THEN
+    RAISE EXCEPTION 'hostel migration 0005 must be applied first';
   END IF;
   IF to_regnamespace('dpdp_subject') IS NULL OR to_regprocedure('public.campusos_erasure_allows(text, jsonb, jsonb, text[])') IS NULL THEN
     RAISE EXCEPTION 'core migration 0012 (dpdp_subject) must be applied first';
@@ -228,7 +227,7 @@ CREATE POLICY "hostel_room_requests_tenant_isolation" ON "hostel_room_requests" 
 --> statement-breakpoint
 CREATE POLICY "hostel_condition_checks_tenant_isolation" ON "hostel_condition_checks" AS PERMISSIVE FOR ALL TO "campusos_app" USING (institution_id = nullif(current_setting('app.institution_id', true), '')::uuid) WITH CHECK (institution_id = nullif(current_setting('app.institution_id', true), '')::uuid);
 --> statement-breakpoint
--- Privacy: erase and purge for the new tables (D1388, D1389). The earlier steps are hostel 0004's.
+-- Privacy: erase and purge for the new tables (D1388, D1389). The earlier steps are hostel 0005's.
 --   hostel_mess_ratings: comment becomes NULL (the stars stay, as a figure about a meal, not a person).
 --   hostel_mess_rebates: reason and decision_note become [erased] / NULL.
 --   hostel_room_requests: reason and decision_reason become [erased]. A request that names someone else as the
@@ -253,6 +252,7 @@ DECLARE
   n_hostel_mess_rebates integer := 0;
   n_hostel_room_requests integer := 0;
   n_hostel_condition_checks integer := 0;
+  n_hostel_discipline integer := 0;
   n_step integer;
 BEGIN
   UPDATE hostel_leaves SET reason = '[erased]' WHERE student_id = who AND reason <> '[erased]';
@@ -282,11 +282,15 @@ BEGIN
   UPDATE hostel_condition_checks SET note = NULL, damage_reason = CASE WHEN damage_reason IS NULL THEN NULL ELSE '[erased]' END
    WHERE student_id = who AND (note IS NOT NULL OR (damage_reason IS NOT NULL AND damage_reason <> '[erased]'));
   GET DIAGNOSTICS n_hostel_condition_checks = ROW_COUNT;
+  UPDATE hostel_discipline SET reason = '[erased]', withdraw_reason = CASE WHEN withdraw_reason IS NULL THEN NULL ELSE '[erased]' END
+   WHERE student_id = who AND (reason <> '[erased]' OR (withdraw_reason IS NOT NULL AND withdraw_reason <> '[erased]'));
+  GET DIAGNOSTICS n_hostel_discipline = ROW_COUNT;
   RETURN jsonb_build_object(
     'hostel_leaves', n_hostel_leaves, 'hostel_check_ins', n_hostel_check_ins, 'hostel_visitors', n_hostel_visitors,
     'hostel_presence_log', n_hostel_presence_log, 'hostel_curfew_cases', n_hostel_curfew_cases, 'hostel_late_passes', n_hostel_late_passes,
     'hostel_mess_ratings', n_hostel_mess_ratings, 'hostel_mess_rebates', n_hostel_mess_rebates,
-    'hostel_room_requests', n_hostel_room_requests, 'hostel_condition_checks', n_hostel_condition_checks);
+    'hostel_room_requests', n_hostel_room_requests, 'hostel_condition_checks', n_hostel_condition_checks,
+    'hostel_discipline', n_hostel_discipline);
 END
 $$;
 --> statement-breakpoint
@@ -308,6 +312,7 @@ DECLARE
   n_passes integer;
   n_ratings integer;
   n_requests integer;
+  n_discipline integer;
 BEGIN
   DELETE FROM hostel_presence_log WHERE institution_id = inst AND at < now() - keep;
   GET DIAGNOSTICS n_log = ROW_COUNT;
@@ -322,7 +327,10 @@ BEGIN
   -- A decided room request has served its purpose once its term is long over; an open one is kept.
   DELETE FROM hostel_room_requests WHERE institution_id = inst AND status <> 'requested' AND created_at < now() - interval '730 days';
   GET DIAGNOSTICS n_requests = ROW_COUNT;
-  RETURN jsonb_build_object('hostel_presence_log', n_log, 'hostel_curfew_cases', n_cases, 'hostel_late_passes', n_passes,
+  -- Disciplinary records are kept longer than presence data, three years, then they go (D1361).
+  DELETE FROM hostel_discipline WHERE institution_id = inst AND created_at < now() - interval '3 years';
+  GET DIAGNOSTICS n_discipline = ROW_COUNT;
+  RETURN jsonb_build_object('hostel_presence_log', n_log, 'hostel_curfew_cases', n_cases, 'hostel_late_passes', n_passes, 'hostel_discipline', n_discipline,
     'hostel_mess_ratings', n_ratings, 'hostel_room_requests', n_requests);
 END
 $$;

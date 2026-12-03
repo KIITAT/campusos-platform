@@ -252,6 +252,8 @@ export const policy = pgTable(
     latePassLatestTime: time('late_pass_latest_time').notNull().default('01:00'),
     notifyWardenOnLibraryEntry: boolean('notify_warden_on_library_entry').notNull().default(false),
     presenceRetentionDays: smallint('presence_retention_days').notNull().default(90),
+    /** When on, hostel staff with no floor or block assigned see no residents (P2-22b, D1350). */
+    scopedAccess: boolean('scoped_access').notNull().default(false),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   () => [
@@ -433,6 +435,37 @@ export const eventCursors = pgTable(
     lastId: bigint('last_id', { mode: 'number' }).notNull().default(0),
   },
   (t) => [primaryKey({ columns: [t.institutionId, t.source] }), tenantPolicy('hostel_event_cursors')],
+)
+
+/** A disciplinary record against a resident; withdrawn rather than deleted (P2-22b, D1358). */
+export const discipline = pgTable(
+  'hostel_discipline',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    points: smallint().notNull(),
+    action: text().notNull(),
+    reason: text().notNull(),
+    recordedBy: text('recorded_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }),
+    withdrawnBy: text('withdrawn_by').references(() => users.id, { onDelete: 'set null' }),
+    withdrawReason: text('withdraw_reason'),
+  },
+  (t) => [
+    index('hostel_discipline_student').on(t.studentId, t.createdAt.desc()),
+    check('hostel_discipline_points', sql`points between 1 and 20`),
+    check('hostel_discipline_action', sql`action in ('warning', 'written_warning', 'fine', 'suspension', 'other')`),
+    check('hostel_discipline_reason', sql`length(trim(reason)) between 5 and 500`),
+    check(
+      'hostel_discipline_withdraw',
+      sql`(withdrawn_at is null) = (withdraw_reason is null) and (withdraw_reason is null or length(trim(withdraw_reason)) between 5 and 300)`,
+    ),
+    tenantPolicy('hostel_discipline'),
+  ],
 )
 
 // --- mess, room requests and the condition checklist (P2-22d, P2-22e) --------

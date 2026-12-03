@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { like, sql } from 'drizzle-orm'
 import { authDb, institutionModules, institutions, users, withTenant } from '@campusos/db'
 import {
-  addRooms, allocate, chargeMessTerm, createBlock, createMess, createPlan, decideRebate, endSubscription, grantLeave, listPlans,
+  addRooms, addScope, allocate, chargeMessTerm, createBlock, createMess, createPlan, decideRebate, endSubscription, grantLeave, listPlans,
   listRebates, mealCounts, myMess, rate, ratingSummary, requestRebate, setMenuSlot, subscribe, weekMenu, type Actor,
 } from './api'
 
@@ -247,4 +247,18 @@ test('the retention purge drops ratings older than a year and keeps recent ones'
   assert.equal(r.r.hostel_mess_ratings, 1)
   const left = (await withTenant(c.id, (tx) => tx.execute(sql`select meal from hostel_mess_ratings`))).rows as { meal: string }[]
   assert.deepEqual(left.map((x) => x.meal), ['lunch'])
+})
+
+test('a warden whose scope is another block cannot subscribe, decide a rebate or count these residents (P2-22b scope)', async () => {
+  const c = await campus()
+  const other = (await authDb.insert(users).values({ email: `w2@${SLUG}${n}.test`, institutionId: c.id, role: 'hostel_staff', name: 'Other Warden' }).returning({ id: users.id }))[0]!
+  const w2: Actor = { id: other.id, email: `w2@${SLUG}${n}.test`, role: 'hostel_staff', institutionId: c.id }
+  const far = await createBlock(c.warden, { code: 'b', name: 'B Block' })
+  await addScope(c.admin, { userId: other.id, level: 'block', blockId: far.id })
+  await assert.rejects(subscribe(w2, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' }), (e) => code(e) === 'out_of_scope')
+  await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' })
+  const r = await requestRebate(c.s1, { fromOn: '2026-04-10', toOn: '2026-04-12', reason: 'Home for the weekend' })
+  await assert.rejects(decideRebate(w2, { rebateId: r.id, decision: 'approved' }), (e) => code(e) === 'out_of_scope')
+  assert.equal((await listRebates(w2)).length, 0)
+  assert.equal((await mealCounts(w2, { date: '2026-04-09' })).meals[1]!.expected, 0)
 })

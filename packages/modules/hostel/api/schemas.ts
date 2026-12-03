@@ -198,3 +198,175 @@ export type RoomRow = z.infer<typeof roomRowSchema>
 export type RollCall = z.infer<typeof rollCallSchema>
 export type VisitorRow = z.infer<typeof visitorRowSchema>
 export type MyHostel = z.infer<typeof myHostelSchema>
+
+// --- the warden portal (P2-22b) -----------------------------------------------
+
+const evidenceEnum = z.enum(['checked_in', 'leave', 'late_pass', 'library', 'library_exit', 'class'])
+const presenceEnum = z.enum(['in_hostel', 'in_library', 'in_class', 'out_of_campus', 'unknown'])
+
+export const nightQuerySchema = z
+  .object({ blockId: uuid, floor: z.coerce.number().int().min(-2).max(60).optional() })
+  .meta({ id: 'HostelNightQuery' })
+
+export const nightRowSchema = z
+  .object({
+    studentId: z.string(),
+    name: z.string().nullable(),
+    room: z.string(),
+    floor: z.number().int(),
+    status: presenceEnum,
+    label: z.string(),
+    /** What accounts for the resident tonight; null for an exception. */
+    evidence: evidenceEnum.nullable(),
+    /** Minutes since the block's curfew, for an exception after curfew. */
+    minutesPastCurfew: z.number().int().nullable(),
+    caseId: z.string().nullable(),
+  })
+  .meta({ id: 'HostelNightRow' })
+
+export const nightViewSchema = z
+  .object({
+    night: z.string(),
+    block: z.object({ id: uuid, code: z.string(), name: z.string() }),
+    floor: z.number().int().nullable(),
+    curfewAt: z.string(),
+    summary: z.object({
+      residents: z.number().int(),
+      accounted: z.number().int(),
+      exceptions: z.number().int(),
+      inLibrary: z.number().int(),
+      onLeave: z.number().int(),
+      inHostel: z.number().int(),
+    }),
+    prefilled: z.array(nightRowSchema),
+    exceptions: z.array(nightRowSchema),
+  })
+  .meta({ id: 'HostelNightView' })
+
+export type NightRow = z.infer<typeof nightRowSchema>
+export type NightView = z.infer<typeof nightViewSchema>
+
+const totalsSchema = z.object({
+  residents: z.number().int(),
+  inHostel: z.number().int(),
+  inLibrary: z.number().int(),
+  inClass: z.number().int(),
+  outOfCampus: z.number().int(),
+  unknown: z.number().int(),
+})
+
+export const dashboardQuerySchema = z
+  .object({
+    blockId: uuid.optional(),
+    floor: z.coerce.number().int().min(-2).max(60).optional(),
+    status: presenceEnum.optional(),
+  })
+  .meta({ id: 'HostelDashboardQuery' })
+
+export const dashboardSchema = z
+  .object({
+    generatedAt: z.string(),
+    totals: totalsSchema,
+    blocks: z.array(
+      z.object({
+        id: uuid,
+        code: z.string(),
+        name: z.string(),
+        totals: totalsSchema,
+        floors: z.array(z.object({ floor: z.number().int(), totals: totalsSchema })),
+      }),
+    ),
+    /** Residents whose presence consent is given, over residents. */
+    coverage: z.object({ given: z.number().int(), total: z.number().int() }),
+    openCases: z.number().int(),
+    alerts: z.array(
+      z.object({
+        kind: z.enum(['open_case', 'library_after_close', 'absent_three_nights']),
+        studentId: z.string(),
+        name: z.string().nullable(),
+        room: z.string(),
+        since: z.string(),
+      }),
+    ),
+    /** Only when `status` is asked for: at most 200, by name. */
+    residents: z
+      .array(z.object({ studentId: z.string(), name: z.string().nullable(), room: z.string(), status: presenceEnum, label: z.string() }))
+      .optional(),
+  })
+  .meta({ id: 'HostelDashboard' })
+
+export type DashboardTotals = z.infer<typeof totalsSchema>
+export type Dashboard = z.infer<typeof dashboardSchema>
+
+export const residentQuerySchema = z.object({ studentId: z.string().min(1) }).meta({ id: 'HostelResidentQuery' })
+
+export const recordDisciplineSchema = z
+  .object({
+    studentId: z.string().min(1),
+    points: z.coerce.number().int().min(1).max(20),
+    action: z.enum(['warning', 'written_warning', 'fine', 'suspension', 'other']),
+    reason: z.string().trim().min(5).max(500),
+  })
+  .meta({ id: 'HostelDisciplineRecord' })
+
+export const withdrawDisciplineSchema = z
+  .object({ id: uuid, reason: z.string().trim().min(5).max(300) })
+  .meta({ id: 'HostelDisciplineWithdraw' })
+
+export const disciplineRowSchema = z
+  .object({
+    id: uuid,
+    points: z.number().int(),
+    action: z.string(),
+    reason: z.string(),
+    createdAt: z.string(),
+    withdrawnAt: z.string().nullable(),
+    withdrawReason: z.string().nullable(),
+  })
+  .meta({ id: 'HostelDisciplineRow' })
+
+export const residentViewSchema = z
+  .object({
+    studentId: z.string(),
+    name: z.string().nullable(),
+    block: z.string().nullable(),
+    room: z.string().nullable(),
+    floor: z.number().int().nullable(),
+    presence: z.object({ status: presenceEnum, label: z.string(), sharing: z.boolean() }),
+    /** Curfew cases of the last 90 days. */
+    lateComing: z.object({
+      count: z.number().int(),
+      cases: z.array(z.object({ night: z.string(), minutesToResolution: z.number().int().nullable(), resolution: z.string().nullable() })),
+    }),
+    discipline: z.object({ activePoints: z.number().int(), records: z.array(disciplineRowSchema) }),
+    onLeaveNow: z.boolean(),
+    leave: z.array(z.object({ fromOn: z.string(), toOn: z.string(), reason: z.string() })),
+    /** Open maintenance tickets of the resident: null until the tickets module of P2-22c exists. */
+    openIssues: z.null(),
+    emergencyContact: z.string().nullable(),
+    canRecordDiscipline: z.boolean(),
+  })
+  .meta({ id: 'HostelResidentView' })
+
+export type ResidentView = z.infer<typeof residentViewSchema>
+export type DisciplineRow = z.infer<typeof disciplineRowSchema>
+
+export const roomQuerySchema = z.object({ roomId: uuid }).meta({ id: 'HostelRoomQuery' })
+
+export const roomViewSchema = z
+  .object({
+    id: uuid,
+    block: z.object({ id: uuid, code: z.string(), name: z.string() }),
+    number: z.string(),
+    floor: z.number().int(),
+    capacity: z.number().int(),
+    occupied: z.number().int(),
+    occupants: z.array(z.object({ studentId: z.string(), name: z.string().nullable(), allocatedOn: z.string() })),
+    /** Open maintenance tickets of the room: always empty until P2-22c. */
+    tickets: z.array(z.object({ id: uuid, title: z.string(), status: z.string() })),
+    /** The condition checklist of the room: null until P2-22d. */
+    inventory: z.null(),
+  })
+  .meta({ id: 'HostelRoomView' })
+
+export type RoomView = z.infer<typeof roomViewSchema>

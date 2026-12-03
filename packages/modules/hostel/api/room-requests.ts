@@ -4,6 +4,7 @@ import { audit, withTenant } from '@campusos/db'
 import { parseRupeesToPaise } from '@campusos/money'
 import { chargeStudentWithin, localToday, termOnWithin } from '@campusos/module-fees/api'
 import { notify } from '@campusos/module-notices/api'
+import { assertStudentInScope, requireScope, studentSql } from './scope'
 import { HostelError, allocateWithin, feesOn, requireAdmin, requireWarden, tenantOf, vacateWithin, type Actor, type Tx } from './operations'
 
 /**
@@ -182,8 +183,9 @@ export async function listRoomRequests(actor: Actor): Promise<RoomRequestRow[]> 
   const tenant = tenantOf(actor)
   const student = actor.role === 'student'
   if (!student) requireWarden(actor)
-  return withTenant(tenant, async (tx) =>
-    (await tx.execute(sql`
+  return withTenant(tenant, async (tx) => {
+    const inScope = student ? sql`true` : studentSql(await requireScope(tx, tenant, actor), sql.raw('q.student_id'))
+    return (await tx.execute(sql`
       select q.id, q.student_id as "studentId", u.name, q.kind,
              case when ${student} and q.student_id <> ${actor.id} then null else q.reason end as reason,
              q.status, pu.name as "peerName", q.peer_status as "peerStatus",
@@ -196,9 +198,9 @@ export async function listRoomRequests(actor: Actor): Promise<RoomRequestRow[]> 
         join hostel_allocations fa on fa.id = q.from_allocation_id join hostel_rooms fr on fr.id = fa.room_id join hostel_blocks fb on fb.id = fr.block_id
         left join users pu on pu.id = q.peer_id
         left join hostel_rooms pr on pr.id = q.preferred_room_id left join hostel_blocks pb on pb.id = pr.block_id
-       where ${student ? sql`(q.student_id = ${actor.id} or q.peer_id = ${actor.id})` : sql`true`}
-       order by (q.status = 'requested') desc, q.created_at desc limit 100`)).rows as unknown as RoomRequestRow[],
-  )
+       where ${student ? sql`(q.student_id = ${actor.id} or q.peer_id = ${actor.id})` : inScope}
+       order by (q.status = 'requested') desc, q.created_at desc limit 100`)).rows as unknown as RoomRequestRow[]
+  })
 }
 
 /**
@@ -220,6 +222,8 @@ export async function decideRoomRequest(actor: Actor, input: unknown) {
       from_allocation_id: string; peer_allocation_id: string | null; preferred_room_id: string | null
     }[]
     if (!q) throw new HostelError(404, 'no_such_request', 'no such request')
+    await assertStudentInScope(tx, tenant, actor, q.student_id)
+    if (q.peer_id && d.decision === 'approved') await assertStudentInScope(tx, tenant, actor, q.peer_id)
     if (q.status !== 'requested') throw new HostelError(409, 'already_decided', 'this request is already decided')
 
     if (d.decision === 'approved') {
@@ -293,6 +297,7 @@ export async function recordCondition(actor: Actor, input: unknown) {
   return withTenant(tenant, async (tx) => {
     const [a] = (await tx.execute(sql`select student_id from hostel_allocations where id = ${d.allocationId}`)).rows as { student_id: string }[]
     if (!a) throw new HostelError(404, 'no_such_allocation', 'no such allocation')
+    await assertStudentInScope(tx, tenant, actor, a.student_id)
     const [row] = (await tx.execute(sql`
       insert into hostel_condition_checks (institution_id, allocation_id, student_id, phase, item, condition, note, recorded_by)
       values (${tenant}, ${d.allocationId}, ${a.student_id}, ${d.phase}, ${d.item}, ${d.condition}, ${d.note ?? null}, ${actor.id})
@@ -322,6 +327,7 @@ export async function listConditions(actor: Actor, q: { allocationId: string }):
   return withTenant(tenant, async (tx) => {
     const [a] = (await tx.execute(sql`select student_id from hostel_allocations where id = ${allocationId}`)).rows as { student_id: string }[]
     if (!a || (student && a.student_id !== actor.id)) throw new HostelError(403, 'forbidden', 'not permitted')
+    if (!student) await assertStudentInScope(tx, tenant, actor, a.student_id)
     return (await tx.execute(sql`
       select c.id, c.phase, c.item, c.condition, c.note, i.condition as "checkInCondition", c.damage_paise::int as "damagePaise"
         from hostel_condition_checks c

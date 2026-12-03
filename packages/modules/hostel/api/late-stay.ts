@@ -6,6 +6,7 @@ import { HostelError, requireWarden, tenantOf, type Actor } from './operations'
 import { addDays, localInstant, localParts, nightOf, zoneIn } from './clock'
 import { loadPolicy } from './policy'
 import { recipientsFor } from './wardens'
+import { assertStudentInScope, blockSql, requireScope, studentSql } from './scope'
 
 type Tx = Parameters<Parameters<typeof withTenant>[1]>[0]
 
@@ -101,17 +102,20 @@ export async function cancelWindow(actor: Actor, input: unknown) {
 /** Windows still in force or yet to come, with the block's code (all blocks: null). */
 export async function listWindows(actor: Actor) {
   const tenant = requireWarden(actor)
-  return withTenant(tenant, async (tx) =>
-    (await tx.execute(sql`
+  return withTenant(tenant, async (tx) => {
+    // A window for every block is visible to every scoped user; a block's own only to those who reach the block.
+    const scope = await requireScope(tx, tenant, actor)
+    return (await tx.execute(sql`
       select w.id, b.code as "blockCode", w.from_on::text as "fromOn", w.to_on::text as "toOn",
              w.until_time::text as "untilTime", w.reason, w.cancelled_at as "cancelledAt"
         from hostel_late_stay_windows w left join hostel_blocks b on b.id = w.block_id
-       order by w.from_on desc, w.created_at desc limit 100`)).rows,
-  )
+       where (w.block_id is null or ${blockSql(scope, sql.raw('w.block_id'))})
+       order by w.from_on desc, w.created_at desc limit 100`)).rows
+  })
 }
 
 /** The curfew of one block on a night: its own or the policy's, raised by a window, never lowered (D1321). */
-async function curfewOf(tx: Tx, tenant: string, blockId: string, night: string, zone: string): Promise<Date> {
+export async function curfewOf(tx: Tx, tenant: string, blockId: string, night: string, zone: string): Promise<Date> {
   const p = await loadPolicy(tx, tenant)
   const [r] = (await tx.execute(sql`
     select ((${night}::date + greatest(coalesce(b.curfew_time, ${p.curfewTime}::time),
@@ -170,6 +174,7 @@ export async function decidePass(actor: Actor, input: unknown) {
       until_at: Date | string
     }[]
     if (!pass) throw new HostelError(404, 'no_such_pass', 'no such pass')
+    await assertStudentInScope(tx, tenant, actor, pass.student_id)
 
     if (actor.role === 'hostel_staff') {
       const own = (await tx.execute(sql`select 1 from hostel_warden_scopes where user_id = ${actor.id} limit 1`)).rows.length > 0
@@ -214,12 +219,13 @@ export async function listPasses(actor: Actor) {
   const tenant = tenantOf(actor)
   const own = actor.role === 'student'
   if (!own) requireWarden(actor)
-  return withTenant(tenant, async (tx) =>
-    (await tx.execute(sql`
+  return withTenant(tenant, async (tx) => {
+    const inScope = own ? sql`true` : studentSql(await requireScope(tx, tenant, actor), sql.raw('p.student_id'))
+    return (await tx.execute(sql`
       select p.id, p.student_id as "studentId", u.name, p.night::text as night, p.until_at as "untilAt", p.reason, p.status
         from hostel_late_passes p join users u on u.id = p.student_id
-       where ${own ? sql`p.student_id = ${actor.id}` : sql`p.night >= current_date - 2`}
-       order by p.night desc, p.created_at desc limit 100`)).rows,
-  )
+       where ${own ? sql`p.student_id = ${actor.id}` : sql`p.night >= current_date - 2`} and ${inScope}
+       order by p.night desc, p.created_at desc limit 100`)).rows
+  })
 }
 

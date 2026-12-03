@@ -41,9 +41,14 @@ import {
   listWindows,
   listScopes,
   listRooms,
+  dashboard,
   mark,
   myHostel,
+  nightView,
+  recordDiscipline,
+  residentView,
   rollCall,
+  roomView,
   removeScope,
   requestPass,
   resolveCase,
@@ -54,6 +59,7 @@ import {
   setRoomFee,
   studentPresence,
   vacate,
+  withdrawDiscipline,
   visitorIn,
   visitorLog,
   visitorOut,
@@ -192,6 +198,15 @@ export const routes: PluginRoute[] = [
   { method: 'GET', path: '/conditions', handler: (actor, req) => listConditions(actor as Actor, { allocationId: requiredParam(req, 'allocationId') }) },
   { method: 'POST', path: '/conditions', handler: async (actor, req) => recordCondition(actor as Actor, await jsonBody(req)) },
   { method: 'POST', path: '/conditions/damage', handler: async (actor, req) => chargeDamage(actor as Actor, await jsonBody(req)) },
+  // The warden portal (P2-22b).
+  { method: 'GET', path: '/night', handler: (actor, req) => nightView(actor as Actor, { blockId: param(req, 'blockId'), floor: param(req, 'floor') }) },
+
+  { method: 'GET', path: '/dashboard', handler: (actor, req) => dashboard(actor as Actor, { blockId: param(req, 'blockId'), floor: param(req, 'floor'), status: param(req, 'status') }) },
+
+  { method: 'GET', path: '/residents/view', handler: (actor, req) => residentView(actor as Actor, { studentId: requiredParam(req, 'studentId') }) },
+  { method: 'GET', path: '/rooms/view', handler: (actor, req) => roomView(actor as Actor, { roomId: requiredParam(req, 'roomId') }) },
+  { method: 'POST', path: '/discipline', handler: async (actor, req) => recordDiscipline(actor as Actor, await jsonBody(req)) },
+  { method: 'POST', path: '/discipline/withdraw', handler: async (actor, req) => withdrawDiscipline(actor as Actor, await jsonBody(req)) },
 
   {
     method: 'GET',
