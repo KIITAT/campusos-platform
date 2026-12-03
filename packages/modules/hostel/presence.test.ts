@@ -302,7 +302,7 @@ test('purge deletes history older than presence_retention_days and keeps newer; 
       insert into hostel_late_passes (institution_id, student_id, night, until_at, reason, status, created_at)
       values (${inst}, ${ids.s3}, (current_date - 100), now() - interval '100 days', 'practical examination', 'requested', now() - interval '100 days')`)
     const r = (await authDb.execute(sql`select dpdp_retention.purge_hostel(${inst}::uuid) as r`)).rows[0] as { r: Record<string, number> }
-    assert.deepEqual(r.r, { hostel_presence_log: 1, hostel_curfew_cases: 2, hostel_late_passes: 2, hostel_discipline: 0 })
+    assert.deepEqual(r.r, { hostel_presence_log: 1, hostel_curfew_cases: 2, hostel_late_passes: 2, hostel_discipline: 0, hostel_tickets: 0, hostel_ticket_photos: 0 })
     assert.deepEqual(await counts(ids.s1), { log: 0, cases: 0, passes: 0 })
     assert.deepEqual(await counts(ids.s3), { log: 0, cases: 0, passes: 0 })
     assert.deepEqual(await counts(ids.s2), { log: 1, cases: 1, passes: 1 })
