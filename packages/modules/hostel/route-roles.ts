@@ -50,6 +50,12 @@ export const routeRoles: Record<string, readonly Role[]> = {
   'POST /tickets': [...HOSTEL, 'student'],
   'POST /tickets/photos': [...HOSTEL, 'student'],
   'GET /tickets/photo': [...HOSTEL, 'student'],
+  'POST /tickets/acknowledge': HOSTEL,
+  'POST /tickets/status': HOSTEL,
+  'POST /tickets/assign': HOSTEL,
+  'POST /tickets/cancel': [...HOSTEL, 'student'],
+  'POST /tickets/confirm': [...HOSTEL, 'student'],
+  'POST /tickets/reopen': [...HOSTEL, 'student'],
   'GET /tickets/categories': [...HOSTEL, 'student'],
   'PUT /tickets/categories': ADMIN,
 }

@@ -1,5 +1,11 @@
 import { flag, jsonBody, param, requiredParam, type PluginRoute } from '@campusos/module-framework'
 import {
+  acknowledge,
+  assignTicket,
+  cancelTicket,
+  confirmTicket,
+  reopenTicket,
+  setTicketStatus,
   addPhoto,
   categories,
   listTickets,
@@ -206,6 +212,12 @@ export const routes: PluginRoute[] = [
       })
     },
   },
+  { method: 'POST', path: '/tickets/acknowledge', handler: async (actor, req) => acknowledge(actor as Actor, await jsonBody(req)) },
+  { method: 'POST', path: '/tickets/status', handler: async (actor, req) => setTicketStatus(actor as Actor, await jsonBody(req)) },
+  { method: 'POST', path: '/tickets/assign', handler: async (actor, req) => assignTicket(actor as Actor, await jsonBody(req)) },
+  { method: 'POST', path: '/tickets/cancel', handler: async (actor, req) => cancelTicket(actor as Actor, await jsonBody(req)) },
+  { method: 'POST', path: '/tickets/confirm', handler: async (actor, req) => confirmTicket(actor as Actor, await jsonBody(req)) },
+  { method: 'POST', path: '/tickets/reopen', handler: async (actor, req) => reopenTicket(actor as Actor, await jsonBody(req)) },
   { method: 'GET', path: '/tickets/categories', handler: (actor) => categories(actor as Actor) },
   { method: 'PUT', path: '/tickets/categories', handler: async (actor, req) => setCategories(actor as Actor, await jsonBody(req)) },
 
