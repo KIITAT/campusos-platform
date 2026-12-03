@@ -2,7 +2,7 @@ import { after, before, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { eq, sql } from 'drizzle-orm'
 import { authDb, institutions, users, withTenant } from '@campusos/db'
-import { HostelError, addRooms, addScope, allocate, createBlock, grantLeave, recordDiscipline, residentView, withdrawDiscipline, type Actor } from './api'
+import { HostelError, addRooms, addScope, allocate, createBlock, grantLeave, raiseTicket, recordDiscipline, residentView, withdrawDiscipline, type Actor } from './api'
 import { allocations, blocks, checkIns, curfewCases, eventCursors, lateStayWindows, latePasses, leaves, policy, presenceLog, rooms, visitors, wardenScopes } from './schema'
 
 const SLUG = 'hres-test'
@@ -97,7 +97,7 @@ test('the view shows presence, 90-day cases, active points and leave', async () 
   assert.equal(v.discipline.records.length, 1)
   assert.equal(v.onLeaveNow, true)
   assert.deepEqual(v.leave.map((l) => [l.fromOn, l.toOn]), [['2026-11-29', '2026-12-02']])
-  assert.equal(v.openIssues, null)
+  assert.deepEqual(v.openIssues, [])
   assert.equal(v.canRecordDiscipline, true)
   assert.equal((await residentView(wf2(), { studentId: ids.s2 }, MON)).canRecordDiscipline, false)
   assert.equal((await residentView(wb(), { studentId: ids.s2 }, MON)).canRecordDiscipline, true)
@@ -215,4 +215,13 @@ test('a second erasure blanks a withdraw_reason written after the first (NEW-344
   await withTenant(inst, (tx) => tx.execute(sql`select dpdp_subject.erase_hostel(${ids.s1})`))
   const row = (await authDb.execute(sql`select withdraw_reason from hostel_discipline where student_id = ${ids.s1}`)).rows[0] as { withdraw_reason: string }
   assert.equal(row.withdraw_reason, '[erased]')
+})
+
+test('resident view lists the resident's open tickets', async () => {
+  const mine = await raiseTicket(admin(), { category: 'water', title: 'No water', description: 'The tap is dry', roomId: (await withTenant(inst, (tx) => tx.execute(sql`select room_id from hostel_allocations where student_id = ${ids.s1} and vacated_on is null`))).rows[0]!.room_id as string, forStudentId: ids.s1 })
+  const closed = await raiseTicket(admin(), { category: 'water', title: 'Old', description: 'An old issue', roomId: (await withTenant(inst, (tx) => tx.execute(sql`select room_id from hostel_allocations where student_id = ${ids.s1} and vacated_on is null`))).rows[0]!.room_id as string, forStudentId: ids.s1 })
+  await withTenant(inst, (tx) => tx.execute(sql`update hostel_tickets set status = 'cancelled', closed_at = now(), closed_reason = 'cancelled' where id = ${closed.id}`))
+  const v = await residentView(chief(), { studentId: ids.s1 }, MON)
+  assert.deepEqual(v.openIssues!.map((i) => [i.id, i.ref, i.category, i.status, i.dueAt]), [[mine.id, mine.ref, 'Water supply', 'open', mine.dueAt]])
+  assert.deepEqual((await residentView(chief(), { studentId: ids.s2 }, MON)).openIssues, [])
 })

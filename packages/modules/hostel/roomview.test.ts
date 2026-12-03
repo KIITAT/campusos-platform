@@ -2,7 +2,7 @@ import { after, before, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { eq, sql } from 'drizzle-orm'
 import { authDb, institutions, users, withTenant } from '@campusos/db'
-import { HostelError, addRooms, addScope, allocate, createBlock, roomView, type Actor } from './api'
+import { HostelError, addRooms, addScope, allocate, createBlock, raiseTicket, roomView, type Actor } from './api'
 import { allocations, blocks, checkIns, curfewCases, eventCursors, lateStayWindows, latePasses, leaves, policy, presenceLog, rooms, visitors, wardenScopes } from './schema'
 
 const SLUG = 'hroom-test'
@@ -81,8 +81,15 @@ test('an unknown room is 404 no_such_room; a student is refused', async () => {
   await assert.rejects(roomView(A(ids.s1, 'student'), { roomId: room.A2 }), (e) => code(e) === 'forbidden')
 })
 
-test('tickets is an empty array and inventory null', async () => {
+test('room view lists its open tickets and not closed ones; inventory is null', async () => {
+  assert.deepEqual((await roomView(admin(), { roomId: room.A2 })).tickets, [])
+  const open = await raiseTicket(admin(), { category: 'water', title: 'No water', description: 'The tap is dry', roomId: room.A2 })
+  const done = await raiseTicket(admin(), { category: 'electrical', title: 'Fan', description: 'The fan is dead', roomId: room.A2 })
+  await raiseTicket(admin(), { category: 'water', title: 'Elsewhere', description: 'Another room tap', roomId: room.A3 })
+  await withTenant(inst, (tx) => tx.execute(sql`update hostel_tickets set status = 'cancelled', closed_at = now(), closed_reason = 'cancelled' where id = ${done.id}`))
   const v = await roomView(admin(), { roomId: room.A2 })
-  assert.deepEqual(v.tickets, [])
+  assert.equal(v.tickets.length, 1)
+  assert.deepEqual([v.tickets[0]!.id, v.tickets[0]!.ref, v.tickets[0]!.category, v.tickets[0]!.status, v.tickets[0]!.priority, v.tickets[0]!.overdue], [open.id, open.ref, 'Water supply', 'open', 'normal', false])
+  assert.equal(v.tickets[0]!.dueAt, open.dueAt)
   assert.equal(v.inventory, null)
 })
