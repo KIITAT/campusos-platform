@@ -225,3 +225,11 @@ test('a scoped hostel user with no rows gets a no_scope note on every page, not 
   }
   await flag(false)
 })
+
+test('the presence page loads for the chief warden (the Date/string 500 of the demo crawler)', async () => {
+  const { pages } = await import('./pages')
+  const page = pages.find((p) => p.path === '/presence')!
+  const data = await page.load(staff(ids.chief), new Request('https://x/m/hostel/presence'))
+  assert.equal(data.__refused, undefined)
+  assert.ok(Array.isArray(data.open) || Array.isArray(data.cases) || Object.keys(data).length > 0)
+})
