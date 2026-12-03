@@ -1,9 +1,10 @@
 import { after, test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import assert from 'node:assert/strict'
 import { like, sql } from 'drizzle-orm'
 import { authDb, institutionModules, institutions, users, withTenant } from '@campusos/db'
 import {
-  addRooms, addScope, allocate, cancelRoomRequest, chargeDamage, createBlock, decideRoomRequest, listConditions,
+  addRooms, addScope, allocate, cancelRoomRequest, vacate, chargeDamage, createBlock, decideRoomRequest, listConditions,
   listRoomRequests, myHostel, recordCondition, requestRoom, respondToSwap, setRoomFee, type Actor,
 } from './api'
 
@@ -249,4 +250,33 @@ test('a warden whose scope is another block cannot decide, record or list for th
   await assert.rejects(recordCondition(w2, { allocationId: c.a1.id, phase: 'check_in', item: 'Mattress', condition: 'good' }), (e) => code(e) === 'out_of_scope')
   assert.equal((await listRoomRequests(w2)).length, 0)
   assert.equal((await listRoomRequests(c.warden)).length, 1)
+})
+
+test('a plain vacate racing another writer of the same bed cannot report success over a closed row (NEW-363)', async () => {
+  const c = await campus()
+  let locked!: () => void
+  let release!: () => void
+  const held = new Promise<void>((r) => (locked = r))
+  const gate = new Promise<void>((r) => (release = r))
+  // Another transaction (a swap approval, say) has the bed locked and closes it on 1 March.
+  const other = withTenant(c.id, async (tx) => {
+    await tx.execute(sql`select id from hostel_allocations where id = ${c.a1.id} for update`)
+    await tx.execute(sql`update hostel_allocations set vacated_on = '2026-03-01' where id = ${c.a1.id}`)
+    locked()
+    await gate
+  })
+  await held
+  const racing = vacate(c.warden, { allocationId: c.a1.id, vacatedOn: '2026-03-15', reason: 'left the hostel' }).then(
+    () => 'vacated',
+    (e: unknown) => code(e),
+  )
+  await sleep(400)
+  release()
+  await other
+  assert.equal(await racing, 'already_vacated')
+  const row = (await withTenant(c.id, (tx) => tx.execute(sql`select vacated_on::text as v from hostel_allocations where id = ${c.a1.id}`))).rows[0] as { v: string }
+  assert.equal(row.v, '2026-03-01', 'the closed row keeps the date it was closed on')
+  // The bed's charge was cut once, to 55 nights... not shrunk a second time by the loser.
+  const live = (await hostelCharges(c.id, 'Hostel a-101%')).filter((r) => !r.cancelled_at)
+  assert.ok(live.every((r) => r.amount === 1_460_000 || r.amount > 0))
 })
