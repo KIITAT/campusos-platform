@@ -1,9 +1,11 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { like, sql } from 'drizzle-orm'
+import * as academic from '@campusos/module-academic/api'
+import { issueInvoices, receivableReport } from '@campusos/module-fees/api'
 import { authDb, institutionModules, institutions, users, withTenant } from '@campusos/db'
 import {
-  addRooms, addScope, allocate, chargeMessTerm, createBlock, decideRoomRequest, requestRoom, vacate, createMess, createPlan, decideRebate, endSubscription, grantLeave, listPlans,
+  addRooms, addScope, allocate, chargeMessTerm, postRebate, createBlock, decideRoomRequest, requestRoom, vacate, createMess, createPlan, decideRebate, endSubscription, grantLeave, listPlans,
   listRebates, mealCounts, myMess, rate, ratingSummary, requestRebate, setMenuSlot, subscribe, weekMenu, type Actor,
 } from './api'
 
@@ -156,14 +158,14 @@ test('a rebate is asked by the student and decided by the warden; the amount is 
 
   const done = await decideRebate(c.warden, { rebateId: r.id, decision: 'approved' })
   assert.equal(done.status, 'approved')
-  assert.equal(done.amountPaise, 100_000) // 3,000 a month, ten of thirty days
+  assert.equal(done.amountPaise, Math.round((Math.round((Math.round((300_000 * 146) / 30.4375) * 91) / 146) * 10) / 91)) // ten of the 91 days charged, at the charge's own rate
   assert.equal(done.posted, false)
   assert.equal((await charges(c.id)).length, before)
   await assert.rejects(decideRebate(c.warden, { rebateId: r.id, decision: 'approved' }), (e) => code(e) === 'already_decided')
 
   const mine = await listRebates(c.s1)
   assert.equal(mine.length, 1)
-  assert.equal(mine[0]!.amountPaise, 100_000)
+  assert.equal(mine[0]!.amountPaise, done.amountPaise)
   const audited = (await withTenant(c.id, (tx) => tx.execute(sql`select action from audit_log where action = 'hostel.mess_rebate_decided'`))).rows
   assert.equal(audited.length, 1)
 })
@@ -317,4 +319,132 @@ test('a room change keeps the mess plan: the resident is moved, not leaving (NEW
   await decideRoomRequest(c.warden, { requestId: req.id, decision: 'approved' })
   const open = (await withTenant(c.id, (tx) => tx.execute(sql`select count(*)::int as n from hostel_mess_subscriptions where student_id = ${c.s1.id} and to_on is null`))).rows[0] as { n: number }
   assert.equal(open.n, 1)
+})
+
+// --- rebates posted to Fees (NEW-362, P1-03f) -----------------------------------------
+
+const MONTHLY = 300_000
+const TERM_FEE = Math.round((MONTHLY * 146) / 30.4375)
+const CHARGE_FROM_MARCH = Math.round((TERM_FEE * 91) / 146)
+/** Ten of the 91 days charged, at the rate the charge was raised. */
+const TEN_DAYS = Math.round((CHARGE_FROM_MARCH * 10) / 91)
+
+/** Residents declared to a programme, so the term can be invoiced. */
+async function enrol(c: Awaited<ReturnType<typeof campus>>) {
+  const dept = await academic.createDepartment(c.admin as never, { code: 'cse', name: 'CSE' })
+  const program = await academic.createProgram(c.admin as never, { departmentId: dept.id, code: 'btech', name: 'BTech', level: 'undergraduate', durationTerms: 8 })
+  const section = await academic.createSection(c.admin as never, { programId: program.id, label: 'a', admissionYear: 2026 })
+  for (const s of [c.s1, c.s2, c.s3]) {
+    await academic.addSectionMember(c.admin as never, { sectionId: section.id, userId: s.id })
+    await academic.declareProgram(c.admin as never, { studentId: s.id, programId: program.id, declaredOn: '2025-07-01' })
+  }
+  return ((await withTenant(c.id, (tx) => tx.execute(sql`select id from academic_terms where code = 'T1'`))).rows[0] as { id: string }).id
+}
+
+const liveMess = async (id: string, like = 'Mess%') =>
+  (
+    await withTenant(id, (tx) =>
+      tx.execute(sql`select amount_paise::int as amount, label, invoiced_at from fee_student_charges
+                      where source_module = 'hostel' and label like ${like} and cancelled_at is null order by created_at`),
+    )
+  ).rows as { amount: number; label: string; invoiced_at: string | null }[]
+
+async function approved(c: Awaited<ReturnType<typeof campus>>, fromOn = '2026-04-10', toOn = '2026-04-19') {
+  const r = await requestRebate(c.s1, { fromOn, toOn, reason: 'Home for the festival' })
+  return decideRebate(c.warden, { rebateId: r.id, decision: 'approved' })
+}
+
+test('the rebate is worked out from the charge it relieves, not from the plan (NEW-362)', async () => {
+  const c = await campus()
+  await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' })
+  const done = await approved(c)
+  assert.equal(done.amountPaise, TEN_DAYS)
+  assert.equal(done.posted, false)
+})
+
+test("posting is an administrator's step; an uninvoiced charge is shrunk by the rebate, once (NEW-362)", async () => {
+  const c = await campus()
+  await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' })
+  const done = await approved(c)
+  await assert.rejects(postRebate(c.warden, { rebateId: done.id }), (e) => status(e) === 403)
+  const r = await postRebate(c.admin, { rebateId: done.id })
+  assert.equal(r.posted, true)
+  assert.deepEqual(r.postings.map((p) => [p.kind, p.amountPaise]), [['shrunk', TEN_DAYS]])
+  const live = await liveMess(c.id)
+  assert.equal(live.length, 1)
+  assert.equal(live[0]!.amount, CHARGE_FROM_MARCH - TEN_DAYS)
+  await assert.rejects(postRebate(c.admin, { rebateId: done.id }), (e) => code(e) === 'already_posted')
+  assert.equal((await liveMess(c.id)).length, 1)
+})
+
+test('on an invoiced charge the rebate is a credit note and the books balance (NEW-362)', async () => {
+  const c = await campus()
+  const termId = await enrol(c)
+  await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' })
+  await issueInvoices(c.admin as never, { termId })
+  assert.ok((await liveMess(c.id))[0]!.invoiced_at, 'the charge is on an invoice')
+  const done = await approved(c)
+  const r = await postRebate(c.admin, { rebateId: done.id })
+  assert.deepEqual(r.postings.map((p) => [p.kind, p.amountPaise]), [['credited', TEN_DAYS]])
+  const notes = (await withTenant(c.id, (tx) =>
+    tx.execute(sql`select amount_paise::int as amount, source_ref from fee_charge_credit_notes`))).rows as { amount: number; source_ref: string }[]
+  assert.equal(notes.length, 1)
+  assert.equal(notes[0]!.amount, TEN_DAYS)
+  assert.equal(notes[0]!.source_ref, `mess-rebate:${done.id}:${termId}`)
+  // The charge itself is untouched; the student ledger and the control account agree.
+  assert.equal((await liveMess(c.id))[0]!.amount, CHARGE_FROM_MARCH)
+  const rec = await withTenant(c.id, (tx) => receivableReport(tx))
+  assert.equal(rec.differencePaise, 0)
+  assert.equal(rec.mismatchCount, 0)
+  const lines = (await withTenant(c.id, (tx) =>
+    tx.execute(sql`select sum(l.debit_paise)::int as d, sum(l.credit_paise)::int as c from finance_journal_lines l
+                    join finance_journal_entries e on e.id = l.entry_id where e.source_ref like 'charge-credit:%'`))).rows[0] as { d: number; c: number }
+  assert.deepEqual([lines.d, lines.c], [TEN_DAYS, TEN_DAYS])
+})
+
+test("a rebate across two terms posts one entry in each, at each charge's own rate (NEW-362)", async () => {
+  const c = await campus()
+  await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' })
+  const t2 = ((await withTenant(c.id, (tx) => tx.execute(sql`
+    insert into academic_terms (institution_id, code, name, starts_on, ends_on) values (${c.id}, 'T2', 'Sem 2', '2026-05-31', '2026-11-30') returning id`))).rows[0] as { id: string }).id
+  await chargeMessTerm(c.admin, { termId: t2 })
+  const before = await liveMess(c.id)
+  assert.equal(before.length, 2)
+  // 25 May to 3 June: six days in term one, four in term two.
+  const done = await approved(c, '2026-05-25', '2026-06-03')
+  const r = await postRebate(c.admin, { rebateId: done.id })
+  assert.equal(r.postings.length, 2)
+  const [one, two] = r.postings
+  assert.equal(one!.amountPaise, Math.round((CHARGE_FROM_MARCH * 6) / 91))
+  const t2Charge = before.find((x) => x.label.includes('T2'))!
+  assert.equal(two!.amountPaise, Math.round((t2Charge.amount * 4) / 184))
+  assert.equal(r.amountPaise, one!.amountPaise + two!.amountPaise)
+})
+
+test('two postings of one rebate at once credit it once (NEW-362)', async () => {
+  const c = await campus()
+  const termId = await enrol(c)
+  await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' })
+  await issueInvoices(c.admin as never, { termId })
+  const done = await approved(c)
+  const res = await Promise.allSettled([postRebate(c.admin, { rebateId: done.id }), postRebate(c.admin, { rebateId: done.id })])
+  assert.equal(res.filter((x) => x.status === 'fulfilled').length, 1)
+  const notes = (await withTenant(c.id, (tx) => tx.execute(sql`select count(*)::int as n from fee_charge_credit_notes`))).rows[0] as { n: number }
+  assert.equal(notes.n, 1)
+})
+
+test('ending a plan cancels or cuts the rebates not yet posted and leaves posted ones alone (NEW-362)', async () => {
+  const c = await campus()
+  await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' })
+  const straddles = await approved(c, '2026-04-10', '2026-04-19')
+  const beyond = await approved(c, '2026-04-22', '2026-04-25')
+  const posted = await approved(c, '2026-03-05', '2026-03-07')
+  await postRebate(c.admin, { rebateId: posted.id })
+  await endSubscription(c.warden, { studentId: c.s1.id, on: '2026-04-15' })
+  const rows = (await withTenant(c.id, (tx) =>
+    tx.execute(sql`select id, status, to_on::text as to_on, posted_at is not null as posted from hostel_mess_rebates`))).rows as { id: string; status: string; to_on: string; posted: boolean }[]
+  const by = (id: string) => rows.find((r) => r.id === id)!
+  assert.deepEqual([by(straddles.id).status, by(straddles.id).to_on], ['approved', '2026-04-14'])
+  assert.equal(by(beyond.id).status, 'cancelled')
+  assert.deepEqual([by(posted.id).status, by(posted.id).posted], ['approved', true])
 })
