@@ -376,7 +376,7 @@ async function estimateRebate(tx: Tx, subscriptionId: string, fee: number, from:
       from academic_terms t
       left join fee_student_charges c on c.source_module = 'hostel' and c.source_id = ${subscriptionId} || ':' || t.id::text and c.cancelled_at is null
      where t.starts_on <= ${to}::date and t.ends_on >= ${from}::date
-     order by t.id`)).rows as {
+     order by t.starts_on, t.id`)).rows as {
     id: string; code: string; startsOn: string; endsOn: string; chargeId: string | null; chargePaise: number | null; invoiced: boolean | null; label: string | null; credited: number
   }[]
   const terms = termRows.map((t) => {
@@ -594,7 +594,7 @@ export async function postRebate(actor: Actor, input: unknown) {
     if (r.status !== 'approved') throw new HostelError(409, 'not_approved', 'only an approved rebate is posted')
     // The terms it touches, locked as an invoice run and a stay's end lock them: the term lock first, then the hostel one.
     const touched = (await estimateRebate(tx, r.subscription_id, r.fee, r.from_on, r.to_on)).terms
-    for (const t of touched) {
+    for (const t of [...touched].sort((x, y) => (x.id < y.id ? -1 : 1))) {
       await lockTermIssue(tx, t.id)
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'hostel.charge:' + t.id}, 0))`)
     }

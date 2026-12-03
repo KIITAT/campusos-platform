@@ -8,7 +8,7 @@
 -- Rollback, in ONE transaction and functions first: the privacy functions go back to their 0005 bodies (re-run the
 -- CREATE OR REPLACE FUNCTION statements of hostel 0005 for dpdp_subject.erase_hostel(text) and
 -- dpdp_retention.purge_hostel(uuid)), and only then the drops (the 0006 purge function names hostel_mess_ratings, so a
--- drop on its own breaks purge_hostel). Undo 0007 first if it is applied:
+-- drop on its own breaks purge_hostel). Undo 0008 first if it is applied:
 --   DROP TABLE hostel_condition_checks; DROP TABLE hostel_room_requests;
 --   DROP TABLE hostel_mess_ratings; DROP TABLE hostel_mess_rebates; DROP TABLE hostel_mess_subscriptions;
 --   DROP TABLE hostel_mess_menu; DROP TABLE hostel_mess_plans; DROP TABLE hostel_messes;
