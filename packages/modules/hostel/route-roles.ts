@@ -70,4 +70,5 @@ export const routeRoles: Record<string, readonly Role[]> = {
   'GET /conditions': [...HOSTEL, 'student'],
   'POST /conditions': HOSTEL,
   'POST /conditions/damage': ADMIN,
+  'POST /conditions/damage/cancel': ADMIN,
 }

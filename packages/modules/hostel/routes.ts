@@ -2,6 +2,7 @@ import { flag, jsonBody, param, requiredParam, type PluginRoute } from '@campuso
 import {
   addRooms,
   addScope,
+  cancelDamage,
   cancelRoomRequest,
   chargeDamage,
   chargeMessTerm,
@@ -200,6 +201,7 @@ export const routes: PluginRoute[] = [
   { method: 'GET', path: '/conditions', handler: (actor, req) => listConditions(actor as Actor, { allocationId: requiredParam(req, 'allocationId') }) },
   { method: 'POST', path: '/conditions', handler: async (actor, req) => recordCondition(actor as Actor, await jsonBody(req)) },
   { method: 'POST', path: '/conditions/damage', handler: async (actor, req) => chargeDamage(actor as Actor, await jsonBody(req)) },
+  { method: 'POST', path: '/conditions/damage/cancel', handler: async (actor, req) => cancelDamage(actor as Actor, await jsonBody(req)) },
   // The warden portal (P2-22b).
   { method: 'GET', path: '/night', handler: (actor, req) => nightView(actor as Actor, { blockId: param(req, 'blockId'), floor: param(req, 'floor') }) },
 

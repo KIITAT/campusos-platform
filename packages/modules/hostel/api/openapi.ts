@@ -32,7 +32,7 @@ import {
   setMenuSlotSchema, subscribeSchema,
 } from './mess'
 import {
-  cancelRoomRequestSchema, chargeDamageSchema, decideRoomRequestSchema, recordConditionSchema, requestRoomSchema,
+  cancelDamageSchema, cancelRoomRequestSchema, chargeDamageSchema, decideRoomRequestSchema, recordConditionSchema, requestRoomSchema,
   respondToSwapSchema,
 } from './room-requests'
 import { cancelWindowSchema, createWindowSchema, decidePassSchema, requestPassSchema } from './late-stay'
@@ -194,7 +194,12 @@ const messPaths = {
   [`${base}/conditions`]: { ...get('The room condition checklist of one stay (?allocationId=); a resident sees only their own'), ...post('Record one item of the room condition at check-in or check-out', recordConditionSchema) },
   [`${base}/conditions/damage`]: {
     ...post('Charge a damaged item found at check-out to the fee account (administrators); once per line, reason audited', chargeDamageSchema, {
-      '409': { description: 'Already charged (already_charged)', content: json(err) },
+      '409': { description: 'Already charged (already_charged), or above the limit without confirm (confirm_needed)', content: json(err) },
+    }),
+  },
+  [`${base}/conditions/damage/cancel`]: {
+    ...post('Cancel a damage charge not yet invoiced, with a reason (administrators); the line can be charged again', cancelDamageSchema, {
+      '409': { description: 'No charge (not_charged) or already on an invoice (charge_invoiced)', content: json(err) },
     }),
   },
 }

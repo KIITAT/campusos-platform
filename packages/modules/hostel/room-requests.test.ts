@@ -305,7 +305,7 @@ test('an administrator can cancel a damage charge, with a reason on the trail, a
   await assert.rejects(cancelDamage(c.admin, { checkId: line.id, reason: 'Charged by mistake' }), (e) => code(e) === 'not_charged')
   await chargeDamage(c.admin, { checkId: line.id, amount: '900', reason: 'Replace the window pane', on: '2026-03-01' })
   await assert.rejects(cancelDamage(c.warden, { checkId: line.id, reason: 'Charged by mistake' }), (e) => status(e) === 403)
-  await assert.rejects(cancelDamage(c.admin, { checkId: line.id, reason: 'no' }), (e) => status(e) === 400)
+  await assert.rejects(cancelDamage(c.admin, { checkId: line.id, reason: 'no' }), (e) => (e as Error).name === 'ZodError')
   const r = await cancelDamage(c.admin, { checkId: line.id, reason: 'Charged by mistake' })
   assert.equal(r.checkId, line.id)
   const rows = await hostelCharges(c.id, 'Hostel damage%')

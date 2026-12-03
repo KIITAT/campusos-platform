@@ -1,8 +1,8 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { audit, withTenant } from '@campusos/db'
-import { parseRupeesToPaise } from '@campusos/money'
-import { chargeStudentWithin, localToday, termOnWithin } from '@campusos/module-fees/api'
+import { formatPaise, parseRupeesToPaise } from '@campusos/money'
+import { cancelChargeForSourceWithin, chargeStudentWithin, localToday, termOnWithin } from '@campusos/module-fees/api'
 import { notify } from '@campusos/module-notices/api'
 import { assertStudentInScope, requireScope, studentSql } from './scope'
 import { HostelError, allocateWithin, feesOn, requireAdmin, requireWarden, tenantOf, vacateWithin, type Actor, type Tx } from './operations'
@@ -62,8 +62,15 @@ export const chargeDamageSchema = z
     reason: z.string().trim().min(5).max(200),
     /** Which term to charge: the one this day falls in; today when empty. */
     on: blank(day),
+    /** Needed above DAMAGE_CONFIRM_PAISE: a second look at a large charge to a student. */
+    confirm: z.preprocess((v) => (v === 'false' ? false : v === 'on' || v === 'true' ? true : v), z.boolean()).default(false),
   })
   .meta({ id: 'HostelDamageCharge' })
+
+export const cancelDamageSchema = z.object({ checkId: z.uuid(), reason: z.string().trim().min(5).max(200) }).meta({ id: 'HostelDamageCancel' })
+
+/** A damage charge above this needs the administrator to confirm it. ponytail: a constant; make it a policy column when an institution asks to change it. */
+export const DAMAGE_CONFIRM_PAISE = 500_000
 
 const lockStudent = (tx: Tx, studentId: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'hostel.request:' + studentId}, 0))`)
 
@@ -345,6 +352,9 @@ export async function chargeDamage(actor: Actor, input: unknown) {
   const d = chargeDamageSchema.parse(input)
   const amountPaise = parseRupeesToPaise(d.amount)
   if (amountPaise === null || amountPaise <= 0) throw new HostelError(400, 'bad_amount', 'enter the amount in rupees, more than nothing')
+  if (amountPaise > DAMAGE_CONFIRM_PAISE && !d.confirm) {
+    throw new HostelError(409, 'confirm_needed', `a charge above ${formatPaise(DAMAGE_CONFIRM_PAISE)} needs your confirmation: tick the box to charge ${formatPaise(amountPaise)}`)
+  }
   if (!(await feesOn(tenant))) throw new HostelError(409, 'fees_not_enabled', 'a damage charge needs the Fees module')
 
   return withTenant(tenant, async (tx) => {
@@ -389,6 +399,50 @@ export async function chargeDamage(actor: Actor, input: unknown) {
   })
 }
 
+/**
+ * An administrator takes back a damage charge not yet on an invoice: the charge is cancelled in Fees (its source is
+ * `damage:<line>`), the line is released so it can be charged again, and the reason is audited. Once invoiced, the way
+ * back is a credit note in Fees.
+ */
+export async function cancelDamage(actor: Actor, input: unknown) {
+  const tenant = requireAdmin(actor)
+  const d = cancelDamageSchema.parse(input)
+  return withTenant(tenant, async (tx) => {
+    const [c] = (await tx.execute(sql`
+      select id, student_id, item, damage_paise::int as paise, damage_charged_at from hostel_condition_checks where id = ${d.checkId} for update`)).rows as {
+      id: string; student_id: string; item: string; paise: number | null; damage_charged_at: string | null
+    }[]
+    if (!c) throw new HostelError(404, 'no_such_check', 'no such checklist line')
+    if (!c.damage_charged_at) throw new HostelError(409, 'not_charged', 'this item has no damage charge to cancel')
+    const [live] = (await tx.execute(sql`
+      select invoiced_at is not null as invoiced from fee_student_charges
+       where source_module = 'hostel' and source_id = ${'damage:' + c.id} and cancelled_at is null`)).rows as { invoiced: boolean }[]
+    if (live?.invoiced) throw new HostelError(409, 'charge_invoiced', 'that charge is on an invoice; issue a credit note in Fees instead')
+    await cancelChargeForSourceWithin(tx, MODULE, `damage:${c.id}`, d.reason)
+    await tx.execute(sql`
+      update hostel_condition_checks set damage_paise = null, damage_reason = null, damage_charged_by = null, damage_charged_at = null where id = ${c.id}`)
+    await notify(tx, tenant, {
+      userIds: [c.student_id],
+      moduleId: 'hostel',
+      title: 'A hostel damage charge was withdrawn',
+      body: `The damage charge for ${c.item} was withdrawn from your fee account.`,
+      link: '/m/hostel/me',
+    })
+    await audit(tx, {
+      institutionId: tenant,
+      actorId: actor.id,
+      actorEmail: actor.email ?? null,
+      moduleId: MODULE,
+      action: 'hostel.damage_cancelled',
+      entity: 'hostel_condition_checks',
+      entityId: c.id,
+      reason: d.reason,
+      detail: { studentId: c.student_id, item: c.item, amountPaise: c.paise },
+    })
+    return { checkId: c.id, notice: 'The charge is withdrawn.' }
+  })
+}
+
 /** Rooms with a free bed, as picker options: a resident choosing where to ask to move sees numbers and free beds, never who lives there. */
 export async function freeRoomChoices(actor: Actor): Promise<{ value: string; label: string }[]> {
   const tenant = tenantOf(actor)
@@ -404,14 +458,14 @@ export async function freeRoomChoices(actor: Actor): Promise<{ value: string; la
   )
 }
 
-/** Damaged check-out lines nobody has charged yet, for the administrator's form. */
-export async function damagedLines(actor: Actor): Promise<{ value: string; label: string }[]> {
+/** Damaged check-out lines nobody has charged yet (or, with `charged`, those charged), for the administrator's forms. */
+export async function damagedLines(actor: Actor, charged = false): Promise<{ value: string; label: string }[]> {
   const tenant = requireAdmin(actor)
   return withTenant(tenant, async (tx) =>
     (
       (await tx.execute(sql`
         select c.id, u.name, c.item from hostel_condition_checks c join users u on u.id = c.student_id
-         where c.condition = 'damaged' and c.phase = 'check_out' and c.damage_charged_at is null order by c.created_at desc limit 100`)).rows as { id: string; name: string | null; item: string }[]
+         where c.condition = 'damaged' and c.phase = 'check_out' and (c.damage_charged_at is not null) = ${charged} order by c.created_at desc limit 100`)).rows as { id: string; name: string | null; item: string }[]
     ).map((r) => ({ value: r.id, label: `${r.name ?? 'Resident'}: ${r.item}` })),
   )
 }

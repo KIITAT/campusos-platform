@@ -372,6 +372,7 @@ export const messPages: PluginPage[] = [
         allocationId: allocationId ?? '',
         checks: checks.map((c) => ({ ...c, wasAtCheckIn: c.checkInCondition ?? '-', damage: c.damagePaise ? formatPaise(c.damagePaise) : '-' })),
         damaged: admin ? await damagedLines(a) : [],
+        charged: admin ? await damagedLines(a, true) : [],
       }
     },
     sections: (data) =>
@@ -525,6 +526,19 @@ export const messPages: PluginPage[] = [
               fields: [
                 { name: 'checkId', label: 'Item', kind: 'select', options: 'damaged' },
                 { name: 'amount', label: 'Amount (rupees)' },
+                { name: 'reason', label: 'Reason' },
+                { name: 'confirm', label: 'Confirm a charge above Rs 5,000', kind: 'checkbox', optional: true },
+              ],
+            },
+            {
+              kind: 'form',
+              title: 'Cancel a damage charge',
+              note: 'Withdraws a charge not yet invoiced, so the item can be charged again. The reason goes on the audit trail.',
+              submit: 'Cancel charge',
+              path: '/conditions/damage/cancel',
+              roles: [...ADMIN],
+              fields: [
+                { name: 'checkId', label: 'Item', kind: 'select', options: 'charged' },
                 { name: 'reason', label: 'Reason' },
               ],
             },
