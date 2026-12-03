@@ -27,6 +27,18 @@ import {
 import { setPolicySchema, setBlockCurfewSchema } from './policy'
 import { addScopeSchema, removeScopeSchema } from './wardens'
 import { resolveCaseSchema } from './curfew'
+import {
+  raiseTicketSchema,
+  ticketCancelSchema,
+  ticketCategoriesSchema,
+  ticketConfirmSchema,
+  ticketEscalateSchema,
+  ticketIdSchema,
+  ticketPhotoSchema,
+  ticketReopenSchema,
+  ticketStatusSchema,
+  ticketAssignSchema,
+} from './schemas'
 import { cancelWindowSchema, createWindowSchema, decidePassSchema, requestPassSchema } from './late-stay'
 
 const base = manifest.apiBasePath
@@ -144,6 +156,98 @@ const scoped = {
 }
 
 /** The warden portal: night view, headcount, resident and room views, discipline (P2-22b). */
+/** Maintenance tickets (P2-22c). */
+const ticketPaths = {
+  [`${base}/tickets`]: {
+    get: { summary: 'Tickets the caller may see, newest first, a page at a time (filters: status, level, category, blockId, floor, overdue, mine)', tags: ['hostel'], responses: { '200': { description: 'OK' }, ...gated } },
+    post: {
+      summary: 'Raise a ticket for a room or a common area (a student for their own, a warden in scope, an administrator anywhere)',
+      tags: ['hostel'],
+      requestBody: { content: json(raiseTicketSchema) },
+      responses: { '200': { description: 'Raised' }, ...gated, '409': { description: 'Ten open tickets already (too_many_open)', content: json(err) } },
+    },
+  },
+  [`${base}/tickets/view`]: {
+    get: { summary: 'One ticket with its history, photos, service time and what the caller may do', tags: ['hostel'], responses: { '200': { description: 'OK' }, ...gated, '404': { description: 'No such ticket', content: json(err) } } },
+  },
+  [`${base}/tickets/photos`]: {
+    post: {
+      summary: "Add a PNG or JPEG photo (at most 3, 5 MiB each); location data is stripped",
+      tags: ['hostel'],
+      requestBody: { content: json(ticketPhotoSchema) },
+      responses: { '200': { description: 'Done' }, ...gated, '404': { description: 'No such ticket', content: json(err) }, '409': { description: 'Three photos already (too_many_photos)', content: json(err) } },
+    },
+  },
+  [`${base}/tickets/photo`]: {
+    get: { summary: 'A photo, served as its checked type', tags: ['hostel'], responses: { '200': { description: 'The image' }, ...gated, '404': { description: 'No such photo', content: json(err) } } },
+  },
+  [`${base}/tickets/acknowledge`]: {
+    post: {
+      summary: "Take a ticket (the first warden to do so keeps it)",
+      tags: ['hostel'],
+      requestBody: { content: json(ticketIdSchema) },
+      responses: { '200': { description: 'Done' }, ...gated, '404': { description: 'No such ticket', content: json(err) }, '409': { description: 'Already taken', content: json(err) } },
+    },
+  },
+  [`${base}/tickets/status`]: {
+    post: {
+      summary: "Mark a ticket in progress, or resolved with a note",
+      tags: ['hostel'],
+      requestBody: { content: json(ticketStatusSchema) },
+      responses: { '200': { description: 'Done' }, ...gated, '404': { description: 'No such ticket', content: json(err) } },
+    },
+  },
+  [`${base}/tickets/assign`]: {
+    post: {
+      summary: "Give a ticket to a member of hostel staff who covers it. Audited.",
+      tags: ['hostel'],
+      requestBody: { content: json(ticketAssignSchema) },
+      responses: { '200': { description: 'Done' }, ...gated, '404': { description: 'No such ticket', content: json(err) } },
+    },
+  },
+  [`${base}/tickets/escalate`]: {
+    post: {
+      summary: "Pass a ticket up the chain, with a reason. Audited.",
+      tags: ['hostel'],
+      requestBody: { content: json(ticketEscalateSchema) },
+      responses: { '200': { description: 'Done' }, ...gated, '404': { description: 'No such ticket', content: json(err) }, '409': { description: 'Too early for the reporter (too_early)', content: json(err) } },
+    },
+  },
+  [`${base}/tickets/cancel`]: {
+    post: {
+      summary: "Cancel a ticket: the reporter in the first hour while open, or a warden with a reason. Audited.",
+      tags: ['hostel'],
+      requestBody: { content: json(ticketCancelSchema) },
+      responses: { '200': { description: 'Done' }, ...gated, '404': { description: 'No such ticket', content: json(err) } },
+    },
+  },
+  [`${base}/tickets/confirm`]: {
+    post: {
+      summary: "Confirm a resolved ticket is fixed, with a rating. Audited.",
+      tags: ['hostel'],
+      requestBody: { content: json(ticketConfirmSchema) },
+      responses: { '200': { description: 'Done' }, ...gated, '404': { description: 'No such ticket', content: json(err) } },
+    },
+  },
+  [`${base}/tickets/reopen`]: {
+    post: {
+      summary: "Reopen a resolved ticket within 7 days. Audited.",
+      tags: ['hostel'],
+      requestBody: { content: json(ticketReopenSchema) },
+      responses: { '200': { description: 'Done' }, ...gated, '404': { description: 'No such ticket', content: json(err) }, '409': { description: 'Past 7 days (reopen_window_closed)', content: json(err) } },
+    },
+  },
+  [`${base}/tickets/categories`]: {
+    get: { summary: 'The ticket categories and their service times', tags: ['hostel'], responses: { '200': { description: 'OK' }, ...gated } },
+    put: {
+      summary: 'Set service times and add or switch off categories (administrators). Audited.',
+      tags: ['hostel'],
+      requestBody: { content: json(ticketCategoriesSchema) },
+      responses: { '200': { description: 'Set' }, ...gated },
+    },
+  },
+}
+
 const portalPaths = {
   [`${base}/night`]: {
     get: {
@@ -199,6 +303,7 @@ const portalPaths = {
 export const paths = {
   ...presencePaths,
   ...portalPaths,
+  ...ticketPaths,
   [`${base}/blocks`]: {
     get: {
       summary: 'Hostel blocks',

@@ -55,6 +55,19 @@ export const TICKET_COLUMNS = sql.raw(
 
 export const at = (d: Date | string): Date => (d instanceof Date ? d : new Date(d))
 
+/**
+ * The role check every ticket operation makes before it reads its input: `mutate` is a student, hostel staff or an
+ * administrator; `staff` is hostel staff or an administrator; `read` also lets a parent through, whose own relation to
+ * the resident is then checked on the ticket (`canSee`).
+ */
+export function requireTicketRole(actor: Actor, kind: 'read' | 'mutate' | 'staff'): string {
+  const tenant = tenantOf(actor)
+  const staff = actor.role === 'hostel_staff' || actor.role === 'institution_admin' || actor.role === 'super_admin'
+  const ok = kind === 'staff' ? staff : kind === 'mutate' ? staff || actor.role === 'student' : staff || actor.role === 'student' || actor.role === 'parent'
+  if (!ok) throw new HostelError(403, 'forbidden', 'not permitted')
+  return tenant
+}
+
 export async function ticketActor(tx: Tx, tenant: string, actor: Actor): Promise<TicketCtx> {
   const admin = actor.role === 'institution_admin' || actor.role === 'super_admin'
   const staff = actor.role === 'hostel_staff'

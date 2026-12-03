@@ -21,12 +21,12 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Fees & Finance](#fees) | 0.37.0 | 14 | 56 | academic, finance, notices |
 | [Finance & Books](#finance) | 0.23.0 | 92 | 209 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.5.0 | 2 | 7 | None |
-| [Hostel](#hostel) | 0.23.0 | 12 | 41 | academic, notices |
+| [Hostel](#hostel) | 0.24.0 | 14 | 55 | academic, notices |
 | [HR & Payroll](#hr) | 0.31.0 | 18 | 134 | finance, notices |
 | [Library](#library) | 0.24.0 | 7 | 26 | academic, notices |
-| [Mentoring](#mentoring) | 0.40.0 | 6 | 19 | academic, notices |
+| [Mentoring](#mentoring) | 0.41.0 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.20.0 | 4 | 14 | academic |
-| [Parent Portal](#parents) | 0.40.0 | 4 | 13 | academic |
+| [Parent Portal](#parents) | 0.41.0 | 4 | 13 | academic |
 | [Placement](#placement) | 0.17.0 | 8 | 15 | academic, notices |
 | [Projects and timesheets](#projects) | 0.6.0 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.13.0 | 7 | 22 | academic |
@@ -1027,6 +1027,8 @@ Source: `campusos-platform/packages/modules/hostel/`.
 | `/m/hostel/resident` | Resident | institution_admin, super_admin, hostel_staff |
 | `/m/hostel/room` | Room | institution_admin, super_admin, hostel_staff |
 | `/m/hostel/me` | My hostel | student |
+| `/m/hostel/tickets` | Maintenance | institution_admin, super_admin, hostel_staff, student |
+| `/m/hostel/ticket-settings` | Maintenance settings | institution_admin, super_admin |
 | `/m/hostel/import` | Import from CSV | hostel_staff, institution_admin, super_admin |
 
 ### Operations
@@ -1070,6 +1072,20 @@ Source: `campusos-platform/packages/modules/hostel/`.
 | `GET /api/v1/modules/hostel/rooms/view` | One room: who sleeps there and how full it is | See runtime OpenAPI schema |
 | `POST /api/v1/modules/hostel/discipline` | Record a disciplinary point (administrators, the chief warden, or the block warden). A fine raises no charge. Audited. | `studentId`, `points`, `action`, `reason` |
 | `POST /api/v1/modules/hostel/discipline/withdraw` | Withdraw a disciplinary record (administrators and the chief warden). Audited. | `id`, `reason` |
+| `GET /api/v1/modules/hostel/tickets` | Tickets the caller may see, newest first, a page at a time (filters: status, level, category, blockId, floor, overdue, mine) | See runtime OpenAPI schema |
+| `GET /api/v1/modules/hostel/tickets/view` | One ticket with its history, photos, service time and what the caller may do | See runtime OpenAPI schema |
+| `POST /api/v1/modules/hostel/tickets` | Raise a ticket for a room or a common area (a student for their own, a warden in scope, an administrator anywhere) | `category`, `priority`, `title`, `description`, `roomId`, `blockId`, `floor`, `forStudentId` |
+| `POST /api/v1/modules/hostel/tickets/photos` | Add a PNG or JPEG photo (at most 3, 5 MiB each); location data is stripped | `ticketId`, `file` |
+| `GET /api/v1/modules/hostel/tickets/photo` | A photo, served as its checked type (binary response) | See runtime OpenAPI schema |
+| `POST /api/v1/modules/hostel/tickets/acknowledge` | Take a ticket (the first warden to do so keeps it) | `ticketId` |
+| `POST /api/v1/modules/hostel/tickets/status` | Mark a ticket in progress, or resolved with a note | `ticketId`, `status`, `note` |
+| `POST /api/v1/modules/hostel/tickets/assign` | Give a ticket to a member of hostel staff who covers it. Audited. | `ticketId`, `userId` |
+| `POST /api/v1/modules/hostel/tickets/cancel` | Cancel a ticket: the reporter in the first hour while open, or a warden with a reason. Audited. | `ticketId`, `reason` |
+| `POST /api/v1/modules/hostel/tickets/confirm` | Confirm a resolved ticket is fixed, with a rating. Audited. | `ticketId`, `rating`, `comment` |
+| `POST /api/v1/modules/hostel/tickets/reopen` | Reopen a resolved ticket within 7 days. Audited. | `ticketId`, `reason` |
+| `POST /api/v1/modules/hostel/tickets/escalate` | Pass a ticket up the chain, with a reason. Audited. | `ticketId`, `reason`, `toLevel` |
+| `GET /api/v1/modules/hostel/tickets/categories` | The ticket categories and their service times | See runtime OpenAPI schema |
+| `PUT /api/v1/modules/hostel/tickets/categories` | Set service times and add or switch off categories (administrators). Audited. | `categories` |
 | `GET /api/v1/modules/hostel/me` | Where a student lives, who with, and their recent nights | See runtime OpenAPI schema |
 | `GET /api/v1/modules/hostel/imports` | What this module can import from CSV, with each file’s columns | See runtime OpenAPI schema |
 | `GET /api/v1/modules/hostel/imports/template` | A CSV template: the header and one example row (binary response) | `id` (query) |
@@ -1079,6 +1095,7 @@ Source: `campusos-platform/packages/modules/hostel/`.
 
 - `hostel.consume-library-events`: explicitly queued; roles institution_admin, super_admin, hostel_staff.
 - `hostel.curfew-sweep`: explicitly queued; roles institution_admin, super_admin, hostel_staff.
+- `hostel.ticket-sweep`: explicitly queued; roles institution_admin, super_admin.
 
 <a id="hr"></a>
 ## HR & Payroll

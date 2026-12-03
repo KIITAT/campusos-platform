@@ -9,6 +9,7 @@ import {
   canAct,
   isParty,
   loadTicket,
+  requireTicketRole,
   ticketActor,
   type TicketCtx,
   type TicketRow,
@@ -57,6 +58,7 @@ const nameOf = async (tx: Tx, id: string) => ((await tx.execute(sql`select name 
 
 /** open to acknowledged: the first warden to take it keeps it; a second gets 409 (D1374). */
 export async function acknowledge(actor: Actor, input: unknown) {
+  requireTicketRole(actor, 'staff')
   const { ticketId } = ticketIdSchema.parse(input)
   return onTicket(actor, ticketId, async (tx, ctx, t, tenant) => {
     if (!canAct(t, ctx)) throw forbidden()
@@ -71,6 +73,7 @@ export async function acknowledge(actor: Actor, input: unknown) {
 
 /** In progress, or resolved with a note (D1379). */
 export async function setTicketStatus(actor: Actor, input: unknown) {
+  requireTicketRole(actor, 'staff')
   const d = ticketStatusSchema.parse(input)
   return onTicket(actor, d.ticketId, async (tx, ctx, t, tenant) => {
     if (!canAct(t, ctx)) throw forbidden()
@@ -92,6 +95,7 @@ export async function setTicketStatus(actor: Actor, input: unknown) {
 
 /** Hand a ticket to a member of hostel staff who covers it (D1375). */
 export async function assignTicket(actor: Actor, input: unknown) {
+  requireTicketRole(actor, 'staff')
   const d = ticketAssignSchema.parse(input)
   return onTicket(actor, d.ticketId, async (tx, ctx, t, tenant) => {
     if (!canAct(t, ctx)) throw forbidden()
@@ -110,12 +114,13 @@ export async function assignTicket(actor: Actor, input: unknown) {
 
 /** D1380: the reporter in the first hour while it is open, or a holder with a reason. */
 export async function cancelTicket(actor: Actor, input: unknown) {
+  requireTicketRole(actor, 'mutate')
   const d = ticketCancelSchema.parse(input)
   return onTicket(actor, d.ticketId, async (tx, ctx, t, tenant) => {
     const holder = canAct(t, ctx)
     if (!holder && t.raised_by !== actor.id) throw forbidden()
     if (!canMove(t.status, 'cancelled')) throw badMove()
-    let reason: string | null = null
+    let reason: string | null
     if (holder) {
       reason = d.reason?.trim() ?? ''
       if (reason.length < 5) throw new HostelError(400, 'reason_required', 'say why, in 5 to 300 characters')
@@ -135,6 +140,7 @@ export async function cancelTicket(actor: Actor, input: unknown) {
 
 /** The reporter or the resident says it is fixed, with a rating (D1379). */
 export async function confirmTicket(actor: Actor, input: unknown) {
+  requireTicketRole(actor, 'mutate')
   const d = ticketConfirmSchema.parse(input)
   return onTicket(actor, d.ticketId, async (tx, ctx, t, tenant) => {
     if (!isParty(t, ctx)) throw forbidden()
@@ -151,6 +157,7 @@ export async function confirmTicket(actor: Actor, input: unknown) {
 
 /** Back to open within 7 days, with half the service time; the second reopen climbs a level (D1379). */
 export async function reopenTicket(actor: Actor, input: unknown) {
+  requireTicketRole(actor, 'mutate')
   const d = ticketReopenSchema.parse(input)
   return onTicket(actor, d.ticketId, async (tx, ctx, t, tenant) => {
     if (!isParty(t, ctx)) throw forbidden()

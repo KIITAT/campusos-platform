@@ -1,8 +1,8 @@
 import { sql } from 'drizzle-orm'
 import { audit, withTenant } from '@campusos/db'
-import { HostelError, tenantOf, type Actor, type Tx } from './operations'
+import { HostelError, type Actor, type Tx } from './operations'
 import { entitled } from './clock'
-import { REPORTER_ESCALATE_MINUTES, TICKET_COLUMNS, canAct, levelSince, loadTicket, ticketActor, type TicketRow } from './ticket-access'
+import { REPORTER_ESCALATE_MINUTES, TICKET_COLUMNS, canAct, levelSince, loadTicket, requireTicketRole, ticketActor, type TicketRow } from './ticket-access'
 import { addEvent, categoryMap, holdersOf, levelLabel, refOf, tell, type Category } from './tickets'
 import { ticketEscalateSchema } from './schemas'
 import { DEFAULT_CATEGORIES, levelMinutes } from './tickets-rules'
@@ -50,8 +50,8 @@ export async function escalateOne(tx: Tx, tenant: string, t: TicketRow, o: Escal
 
 /** D1378: a holder who can act, or the reporter after an hour at the level (who may not pick the level). */
 export async function escalateTicket(actor: Actor, input: unknown, now = new Date()) {
+  const tenant = requireTicketRole(actor, 'mutate')
   const d = ticketEscalateSchema.parse(input)
-  const tenant = tenantOf(actor)
   return withTenant(tenant, async (tx) => {
     const ctx = await ticketActor(tx, tenant, actor)
     const t = await loadTicket(tx, ctx, d.ticketId, true)

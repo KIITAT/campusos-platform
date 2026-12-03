@@ -24,6 +24,7 @@ import {
   canAct,
   levelSince,
   loadTicket,
+  requireTicketRole,
   ticketActor,
   visibleSql,
   type Can,
@@ -162,7 +163,7 @@ export const levelLabel = (level: number): string => LEVEL_LABEL[level] ?? 'admi
 
 /** D1377: a student for their own room or block floor, a warden inside the scope, an administrator anywhere. */
 export async function raiseTicket(actor: Actor, input: unknown) {
-  const tenant = tenantOf(actor)
+  const tenant = requireTicketRole(actor, 'mutate')
   const d = raiseTicketSchema.parse(input)
   const student = actor.role === 'student'
   if (!student) requireWarden(actor)
@@ -274,7 +275,7 @@ export interface TicketListRow {
 
 /** Tickets the caller may see, newest first, a page at a time (D1386). */
 export async function listTickets(actor: Actor, input: unknown = {}, page = ticketPage(new Request('https://x/'), '')): Promise<Page<TicketListRow>> {
-  const tenant = tenantOf(actor)
+  const tenant = requireTicketRole(actor, 'mutate')
   const f: TicketFilters = ticketFiltersSchema.parse(input)
   const keys = SORTS[page.sort]!.keys
   return withTenant(tenant, async (tx) => {
@@ -432,7 +433,7 @@ export async function ticketViewWithin(tx: Tx, ctx: TicketCtx, id: string, now =
 }
 
 export async function ticketView(actor: Actor, input: unknown): Promise<TicketView> {
-  const tenant = tenantOf(actor)
+  const tenant = requireTicketRole(actor, 'read')
   const { id } = ticketQuerySchema.parse(input)
   return withTenant(tenant, async (tx) => ticketViewWithin(tx, await ticketActor(tx, tenant, actor), id))
 }
@@ -441,7 +442,7 @@ export async function ticketView(actor: Actor, input: unknown): Promise<TicketVi
 
 /** D1381: png or jpeg, 5 MiB, three to a ticket, location and other metadata stripped before it is stored. */
 export async function addPhoto(actor: Actor, input: unknown) {
-  const tenant = tenantOf(actor)
+  const tenant = requireTicketRole(actor, 'mutate')
   const d = ticketPhotoSchema.parse(input)
   let file
   try {
@@ -477,7 +478,7 @@ export async function addPhoto(actor: Actor, input: unknown) {
 
 /** A photo for whoever may see its ticket; anyone else gets 404. */
 export async function ticketPhoto(actor: Actor, id: string) {
-  const tenant = tenantOf(actor)
+  const tenant = requireTicketRole(actor, 'read')
   return withTenant(tenant, async (tx) => {
     const ctx = await ticketActor(tx, tenant, actor)
     const [p] = (await tx.execute(sql`select ticket_id, name, type, size, content from hostel_ticket_photos where id = ${id}`)).rows as {
