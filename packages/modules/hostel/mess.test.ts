@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { like, sql } from 'drizzle-orm'
 import { authDb, institutionModules, institutions, users, withTenant } from '@campusos/db'
 import {
-  addRooms, addScope, allocate, chargeMessTerm, createBlock, createMess, createPlan, decideRebate, endSubscription, grantLeave, listPlans,
+  addRooms, addScope, allocate, chargeMessTerm, createBlock, decideRoomRequest, requestRoom, vacate, createMess, createPlan, decideRebate, endSubscription, grantLeave, listPlans,
   listRebates, mealCounts, myMess, rate, ratingSummary, requestRebate, setMenuSlot, subscribe, weekMenu, type Actor,
 } from './api'
 
@@ -285,4 +285,36 @@ test('a plan cannot be ended on a day that has not come (NEW-360)', async () => 
   const c = await campus()
   await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' })
   await assert.rejects(endSubscription(c.warden, { studentId: c.s1.id, on: '2099-01-01' }), (e) => code(e) === 'bad_date')
+})
+
+test('vacating the last bed ends the mess plan, and a later term is not billed to the leaver (NEW-361)', async () => {
+  const c = await campus()
+  await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' })
+  await subscribe(c.warden, { planId: c.plan.id, studentId: c.s2.id, from: '2026-03-01' })
+  const bed = ((await withTenant(c.id, (tx) => tx.execute(sql`select id from hostel_allocations where student_id = ${c.s1.id}`))).rows[0] as { id: string }).id
+  await vacate(c.warden, { allocationId: bed, vacatedOn: '2026-04-01', reason: 'left the hostel' })
+  const subs = (await withTenant(c.id, (tx) =>
+    tx.execute(sql`select student_id, to_on::text as to_on from hostel_mess_subscriptions order by created_at`))).rows as { student_id: string; to_on: string | null }[]
+  assert.equal(subs.find((r) => r.student_id === c.s1.id)!.to_on, '2026-04-01')
+  assert.equal(subs.find((r) => r.student_id === c.s2.id)!.to_on, null)
+  // The charge shrank to the days used.
+  const mine = (await charges(c.id)).filter((r) => !r.cancelled_at && r.label.includes('T1'))
+  assert.ok(mine.some((r) => /31 of 146/.test(r.label)))
+
+  // A second term: the resident still housed is billed, the leaver is not.
+  const t2 = ((await withTenant(c.id, (tx) => tx.execute(sql`
+    insert into academic_terms (institution_id, code, name, starts_on, ends_on) values (${c.id}, 'T2', 'Sem 2', '2026-07-01', '2026-11-30') returning id`))).rows[0] as { id: string }).id
+  await withTenant(c.id, (tx) => tx.execute(sql`update hostel_mess_subscriptions set to_on = null where student_id = ${c.s1.id}`))
+  const r = await chargeMessTerm(c.admin, { termId: t2 })
+  assert.equal(r.charged, 1, 'only the resident who still holds a bed')
+})
+
+test('a room change keeps the mess plan: the resident is moved, not leaving (NEW-361)', async () => {
+  const c = await campus()
+  await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' })
+  const spare = (await addRooms(c.warden, { blockId: c.blockId, numbers: ['102'], floor: 1, capacity: 2 }))[0]!
+  const req = await requestRoom(c.s1, { kind: 'change', reason: 'Too noisy near the stairs', preferredRoomId: spare.id })
+  await decideRoomRequest(c.warden, { requestId: req.id, decision: 'approved' })
+  const open = (await withTenant(c.id, (tx) => tx.execute(sql`select count(*)::int as n from hostel_mess_subscriptions where student_id = ${c.s1.id} and to_on is null`))).rows[0] as { n: number }
+  assert.equal(open.n, 1)
 })
