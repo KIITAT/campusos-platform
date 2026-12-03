@@ -280,38 +280,62 @@ export async function endSubscription(actor: Actor, input: unknown) {
 
   return withTenant(tenant, async (tx) => {
     if (!own) await assertStudentInScope(tx, tenant, actor, studentId)
-    await lockStudent(tx, studentId)
-    const [sub] = (await tx.execute(sql`
-      select s.id, s.student_id as "studentId", s.from_on::text as "fromOn", p.name as "planName", p.monthly_fee_paise::int as fee
-        from hostel_mess_subscriptions s join hostel_mess_plans p on p.id = s.plan_id
-       where s.student_id = ${studentId} and s.to_on is null for update of s`)).rows as { id: string; studentId: string; fromOn: string; planName: string; fee: number }[]
-    if (!sub) throw new HostelError(404, 'no_subscription', 'no open mess plan')
-    const on = (own ? null : d.on) ?? (await localToday(tx, tenant))
-    if (on < sub.fromOn) throw new HostelError(400, 'bad_date', 'a plan cannot end before it starts')
-    if (on > (await localToday(tx, tenant))) throw new HostelError(400, 'bad_date', 'a plan cannot be ended on a day that has not come')
-    await tx.execute(sql`update hostel_mess_subscriptions set to_on = ${on}::date where id = ${sub.id}`)
-    await tx.execute(sql`update hostel_mess_rebates set status = 'cancelled' where subscription_id = ${sub.id} and status = 'requested'`)
-    const invoiced = billed
-      ? (await endStayWithin(tx, tenant, actor.id, { ...stayOfSub({ ...sub, toOn: on }, 0), until: on })).invoiced
-      : []
-    await audit(tx, {
-      institutionId: tenant,
-      actorId: actor.id,
-      actorEmail: actor.email ?? null,
-      moduleId: MODULE,
-      action: 'hostel.mess_ended',
-      entity: 'hostel_mess_subscriptions',
-      entityId: sub.id,
-      reason: 'mess plan ended',
-      detail: { studentId, on },
-    })
+    const r = await endMessWithin(tx, tenant, actor, studentId, (own ? null : d.on) ?? null, billed, true)
     return {
-      id: sub.id,
-      endedOn: on,
-      invoiced,
-      notice: `Ended.${invoiced.length ? ` Already invoiced for ${invoiced.join(', ')}: those days stay billed, and Fees has no credit for them yet (NEW-102).` : ''}`,
+      id: r!.id,
+      endedOn: r!.endedOn,
+      invoiced: r!.invoiced,
+      notice: `Ended.${r!.invoiced.length ? ` Already invoiced for ${r!.invoiced.join(', ')}: those days stay billed; an administrator can credit them from Fees.` : ''}`,
     }
   })
+}
+
+/**
+ * Ends a resident's open plan in the caller's transaction: the plan's Fees charge shrinks to the days used, and rebates
+ * not yet posted are cancelled or cut at the end. `strict` is the resident's or warden's own request (a future day, a
+ * missing plan and a date before the start are refused); the other is a bed being vacated (NEW-361), which ends whatever
+ * plan there is and says nothing if there is none.
+ */
+export async function endMessWithin(tx: Tx, tenant: string, actor: Actor, studentId: string, wanted: string | null, billed: boolean, strict: boolean) {
+  await lockStudent(tx, studentId)
+  const [sub] = (await tx.execute(sql`
+    select s.id, s.student_id as "studentId", s.from_on::text as "fromOn", p.name as "planName", p.monthly_fee_paise::int as fee
+      from hostel_mess_subscriptions s join hostel_mess_plans p on p.id = s.plan_id
+     where s.student_id = ${studentId} and s.to_on is null for update of s`)).rows as { id: string; studentId: string; fromOn: string; planName: string; fee: number }[]
+  if (!sub) {
+    if (strict) throw new HostelError(404, 'no_subscription', 'no open mess plan')
+    return null
+  }
+  let on = wanted ?? (await localToday(tx, tenant))
+  if (strict) {
+    if (on < sub.fromOn) throw new HostelError(400, 'bad_date', 'a plan cannot end before it starts')
+    if (on > (await localToday(tx, tenant))) throw new HostelError(400, 'bad_date', 'a plan cannot be ended on a day that has not come')
+  } else if (on < sub.fromOn) on = sub.fromOn
+  await tx.execute(sql`update hostel_mess_subscriptions set to_on = ${on}::date where id = ${sub.id}`)
+  await cutRebatesAt(tx, sub.id, on)
+  const invoiced = billed ? (await endStayWithin(tx, tenant, actor.id, { ...stayOfSub({ ...sub, toOn: on }, 0), until: on })).invoiced : []
+  await audit(tx, {
+    institutionId: tenant,
+    actorId: actor.id,
+    actorEmail: actor.email ?? null,
+    moduleId: MODULE,
+    action: 'hostel.mess_ended',
+    entity: 'hostel_mess_subscriptions',
+    entityId: sub.id,
+    reason: strict ? 'mess plan ended' : 'mess plan ended with the bed',
+    detail: { studentId, on },
+  })
+  return { id: sub.id, endedOn: on, invoiced }
+}
+
+/** Rebates not yet posted that run past the plan's last day: cancelled when they start at or after it, cut to the day before when they straddle it (D1379 revised). */
+async function cutRebatesAt(tx: Tx, subscriptionId: string, end: string) {
+  await tx.execute(sql`
+    update hostel_mess_rebates set status = 'cancelled', amount_paise = null, decision_note = 'the mess plan ended on ' || ${end}
+     where subscription_id = ${subscriptionId} and status in ('requested', 'approved') and posted_at is null and from_on >= ${end}::date`)
+  await tx.execute(sql`
+    update hostel_mess_rebates set to_on = (${end}::date - 1)
+     where subscription_id = ${subscriptionId} and status in ('requested', 'approved') and posted_at is null and to_on >= ${end}::date`)
 }
 
 /** The resident's own plan and what they may do with it. */
@@ -506,7 +530,10 @@ export async function chargeMessTerm(actor: Actor, input: unknown) {
     const subs = (await tx.execute(sql`
       select s.id, s.student_id as "studentId", s.from_on::text as "fromOn", s.to_on::text as "toOn", p.name as "planName", p.monthly_fee_paise::int as fee
         from hostel_mess_subscriptions s join hostel_mess_plans p on p.id = s.plan_id
-       where s.from_on <= ${term.endsOn}::date and (s.to_on is null or s.to_on > ${term.startsOn}::date)`)).rows as {
+       where s.from_on <= ${term.endsOn}::date and (s.to_on is null or s.to_on > ${term.startsOn}::date)
+         -- a resident with no bed in the term is not billed for the mess (NEW-361)
+         and exists (select 1 from hostel_allocations a where a.student_id = s.student_id
+                      and a.allocated_on <= ${term.endsOn}::date and (a.vacated_on is null or a.vacated_on > ${term.startsOn}::date))`)).rows as {
       id: string; studentId: string; fromOn: string; toOn: string | null; planName: string; fee: number
     }[]
     let charged = 0

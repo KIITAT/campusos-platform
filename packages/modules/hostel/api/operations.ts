@@ -21,6 +21,7 @@ import {
 import { manifest as attendanceManifest } from '@campusos/module-attendance/manifest'
 import { manifest as hostelManifest } from '../manifest'
 import { allocations, blocks, checkIns, leaves, rooms, visitors } from '../schema'
+import { endMessWithin } from './mess'
 import { localParts, nightOf, zoneIn } from './clock'
 import { derivePresence } from './presence-rules'
 import { assertBlockInScope, assertStudentInScope, blockSql, requireScope, requireUnrestricted, scopeSql } from './scope'
@@ -375,7 +376,13 @@ export async function vacate(actor: Actor, input: unknown) {
   const tenant = requireWarden(actor)
   const d = vacateSchema.parse(input)
   const billed = await feesOn(tenant)
-  return withTenant(tenant, (tx) => vacateWithin(tx, tenant, actor, d, billed))
+  return withTenant(tenant, async (tx) => {
+    const row = await vacateWithin(tx, tenant, actor, d, billed)
+    // A resident with no bed left has no mess plan either (NEW-361). A move to another bed goes through vacateWithin and keeps it.
+    const [still] = (await tx.execute(sql`select 1 from hostel_allocations where student_id = ${row.studentId} and vacated_on is null limit 1`)).rows
+    if (!still) await endMessWithin(tx, tenant, actor, row.studentId, row.vacatedOn, billed, false)
+    return row
+  })
 }
 
 /** The vacate in the caller's transaction (P2-22d). */
