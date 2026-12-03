@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, notLike, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, notLike, sql } from 'drizzle-orm'
 import { audit, auditLog, users, withIdempotencyKey, withTenant } from '@campusos/db'
 import {
   assertCanAccessStudent,
@@ -20,7 +20,9 @@ import {
   feeItems,
   feePayments,
   feeRefunds,
+  chargeCreditNotes,
   feeWaivers,
+  invoiceStudentCharges,
   receiptCounters,
   receiptSeries,
   studentCharges,
@@ -888,6 +890,7 @@ async function issueChunk(
           ),
         )
     }
+    await linkInvoiceChargesWithin(tx, tenant, issued, priced)
     await notify(tx, tenant, {
       userIds: issuedIds,
       moduleId: 'fees',
@@ -899,6 +902,33 @@ async function issueChunk(
   }
 
   return { issued, unchanged }
+}
+
+/**
+ * Which invoice billed which of the student's own charges (P1-03f, decision
+ * 1122): one row per charge each issued invoice priced, older stamped charges
+ * carried again included. A credit note is attributed through it. Only charges
+ * that now carry the stamp and are not cancelled are linked: one cancelled
+ * while the chunk ran was not billed (NEW-91), and the table refuses it.
+ */
+export async function linkInvoiceChargesWithin(
+  tx: Tx,
+  tenant: string,
+  issued: IssuedInvoice[],
+  priced: ReadonlyMap<string, { chargeIds: string[] }>,
+): Promise<void> {
+  const pairs = issued.flatMap((i) => (priced.get(i.studentId)?.chargeIds ?? []).map((chargeId) => ({ invoiceId: i.invoiceId, chargeId })))
+  if (pairs.length === 0) return
+  const billed = new Set(
+    (
+      await tx
+        .select({ id: studentCharges.id })
+        .from(studentCharges)
+        .where(and(inArray(studentCharges.id, [...new Set(pairs.map((p) => p.chargeId))]), isNotNull(studentCharges.invoicedAt), isNull(studentCharges.cancelledAt)))
+    ).map((r) => r.id),
+  )
+  const rows = pairs.filter((p) => billed.has(p.chargeId)).map((p) => ({ institutionId: tenant, ...p }))
+  if (rows.length > 0) await tx.insert(invoiceStudentCharges).values(rows).onConflictDoNothing()
 }
 
 /**
@@ -974,6 +1004,9 @@ export async function refundPayment(actor: Actor, input: unknown) {
 type RefundInput = ReturnType<typeof refundPaymentSchema.parse>
 
 async function refundWithin(tx: Tx, tenant: string, actor: Actor, data: RefundInput) {
+  // The term's issue lock first, as a payment and a credit take it: two refunds of one student's credit, against two receipts, take turns.
+  const [seen] = await tx.select({ termId: feePayments.termId }).from(feePayments).where(eq(feePayments.id, data.paymentId))
+  if (seen) await lockTermIssue(tx, seen.termId)
   // Locked: a refund and a void of one receipt take turns (D7).
   const [payment] = await tx
     .select()
@@ -1000,6 +1033,18 @@ async function refundWithin(tx: Tx, tenant: string, actor: Actor, data: RefundIn
       'refund_exceeds_payment',
       `receipt ${payment.receiptNo} has ${payment.amountPaise - already} paise left to refund`,
     )
+  }
+
+  // Where the term carries a credit note (P1-03f review), money goes back only as far as the student holds credit: the note
+  // leaves an overpayment, and that overpayment is not refunded twice, whichever receipt it is refunded against. A refund of
+  // a receipt in a term with no note keeps its old rule (the debt comes back on), which the office relies on.
+  const [noted] = (await tx.execute(sql`select 1 from fee_charge_credit_notes where student_id = ${payment.studentId} and term_id = ${payment.termId}::uuid limit 1`)).rows
+  if (noted) {
+    const [posted] = (await tx.execute(sql`select * from (${postedSql({ termId: payment.termId, studentId: payment.studentId })}) p`)).rows
+    const held = Math.max(0, -postedOf(posted as Record<string, unknown> | undefined).balancePaise)
+    if (data.amount > held) {
+      throw new FeeError(409, 'refund_exceeds_credit', `the student holds ${rupees(held)} of credit for this term, which is all that can be refunded`)
+    }
   }
 
   const [row] = await tx
@@ -1188,6 +1233,17 @@ export async function chargesFor(tx: Tx, studentId: string, termId: string) {
   ]
 }
 
+/** The credit notes of one student for one term, newest first, for their ledger (decision 1141): no reason, no approver. */
+async function chargeCreditNotesOf(tx: Tx, studentId: string, termId: string) {
+  const rows = await tx
+    .select({ id: chargeCreditNotes.id, label: studentCharges.label, amountPaise: chargeCreditNotes.amountPaise, issuedAt: chargeCreditNotes.issuedAt })
+    .from(chargeCreditNotes)
+    .innerJoin(studentCharges, eq(studentCharges.id, chargeCreditNotes.chargeId))
+    .where(and(eq(chargeCreditNotes.studentId, studentId), eq(chargeCreditNotes.termId, termId)))
+    .orderBy(desc(chargeCreditNotes.postingDate), desc(chargeCreditNotes.id))
+  return rows.map((r) => ({ id: r.id, chargeLabel: r.label, amountPaise: r.amountPaise, issuedAt: r.issuedAt.toISOString() }))
+}
+
 export async function studentLedger(
   actor: Actor,
   studentId: string,
@@ -1265,6 +1321,7 @@ export async function studentLedger(
       notYetInvoicedPaise: Math.max(0, listed - unposted - p.invoicedPaise),
       overduePaise: Number(od?.overdue_paise ?? 0),
       invoicedAt: invoice?.issuedAt.toISOString() ?? null,
+      creditNotes: await chargeCreditNotesOf(tx, studentId, termId),
     }
   })
 }

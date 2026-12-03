@@ -208,6 +208,8 @@ test('the departure notice does not send the office to a waiver Fees cannot gran
   assert.deepEqual(out.invoiced, ['T1'])
   assert.doesNotMatch(out.notice, /waiver/i)
   assert.match(out.notice, /T1/)
+  assert.match(out.notice, /credit note in Fees/)
+  assert.equal(out.link, '/m/fees/student-charges')
 })
 
 test('a fee left blank on the form clears the price, as the form adapter sends it (review HIGH 6)', async () => {

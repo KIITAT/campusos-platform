@@ -143,7 +143,7 @@ export async function chargeLateFees(actor: Actor, tx: Tx) {
         due as (
           select student_id, net, due_on is not null as dated, greatest(due_on, invoiced_on) as due_on
             from lines where invoiced_on is not null),
-        posted as (${postedSql({ termId })}),
+        posted as (${postedSql({ termId, includeChargeNotes: false })}),
         slabs as (
           select distinct d.student_id, r.id as rule_id, r.amount_paise, d.due_on, d.due_on + r.after_days::int as cutoff
             from due d join fee_late_fees r on r.term_id = ${termId}::uuid
@@ -169,6 +169,12 @@ export async function chargeLateFees(actor: Actor, tx: Tx) {
             from slabs s join fee_payments p on p.student_id = s.student_id and p.term_id = ${termId}::uuid and p.status = 'live'
             join fee_refunds r on r.payment_id = p.id and (r.refunded_at at time zone ${tz})::date <= s.cutoff
            group by s.student_id, s.rule_id, s.due_on),
+        noted as (
+          -- A charge credit note counts against a slab only if posted by that student's own cutoff (P1-03f, decision 1127).
+          select s.student_id, s.rule_id, s.due_on, sum(n.amount_paise)::bigint as noted
+            from slabs s join fee_charge_credit_notes n on n.student_id = s.student_id and n.term_id = ${termId}::uuid
+             and n.posting_date <= s.cutoff
+           group by s.student_id, s.rule_id, s.due_on),
         owed_at_day as (
           select distinct on (s.student_id, s.rule_id, s.due_on) s.student_id, s.rule_id, s.due_on, e.dues
             from slabs s
@@ -193,7 +199,8 @@ export async function chargeLateFees(actor: Actor, tx: Tx) {
             left join paid pd on pd.student_id = x.student_id and pd.rule_id = x.rule_id and pd.due_on = x.due_on
             left join claimed cl on cl.student_id = x.student_id and cl.rule_id = x.rule_id and cl.due_on = x.due_on
             left join refunded rf on rf.student_id = x.student_id and rf.rule_id = x.rule_id and rf.due_on = x.due_on
-           where least(b.invoiced_paise - b.waived_paise, x.scheduled, o.owed) - b.credited_paise
+            left join noted nt on nt.student_id = x.student_id and nt.rule_id = x.rule_id and nt.due_on = x.due_on
+           where least(b.invoiced_paise - b.waived_paise, x.scheduled, o.owed) - b.credited_paise - coalesce(nt.noted, 0)
                  - coalesce(pd.paid, 0) - coalesce(cl.claimed, 0) + coalesce(rf.refunded, 0) > 0),
         removed as (
           update fee_student_charges c set cancelled_at = now(), cancel_reason = ${LATE_FEE_RECOUNT}
