@@ -3,8 +3,10 @@ import {
   bigint,
   boolean,
   check,
+  customType,
   date,
   index,
+  integer,
   jsonb,
   pgEnum,
   pgTable,
@@ -474,3 +476,130 @@ export type Allocation = typeof allocations.$inferSelect
 export type CheckIn = typeof checkIns.$inferSelect
 export type Leave = typeof leaves.$inferSelect
 export type Visitor = typeof visitors.$inferSelect
+
+// --- maintenance tickets (P2-22c) -------------------------------------------
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' })
+
+/** A tenant's override of a ticket category's service times; the defaults live in code (D1372). */
+export const ticketCategories = pgTable(
+  'hostel_ticket_categories',
+  {
+    institutionId: tenantId(),
+    code: text().notNull(),
+    label: text().notNull(),
+    resolveMinutes: integer('resolve_minutes').notNull(),
+    escalateAfterMinutes: integer('escalate_after_minutes').notNull(),
+    active: boolean().notNull().default(true),
+  },
+  (t) => [
+    primaryKey({ columns: [t.institutionId, t.code] }),
+    check('hostel_ticket_categories_code', sql`code ~ '^[a-z][a-z_]{1,29}$'`),
+    check('hostel_ticket_categories_label', sql`length(trim(label)) between 2 and 60`),
+    check('hostel_ticket_categories_times', sql`resolve_minutes between 30 and 43200 and escalate_after_minutes between 15 and resolve_minutes`),
+    tenantPolicy('hostel_ticket_categories'),
+  ],
+)
+
+/** One maintenance ticket: a room or a common area, with a service time and a level in the escalation chain (D1370, D1371). */
+export const tickets = pgTable(
+  'hostel_tickets',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    category: text().notNull(),
+    priority: text().notNull().default('normal'),
+    title: text().notNull(),
+    description: text().notNull(),
+    raisedBy: text('raised_by').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    studentId: text('student_id').references(() => users.id, { onDelete: 'cascade' }),
+    blockId: uuid('block_id').notNull().references(() => blocks.id, { onDelete: 'cascade' }),
+    roomId: uuid('room_id').references(() => rooms.id, { onDelete: 'set null' }),
+    floor: smallint().notNull(),
+    status: text().notNull().default('open'),
+    level: smallint().notNull().default(0),
+    assignedTo: text('assigned_to').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    dueAt: timestamp('due_at', { withTimezone: true }).notNull(),
+    levelDueAt: timestamp('level_due_at', { withTimezone: true }).notNull(),
+    acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true }),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+    resolutionNote: text('resolution_note'),
+    closedReason: text('closed_reason'),
+    rating: smallint(),
+    ratingComment: text('rating_comment'),
+    reopenCount: smallint('reopen_count').notNull().default(0),
+  },
+  (t) => [
+    index('hostel_tickets_active').on(t.institutionId, t.levelDueAt).where(sql`status in ('open', 'acknowledged', 'in_progress')`),
+    index('hostel_tickets_place').on(t.blockId, t.floor, t.status),
+    index('hostel_tickets_room').on(t.roomId).where(sql`status not in ('closed', 'cancelled')`),
+    index('hostel_tickets_person').on(t.raisedBy),
+    index('hostel_tickets_student').on(t.studentId),
+    index('hostel_tickets_resolved').on(t.resolvedAt).where(sql`status = 'resolved'`),
+    check('hostel_tickets_priority', sql`priority in ('low', 'normal', 'high', 'urgent')`),
+    check('hostel_tickets_status', sql`status in ('open', 'acknowledged', 'in_progress', 'resolved', 'closed', 'cancelled')`),
+    check('hostel_tickets_level', sql`level between 0 and 4`),
+    check('hostel_tickets_title', sql`length(trim(title)) between 3 and 120`),
+    check('hostel_tickets_description', sql`length(trim(description)) between 5 and 2000`),
+    check('hostel_tickets_resolved', sql`status <> 'resolved' or (resolved_at is not null and resolution_note is not null)`),
+    check('hostel_tickets_closed', sql`(status in ('closed', 'cancelled')) = (closed_at is not null and closed_reason is not null)`),
+    check('hostel_tickets_closed_reason', sql`closed_reason is null or closed_reason in ('confirmed', 'auto', 'cancelled')`),
+    check('hostel_tickets_rating', sql`rating is null or (rating between 1 and 5 and closed_reason is not distinct from 'confirmed')`),
+    check('hostel_tickets_rating_comment', sql`rating_comment is null or (rating is not null and length(rating_comment) <= 500)`),
+    tenantPolicy('hostel_tickets'),
+  ],
+)
+
+/** Append-only history of a ticket (D1382); a trigger refuses edits and deletes. */
+export const ticketEvents = pgTable(
+  'hostel_ticket_events',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    ticketId: uuid('ticket_id').notNull().references(() => tickets.id, { onDelete: 'cascade' }),
+    at: timestamp({ withTimezone: true }).notNull().defaultNow(),
+    actorId: text('actor_id').references(() => users.id, { onDelete: 'set null' }),
+    kind: text().notNull(),
+    fromLevel: smallint('from_level'),
+    toLevel: smallint('to_level'),
+    fromStatus: text('from_status'),
+    toStatus: text('to_status'),
+    reason: text(),
+    detail: jsonb().notNull().default({}),
+  },
+  (t) => [
+    index('hostel_ticket_events_ticket').on(t.ticketId, t.at),
+    check(
+      'hostel_ticket_events_kind',
+      sql`kind in ('created', 'acknowledged', 'status_changed', 'assigned', 'escalated_manual', 'escalated_auto', 'sla_breached_final', 'resolved', 'reopened', 'cancelled', 'rated', 'closed', 'photo_added')`,
+    ),
+    check('hostel_ticket_events_reason', sql`reason is null or length(reason) between 3 and 500`),
+    tenantPolicy('hostel_ticket_events'),
+  ],
+)
+
+/** A photo of the fault, kept in the database like a notice attachment (D1381). */
+export const ticketPhotos = pgTable(
+  'hostel_ticket_photos',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    ticketId: uuid('ticket_id').notNull().references(() => tickets.id, { onDelete: 'cascade' }),
+    name: text().notNull(),
+    type: text().notNull(),
+    size: integer().notNull(),
+    sha256: text().notNull(),
+    content: bytea().notNull(),
+    addedBy: text('added_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('hostel_ticket_photos_ticket').on(t.ticketId),
+    check('hostel_ticket_photos_type', sql`type in ('image/png', 'image/jpeg')`),
+    check('hostel_ticket_photos_size', sql`size = octet_length(content) and size between 1 and 5242880`),
+    check('hostel_ticket_photos_name', sql`length(trim(name)) between 1 and 200`),
+    tenantPolicy('hostel_ticket_photos'),
+  ],
+)
