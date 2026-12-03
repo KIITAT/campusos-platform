@@ -172,6 +172,24 @@ export const voidInvoiceSchema = z
   })
   .meta({ id: 'FeeInvoiceVoid' })
 
+/** A credit note against one invoiced student charge (NEW-102, decisions 1120-1121). */
+export const chargeCreditSchema = z
+  .object({
+    chargeId: uuid,
+    amount: positiveRupees.refine((p) => Number.isSafeInteger(p), 'not a valid rupee amount'),
+    reason: z.string().trim().min(5).max(240),
+  })
+  .meta({ id: 'FeeChargeCredit' })
+
+/** A request to void a receipt that was reversed free-hand in Finance (NEW-92, decisions 1131-1133). */
+export const receiptRepairRequestSchema = z
+  .object({ paymentId: uuid, reason: z.string().trim().min(5).max(240) })
+  .meta({ id: 'FeeReceiptRepairRequest' })
+
+export const receiptRepairDecisionSchema = z
+  .object({ repairId: uuid, decision: z.enum(['applied', 'rejected']), reason: z.string().trim().min(5).max(240) })
+  .meta({ id: 'FeeReceiptRepairDecision' })
+
 // --- reads -----------------------------------------------------------------
 
 export const ledgerLineSchema = z
@@ -228,6 +246,8 @@ export const studentLedgerSchema = z
     overduePaise: z.number().int(),
     /** Null until the term's charges have been issued to this student. */
     invoicedAt: z.string().nullable(),
+    /** Credit notes against invoiced charges, newest first: no reason, no approver. */
+    creditNotes: z.array(z.object({ id: uuid, chargeLabel: z.string(), amountPaise: z.number().int(), issuedAt: z.string() })),
   })
   .meta({ id: 'FeeStudentLedger' })
 

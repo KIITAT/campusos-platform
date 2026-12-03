@@ -156,6 +156,8 @@ test('the release notice does not send the office to a waiver Fees cannot grant 
   const out = await release(c.admin, { assignmentId: a.id, reason: 'moved closer to campus' })
   assert.deepEqual(out.invoiced, ['T1'])
   assert.doesNotMatch(out.notice, /waiver/i)
+  assert.match(out.notice, /credit note in Fees/)
+  assert.equal(out.link, '/m/fees/student-charges')
 })
 
 test('a route fee left blank on the form clears the price, as the form adapter sends it (review HIGH 6)', async () => {

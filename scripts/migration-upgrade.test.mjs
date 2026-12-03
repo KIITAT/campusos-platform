@@ -97,6 +97,7 @@ const NEW_FILES = new Set([
   'ceremonies/0001_transfer_certificates.sql',
   'documents/0000_document_store.sql',
   'examinations/0008_issued_report_cards.sql',
+  'fees/0014_charge_credit_notes_and_receipt_repairs.sql',
   'library/0005_library_sessions.sql',
   'hostel/0004_presence_and_curfew.sql',
   'hostel/0005_warden_portal.sql',
@@ -253,7 +254,8 @@ test('the P0-01 migrations apply as an upgrade over every module (DATA-03, AUD-0
       // P0-01's two guards, then P0-02's salt and seal.
       gist: 1, triggers: 4, gates: 2,
       app_reads_sessions: false, app_updates_audit: false,
-      no_action: 16,
+      // fee_charge_credit_notes.student_id joined the fee ones (P1-03f).
+      no_action: 17,
     })
   })
 })
