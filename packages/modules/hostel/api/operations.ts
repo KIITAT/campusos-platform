@@ -391,6 +391,8 @@ export async function vacateWithin(
       .select()
       .from(allocations)
       .where(eq(allocations.id, d.allocationId))
+      // Locked, so a swap or a second vacate of the same bed takes its turn and is then refused below (NEW-363).
+      .for('update')
     if (!row) throw new HostelError(404, 'no_such_allocation', 'no such allocation')
     if (actor.role === 'hostel_staff') {
       const [r] = await tx.select({ blockId: rooms.blockId, floor: rooms.floor }).from(rooms).where(eq(rooms.id, row.roomId))
@@ -413,8 +415,9 @@ export async function vacateWithin(
     const [updated] = await tx
       .update(allocations)
       .set({ vacatedOn: d.vacatedOn ?? (await localToday(tx, tenant)) })
-      .where(eq(allocations.id, d.allocationId))
+      .where(and(eq(allocations.id, d.allocationId), isNull(allocations.vacatedOn)))
       .returning()
+    if (!updated) throw new HostelError(409, 'already_vacated', 'already vacated')
 
     // Charges not yet invoiced shrink to the nights used (ACC-28, decision 575),
     // each at the fee it was raised at, so a changed or cleared tariff does not matter.
