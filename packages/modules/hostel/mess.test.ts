@@ -262,3 +262,27 @@ test('a warden whose scope is another block cannot subscribe, decide a rebate or
   assert.equal((await listRebates(w2)).length, 0)
   assert.equal((await mealCounts(w2, { date: '2026-04-09' })).meals[1]!.expected, 0)
 })
+
+test('plans of one student cannot overlap, however the dates were reached (NEW-360)', async () => {
+  const c = await campus()
+  await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' })
+  await endSubscription(c.warden, { studentId: c.s1.id, on: '2026-04-01' })
+  // Backdated into the plan that was ended: refused, and nothing is charged twice.
+  await assert.rejects(subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-02-01' }), (e) => code(e) === 'overlaps')
+  await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-04-01' })
+  assert.equal((await charges(c.id)).filter((r) => !r.cancelled_at).length, 2)
+  // The database refuses it too, whatever path wrote the row.
+  await assert.rejects(
+    withTenant(c.id, (tx) =>
+      tx.execute(sql`insert into hostel_mess_subscriptions (institution_id, student_id, plan_id, from_on, to_on)
+                     values (${c.id}, ${c.s1.id}, ${c.plan.id}, '2026-03-10', '2026-03-20')`),
+    ),
+    /no_overlap|exclusion/,
+  )
+})
+
+test('a plan cannot be ended on a day that has not come (NEW-360)', async () => {
+  const c = await campus()
+  await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' })
+  await assert.rejects(endSubscription(c.warden, { studentId: c.s1.id, on: '2099-01-01' }), (e) => code(e) === 'bad_date')
+})
