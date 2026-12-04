@@ -120,3 +120,39 @@ test('roles outside the declared set are refused on every source', async () => {
   await assert.rejects(() => listScholarships(c.staff))
   await assert.rejects(() => listFeeItems(c.student))
 })
+
+test('NEW-410: a named year or category still pays the general lines, with the most specific line per label', async () => {
+  const c = await campus('60000', true) // Tuition 60000 and Library 2500 general, Tuition 55000 (2025, ews)
+  await createFeeItem(c.admin, { programId: (await listFeeItems(c.staff))[0]!.programId, termId: c.termId, label: 'Exam', amount: '4000' })
+  const raw = await listFeeItems(c.staff)
+  const sum = (r: { rows: unknown[][] }) => r.rows.reduce((s, x) => s + (x[3] as number), 0)
+  const byYear = project('fees_items', raw, { termCode: 'AUT26', admissionYear: 2025, category: 'ews' })
+  assert.equal(byYear.complete, true)
+  assert.equal(sum(byYear), 6_150_000)
+  assert.deepEqual(byYear.rows.map((r) => r[2]).sort(), ['Exam', 'Library', 'Tuition'])
+})
+
+test('NEW-410: year alone resolves when no category line competes, and category alone likewise', async () => {
+  const c = await campus('60000')
+  const programId = (await listFeeItems(c.staff))[0]!.programId
+  await createFeeItem(c.admin, { programId, termId: c.termId, label: 'Exam', amount: '4000' })
+  await createFeeItem(c.admin, { programId, termId: c.termId, label: 'Tuition', amount: '55000', admissionYear: 2025 })
+  const sum = (r: { rows: unknown[][] }) => r.rows.reduce((s, x) => s + (x[3] as number), 0)
+  const byYear = project('fees_items', await listFeeItems(c.staff), { termCode: 'AUT26', admissionYear: 2025 })
+  assert.equal(byYear.complete, true)
+  assert.equal(sum(byYear), 6_150_000)
+  const d = await campus('60000')
+  const pid = (await listFeeItems(d.staff))[0]!.programId
+  await createFeeItem(d.admin, { programId: pid, termId: d.termId, label: 'Exam', amount: '4000' })
+  await createFeeItem(d.admin, { programId: pid, termId: d.termId, label: 'Tuition', amount: '55000', category: 'ews' })
+  const byCat = project('fees_items', await listFeeItems(d.staff), { termCode: 'AUT26', category: 'EWS' })
+  assert.equal(byCat.complete, true)
+  assert.equal(sum(byCat), 6_150_000)
+})
+
+test('NEW-410: a variant on the dimension the question did not name leaves the answer incomplete', async () => {
+  const c = await campus('60000', true) // the only variant has a year and a category
+  const out = project('fees_items', await listFeeItems(c.staff), { termCode: 'AUT26', admissionYear: 2025 })
+  assert.equal(out.complete, false)
+  assert.equal(out.total, undefined)
+})
