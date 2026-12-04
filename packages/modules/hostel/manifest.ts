@@ -1,4 +1,5 @@
 import type { ModuleManifest } from '@campusos/module-framework'
+import { aiTools } from './ai-tools'
 
 export const manifest: ModuleManifest = {
   id: 'hostel',
@@ -35,5 +36,6 @@ export const manifest: ModuleManifest = {
   ],
 
   routeRoles: true,
+  aiTools,
   apiBasePath: '/api/v1/modules/hostel',
 }
