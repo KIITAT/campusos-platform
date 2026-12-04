@@ -1,3 +1,4 @@
+-- campusos:contract the TRUNCATE revoke applies to the table this file creates; no existing code uses it
 -- P2-25a1: audit trail of the on-prem assistant (one row per question, tool
 -- read and answer; commitments only, never prompts or results). New objects
 -- only, so no existing row can violate anything.
