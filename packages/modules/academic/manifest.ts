@@ -1,4 +1,5 @@
 import type { ModuleManifest } from '@campusos/module-framework'
+import { aiTools } from './ai-tools'
 
 /**
  * Bundled base, not a paid add-on -- but structured as an ordinary module so
@@ -63,6 +64,7 @@ export const manifest: ModuleManifest = {
   ],
 
   routeRoles: true,
+  aiTools,
 
   apiBasePath: '/api/v1/modules/academic',
 

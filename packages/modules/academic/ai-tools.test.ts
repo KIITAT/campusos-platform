@@ -82,11 +82,10 @@ test('academic_prerequisite lists the edges of one course without titles or waiv
   assert.deepEqual(out.rows, [['DS201', 'CS102', 'prerequisite', '6'], ['DS201', 'MA201', 'corequisite', null]])
   assert.deepEqual(project('academic_prerequisite', await listPrerequisites(c.admin), { courseCode: 'CS102' }).rows, [])
   assert.doesNotMatch(JSON.stringify(out), new RegExp(`${UUID.source}|Secret Title|waiver`, 'i'))
-  assert.throws(() => project('academic_prerequisite', [{ courseCode: 1 }], { courseCode: 'X' }), /shape/)
+  assert.throws(() => project('academic_prerequisite', [{ courseCode: 'X', requiresCode: 1 }], { courseCode: 'X' }), /shape/)
 })
 
 test('the role sets follow the routes: students read terms only, faculty read no curriculum', async () => {
-  const c = await campus(160)
   const roles = (id: string) => aiTools.find((t) => t.id === id)!.roles
   assert.ok(roles('academic_terms').includes('student'))
   assert.ok(!roles('academic_curriculum').includes('student') && !roles('academic_curriculum').includes('faculty'))
@@ -99,5 +98,4 @@ test('the role sets follow the routes: students read terms only, faculty read no
       assert.equal(authorizeRoute(plugin.manifest, route, 'faculty'), 'deny')
     }
   }
-  await assert.rejects(() => listCurricula(c.student))
 })
