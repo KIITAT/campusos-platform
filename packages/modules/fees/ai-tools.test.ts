@@ -156,3 +156,12 @@ test('NEW-410: a variant on the dimension the question did not name leaves the a
   assert.equal(out.complete, false)
   assert.equal(out.total, undefined)
 })
+
+test('NEW-419: labels that differ only in case are different charges, as in the ledger', async () => {
+  const c = await campus('60000') // Tuition 60000 general, Library 2500
+  const programId = (await listFeeItems(c.staff))[0]!.programId
+  await createFeeItem(c.admin, { programId, termId: c.termId, label: 'tuition', amount: '55000', admissionYear: 2025 })
+  const out = project('fees_items', await listFeeItems(c.staff), { termCode: 'AUT26', admissionYear: 2025, category: 'general' })
+  assert.deepEqual(out.rows.map((r) => r[2]).sort(), ['Library', 'Tuition', 'tuition'])
+  assert.equal(out.rows.reduce((s, x) => s + (x[3] as number), 0), 6_000_000 + 250_000 + 5_500_000)
+})
