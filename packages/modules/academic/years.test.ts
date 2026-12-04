@@ -30,10 +30,10 @@ test('years lists terms newest first and marks the current one', async () => {
   await setCurrentTerm(admin, { termId: newer.id })
 
   const route = plugin.routes.find((r) => r.method === 'GET' && r.path === '/years')!
-  const rows = (await route.handler(student, new Request('http://x/years'))) as { id: string; label: string; current: boolean }[]
+  const rows = (await route.handler(student, new Request('http://x/years'))) as { id: string; code: string; label: string; current: boolean }[]
   assert.deepEqual(rows, [
-    { id: newer.id, label: 'Year 2026-27', current: true },
-    { id: older.id, label: 'Year 2025-26', current: false },
+    { id: newer.id, code: 'T2026', label: 'Year 2026-27', current: true },
+    { id: older.id, code: 'T2025', label: 'Year 2025-26', current: false },
   ])
   assert.equal(authorizeRoute(plugin.manifest, route, 'student'), 'allow')
   assert.equal(authorizeRoute(plugin.manifest, route, 'parent'), 'deny')

@@ -107,7 +107,17 @@ export const paths = {
   },
   [`${base}/years`]: {
     get: {
-      summary: "The institution's terms, newest first, as { id, label, current }: what the desktop client's year selector shows",
+      summary: "The institution's terms, newest first, as { id, code, label, current }: what the desktop client's year selector shows",
+      tags: ['academic'],
+      responses: {
+        '200': { description: 'OK' },
+        '403': { description: 'Module not enabled for this institution', content: { 'application/json': { schema: errorRef } } },
+      },
+    },
+  },
+  [`${base}/term-codes`]: {
+    get: {
+      summary: 'Each term as { code, label, current }: the vocabulary the on-premises assistant host reads to turn a season into a term code',
       tags: ['academic'],
       responses: {
         '200': { description: 'OK' },

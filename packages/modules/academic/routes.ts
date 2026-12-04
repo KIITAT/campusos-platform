@@ -26,6 +26,7 @@ import {
   createRequirement,
   createSlot,
   createTerm,
+  listTermCodes,
   listYears,
   checkEligibility,
   correctCompletion,
@@ -69,6 +70,7 @@ export const routes: PluginRoute[] = [
   post('/offerings', createOffering),
   post('/slots', createSlot),
   { method: 'GET', path: '/years', handler: (actor) => listYears(actor as Actor) },
+  { method: 'GET', path: '/term-codes', handler: (actor) => listTermCodes(actor as Actor) },
   { method: 'GET', path: '/timetable', handler: (actor) => getTimetable(actor as Actor) },
 
   // The registrar's half: what a degree requires, what a course requires, and

@@ -16,6 +16,7 @@ export const aiTools: readonly ToolDef[] = [
     description: 'The terms of the institution by name, and which one is current. Pass current=true for the current term only.',
     params: { current: 'code' }, required: [],
     columns: [
+      { key: 'code', label: 'Code', unit: 'text' },
       { key: 'label', label: 'Term', unit: 'text' },
       { key: 'current', label: 'Current', unit: 'boolean' },
     ],
@@ -64,7 +65,7 @@ export const projectors: Record<string, Projector> = {
   academic_terms(raw, args): Projection {
     const rows = arr(raw)
       .filter((r) => args.current === undefined || norm(args.current) !== 'true' || r.current === true)
-      .map((r): Cell[] => [str(r.label), bool(r.current)])
+      .map((r): Cell[] => [str(r.code), str(r.label), bool(r.current)])
     return { rows, complete: true, total: rows.length }
   },
 

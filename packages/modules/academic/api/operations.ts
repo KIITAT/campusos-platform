@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { users, withTenant } from '@campusos/db'
-import { ADMIN, TEACHING, type Role, type ViewerScope } from '@campusos/module-framework'
+import { ADMIN, STAFF, TEACHING, type Role, type ViewerScope } from '@campusos/module-framework'
 import {
   courses,
   departments,
@@ -181,6 +181,8 @@ export async function createTerm(actor: Actor, input: unknown) {
   }).catch((e) => rethrowConflict(e, 'invalid', 'term rejected by a constraint'))
 }
 
+const VOCABULARY_READERS: readonly Role[] = [...STAFF, 'student']
+
 /**
  * The institution's terms as the desktop's year selector reads them (P2-23,
  * W5), newest first. The module keeps no separate academic year, so a term is
@@ -190,9 +192,23 @@ export async function listYears(actor: Actor) {
   if (![...ADMIN, ...TEACHING, 'student'].includes(actor.role)) throw new AcademicError(403, 'forbidden', 'not permitted')
   if (!actor.institutionId) throw new AcademicError(400, 'no_institution', 'no institution for this session')
   const rows = await withTenant(actor.institutionId, (tx) =>
-    tx.select({ id: terms.id, label: terms.name, current: terms.isCurrent }).from(terms).orderBy(desc(terms.startsOn), desc(terms.code)),
+    tx.select({ id: terms.id, code: terms.code, label: terms.name, current: terms.isCurrent }).from(terms).orderBy(desc(terms.startsOn), desc(terms.code)),
   )
   return rows
+}
+
+/**
+ * The vocabulary the assistant host reads to turn "autumn" into a term code
+ * (P2-25a2-pre, decision 1620): code, label and current, nothing else. Every
+ * role the assistant serves may read it, because it names no person and no
+ * amount; the row level policy still scopes it to the institution.
+ */
+export async function listTermCodes(actor: Actor) {
+  if (!VOCABULARY_READERS.includes(actor.role)) throw new AcademicError(403, 'forbidden', 'not permitted')
+  if (!actor.institutionId) throw new AcademicError(400, 'no_institution', 'no institution for this session')
+  return withTenant(actor.institutionId, (tx) =>
+    tx.select({ code: terms.code, label: terms.name, current: terms.isCurrent }).from(terms).orderBy(desc(terms.startsOn), desc(terms.code)),
+  )
 }
 
 /**

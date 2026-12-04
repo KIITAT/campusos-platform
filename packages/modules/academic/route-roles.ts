@@ -1,4 +1,4 @@
-import { ADMIN, TEACHING, type Role } from '@campusos/module-framework'
+import { ADMIN, STAFF, TEACHING, type Role } from '@campusos/module-framework'
 
 /**
  * Who may call each route (decision 192). The host refuses every other role
@@ -23,6 +23,7 @@ export const routeRoles: Record<string, readonly Role[]> = {
   'POST /slots': ADMIN,
   'GET /timetable': [...TEACHING, 'student'],
   'GET /years': [...ADMIN, ...TEACHING, 'student'],
+  'GET /term-codes': [...STAFF, 'student'],
   'POST /terms/calendar': ADMIN,
   'POST /curricula': ADMIN,
   'POST /gpa-policy': ADMIN,
