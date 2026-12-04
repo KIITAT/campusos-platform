@@ -11,7 +11,7 @@ export const manifest: ModuleManifest = {
   name: 'Academic Core',
   description:
     'Departments, programmes, courses, terms, cohorts, rooms and the weekly timetable.',
-  version: '0.19.0',
+  version: '0.20.0',
   alwaysEnabled: true,
   dependsOn: [],
   pricing: { model: 'included_in_base', priceINR: null },
@@ -28,37 +28,37 @@ export const manifest: ModuleManifest = {
     {
       label: 'Timetable',
       href: '/m/academic',
-      roles: ['institution_admin', 'hod', 'faculty', 'student'],
+      roles: ['super_admin', 'institution_admin', 'hod', 'faculty', 'student'],
     },
     {
       label: 'This week',
       href: '/m/academic/week',
-      roles: ['institution_admin', 'hod', 'faculty', 'student'],
+      roles: ['super_admin', 'institution_admin', 'hod', 'faculty', 'student'],
     },
     {
       label: 'Structure',
       href: '/m/academic/structure',
-      roles: ['institution_admin', 'hod'],
+      roles: ['super_admin', 'institution_admin', 'hod'],
     },
     {
       label: 'Cohorts',
       href: '/m/academic/cohorts',
-      roles: ['institution_admin', 'hod'],
+      roles: ['super_admin', 'institution_admin', 'hod'],
     },
     {
       label: 'School promotion',
       href: '/m/academic/promotion',
-      roles: ['institution_admin'],
+      roles: ['super_admin', 'institution_admin'],
     },
     {
       label: 'Curriculum',
       href: '/m/academic/curriculum',
-      roles: ['institution_admin', 'hod'],
+      roles: ['super_admin', 'institution_admin', 'hod'],
     },
     {
       label: 'Record',
       href: '/m/academic/record',
-      roles: ['institution_admin', 'hod', 'faculty', 'student'],
+      roles: ['super_admin', 'institution_admin', 'hod', 'faculty', 'student'],
     },
   ],
 

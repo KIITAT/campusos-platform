@@ -212,3 +212,24 @@ test('hostel_discipline: RLS isolation, CHECK bounds, withdraw constraint', asyn
   await assert.rejects(withTenant(inst, (tx) => disc(tx, inst, { withdraw_reason: 'recorded in error' })))
   await withTenant(inst, (tx) => disc(tx, inst, { withdrawn_at: '2026-11-02T10:00:00Z', withdraw_reason: 'recorded in error' }))
 })
+
+test('a scoped hostel user with no rows gets a no_scope note on every page, not a thrown 403 (demo crawler: HTTP 500)', async () => {
+  const { pages } = await import('./pages')
+  await flag(true)
+  const who = staff(ids.nos)
+  for (const path of ['/', '/presence']) {
+    const page = pages.find((p) => p.path === path)
+    assert.ok(page, path)
+    const data = await page.load(who, new Request(`https://x/m/hostel${path}`))
+    assert.ok(page.sections(data).some((s) => s.kind === 'note' && /no hostel block/.test(s.text)), path)
+  }
+  await flag(false)
+})
+
+test('the presence page loads for the chief warden (the Date/string 500 of the demo crawler)', async () => {
+  const { pages } = await import('./pages')
+  const page = pages.find((p) => p.path === '/presence')!
+  const data = await page.load(staff(ids.chief), new Request('https://x/m/hostel/presence'))
+  assert.equal(data.__refused, undefined)
+  assert.ok(Array.isArray(data.open) || Array.isArray(data.cases) || Object.keys(data).length > 0)
+})

@@ -237,6 +237,11 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   hostel_messes: 'exclude',
   hostel_mess_plans: 'exclude',
   hostel_mess_menu: 'exclude',
+  hostel_tickets: 'export',
+  hostel_ticket_events: 'export',
+  hostel_ticket_categories: 'exclude',
+  // A photo is the resident's evidence; the file itself stays out of an export, its facts go in.
+  hostel_ticket_photos: { only: ['id', 'ticket_id', 'name', 'type', 'size', 'created_at'] },
 
   // hr
   hr_appraisal_feedback: 'export',

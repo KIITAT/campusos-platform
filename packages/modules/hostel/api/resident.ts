@@ -6,6 +6,8 @@ import { HostelError, requireWarden, type Actor, type Tx } from './operations'
 import { loadPolicy } from './policy'
 import { loadFacts } from './presence'
 import { derivePresence } from './presence-rules'
+import { categoryMap, refOf } from './tickets'
+import { at } from './ticket-access'
 import { assertStudentInScope, scopeOf } from './scope'
 import { recordDisciplineSchema, residentQuerySchema, withdrawDisciplineSchema, type DisciplineRow, type ResidentView } from './schemas'
 
@@ -97,6 +99,11 @@ export async function residentView(actor: Actor, input: unknown, now = new Date(
       ? ((await tx.execute(sql`select emergency_contact from academic_student_profiles where student_id = ${studentId}`)).rows as { emergency_contact: string | null }[])[0]?.emergency_contact ?? null
       : null
 
+    const issues = (await tx.execute(sql`
+      select id, category, status, due_at from hostel_tickets
+       where student_id = ${studentId} and status not in ('closed', 'cancelled') order by due_at, id`)).rows as { id: string; category: string; status: string; due_at: Date | string }[]
+    const cats = await categoryMap(tx, tenant)
+
     return {
       studentId,
       name: who.name,
@@ -111,8 +118,7 @@ export async function residentView(actor: Actor, input: unknown, now = new Date(
       discipline: { activePoints, records: records.map(row) },
       onLeaveNow: f.onLeave,
       leave,
-      // The tickets module (P2-22c) fills this; until then there is nothing to show.
-      openIssues: null,
+      openIssues: issues.map((t) => ({ id: t.id, ref: refOf(t.id), category: cats.get(t.category)?.label ?? t.category, status: t.status, dueAt: at(t.due_at).toISOString() })),
       emergencyContact: contact,
       canRecordDiscipline: await mayRecord(tx, tenant, actor, studentId),
     }

@@ -104,6 +104,7 @@ const NEW_FILES = new Set([
   'hostel/0008_mess_fixes.sql',
   'fees/0015_charge_credit_source_ref.sql',
   'hostel/0005_warden_portal.sql',
+  'hostel/0007_maintenance_tickets.sql',
 ])
 const NEW_CORE_FROM = 5
 
