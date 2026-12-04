@@ -48,7 +48,7 @@ export const aiTools: readonly ToolDef[] = [
       { key: 'minGradePoints', label: 'Minimum grade points', unit: 'text' },
     ],
     operations: ['rows', 'count'], categories: ['academic'],
-    keywords: ['prerequisite', 'prerequisites', 'corequisite', 'corequisites', 'requires', 'before', 'course'],
+    keywords: ['prerequisite', 'prerequisites', 'corequisite', 'corequisites', 'requires', 'required', 'require', 'before', 'precede', 'grade points', 'course'],
   },
 ]
 

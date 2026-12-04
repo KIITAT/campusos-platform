@@ -39,7 +39,7 @@ export const aiTools: readonly ToolDef[] = [
       { key: 'minCgpa', label: 'Minimum CGPA', unit: 'text' },
     ],
     operations: ['rows', 'count'], categories: ['fees'],
-    keywords: ['scholarship', 'scholarships', 'merit', 'need', 'waiver', 'minimum cgpa', 'eligibility', 'concession'],
+    keywords: ['scholarship', 'scholarships', 'merit', 'need', 'waiver', 'minimum cgpa', 'eligibility', 'concession', 'credits', 'minimum credits', 'bursary', 'grant', 'financial aid', 'aid'],
   },
   {
     id: 'fees_refund', module: 'fees', paths: ['/refund-rules', '/items'], roles: ADMIN, scope: 'institution',
