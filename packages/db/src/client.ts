@@ -145,6 +145,20 @@ export function withTenant<T>(
   })
 }
 
+/**
+ * For `./assistant` only: one read-only repeatable-read transaction in which
+ * every `withTenant` joins as a savepoint (`withAssistantRead`). An existing
+ * batch is refused: a read must not run inside a writer's transaction.
+ */
+export function readOnlyBatch<T>(institutionId: string, statementTimeoutMs: number, run: () => Promise<T>): Promise<T> {
+  if (batch.getStore()) return Promise.reject(new Error('an assistant read cannot start inside an outer transaction'))
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('app.institution_id', ${institutionId}, true),
+      set_config('statement_timeout', ${String(statementTimeoutMs)}, true)`)
+    return batch.run({ institutionId, tx }, run)
+  }, { isolationLevel: 'repeatable read', accessMode: 'read only' })
+}
+
 /** Runs one step of a batch in its own savepoint: a step that fails leaves no trace. */
 export type BatchStep = <R>(run: () => Promise<R>) => Promise<R>
 
