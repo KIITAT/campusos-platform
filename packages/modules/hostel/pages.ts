@@ -29,7 +29,21 @@ import {
 const WARDEN = ['institution_admin', 'super_admin', 'hostel_staff'] as const
 const ADMIN = ['institution_admin', 'super_admin'] as const
 
-export const pages: PluginPage[] = [
+/** A page whose data call is refused (403: no block assigned, out of scope) shows the reason as a note; the host would turn a throw into a 500. */
+const refusedAsNote = (page: PluginPage): PluginPage => ({
+  ...page,
+  async load(actor, req) {
+    try {
+      return await page.load(actor, req)
+    } catch (e) {
+      if ((e as { status?: unknown })?.status === 403 && e instanceof Error) return { __refused: e.message }
+      throw e
+    }
+  },
+  sections: (data) => (typeof data.__refused === 'string' ? [{ kind: 'note', tone: 'warn', text: data.__refused }] : page.sections(data)),
+})
+
+const hostelPages: PluginPage[] = [
   {
     path: '/',
     title: 'Hostel',
@@ -1404,3 +1418,5 @@ export const pages: PluginPage[] = [
   },
 
 ]
+
+export const pages: PluginPage[] = hostelPages.map(refusedAsNote)

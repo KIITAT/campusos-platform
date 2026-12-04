@@ -426,7 +426,18 @@ export async function listCases(
        order by ${sql.join(orderKeys(keys, page.dir), sql`, `)}
        limit ${page.limit + 1}`)).rows as unknown as (CaseRow & { _cursor: string[] })[]
     const n = ((await tx.execute(sql`select count(*)::int as n from hostel_curfew_cases c where ${resolvedCond}`)).rows as { n: number }[])[0]?.n ?? 0
-    return finishPage(rows, page, Number(n))
+    // db.execute hands timestamps back as strings (the drizzle pool parser); the page and CaseRow want Dates.
+    const d = (v: Date | string | null) => (v == null ? null : new Date(v))
+    const dated = rows.map((r) => ({
+      ...r,
+      curfewAt: new Date(r.curfewAt),
+      openedAt: new Date(r.openedAt),
+      nudgeAt: d(r.nudgeAt),
+      wardenAt: d(r.wardenAt),
+      guardianAt: d(r.guardianAt),
+      resolvedAt: d(r.resolvedAt),
+    }))
+    return finishPage(dated, page, Number(n))
   })
 }
 

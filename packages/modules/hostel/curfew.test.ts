@@ -506,3 +506,13 @@ test('round 2: the fallback recipients leave out an erased user', async () => {
   assert.equal((await notes(ids.w1, 'Resident not checked in')).length, 0)
   assert.equal((await notes(ids.w2, 'Resident not checked in')).length, 2)
 })
+
+test('listCases returns timestamps as Dates although db.execute hands back strings (demo crawler: /presence was a 500)', async () => {
+  await sweep(at('21:40'))
+  const [c] = (await listCases(warden(), {})).rows
+  assert.ok(c, 'an open case')
+  assert.ok(c.curfewAt instanceof Date && c.openedAt instanceof Date)
+  assert.ok(c.nudgeAt === null || c.nudgeAt instanceof Date)
+  assert.equal(c.resolvedAt, null)
+  assert.doesNotThrow(() => c.curfewAt.toISOString())
+})

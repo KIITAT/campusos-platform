@@ -426,4 +426,21 @@ const legacyPages: PluginPage[] = [
   },
 ]
 
-export const pages: PluginPage[] = [...homePages, ...accountingPages, ...reportPages, ...setupPages, ...partyPages, ...sellingPages, ...paymentPages, ...stockPages, ...buyingPages, ...assetPages, ...bankPages, ...extraReportPages, ...legacyPages.filter(page => page.path !== '/' && page.path !== '/accounts')]
+/**
+ * A page whose data call is refused (403: no storekeeper job, no officer appointment) shows that
+ * as a note. The host only knows a thrown error as a 500.
+ */
+const refusedAsNote = (page: PluginPage): PluginPage => ({
+  ...page,
+  async load(actor, req) {
+    try {
+      return await page.load(actor, req)
+    } catch (e) {
+      if ((e as { status?: unknown })?.status === 403 && e instanceof Error) return { __refused: e.message }
+      throw e
+    }
+  },
+  sections: (data) => (typeof data.__refused === 'string' ? [{ kind: 'note', tone: 'warn', text: data.__refused }] : page.sections(data)),
+})
+
+export const pages: PluginPage[] = [...homePages, ...accountingPages, ...reportPages, ...setupPages, ...partyPages, ...sellingPages, ...paymentPages, ...stockPages, ...buyingPages, ...assetPages, ...bankPages, ...extraReportPages, ...legacyPages.filter(page => page.path !== '/' && page.path !== '/accounts')].map(refusedAsNote)
