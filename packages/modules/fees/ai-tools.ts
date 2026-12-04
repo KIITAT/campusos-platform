@@ -79,7 +79,7 @@ export const projectors: Record<string, Projector> = {
     // is decided by the named dimensions; a variant on an unnamed dimension may or may not apply.
     const groups = new Map<string, Record<string, unknown>[]>()
     for (const r of arr(raw).filter(keep).filter(applies)) {
-      const k = `${norm(r.programCode)}|${norm(r.termCode)}|${norm(r.label)}`
+      const k = `${norm(r.programCode)}|${norm(r.termCode)}|${str(r.label)}` // exact label, as priceListSql
       groups.set(k, [...(groups.get(k) ?? []), r])
     }
     const spec = (r: Record<string, unknown>) => (r.category != null ? 2 : 0) + (r.admissionYear != null ? 1 : 0)
