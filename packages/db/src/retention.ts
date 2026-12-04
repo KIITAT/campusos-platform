@@ -22,6 +22,7 @@ export const RETENTION_SCHEDULE: readonly { table: string; module: string; rule:
   { table: 'sessions', module: 'core', rule: 'expired more than a day ago' },
   { table: 'verificationToken', module: 'core', rule: 'expired more than a day ago' },
   { table: 'background_jobs', module: 'core', rule: 'finished more than 90 days ago' },
+  { table: 'assistant_events', module: 'core', rule: 'older than 30 days' },
   { table: 'notifications', module: 'notices', rule: 'older than 365 days' },
   { table: 'admissions_enquiries', module: 'admissions', rule: 'no accepted application and no activity for 365 days; anonymised' },
   { table: 'hr_job_applicants', module: 'hr', rule: 'not hired, opening closed more than 365 days ago; anonymised' },
@@ -118,6 +119,28 @@ export async function* trailExport(institutionId: string): AsyncGenerator<Record
       if (rows.length < BATCH) break
       after = Number(rows[rows.length - 1]!.seq)
     }
+  }
+  yield* assistantEvents(institutionId)
+}
+
+/**
+ * The assistant's events (P2-25a1), after the trail: safe columns and the actor
+ * only, never a commitment. Not chained, so no sequence number goes in the
+ * header and recordOffboarding's check does not cover them; the caller stops
+ * new turns first (plan 4).
+ */
+async function* assistantEvents(institutionId: string): AsyncGenerator<Record<string, unknown>> {
+  let after: { turn: string; ordinal: number } | null = null
+  for (;;) {
+    const rows: Record<string, unknown>[] = (await authDb.execute<Record<string, unknown>>(sql`
+      select actor_id, turn_id, ordinal, occurred_at, kind, status, tool, source, row_count
+        from assistant_events where institution_id = ${institutionId}
+         ${after ? sql`and (turn_id, ordinal) > (${after.turn}::uuid, ${after.ordinal})` : sql``}
+       order by turn_id, ordinal limit ${BATCH}`)).rows
+    for (const row of rows) yield { ...row, kind: 'assistant_event', event_kind: row.kind }
+    if (rows.length < BATCH) return
+    const last = rows[rows.length - 1]!
+    after = { turn: String(last.turn_id), ordinal: Number(last.ordinal) }
   }
 }
 
