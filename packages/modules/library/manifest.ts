@@ -1,11 +1,12 @@
 import type { ModuleManifest } from '@campusos/module-framework'
+import { aiTools } from './ai-tools'
 
 export const manifest: ModuleManifest = {
   id: 'library',
   name: 'Library',
   description:
     'Catalogue of titles and physical copies, issue and return at the desk, overdue fines with configurable rules, and a borrowing status view for students.',
-  version: '0.26.0',
+  version: '0.27.0',
   alwaysEnabled: false,
   dependsOn: ['academic', 'notices'],
   /**
@@ -35,5 +36,6 @@ export const manifest: ModuleManifest = {
   ],
 
   routeRoles: true,
+  aiTools,
   apiBasePath: '/api/v1/modules/library',
 }

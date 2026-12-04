@@ -87,6 +87,7 @@ jobs:
       - run: pnpm pack:plugins
       - run: pnpm pack:core
       - run: pnpm registry:index
+      - run: node --import ./packages/db/node_modules/tsx/dist/loader.mjs --test scripts/assistant-catalog.test.ts
       - name: prove a packed plugin loads outside the workspace
         run: node scripts/verify-archives.mjs
 

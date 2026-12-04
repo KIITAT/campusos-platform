@@ -1,11 +1,12 @@
 import type { ModuleManifest } from '@campusos/module-framework'
+import { aiTools } from './ai-tools'
 
 export const manifest: ModuleManifest = {
   id: 'fees',
   name: 'Fees & Finance',
   description:
     'Fee structures per programme and term, scholarships and waivers, payment recording with manual reconciliation, receipts and defaulter reporting.',
-  version: '0.39.0',
+  version: '0.40.0',
   alwaysEnabled: false,
   /**
    * finance, because every charge, payment, waiver and refund posts a balanced
@@ -51,5 +52,6 @@ export const manifest: ModuleManifest = {
   ],
 
   routeRoles: true,
+  aiTools,
   apiBasePath: '/api/v1/modules/fees',
 }

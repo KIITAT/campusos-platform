@@ -83,6 +83,8 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   // The institution's record of an incident, not about the person who recorded it (P1-08d).
   breach_incidents: 'exclude',
   installed_plugins: { only: ['module_id', 'version', 'installed_at'] },
+  // The assistant's trail (P2-25a1): what was asked of which tool and how it ended, never a commitment or a key version.
+  assistant_events: { only: ['turn_id', 'ordinal', 'occurred_at', 'kind', 'status', 'tool', 'source', 'row_count'] },
   // The subject's own recorded choices (P1-08b).
   guardian_consents: 'export',
 

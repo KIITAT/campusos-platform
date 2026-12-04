@@ -1,12 +1,24 @@
 // P1-10d (REL-06): a packed module takes the shared libraries from its host.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { exportNames, RESOLVE_DIR } from './host-libs.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
+
+test('the host API 1 framework and DB shims keep their published value exports', async () => {
+  for (const [specifier, expected] of [
+    ['@campusos/db', '5f276a007b0350a29fb8bef92913113b6baacd98352dfb05e19857a1b0734c9c'],
+    ['@campusos/module-framework', '261364d8ee94d5a17b0609ba1407db0a27bd230e4fb50ceda37cb6c07d4eb9e2'],
+  ]) {
+    const names = (await exportNames(specifier, RESOLVE_DIR)).sort()
+    assert.equal(createHash('sha256').update(JSON.stringify(names)).digest('hex'), expected, specifier)
+  }
+})
 
 test('a packed module carries no copy of the shared libraries (REL-06)', async () => {
   execFileSync('pnpm', ['pack:plugins'], { cwd: ROOT, stdio: 'ignore', shell: true })

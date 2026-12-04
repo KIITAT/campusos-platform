@@ -17,6 +17,9 @@ export const RATE_LIMITS = {
   'console.totp': { limit: 1, windowSeconds: 90 },
   // Record search and student pickers (P1-09c): shared by one user in one institution.
   'search.lookup': { limit: 120, windowSeconds: 60 },
+  // The on-prem assistant (P2-25a1): a question, and re-opening, exporting or printing a report.
+  'assistant.ask': { limit: 6, windowSeconds: 60 },
+  'assistant.output': { limit: 12, windowSeconds: 60 },
 } as const
 
 export type RateBucket = keyof typeof RATE_LIMITS

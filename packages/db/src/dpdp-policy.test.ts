@@ -85,3 +85,9 @@ test('every secret-looking column of an exported table has been reviewed (SEC-01
     .map(({ t, c }) => `${t}.${c}`)
   assert.deepEqual(unreviewed, [], `omit these in dpdp-policy.ts, or list them as safe: ${unreviewed.join(', ')}`)
 })
+
+test('assistant events export only their safe columns (P2-25a1)', () => {
+  assert.deepEqual(EXPORT_POLICY.assistant_events, {
+    only: ['turn_id', 'ordinal', 'occurred_at', 'kind', 'status', 'tool', 'source', 'row_count'],
+  })
+})

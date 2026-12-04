@@ -1,4 +1,5 @@
 import type { ModuleManifest } from '@campusos/module-framework'
+import { aiTools } from './ai-tools'
 
 /**
  * Bundled base, not a paid add-on -- but structured as an ordinary module so
@@ -11,7 +12,7 @@ export const manifest: ModuleManifest = {
   name: 'Academic Core',
   description:
     'Departments, programmes, courses, terms, cohorts, rooms and the weekly timetable.',
-  version: '0.20.0',
+  version: '0.21.0',
   alwaysEnabled: true,
   dependsOn: [],
   pricing: { model: 'included_in_base', priceINR: null },
@@ -63,6 +64,7 @@ export const manifest: ModuleManifest = {
   ],
 
   routeRoles: true,
+  aiTools,
 
   apiBasePath: '/api/v1/modules/academic',
 
