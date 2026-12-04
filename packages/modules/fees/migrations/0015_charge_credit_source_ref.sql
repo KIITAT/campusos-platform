@@ -4,7 +4,8 @@
 -- Pre-flight: fees 0014 (fee_charge_credit_notes). The column is nullable and every existing note has none; the unique
 -- index is partial, so existing rows cannot violate it.
 --
--- Rollback:
+-- Rollback: roll back hostel 0008 and the hostel code that posts mess rebates (0.24.0 and later) first; they read and write
+-- source_ref, so posting a rebate breaks once the column is gone.
 --   DROP INDEX fee_charge_credit_notes_source_ref;
 --   ALTER TABLE fee_charge_credit_notes DROP COLUMN source_ref;
 -- Credit notes themselves are append-only and stay.

@@ -268,7 +268,7 @@ export const messPages: PluginPage[] = [
             {
               kind: 'form',
               title: 'Post an approved rebate to Fees',
-              note: 'An uninvoiced charge is made smaller; an invoiced one gets a credit note. Once only.',
+              note: 'Once the term is invoiced the student gets a credit note; before that the rebate waits, approved. Once only.',
               submit: 'Post',
               path: '/mess/rebates/post',
               roles: [...ADMIN],

@@ -179,8 +179,8 @@ const messPaths = {
     }),
   },
   [`${base}/mess/rebates/post`]: {
-    ...post('Post an approved rebate to Fees (administrators): an uninvoiced charge is shrunk, an invoiced one is credited; once only', postRebateSchema, {
-      '409': { description: 'Already posted (already_posted) or not approved (not_approved)', content: json(err) },
+    ...post('Post an approved rebate to Fees (administrators): credited through the credit note, only once the term is invoiced; once only', postRebateSchema, {
+      '409': { description: 'Already posted (already_posted), not approved (not_approved) or the term is not invoiced yet (term_not_invoiced)', content: json(err) },
     }),
   },
   [`${base}/room-requests`]: { ...get('Room requests: the open queue for wardens; for a resident, their own and swaps asked of them'), ...post('A resident asks to change rooms or to swap with a named resident', requestRoomSchema, { '409': { description: 'A request is already open (request_open)', content: json(err) } }) },

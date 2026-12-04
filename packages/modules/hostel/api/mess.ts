@@ -3,9 +3,7 @@ import * as z from 'zod'
 import { audit, withTenant } from '@campusos/db'
 import { formatPaise, parseRupeesToPaise } from '@campusos/money'
 import {
-  cancelChargeForSourceWithin,
   chargeStayWithin,
-  chargeStudentWithin,
   creditChargeWithin,
   endStayWithin,
   localToday,
@@ -229,7 +227,8 @@ const stayOfSub = (s: { id: string; studentId: string; planName: string; fromOn:
   until: s.toOn,
 })
 
-const lockStudent = (tx: Tx, studentId: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'hostel.mess:' + studentId}, 0))`)
+/** The student's mess lock. Always taken before any term lock (a vacate, an end of plan and a rebate posting agree on it). */
+export const lockStudent = (tx: Tx, studentId: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'hostel.mess:' + studentId}, 0))`)
 
 /** A resident takes a plan. The fee lands in the same transaction, as a bed's does (D1372). */
 export async function subscribe(actor: Actor, input: unknown) {
@@ -566,12 +565,12 @@ export async function decideRebate(actor: Actor, input: unknown) {
   })
 }
 
-type Posting = { termId: string; termCode: string; kind: 'shrunk' | 'credited'; amountPaise: number; creditNoteId?: string }
+type Posting = { termId: string; termCode: string; kind: 'credited'; amountPaise: number; creditNoteId?: string }
 
 /**
- * An administrator posts an approved rebate to Fees. Per term the amount is worked out again from the live charge: an
- * uninvoiced charge is shrunk (cancelled and raised again for less), an invoiced one is credited through the same
- * credit note an administrator would issue, with every check it carries. Once only: a second call is refused, and two
+ * An administrator posts an approved rebate to Fees. Per term the amount is worked out again from the live charge and
+ * credited through the same credit note an administrator would issue, with every check it carries. Only an invoiced
+ * charge can be credited: before the invoice the post is refused (409 term_not_invoiced) and the rebate waits. Once only: a second call is refused, and two
  * at once credit once (the rebate row is locked, and the note carries a source reference that is unique).
  */
 export async function postRebate(actor: Actor, input: unknown) {
@@ -599,34 +598,21 @@ export async function postRebate(actor: Actor, input: unknown) {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'hostel.charge:' + t.id}, 0))`)
     }
     const { terms } = await estimateRebate(tx, r.subscription_id, r.fee, r.from_on, r.to_on)
+    // Only against an invoiced charge, through the credit note (NEW-365). A charge not yet invoiced is still being re-prorated by stays
+    // ending and by term billing, which know nothing of a rebate, so the rebate waits: it stays approved and unposted.
+    const waiting = terms.filter((t) => t.want > 0 && !t.invoiced).map((t) => t.code)
+    if (waiting.length > 0) throw new HostelError(409, 'term_not_invoiced', `post this rebate once ${waiting.join(' and ')} has been invoiced; it stays approved until then`)
     const postings: Posting[] = []
     for (const t of terms) {
       if (t.want <= 0 || !t.chargeId) continue
       const reason = `Mess rebate for ${r.from_on} to ${r.to_on}`
-      if (!t.invoiced) {
-        const sourceId = `${r.subscription_id}:${t.id}`
-        await cancelChargeForSourceWithin(tx, MODULE, sourceId, `mess rebate ${r.from_on} to ${r.to_on}`)
-        // ponytail: a charge shrunk to nothing is not raised again, but a later chargeMessTerm would raise it whole; a rebate is at most 31 days, so only a one-month term can reach it.
-        if (t.chargePaise! - t.want > 0) {
-          await chargeStudentWithin(tx, tenant, actor.id, {
-            studentId: r.student_id,
-            termId: t.id,
-            label: t.label!,
-            amountPaise: t.chargePaise! - t.want,
-            sourceModule: MODULE,
-            sourceId,
-          })
-        }
-        postings.push({ termId: t.id, termCode: t.code, kind: 'shrunk', amountPaise: t.want })
-      } else {
-        const note = await creditChargeWithin(tx, tenant, { ...actor, institutionId: tenant } as never, {
-          chargeId: t.chargeId,
-          amountPaise: t.want,
-          reason,
-          sourceRef: `mess-rebate:${r.id}:${t.id}`,
-        })
-        postings.push({ termId: t.id, termCode: t.code, kind: 'credited', amountPaise: t.want, creditNoteId: note.id })
-      }
+      const note = await creditChargeWithin(tx, tenant, { ...actor, institutionId: tenant } as never, {
+        chargeId: t.chargeId,
+        amountPaise: t.want,
+        reason,
+        sourceRef: `mess-rebate:${r.id}:${t.id}`,
+      })
+      postings.push({ termId: t.id, termCode: t.code, kind: 'credited', amountPaise: t.want, creditNoteId: note.id })
     }
     const total = postings.reduce((a, p) => a + p.amountPaise, 0)
     await tx.execute(sql`

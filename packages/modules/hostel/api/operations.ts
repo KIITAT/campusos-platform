@@ -21,7 +21,7 @@ import {
 import { manifest as attendanceManifest } from '@campusos/module-attendance/manifest'
 import { manifest as hostelManifest } from '../manifest'
 import { allocations, blocks, checkIns, leaves, rooms, visitors } from '../schema'
-import { endMessWithin } from './mess'
+import { endMessWithin, lockStudent as lockMessStudent } from './mess'
 import { localParts, nightOf, zoneIn } from './clock'
 import { derivePresence } from './presence-rules'
 import { assertBlockInScope, assertStudentInScope, blockSql, requireScope, requireUnrestricted, scopeSql } from './scope'
@@ -377,6 +377,9 @@ export async function vacate(actor: Actor, input: unknown) {
   const d = vacateSchema.parse(input)
   const billed = await feesOn(tenant)
   return withTenant(tenant, async (tx) => {
+    // The student's mess lock before the term locks vacateWithin and the plan's end take, as a rebate posting takes them (no deadlock).
+    const [bed] = await tx.select({ studentId: allocations.studentId }).from(allocations).where(eq(allocations.id, d.allocationId))
+    if (bed) await lockMessStudent(tx, bed.studentId)
     const row = await vacateWithin(tx, tenant, actor, d, billed)
     // A resident with no bed left has no mess plan either (NEW-361). A move to another bed goes through vacateWithin and keeps it.
     const [still] = (await tx.execute(sql`select 1 from hostel_allocations where student_id = ${row.studentId} and vacated_on is null limit 1`)).rows
