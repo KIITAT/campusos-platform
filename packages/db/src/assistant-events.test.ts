@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { test, type TestContext } from 'node:test'
 import { eq, sql } from 'drizzle-orm'
 import { authDb, db, withTenant } from './client'
+import { eraseSubject, exportSubject } from './dpdp'
+import { purgeExpired, RETENTION_SCHEDULE, trailExport } from './retention'
 import { institutions, users } from './schema'
 
 test('0021 journals the event table, versioned commitments and three restrictive policies', () => {
@@ -58,4 +61,65 @@ test('even a blanket UPDATE grant cannot rewrite an event', async t => {
     assert.equal((await tx.execute(sql`update assistant_events set status='failed' where actor_id=${a.id}`)).rowCount, 0)
     throw rollback
   }), e => e === rollback)
+})
+
+// Pair 4: erase, export, expire.
+const owner = () => new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL })
+const pg = createRequire(import.meta.url)('pg') as typeof import('pg')
+async function ownerQuery(text: string, params: unknown[] = []) {
+  const c = owner()
+  await c.connect()
+  try { return await c.query(text, params) } finally { await c.end() }
+}
+async function admin(a: Actor) {
+  const [u] = await authDb.insert(users).values({ institutionId: a.institutionId, role: 'institution_admin' }).returning()
+  return u!.id
+}
+const turns = (a: Actor) => ownerQuery('select turn_id from assistant_events where actor_id=$1', [a.id]).then(r => r.rowCount)
+
+test('a subject export carries the safe event columns only', async t => {
+  const a = await actor(t)
+  await withTenant(a.institutionId, tx => tx.execute(event(a)))
+  const { records } = await exportSubject(a.institutionId, a.id)
+  const rows = records['assistant_events.actor_id'] as Record<string, unknown>[]
+  assert.equal(rows.length, 1)
+  assert.deepEqual(Object.keys(rows[0]!).sort(),
+    ['kind', 'occurred_at', 'ordinal', 'row_count', 'source', 'status', 'tool', 'turn_id'])
+})
+
+test('erasing a subject deletes their events once, and only theirs', async t => {
+  const a = await actor(t), b = await actor(t), by = { actorId: await admin(a), reason: 'assistant test' }
+  await withTenant(a.institutionId, tx => tx.execute(event(a)))
+  await withTenant(b.institutionId, tx => tx.execute(event(b)))
+  assert.equal((await eraseSubject(a.institutionId, a.id, by)).redacted.assistant_events, 1)
+  assert.equal(await turns(a), 0)
+  assert.equal((await eraseSubject(a.institutionId, a.id, by)).redacted.assistant_events, 0)
+  assert.equal(await turns(b), 1)
+})
+
+test('retention: dry run counts, a real purge deletes one institution\'s expired events only', async t => {
+  const a = await actor(t), b = await actor(t)
+  for (const x of [a, b]) {
+    await withTenant(x.institutionId, tx => tx.execute(event(x)))
+    await ownerQuery(`update assistant_events set occurred_at = now() - interval '31 days' where actor_id=$1`, [x.id])
+    await withTenant(x.institutionId, tx => tx.execute(event(x)))
+  }
+  assert.ok(RETENTION_SCHEDULE.some(s => s.table === 'assistant_events' && s.module === 'core'))
+  const dry = await purgeExpired({ dryRun: true, institutionId: a.institutionId })
+  assert.equal(dry.institutions[0]!.purged.assistant_events, 1)
+  assert.equal(await turns(a), 2)
+  const real = await purgeExpired({ institutionId: a.institutionId })
+  assert.equal(real.institutions[0]!.purged.assistant_events, 1)
+  assert.equal(await turns(a), 1)
+  assert.equal(await turns(b), 2)
+})
+
+test('the offboarding export lists each event with its actor and no commitment', async t => {
+  const a = await actor(t)
+  await withTenant(a.institutionId, tx => tx.execute(event(a)))
+  const lines = []
+  for await (const line of trailExport(a.institutionId)) if (line.kind === 'assistant_event') lines.push(line)
+  assert.equal(lines.length, 1)
+  assert.equal(lines[0]!.actor_id, a.id)
+  assert.equal('commitment' in lines[0]!, false)
 })
