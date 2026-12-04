@@ -1,5 +1,6 @@
 import type { ModuleManifest, Role, ViewerScope } from './types'
 import { ROLES } from './roles'
+import { validateAiTools, type Projector } from './ai-tools'
 import type { PluginPage } from './pages'
 import type { JobTransaction } from '@campusos/db/jobs'
 
@@ -91,6 +92,7 @@ export interface PluginRoute {
 
 /** The whole of a plugin's public surface. */
 export interface Plugin {
+  aiTools?: Readonly<Record<string, Projector>>
   manifest: ModuleManifest
   routes: PluginRoute[]
   /** This module's fragment of the OpenAPI document, merged by the host. */
@@ -206,6 +208,7 @@ export function validatePlugin(plugin: Plugin): void {
   }
 
   validateOptionalManifestFields(plugin)
+  validateAiTools(plugin)
 
   const pagePaths = new Set<string>()
   for (const page of plugin.pages ?? []) {

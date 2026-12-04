@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./ai-tools": "./src/ai-tools.ts",
     "./pdf": "./src/pdf.ts",
     "./list-rows": "./src/list-rows.ts"
   },
