@@ -111,3 +111,14 @@ test('R1: each module that publishes tools is at least one minor above origin/ma
   const floor: Record<string, string> = { finance: '0.25.0', fees: '0.40.0', library: '0.27.0', hostel: '0.27.0', academic: '0.21.0', attendance: '0.26.0' }
   for (const [id, v] of Object.entries(floor)) assert.ok(atLeast(plugins.find((p) => p.manifest.id === id)!.manifest.version, v), `${id} is below ${v}`)
 })
+
+/** The host's preselection words a question and a keyword the same way (web lib/assistant/prompt.ts). */
+const words = (s: string) => ' ' + s.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' '
+
+test('questions a person actually asks reach their tool through its keywords (P2-25a2 eval)', () => {
+  const all = tools()
+  const hits = (q: string, id: string) => all.find((t) => t.id === id)!.keywords.some((k) => words(q).includes(words(k)))
+  assert.ok(hits('How many credits does NEED15 require?', 'fees_scholarship'), 'a scholarship code with no other word')
+  assert.ok(hits('What grade points in CS102 are required for DS201?', 'academic_prerequisite'), 'required, with no word prerequisite')
+  assert.ok(hits('Which course must precede CS201?', 'academic_prerequisite'))
+})
