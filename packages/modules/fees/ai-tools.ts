@@ -67,18 +67,36 @@ export const projectors: Record<string, Projector> = {
     const keep = (r: Record<string, unknown>) =>
       norm(r.termCode) === norm(args.termCode) &&
       (args.programCode === undefined || norm(r.programCode) === norm(args.programCode)) &&
-      (args.label === undefined || norm(r.label) === norm(args.label)) &&
-      (args.admissionYear === undefined || r.admissionYear === Number(args.admissionYear)) &&
-      (args.category === undefined || (r.category != null && norm(r.category) === norm(args.category)))
-    const picked = arr(raw).filter(keep)
+      (args.label === undefined || norm(r.label) === norm(args.label))
+    const year = args.admissionYear === undefined ? undefined : Number(args.admissionYear)
+    const cat = args.category === undefined ? undefined : norm(args.category)
+    // A line applies when each named dimension is null (general) or equal.
+    const applies = (r: Record<string, unknown>) =>
+      (year === undefined || r.admissionYear == null || r.admissionYear === year) &&
+      (cat === undefined || r.category == null || norm(r.category) === cat)
+    // P1-03d (fees/api/enrolment.ts priceListSql): one line per programme, term and label, the most
+    // specific first, category before admission year. Resolved here only when every competing line
+    // is decided by the named dimensions; a variant on an unnamed dimension may or may not apply.
+    const groups = new Map<string, Record<string, unknown>[]>()
+    for (const r of arr(raw).filter(keep).filter(applies)) {
+      const k = `${norm(r.programCode)}|${norm(r.termCode)}|${norm(r.label)}`
+      groups.set(k, [...(groups.get(k) ?? []), r])
+    }
+    const spec = (r: Record<string, unknown>) => (r.category != null ? 2 : 0) + (r.admissionYear != null ? 1 : 0)
+    let complete = true
+    const picked: Record<string, unknown>[] = []
+    for (const g of groups.values()) {
+      const open = g.some((r) => (year === undefined && r.admissionYear != null) || (cat === undefined && r.category != null))
+      const top = Math.max(...g.map(spec))
+      const best = open ? g : g.filter((r) => spec(r) === top)
+      if (open || best.length > 1) complete = false
+      picked.push(...best)
+    }
     const rows = picked.map((r): Cell[] => [
       str(r.termCode), str(r.programCode), str(r.label), int(r.amountPaise), day(r.dueOn),
       r.admissionYear == null ? null : String(int(r.admissionYear)), r.category == null ? null : str(r.category),
     ])
-    // R7: one label can appear once per admission year and category. Rows that still share
-    // (programme, term, label) cannot be added together, so the set is marked incomplete.
-    const keys = new Set(rows.map((r) => `${r[1]}|${r[0]}|${r[2]}`))
-    return { rows, complete: keys.size === rows.length, ...(keys.size === rows.length ? { total: rows.length } : {}) }
+    return { rows, complete, ...(complete ? { total: rows.length } : {}) }
   },
 
   fees_scholarship(raw, args): Projection {
