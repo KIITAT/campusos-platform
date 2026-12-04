@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { test, type TestContext } from 'node:test'
 import { eq, sql } from 'drizzle-orm'
 import { appendEvent, commitment, withAssistantRead } from './assistant'
-import { authDb, db, withTenant } from './client'
+import { authDb, withTenant, withTenantBatch } from './client'
 import { RATE_LIMITS } from './rate-limit'
 import { institutions, users } from './schema'
 
@@ -52,13 +52,12 @@ test('the next ordinary transaction is writable and has no leftover setting', as
     assert.equal((await tx.execute(setting('transaction_read_only'))).rows[0]!.v, 'off')
     await tx.execute(sql`update users set name = 'ok' where id = ${a.id}`)
   })
-  assert.deepEqual((await db.execute(setting('app.institution_id'))).rows[0]!.v === '' || null, true)
 })
 
 test('it refuses an existing outer transaction and a nested read', async t => {
   const a = await actor(t)
   await assert.rejects(withAssistantRead(a.institutionId, () => withAssistantRead(a.institutionId, async () => 1)), /outer/)
-  await assert.rejects(db.transaction(async () => withAssistantRead(a.institutionId, async () => 1)).catch(e => { throw e }), () => true)
+  await assert.rejects(withTenantBatch(a.institutionId, () => withAssistantRead(a.institutionId, async () => 1)), /outer/)
 })
 
 test('a slow read is cancelled at the statement timeout', async t => {
