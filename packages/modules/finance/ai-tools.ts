@@ -68,6 +68,16 @@ const asDay = (v: unknown, name: string): number => {
   return t
 }
 
+/**
+ * Argument checks the host runs BEFORE it reads the source route (NEW-414): the trial balance is
+ * costly, so a period over 366 days is refused without running it. The projector repeats the check.
+ */
+export function checkBalanceArgs(args: Readonly<Args>): void {
+  const days = (asDay(args.to, 'to') - asDay(args.from, 'from')) / 86_400_000 + 1
+  if (days < 1 || days > 366) throw new Error('the period must be 1 to 366 days')
+}
+export const preflight: Record<string, (args: Readonly<Args>) => void> = { finance_balance: checkBalanceArgs }
+
 export const projectors: Record<string, Projector> = {
   finance_budget(raw, args: Readonly<Args>): Projection {
     const want = args.costCenter === undefined ? null : norm(args.costCenter)
@@ -86,8 +96,7 @@ export const projectors: Record<string, Projector> = {
 
   finance_balance(raw, args): Projection {
     const t = obj(obj(raw).totals)
-    const days = (asDay(args.to, 'to') - asDay(args.from, 'from')) / 86_400_000 + 1
-    if (days < 1 || days > 366) throw new Error('the period must be 1 to 366 days')
+    checkBalanceArgs(args)
     // The source's own totals: summing the rows would count each group and its leaves twice.
     const debit = int(t.debitPaise)
     const credit = int(t.creditPaise)

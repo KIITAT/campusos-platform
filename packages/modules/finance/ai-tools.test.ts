@@ -5,7 +5,7 @@ import { authDb, institutions, users } from '@campusos/db'
 import { authorizeRoute } from '@campusos/module-framework'
 import { registerAiTools } from '@campusos/module-framework/ai-tools'
 import { budgetReport, closePeriod, listPeriodViews, postEntry, setBudget, trialBalanceReport, type Actor } from './api'
-import { aiTools, projectors } from './ai-tools'
+import { aiTools, preflight, projectors } from './ai-tools'
 import { plugin } from './plugin'
 
 /** The finance assistant tools (P2-25a1, pair 6): the real GET handlers, projected to the declared fields only. */
@@ -95,6 +95,10 @@ test('finance_balance takes the source totals and never adds group and leaf rows
   const skewed = project('finance_balance', { ...raw, totals: { ...raw.totals, creditPaise: raw.totals.creditPaise + 1 } }, { from, to })
   assert.equal(skewed.rows[0]![4], false)
   assert.throws(() => project('finance_balance', raw, { from: '2024-01-01', to: '2025-12-31' }), /366/)
+  // NEW-414: the same bound is checkable before any read.
+  assert.throws(() => preflight.finance_balance!({ from: '2024-01-01', to: '2025-12-31' }), /366/)
+  assert.throws(() => preflight.finance_balance!({ from: '2025-02-30', to }), /date/)
+  assert.doesNotThrow(() => preflight.finance_balance!({ from, to }))
   assert.throws(() => project('finance_balance', raw, { from: '2025-02-30', to }), /date/)
   assert.throws(() => project('finance_balance', {}, { from, to }), /shape/)
 })
