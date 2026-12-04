@@ -10,23 +10,25 @@ import { addRooms, allocate, createBlock, createMess, createPlan, rate, subscrib
  */
 
 const SLUG = 'hostel-privacy-all'
+let n = 0
 
 after(async () => {
   await authDb.delete(institutions).where(like(institutions.slug, `${SLUG}%`))
 })
 
 async function campus() {
-  const [i] = await authDb.insert(institutions).values({ slug: SLUG, name: 'Privacy College', allowedEmailDomains: [`${SLUG}.test`] }).returning({ id: institutions.id })
+  const tag = `${SLUG}-${++n}`
+  const [i] = await authDb.insert(institutions).values({ slug: tag, name: 'Privacy College', allowedEmailDomains: [`${tag}.test`] }).returning({ id: institutions.id })
   const id = i!.id
   const people = await authDb
     .insert(users)
     .values([
-      { email: `adm@${SLUG}.test`, institutionId: id, role: 'institution_admin', name: 'Adm' },
-      { email: `warden@${SLUG}.test`, institutionId: id, role: 'hostel_staff', name: 'Warden' },
-      { email: `s1@${SLUG}.test`, institutionId: id, role: 'student', name: 'One' },
+      { email: `adm@${tag}.test`, institutionId: id, role: 'institution_admin', name: 'Adm' },
+      { email: `warden@${tag}.test`, institutionId: id, role: 'hostel_staff', name: 'Warden' },
+      { email: `s1@${tag}.test`, institutionId: id, role: 'student', name: 'One' },
     ])
     .returning({ id: users.id })
-  const A = (k: number, role: Actor['role']): Actor => ({ id: people[k]!.id, email: `x${k}@${SLUG}.test`, role, institutionId: id })
+  const A = (k: number, role: Actor['role']): Actor => ({ id: people[k]!.id, email: `x${k}@${tag}.test`, role, institutionId: id })
   const warden = A(1, 'hostel_staff')
   const block = await createBlock(warden, { code: 'a', name: 'A Block' })
   const rooms = await addRooms(warden, { blockId: block.id, numbers: ['101'], floor: 1, capacity: 2 })
