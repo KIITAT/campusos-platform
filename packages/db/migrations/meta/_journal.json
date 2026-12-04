@@ -148,6 +148,13 @@
       "when": 1795679653894,
       "tag": "0020_hostel_presence_consent",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796358044179,
+      "tag": "0021_assistant_events",
+      "breakpoints": true
     }
   ]
 }
