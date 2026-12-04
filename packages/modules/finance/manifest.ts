@@ -1,5 +1,6 @@
 import type { ModuleManifest } from '@campusos/module-framework'
 import { ADMIN, OFFICE, STAFF } from './screens/roles'
+import { aiTools } from './ai-tools'
 
 /**
  * The books, as a module rather than as core.
@@ -38,6 +39,7 @@ export const manifest: ModuleManifest = {
   ],
 
   routeRoles: true,
+  aiTools,
   apiBasePath: '/api/v1/modules/finance',
 
   // The desktop client (P2-23): the cross-module approvals feed, and the records
