@@ -15,7 +15,7 @@ import { jobs } from './jobs'
  * apiBasePath that does not match its id -- fails on load rather than on the
  * first request in a corridor.
  */
-export const plugin: Plugin = withRouteRoles({ manifest, aiTools, aiTools, routes, openapiPaths, pages, jobs }, routeRoles)
+export const plugin: Plugin = withRouteRoles({ manifest, aiTools, routes, openapiPaths, pages, jobs }, routeRoles)
 validatePlugin(plugin)
 
 export default plugin
