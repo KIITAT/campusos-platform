@@ -45,3 +45,33 @@ test('listYears keeps its own role check for in-process callers', async () => {
   const parent: Actor = { id: 'p', email: 'p@yearsb.test', role: 'parent', institutionId: i!.id }
   await assert.rejects(() => listYears(parent), { status: 403 })
 })
+
+/** P2-25a2-pre (decision 1620): the host reads term codes as a vocabulary, and only code, label and current leave the route. */
+test('years carry each term code, and term-codes returns exactly code, label and current to every assistant role', async () => {
+  const [i] = await authDb.insert(institutions).values({ slug: `${SLUG}c`, name: 'Years C', allowedEmailDomains: ['yearsc.test'] }).returning({ id: institutions.id })
+  const id = i!.id
+  const mk = async (email: string, role: Actor['role']): Promise<Actor> => {
+    const [u] = await authDb.insert(users).values({ email, institutionId: id, role, name: email }).returning({ id: users.id })
+    return { id: u!.id, email, role, institutionId: id }
+  }
+  const admin = await mk('adm@yearsc.test', 'institution_admin')
+  const clerk = await mk('clerk@yearsc.test', 'accounts_staff')
+  const parent = await mk('par@yearsc.test', 'parent')
+  const pending = await mk('pen@yearsc.test', 'pending')
+  const t = (await createTerm(admin, { code: 'AUT2026', name: 'Autumn 2026', startsOn: '2026-07-01', endsOn: '2026-12-31' })) as { id: string }
+  await setCurrentTerm(admin, { termId: t.id })
+
+  const years = plugin.routes.find((r) => r.method === 'GET' && r.path === '/years')!
+  const rows = (await years.handler(admin, new Request('http://x/years'))) as { code: string }[]
+  assert.equal(rows[0]!.code, 'AUT2026')
+
+  const route = plugin.routes.find((r) => r.method === 'GET' && r.path === '/term-codes')
+  assert.ok(route, 'GET /term-codes is a route')
+  assert.deepEqual(await route!.handler(clerk, new Request('http://x/term-codes')), [{ code: 'AUT2026', label: 'Autumn 2026', current: true }])
+  assert.equal(authorizeRoute(plugin.manifest, route!, 'accounts_staff'), 'allow')
+  for (const role of ['student', 'faculty', 'hostel_staff', 'library_staff', 'hod'] as const) assert.equal(authorizeRoute(plugin.manifest, route!, role), 'allow', role)
+  assert.equal(authorizeRoute(plugin.manifest, route!, 'parent'), 'deny')
+  assert.equal(authorizeRoute(plugin.manifest, route!, 'pending'), 'deny')
+  await assert.rejects(() => route!.handler(parent, new Request('http://x/term-codes')), { status: 403 })
+  await assert.rejects(() => route!.handler(pending, new Request('http://x/term-codes')), { status: 403 })
+})

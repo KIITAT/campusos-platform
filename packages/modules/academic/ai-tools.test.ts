@@ -61,8 +61,8 @@ test('the descriptors validate and register from a verified manifest', () => {
 test('academic_terms gives label and current, never the term id', async () => {
   const c = await campus(160)
   const all = project('academic_terms', await listYears(c.student))
-  assert.deepEqual(all.rows, [['Year 2026-27', true], ['Year 2025-26', false]])
-  assert.deepEqual(project('academic_terms', await listYears(c.faculty), { current: 'true' }).rows, [['Year 2026-27', true]])
+  assert.deepEqual(all.rows, [['T2026', 'Year 2026-27', true], ['T2025', 'Year 2025-26', false]])
+  assert.deepEqual(project('academic_terms', await listYears(c.faculty), { current: 'true' }).rows, [['T2026', 'Year 2026-27', true]])
   assert.doesNotMatch(JSON.stringify(all), UUID)
 })
 
