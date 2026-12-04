@@ -363,19 +363,41 @@ test('the rebate is worked out from the charge it relieves, not from the plan (N
   assert.equal(done.posted, false)
 })
 
-test("posting is an administrator's step; an uninvoiced charge is shrunk by the rebate, once (NEW-362)", async () => {
+test("posting is an administrator's step, and only against an invoiced charge: before the invoice it is refused and nothing moves (NEW-365)", async () => {
   const c = await campus()
+  const termId = await enrol(c)
   await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' })
   const done = await approved(c)
   await assert.rejects(postRebate(c.warden, { rebateId: done.id }), (e) => status(e) === 403)
+  await assert.rejects(postRebate(c.admin, { rebateId: done.id }), (e) => status(e) === 409 && code(e) === 'term_not_invoiced')
+  const live = await liveMess(c.id)
+  assert.deepEqual([live.length, live[0]!.amount], [1, CHARGE_FROM_MARCH])
+  const row = (await withTenant(c.id, (tx) => tx.execute(sql`select status, posted_at is not null as posted from hostel_mess_rebates`))).rows[0] as { status: string; posted: boolean }
+  assert.deepEqual([row.status, row.posted], ['approved', false])
+  // After the term is invoiced the same rebate posts, once.
+  await issueInvoices(c.admin as never, { termId })
   const r = await postRebate(c.admin, { rebateId: done.id })
-  assert.equal(r.posted, true)
-  assert.deepEqual(r.postings.map((p) => [p.kind, p.amountPaise]), [['shrunk', TEN_DAYS]])
+  assert.deepEqual(r.postings.map((p) => [p.kind, p.amountPaise]), [['credited', TEN_DAYS]])
+  await assert.rejects(postRebate(c.admin, { rebateId: done.id }), (e) => code(e) === 'already_posted')
+})
+
+test('after posting, ending the plan does not re-prorate the credited charge, and billing the term again never raises it twice (NEW-365)', async () => {
+  const c = await campus()
+  const termId = await enrol(c)
+  await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' })
+  await issueInvoices(c.admin as never, { termId })
+  const done = await approved(c, '2026-03-05', '2026-03-14')
+  await postRebate(c.admin, { rebateId: done.id })
+  await endSubscription(c.warden, { studentId: c.s1.id, on: '2026-04-01' })
   const live = await liveMess(c.id)
   assert.equal(live.length, 1)
-  assert.equal(live[0]!.amount, CHARGE_FROM_MARCH - TEN_DAYS)
-  await assert.rejects(postRebate(c.admin, { rebateId: done.id }), (e) => code(e) === 'already_posted')
-  assert.equal((await liveMess(c.id)).length, 1)
+  assert.equal(live[0]!.amount, CHARGE_FROM_MARCH, 'the invoiced charge is left as it was')
+  const again = await chargeMessTerm(c.admin, { termId })
+  assert.equal(again.charged, 0)
+  const after = await liveMess(c.id)
+  assert.deepEqual(after.map((x) => x.amount), [CHARGE_FROM_MARCH])
+  const notes = (await withTenant(c.id, (tx) => tx.execute(sql`select amount_paise::int as amount from fee_charge_credit_notes`))).rows as { amount: number }[]
+  assert.deepEqual(notes.map((n) => n.amount), [TEN_DAYS])
 })
 
 test('on an invoiced charge the rebate is a credit note and the books balance (NEW-362)', async () => {
@@ -405,10 +427,13 @@ test('on an invoiced charge the rebate is a credit note and the books balance (N
 
 test("a rebate across two terms posts one entry in each, at each charge's own rate (NEW-362)", async () => {
   const c = await campus()
+  const t1 = await enrol(c)
   await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' })
   const t2 = ((await withTenant(c.id, (tx) => tx.execute(sql`
     insert into academic_terms (institution_id, code, name, starts_on, ends_on) values (${c.id}, 'T2', 'Sem 2', '2026-05-31', '2026-11-30') returning id`))).rows[0] as { id: string }).id
   await chargeMessTerm(c.admin, { termId: t2 })
+  await issueInvoices(c.admin as never, { termId: t1 })
+  await issueInvoices(c.admin as never, { termId: t2 })
   const before = await liveMess(c.id)
   assert.equal(before.length, 2)
   // 25 May to 3 June: six days in term one, four in term two.
@@ -437,7 +462,9 @@ test('two postings of one rebate at once credit it once (NEW-362)', async () => 
 
 test('ending a plan cancels or cuts the rebates not yet posted and leaves posted ones alone (NEW-362)', async () => {
   const c = await campus()
+  const termId = await enrol(c)
   await subscribe(c.warden, { planId: c.plan.id, studentId: c.s1.id, from: '2026-03-01' })
+  await issueInvoices(c.admin as never, { termId })
   const straddles = await approved(c, '2026-04-10', '2026-04-19')
   const beyond = await approved(c, '2026-04-22', '2026-04-25')
   const posted = await approved(c, '2026-03-05', '2026-03-07')
