@@ -583,7 +583,7 @@ Source: `campusos-platform/packages/modules/fees/`.
 | `/m/fees/letter` | Demand letter | student |
 | `/m/fees/transfers` | Reported payments | institution_admin, super_admin, accounts_staff |
 | `/m/fees/accounts` | Accounts and letters | institution_admin, super_admin, accounts_staff |
-| `/m/fees/statement` | Bank statement | institution_admin, accounts_staff |
+| `/m/fees/statement` | Bank statement | super_admin, institution_admin, accounts_staff |
 | `/m/fees/charge-credit` | Credit a student charge | institution_admin, super_admin |
 | `/m/fees/receipt-repairs` | Repair a reversed receipt | institution_admin, super_admin |
 

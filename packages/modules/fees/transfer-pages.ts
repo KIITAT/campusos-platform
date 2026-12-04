@@ -388,7 +388,7 @@ export const transferPages: PluginPage[] = [
     path: '/statement',
     title: 'Bank statement',
     menu: 'Bank statement',
-    roles: ['institution_admin', 'accounts_staff'],
+    roles: ['super_admin', 'institution_admin', 'accounts_staff'],
     async load(actor, req) {
       const a = actor as Actor
       const [view, t] = await Promise.all([statementView(a, statementPage(req, 'rows')), termOptions(a)])
