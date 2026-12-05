@@ -323,7 +323,22 @@ export interface PluginQr {
 
 export type Tone = 'gray' | 'blue' | 'green' | 'orange' | 'red' | 'violet'
 
+/**
+ * A drawn chart (P2-27): the host builds `data[view]` as a `ChartViewData` from the viewer's own authorized
+ * read. Only the typed values, a passive image and plain text cross; no recipe, owner or source row.
+ */
+export type PluginChartView = { kind: 'chart-view'; title: string; view: string }
+export type ChartViewData = Readonly<{
+  v: 1; title: string; institution: string
+  filters: readonly { label: string; value: string }[]; generatedAt: string
+  columns: readonly { key: string; label: string; unit: 'text' | 'date' | 'month' | 'boolean' | 'count' | 'paise' | 'percent' }[]
+  rows: readonly (readonly (string | number | boolean | null)[])[]; svgDataUrl: string | null
+  summary: string | null; notice: string | null; animate: boolean
+}>
+export const isChartView = (s: PluginSection): s is PluginChartView => s.kind === 'chart-view'
+
 export type PluginSection =
+  | PluginChartView
   | PluginTable
   | PluginForm
   | PluginNote

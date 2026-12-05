@@ -22,6 +22,10 @@ export const RATE_LIMITS = {
   'assistant.output': { limit: 12, windowSeconds: 60 },
   // Saving or resetting a dashboard layout (P2-26).
   'dashboard.write': { limit: 20, windowSeconds: 60 },
+  // Charts (P2-27): catalogue, list, detail, data preview and each dynamic dashboard read; saves; exports.
+  'charts.read': { limit: 30, windowSeconds: 60 },
+  'charts.write': { limit: 20, windowSeconds: 60 },
+  'charts.export': { limit: 10, windowSeconds: 60 },
 } as const
 
 export type RateBucket = keyof typeof RATE_LIMITS
