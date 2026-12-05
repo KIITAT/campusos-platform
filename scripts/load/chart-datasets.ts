@@ -39,9 +39,12 @@ async function main() {
     const adm = await authDb.$client.query(`select u.id, u.email, u.institution_id from users u join institutions i on i.id = u.institution_id where i.slug = $1 and u.role = 'institution_admin'`, [slug])
     if (!adm.rows.length) throw new Error(`${slug} is not seeded`)
     const admin = { id: adm.rows[0].id, email: adm.rows[0].email, institutionId: adm.rows[0].institution_id, role: 'institution_admin' as const }
-    const terms = (await authDb.$client.query('select code from academic_terms where institution_id = $1 order by (ends_on - starts_on) desc limit 1', [admin.institutionId]).catch(() => ({ rows: [] }))).rows
+    // The fees datasets read a tenant of their own (`load-fees`, see fees-chart-fixture.ts) when it exists.
+    const feesAdm = await authDb.$client.query("select u.id, u.email, u.institution_id from users u join institutions i on i.id = u.institution_id where i.slug = 'load-fees' and u.role = 'institution_admin'")
+    const feesAdmin = feesAdm.rows.length ? { id: feesAdm.rows[0].id, email: feesAdm.rows[0].email, institutionId: feesAdm.rows[0].institution_id, role: 'institution_admin' as const } : null
     const mods = ['finance', 'fees', 'attendance', 'hostel', 'library', 'hr', 'admissions', 'examinations']
-    const now = new Date()
+    // The seed's journal ends on 31 Mar 2026: measure at the end of the populated window (CHART_LOAD_NOW overrides).
+    const now = new Date(process.env.CHART_LOAD_NOW ?? Date.now())
     const today = iso(now.getTime() + IST)
     const declared: string[] = []
     const measured: Record<string, Run[]> = {}
@@ -50,6 +53,8 @@ async function main() {
       const { plugin } = (await import(`../../packages/modules/${m}/plugin.ts`)) as { plugin: import('@campusos/module-framework').Plugin }
       for (const d of plugin.manifest.chartDatasets ?? []) {
         declared.push(d.id)
+        const who = m === 'fees' && feesAdmin ? feesAdmin : admin
+        const terms = (await authDb.$client.query('select code from academic_terms where institution_id = $1 order by (ends_on - starts_on) desc limit 1', [who.institutionId]).catch(() => ({ rows: [] }))).rows
         const loader = plugin.chartLoaders?.[d.id]
         const days = d.maxRangeDays ?? 366
         const filters = {
@@ -60,11 +65,11 @@ async function main() {
         if (d.filters.includes('termCode') && !terms[0]) { skipped[d.id] = 'no term in the load tenant'; continue }
         if (!loader) {
           const route = plugin.routes.find((r) => r.method === 'GET' && r.path === d.anchor)!
-          const call = () => withAssistantRead(admin.institutionId, async () => route.handler(admin as never, new Request(`http://load.local/x?year=${(filters as { year?: number }).year ?? today.slice(0, 4)}`)))
+          const call = () => withAssistantRead(who.institutionId, async () => route.handler(who as never, new Request(`http://load.local/x?year=${(filters as { year?: number }).year ?? today.slice(0, 4)}`)))
           measured[d.id] = await time(call)
           continue
         }
-        measured[d.id] = await time(() => withAssistantRead(admin.institutionId, () => loader.load(admin as never, filters as never, now), { statementTimeoutMs: 3000 }))
+        measured[d.id] = await time(() => withAssistantRead(who.institutionId, () => loader.load(who as never, filters as never, now), { statementTimeoutMs: 3000 }))
       }
     }
     const { failures, p95: result } = evaluateDatasets(declared.filter((id) => !skipped[id]), measured)
