@@ -243,7 +243,7 @@ export interface PluginProse {
 export interface PluginFigures {
   kind: 'figures'
   title?: string
-  figures: { label: string; value: string; tone?: 'due' | 'clear'; hint?: string; href?: string }[]
+  figures: { id?: string; label: string; value: string; tone?: 'due' | 'clear'; hint?: string; href?: string }[]
 }
 
 export interface PluginLinks {
@@ -279,7 +279,7 @@ export interface PluginKanban {
 export interface PluginShortcuts {
   kind: 'shortcuts'
   title?: string
-  items: { label: string; href: string; description?: string; count?: string; tone?: Tone }[]
+  items: { id?: string; label: string; href: string; description?: string; count?: string; tone?: Tone }[]
 }
 
 /**
@@ -288,6 +288,8 @@ export interface PluginShortcuts {
  */
 export interface PluginChart {
   kind: 'chart'
+  /** A stable block id for the dashboard (P2-26): `^[a-z][a-z0-9-]{0,39}$`, never changed once shipped. */
+  id?: string
   title?: string
   note?: string
   type: 'bar' | 'line' | 'area'

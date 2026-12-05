@@ -1,1 +1,26 @@
-{}
+{
+  "finance": [
+    "cash",
+    "income-expenditure",
+    "owe",
+    "owed",
+    "surplus",
+    "waiting-bank-lines",
+    "waiting-bills-due",
+    "waiting-depreciation",
+    "waiting-draft-invoices",
+    "waiting-overdue-customers",
+    "waiting-recurring",
+    "waiting-reorder",
+    "waiting-store-requests"
+  ],
+  "hr": [
+    "claims-to-decide",
+    "employed",
+    "leave-to-decide",
+    "monthly-gross",
+    "onboarding",
+    "payroll-by-month",
+    "vacancies"
+  ]
+}
