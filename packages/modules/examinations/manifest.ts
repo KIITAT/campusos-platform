@@ -1,4 +1,5 @@
 import type { ModuleManifest } from '@campusos/module-framework'
+import { chartDatasets } from './chart-datasets'
 
 export const manifest: ModuleManifest = {
   id: 'examinations',
@@ -10,6 +11,7 @@ export const manifest: ModuleManifest = {
   dependsOn: ['academic', 'notices'],
   softDependsOn: ['attendance', 'feedback', 'fees'],
   pricing: { model: 'not_priced_yet', priceINR: null },
+  chartDatasets,
 
   rolesWithAccess: [
     'super_admin',
