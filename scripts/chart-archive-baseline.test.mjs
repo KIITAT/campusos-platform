@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { compareArchiveMembers, hashArchiveMembers } from './chart-archive-baseline.mjs'
