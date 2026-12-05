@@ -68,3 +68,15 @@ export async function receiptFlow(actor: Actor, filters: ResolvedFilters): Promi
     return { complete: true, rows }
   })
 }
+
+/**
+ * Progress of posted collection against what was billed (P2-27 b1.11). The pair is bounded to 0 to 100% of the
+ * billed target; the real net stays in its own column. Nothing billed gives no row.
+ */
+export async function collectionTarget(actor: Actor, filters: ResolvedFilters): Promise<ChartRows> {
+  const t = await postedTotals(actor, filters)
+  const billed = safeInt(t.invoiced - t.waived - t.credited)
+  if (billed <= 0) return { complete: true, rows: [] }
+  const net = safeInt(t.paid - t.refunded)
+  return { complete: true, rows: [[t.code, Math.min(billed, Math.max(0, net)), billed, net]] }
+}

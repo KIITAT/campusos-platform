@@ -53,7 +53,7 @@ async function scenario(c: C) {
 
 test('the datasets register from a verified manifest', () => {
   const ds = registerChartDatasets(plugin, structuredClone(plugin.manifest))
-  assert.deepEqual(ds.map((d) => d.id), ['fees:posted-fees', 'fees:receipt-flow'])
+  assert.deepEqual(ds.map((d) => d.id), ['fees:posted-fees', 'fees:receipt-flow', 'fees:collection-target'])
   assert.ok(ds.every((d) => d.shareable && d.scope === 'institution' && d.required.includes('termCode')))
 })
 
@@ -96,7 +96,7 @@ test('collection target clamps progress to the bounded pair and keeps the real n
   const over = await campus()
   const item = await createFeeItem(over.admin, { programId: over.programId, termId: over.termId, label: 'Tuition', amount: '1000' })
   await issueInvoices(over.admin, { termId: over.termId })
-  await recordPayment(over.clerk, { studentId: over.studentId, termId: over.termId, amount: '1500', method: 'upi', advance: true } as never)
+  await recordPayment(over.clerk, { studentId: over.studentId, termId: over.termId, amount: '1500', method: 'upi', allowAdvance: true } as never)
   void item
   const [row] = (await load('fees:collection-target', over.clerk)).rows
   assert.deepEqual(row, ['T1', 100_000, 100_000, 150_000], 'overpayment caps progress and preserves the actual')

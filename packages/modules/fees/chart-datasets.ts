@@ -25,4 +25,14 @@ export const chartDatasets: readonly ChartDataset[] = [
     ],
     filters: ['termCode'], required: ['termCode'], rowCap: 2, anchor: '/dues', edges: ['source', 'target', 'amountPaise'],
   },
+  {
+    id: 'fees:collection-target', version: 1, label: 'Posted fee collection against billed', roles: OFFICE, scope: 'institution', shareable: true,
+    fields: [
+      { key: 'term', label: 'Term', unit: 'text', kind: 'dimension' },
+      { key: 'collectedTowardTarget', label: 'Collected toward target', unit: 'paise', kind: 'measure', nonNegative: true },
+      { key: 'billedTarget', label: 'Billed target', unit: 'paise', kind: 'measure', nonNegative: true },
+      { key: 'netCollected', label: 'Net collected', unit: 'paise', kind: 'measure' },
+    ],
+    filters: ['termCode'], required: ['termCode'], rowCap: 1, anchor: '/dues', pairs: [['collectedTowardTarget', 'billedTarget']],
+  },
 ]
