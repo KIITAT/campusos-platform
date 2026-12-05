@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 import { sql } from 'drizzle-orm'
-import { authDb, institutions, users, withTenant } from '@campusos/db'
+import { authDb, db, institutions, users, withTenant } from '@campusos/db'
 
 /** Charts migration 0000 on a real database: tenant isolation, rights, constraints and the erasure hooks (P2-27 b1.15). */
 
@@ -56,8 +56,8 @@ test('a row belongs to one tenant: cross-tenant writes are refused and a missing
   await refused(withTenant(b, (tx) => tx.execute(sql`insert into charts_definitions (institution_id, id, owner_user_id, definition) values (${a}::uuid, ${randomUUID()}::uuid, ${u.a1}, ${def}::jsonb)`)), /row-level security|violates/i)
   assert.equal(await count(b), 0)
   assert.equal(await count(a), 1)
-  const bare = ((await authDb.execute(sql`select count(*)::int n from charts_definitions`)).rows[0] as { n: number }).n
-  assert.ok(Number(bare) >= 0)
+  // As the application role with no tenant set, the table is empty whatever it holds.
+  assert.equal(Number(((await db.execute(sql`select count(*)::int n from charts_definitions`)).rows[0] as { n: number }).n), 0)
 })
 
 test('the app role cannot truncate, and size, revision and share-role constraints hold', async () => {
