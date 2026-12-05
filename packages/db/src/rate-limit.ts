@@ -20,6 +20,8 @@ export const RATE_LIMITS = {
   // The on-prem assistant (P2-25a1): a question, and re-opening, exporting or printing a report.
   'assistant.ask': { limit: 6, windowSeconds: 60 },
   'assistant.output': { limit: 12, windowSeconds: 60 },
+  // Saving or resetting a dashboard layout (P2-26).
+  'dashboard.write': { limit: 20, windowSeconds: 60 },
 } as const
 
 export type RateBucket = keyof typeof RATE_LIMITS

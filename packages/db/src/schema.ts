@@ -6,6 +6,7 @@ import {
   date,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   primaryKey,
@@ -119,6 +120,30 @@ export const users = pgTable(
     index('campusos_users_student_name_key')
       .on(t.institutionId, t.nameKey)
       .where(sql`role = 'student' and erased_at is null`),
+  ],
+)
+
+/**
+ * One saved dashboard per person (P2-26, core 0022): block refs and sizes only.
+ * Between users of one institution the isolation is the query (user_id).
+ */
+export const dashboardLayouts = pgTable(
+  'dashboard_layouts',
+  {
+    institutionId: uuid('institution_id')
+      .notNull()
+      .references(() => institutions.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    layout: jsonb().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.institutionId, t.userId] }),
+    check('dashboard_layout_object', sql`jsonb_typeof(layout) = 'object'`),
+    check('dashboard_layout_size', sql`pg_column_size(layout) <= 8192`),
+    tenantPolicy('dashboard_layouts'),
   ],
 )
 
