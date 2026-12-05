@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { validateChartDatasets, type ChartDataset } from './chart-datasets'
+import { registerChartDatasets, validateChartDatasets, type ChartDataset } from './chart-datasets'
+import { validatePlugin } from './plugin'
 import type { Plugin } from './plugin'
 
 export const good: ChartDataset = {
@@ -54,4 +55,60 @@ test('oversize caps, bad ids and unsafe scope are refused', () => {
   ]) assert.throws(() => validateChartDatasets(bad(patch)), /invalid chartDatasets/, JSON.stringify(patch))
   const care = plugin([{ ...good, id: 'care:cash' }]); care.manifest.id = 'care'
   assert.throws(() => validateChartDatasets(care), /invalid chartDatasets/)
+})
+
+test('loaders must match the declarations one to one', () => {
+  assert.throws(() => validateChartDatasets(plugin([good], { chartLoaders: {} })), /invalid chartDatasets/)
+  assert.throws(() => validateChartDatasets(plugin([good], { chartLoaders: undefined })), /invalid chartDatasets/)
+  const orphan = { 'demo:cash': { load: async () => ({ rows: [], complete: true }) }, 'demo:extra': { load: async () => ({ rows: [], complete: true }) } }
+  assert.throws(() => validateChartDatasets(plugin([good], { chartLoaders: orphan })), /invalid chartDatasets/)
+  assert.throws(() => validateChartDatasets(plugin([good], { chartLoaders: { 'demo:cash': { load: 'x' as never } } })), /invalid chartDatasets/)
+  assert.throws(() => validateChartDatasets(plugin(undefined, { chartLoaders: orphan })), /invalid chartDatasets/)
+})
+
+test('the anchor must be one physical non-raw GET route open to every dataset role', () => {
+  const route = (patch: object) => [{ method: 'GET', path: '/trial-balance', roles: ['accounts_staff', 'institution_admin'], handler: async () => new Response(''), ...patch }]
+  for (const routes of [[], route({ roles: ['accounts_staff'] }), route({ method: 'POST' }), route({ raw: true }), [...route({}), ...route({})]]) {
+    assert.throws(() => validateChartDatasets(plugin([good], { routes: routes as never })), /invalid chartDatasets/)
+  }
+  const p = plugin([good]); p.manifest.rolesWithAccess = ['accounts_staff']
+  assert.throws(() => validateChartDatasets(p), /invalid chartDatasets/)
+})
+
+test('a tool descriptor names a same-module tool with the same route and projected fields, and has no loader', () => {
+  const tool = { id: 'demo_period', module: 'demo', paths: ['/trial-balance'], roles: ['accounts_staff', 'institution_admin'],
+    columns: good.fields.map(f => ({ key: f.key, label: f.label, unit: f.unit })) }
+  const withTool = (patch: object = {}, d: object = {}) => {
+    const p = plugin([{ ...good, toolId: 'finance_period', ...d }], { chartLoaders: {} })
+    p.manifest.aiTools = [{ ...tool, id: 'finance_period', ...patch }] as never
+    return p
+  }
+  assert.doesNotThrow(() => validateChartDatasets(withTool()))
+  assert.throws(() => validateChartDatasets(withTool({ paths: ['/other'] })), /invalid chartDatasets/)
+  assert.throws(() => validateChartDatasets(withTool({ columns: [] })), /invalid chartDatasets/)
+  assert.throws(() => validateChartDatasets(withTool({ module: 'x' })), /invalid chartDatasets/)
+  assert.throws(() => validateChartDatasets(plugin([{ ...good, toolId: 'finance_period' }])), /invalid chartDatasets/)
+})
+
+test('an assigned dataset needs canLoad', () => {
+  const d = { ...good, scope: 'assigned', shareable: false }
+  assert.throws(() => validateChartDatasets(plugin([d])), /invalid chartDatasets/)
+  const entry = { load: async () => ({ rows: [], complete: true }), canLoad: async () => true }
+  assert.doesNotThrow(() => validateChartDatasets(plugin([d], { chartLoaders: { 'demo:cash': entry } })))
+})
+
+test('validatePlugin runs the chart checks', () => {
+  assert.throws(() => validatePlugin(plugin([good], { chartLoaders: {} })), /invalid chartDatasets/)
+})
+
+test('only a signed, identical declaration registers', () => {
+  const p = plugin([good])
+  assert.deepEqual(registerChartDatasets(p, null), [])
+  assert.deepEqual(registerChartDatasets(p, JSON.parse(JSON.stringify(p.manifest)) as never).map(d => d.id), ['demo:cash'])
+  const other = JSON.parse(JSON.stringify(p.manifest))
+  other.chartDatasets[0].rowCap = 12
+  assert.throws(() => registerChartDatasets(p, other), /invalid chartDatasets/)
+  assert.throws(() => registerChartDatasets(p, { ...p.manifest, version: '2.0.0' } as never), /invalid chartDatasets/)
+  const dropped = JSON.parse(JSON.stringify(p.manifest)); delete dropped.chartDatasets
+  assert.throws(() => registerChartDatasets(p, dropped), /invalid chartDatasets/)
 })
