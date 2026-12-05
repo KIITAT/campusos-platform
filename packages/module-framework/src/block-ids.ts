@@ -1,4 +1,4 @@
-import type { PluginPage } from './plugin'
+import type { PluginPage } from './pages'
 
 /** The id a module gives a figure, a counted shortcut or a chart on its landing page (P2-26). */
 export const BLOCK_ID = /^[a-z][a-z0-9-]{0,39}$/
