@@ -9,7 +9,7 @@ const listed = (JSON.parse(readFileSync(new URL('../../module-framework/block-id
 
 test('ceremonies exposes the planned block ids on its landing page', () => {
   const ids = collectBlockIds('ceremonies', pages, [data])
-  assert.deepEqual([...ids].sort(), ['ceremonies:cleared-to-graduate', 'ceremonies:certificates-issued', 'ceremonies:upcoming'])
+  assert.deepEqual([...ids].sort(), ['ceremonies:certificates-issued', 'ceremonies:cleared-to-graduate', 'ceremonies:upcoming'])
   assert.equal(new Set(ids).size, ids.length)
   for (const id of ids) assert.match(id.split(':')[1]!, BLOCK_ID)
 })

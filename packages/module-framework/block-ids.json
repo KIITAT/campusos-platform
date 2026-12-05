@@ -1,4 +1,14 @@
 {
+  "ceremonies": [
+    "certificates-issued",
+    "cleared-to-graduate",
+    "upcoming"
+  ],
+  "feedback": [
+    "given-in-open-windows",
+    "still-owed",
+    "windows-open"
+  ],
   "finance": [
     "cash",
     "income-expenditure",
@@ -22,5 +32,21 @@
     "onboarding",
     "payroll-by-month",
     "vacancies"
+  ],
+  "mentoring": [
+    "students",
+    "with-a-mentor",
+    "without-a-mentor"
+  ],
+  "quizzes": [
+    "drafts",
+    "open-now",
+    "students-who-took-one"
+  ],
+  "skills": [
+    "average-level",
+    "frameworks",
+    "live-skills",
+    "students-judged"
   ]
 }
