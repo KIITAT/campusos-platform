@@ -1,5 +1,6 @@
 import type { ModuleManifest } from '@campusos/module-framework'
 import { aiTools } from './ai-tools'
+import { chartDatasets } from './chart-datasets'
 
 export const manifest: ModuleManifest = {
   id: 'fees',
@@ -25,6 +26,7 @@ export const manifest: ModuleManifest = {
    */
   softDependsOn: ['enrollment'],
   pricing: { model: 'not_priced_yet', priceINR: null },
+  chartDatasets,
 
   rolesWithAccess: [
     'super_admin',

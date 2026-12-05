@@ -13,7 +13,7 @@ import { plugin } from './plugin'
 const SLUG = 'fees-chart-'
 let n = 0
 
-async function campus(code = 't1', startsOn = '2026-01-05', endsOn = '2026-05-30') {
+async function campus(code = 'T1', startsOn = '2026-01-05', endsOn = '2026-05-30') {
   const tag = `${SLUG}${++n}`
   const [i] = await authDb.insert(institutions).values({ slug: tag, name: 'Chart College', allowedEmailDomains: [`${tag}.test`] }).returning({ id: institutions.id })
   const id = i!.id
@@ -37,7 +37,7 @@ async function campus(code = 't1', startsOn = '2026-01-05', endsOn = '2026-05-30
 after(async () => { await authDb.delete(institutions).where(like(institutions.slug, `${SLUG}%`)) })
 
 type C = Awaited<ReturnType<typeof campus>>
-const load = (dataset: string, actor: Actor, code = 't1') =>
+const load = (dataset: string, actor: Actor, code = 'T1') =>
   plugin.chartLoaders![dataset]!.load(actor as never, { termCode: code }, new Date('2026-11-30T05:00:00Z'))
 
 /** 20,000 invoiced, 1,000 waived, 12,000 live, 9,000 voided, 2,000 refunded. */
@@ -45,9 +45,9 @@ async function scenario(c: C) {
   const item = await createFeeItem(c.admin, { programId: c.programId, termId: c.termId, label: 'Tuition', amount: '20000' })
   await grantWaiver(c.admin, { studentId: c.studentId, feeItemId: item.id, amount: '1000', reason: 'merit scholarship' })
   await issueInvoices(c.admin, { termId: c.termId })
-  const live = await recordPayment(c.clerk, { studentId: c.studentId, termId: c.termId, amount: '12000', method: 'upi' })
   const wrong = await recordPayment(c.clerk, { studentId: c.studentId, termId: c.termId, amount: '9000', method: 'cash' })
   await voidPayment(c.admin, { paymentId: wrong.id, reason: 'entered against the wrong student' })
+  const live = await recordPayment(c.clerk, { studentId: c.studentId, termId: c.termId, amount: '12000', method: 'upi' })
   await refundPayment(c.admin, { paymentId: live.id, amount: '2000', reason: 'paid twice by the family' })
 }
 
@@ -63,7 +63,7 @@ test('posted totals count only what the books hold: voids are out, refunds are l
   const r = await load('fees:posted-fees', c.clerk)
   assert.equal(r.complete, true)
   // billed = invoiced - waived - credited; collected = paid; net = paid - refunded; balance = billed - paid + refunded.
-  assert.deepEqual(r.rows, [['t1', 1_900_000, 1_200_000, 200_000, 1_000_000, 900_000]])
+  assert.deepEqual(r.rows, [['T1', 1_900_000, 1_200_000, 200_000, 1_000_000, 900_000]])
 })
 
 test('receipt flow shows live receipts split into retained and refunded, omitting zero edges', async () => {
@@ -72,17 +72,17 @@ test('receipt flow shows live receipts split into retained and refunded, omittin
   assert.deepEqual((await load('fees:receipt-flow', c.clerk)).rows, [['Live receipts', 'Retained', 1_000_000], ['Live receipts', 'Refunded', 200_000]])
   const quiet = await campus()
   assert.deepEqual((await load('fees:receipt-flow', quiet.clerk)).rows, [])
-  assert.deepEqual((await load('fees:posted-fees', quiet.clerk)).rows, [['t1', 0, 0, 0, 0, 0]])
+  assert.deepEqual((await load('fees:posted-fees', quiet.clerk)).rows, [['T1', 0, 0, 0, 0, 0]])
 })
 
 test('another tenant, an unknown or over-long term and a faculty reader get nothing', async () => {
   const a = await campus()
   await scenario(a)
   const b = await campus()
-  assert.deepEqual((await load('fees:posted-fees', b.clerk)).rows, [['t1', 0, 0, 0, 0, 0]])
+  assert.deepEqual((await load('fees:posted-fees', b.clerk)).rows, [['T1', 0, 0, 0, 0, 0]])
   await assert.rejects(load('fees:posted-fees', a.clerk, 'nope'), /unavailable/)
   await assert.rejects(load('fees:posted-fees', a.faculty), /not permitted/)
-  const long = await campus('t2', '2024-01-01', '2026-12-31')
-  await assert.rejects(load('fees:posted-fees', long.clerk, 't2'), /unavailable/)
+  const long = await campus('T2', '2024-01-01', '2026-12-31')
+  await assert.rejects(load('fees:posted-fees', long.clerk, 'T2'), /unavailable/)
   await assert.rejects(plugin.chartLoaders!['fees:posted-fees']!.load(a.clerk as never, {}, new Date()), /term/)
 })
