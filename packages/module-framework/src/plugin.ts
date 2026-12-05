@@ -1,6 +1,7 @@
 import type { ModuleManifest, Role, ViewerScope } from './types'
 import { ROLES } from './roles'
 import { validateAiTools, type Projector } from './ai-tools'
+import { validateChartDatasets, type ChartLoaderEntry } from './chart-datasets'
 import type { PluginPage } from './pages'
 import type { JobTransaction } from '@campusos/db/jobs'
 
@@ -93,6 +94,8 @@ export interface PluginRoute {
 /** The whole of a plugin's public surface. */
 export interface Plugin {
   aiTools?: Readonly<Record<string, Projector>>
+  /** Loaders for the manifest's `chartDatasets`, keyed by dataset id (P2-27 b1). */
+  chartLoaders?: Readonly<Record<string, ChartLoaderEntry>>
   manifest: ModuleManifest
   routes: PluginRoute[]
   /** This module's fragment of the OpenAPI document, merged by the host. */
