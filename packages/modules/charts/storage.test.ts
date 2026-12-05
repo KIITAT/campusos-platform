@@ -23,6 +23,7 @@ const insert = (tenant: string, owner: string, extra = sql``) =>
   withTenant(tenant, (tx) => tx.execute(sql`insert into charts_definitions (institution_id, id, owner_user_id, definition) values (${tenant}::uuid, ${randomUUID()}::uuid, ${owner}, ${def}::jsonb) ${extra}`))
 const count = async (tenant: string) => Number(((await withTenant(tenant, (tx) => tx.execute(sql`select count(*)::int n from charts_definitions`))).rows[0] as { n: number }).n)
 const chain = (e: unknown) => { let t = ''; for (let x: unknown = e; x instanceof Error; x = (x as { cause?: unknown }).cause) t += x.message + '\n'; return t }
+const refused = (p: Promise<unknown>, re: RegExp) => assert.rejects(p, (e: unknown) => re.test(chain(e)))
 
 before(async () => {
   await owner.query(ROLLBACK)
@@ -45,13 +46,13 @@ after(async () => {
 })
 
 test('the pre-flight refuses a second run', async () => {
-  await assert.rejects(owner.query(readFileSync(file, 'utf8').split('--> statement-breakpoint')[0]!), /pre-flight failed/)
+  await refused(owner.query(readFileSync(file, 'utf8').split('--> statement-breakpoint')[0]!), /pre-flight failed/)
 })
 
 test('a row belongs to one tenant: cross-tenant writes are refused and a missing tenant sees nothing', async () => {
   await insert(a, u.a1)
-  await assert.rejects(insert(a, u.b1), /row-level security|violates/i)
-  await assert.rejects(withTenant(b, (tx) => tx.execute(sql`insert into charts_definitions (institution_id, id, owner_user_id, definition) values (${a}::uuid, ${randomUUID()}::uuid, ${u.a1}, ${def}::jsonb)`)), /row-level security|violates/i)
+  await refused(insert(a, u.b1), /row-level security|violates/i)
+  await refused(withTenant(b, (tx) => tx.execute(sql`insert into charts_definitions (institution_id, id, owner_user_id, definition) values (${a}::uuid, ${randomUUID()}::uuid, ${u.a1}, ${def}::jsonb)`)), /row-level security|violates/i)
   assert.equal(await count(b), 0)
   assert.equal(await count(a), 1)
   const bare = ((await authDb.execute(sql`select count(*)::int n from charts_definitions`)).rows[0] as { n: number }).n
@@ -59,14 +60,14 @@ test('a row belongs to one tenant: cross-tenant writes are refused and a missing
 })
 
 test('the app role cannot truncate, and size, revision and share-role constraints hold', async () => {
-  await assert.rejects(withTenant(a, (tx) => tx.execute(sql`truncate charts_definitions`)), /permission denied/i)
+  await refused(withTenant(a, (tx) => tx.execute(sql`truncate charts_definitions`)), /permission denied/i)
   const big = JSON.stringify({ v: 1, pad: 'x'.repeat(9000) })
   const bad = (set: string) => withTenant(a, (tx) => tx.execute(sql.raw(`update charts_definitions set ${set}`)))
-  await assert.rejects(withTenant(a, (tx) => tx.execute(sql`update charts_definitions set definition = ${big}::jsonb`)), /charts_definition_size/)
-  await assert.rejects(withTenant(a, (tx) => tx.execute(sql`update charts_definitions set definition = '{"v":2}'::jsonb`)), /charts_definition_object/)
-  await assert.rejects(bad('revision = 0'), /charts_revision_positive/)
-  await assert.rejects(bad(`share_role = 'student'`), /charts_share_role/)
-  await assert.rejects(withTenant(a, (tx) => tx.execute(sql`insert into charts_settings (institution_id, colours) values (${a}::uuid, '{"#abc"}')`)), /charts_palette_valid/)
+  await refused(withTenant(a, (tx) => tx.execute(sql`update charts_definitions set definition = ${big}::jsonb`)), /charts_definition_size/)
+  await refused(withTenant(a, (tx) => tx.execute(sql`update charts_definitions set definition = '{"v":2}'::jsonb`)), /charts_definition_object/)
+  await refused(bad('revision = 0'), /charts_revision_positive/)
+  await refused(bad(`share_role = 'student'`), /charts_share_role/)
+  await refused(withTenant(a, (tx) => tx.execute(sql`insert into charts_settings (institution_id, colours) values (${a}::uuid, '{"#abc"}')`)), /charts_palette_valid/)
   await withTenant(a, (tx) => tx.execute(sql`insert into charts_settings (institution_id, colours) values (${a}::uuid, '{"#112233","#AABBCC"}') on conflict (institution_id) do update set colours = excluded.colours`))
 })
 
@@ -76,13 +77,13 @@ test('erasure, retention and deleting the user all remove definitions; an erased
   const before = await count(a)
   assert.equal(chain(null), '')
   await authDb.execute(sql`update users set erased_at = now() where id = ${u.a2}`)
-  await assert.rejects(insert(a, u.a2), /row-level security|violates/i)
+  await refused(insert(a, u.a2), /row-level security|violates/i)
   const erased = (await withTenant(a, (tx) => tx.execute(sql`select dpdp_subject.erase_charts(${u.a2}) as r`))).rows[0] as { r: { charts_definitions: number } }
   assert.equal(erased.r.charts_definitions, 2)
   assert.equal(await count(a), before - 2)
   await insert(b, u.b1)
   await authDb.execute(sql`delete from users where id = ${u.b1}`)
   assert.equal(await count(b), 0)
-  const purged = (await withTenant(a, (tx) => tx.execute(sql`select dpdp_retention.purge_charts(${a}::uuid) as r`))).rows[0] as { r: { charts_definitions: number } }
+  const purged = (await owner.query('select dpdp_retention.purge_charts($1::uuid) as r', [a])).rows[0] as { r: { charts_definitions: number } }
   assert.equal(purged.r.charts_definitions, 0)
 })
