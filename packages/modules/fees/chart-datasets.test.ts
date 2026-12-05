@@ -86,3 +86,20 @@ test('another tenant, an unknown or over-long term and a faculty reader get noth
   await assert.rejects(load('fees:posted-fees', long.clerk, 'T2'), /unavailable/)
   await assert.rejects(plugin.chartLoaders!['fees:posted-fees']!.load(a.clerk as never, {}, new Date()), /term/)
 })
+
+test('collection target clamps progress to the bounded pair and keeps the real net beside it', async () => {
+  const c = await campus()
+  assert.deepEqual((await load('fees:collection-target', c.clerk)).rows, [], 'zero billed is empty, not 0 of 0')
+  await scenario(c)
+  // billed 19,000, net 10,000: progress is the net, bounded by the target.
+  assert.deepEqual((await load('fees:collection-target', c.clerk)).rows, [['T1', 1_000_000, 1_900_000, 1_000_000]])
+  const over = await campus()
+  const item = await createFeeItem(over.admin, { programId: over.programId, termId: over.termId, label: 'Tuition', amount: '1000' })
+  await issueInvoices(over.admin, { termId: over.termId })
+  await recordPayment(over.clerk, { studentId: over.studentId, termId: over.termId, amount: '1500', method: 'upi', advance: true } as never)
+  void item
+  const [row] = (await load('fees:collection-target', over.clerk)).rows
+  assert.deepEqual(row, ['T1', 100_000, 100_000, 150_000], 'overpayment caps progress and preserves the actual')
+  const ds = plugin.manifest.chartDatasets!.find((d) => d.id === 'fees:collection-target')!
+  assert.deepEqual(ds.pairs, [['collectedTowardTarget', 'billedTarget']])
+})
