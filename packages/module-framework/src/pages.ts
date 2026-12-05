@@ -401,11 +401,48 @@ export interface PluginPage {
   load: (actor: PluginActor, req: Request) => Promise<Record<string, unknown>>
   sections: (data: Record<string, unknown>) => PluginSection[]
   /**
+   * Optional supplemental chart data for this page's landing charts (P2-27a). `blockIds` are the
+   * chart slugs wanted: missing means all, an empty list means none. Returns data keyed `p227_<slug>`;
+   * a chart whose key is absent is left out of `sections`.
+   */
+  loadChartBlocks?: (actor: PluginActor, request: Request, blockIds?: readonly string[]) => Promise<Record<string, unknown>>
+  /**
    * Present, and returning a record, makes this a form view: the sections
    * render in the main column beside the record's sidebar. Returning null
    * (nothing chosen yet) renders the page as usual.
    */
   record?: (data: Record<string, unknown>) => PluginRecord | null
+}
+
+/** The data key a landing chart slug reads from. */
+export const chartDataKey = (slug: string): string => `p227_${slug.replace(/-/g, '_')}`
+
+/**
+ * Run a page's optional chart supplement (P2-27a): nothing when none is declared or none is wanted,
+ * only the requested keys back, and a failed or slow read gives `{}` so the page itself survives.
+ */
+export async function runChartBlocks(
+  page: PluginPage,
+  actor: PluginActor,
+  req: Request,
+  blockIds?: readonly string[],
+  timeoutMs = 3000,
+): Promise<Record<string, unknown>> {
+  if (!page.loadChartBlocks || blockIds?.length === 0) return {}
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const data = await Promise.race([
+      page.loadChartBlocks(actor, req, blockIds),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs) }),
+    ])
+    if (!data) return {}
+    const wanted = blockIds ? new Set(blockIds.map(chartDataKey)) : null
+    return Object.fromEntries(Object.entries(data).filter(([k]) => k.startsWith('p227_') && (!wanted || wanted.has(k))))
+  } catch {
+    return {}
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** Substitute `{key}` placeholders in a template from a row. */
