@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
-import { assertGrowOnly } from '../packages/module-framework/src/block-ids'
+import { assertGrowOnly } from '../packages/module-framework/src/grow-only'
 
 const root = resolve(import.meta.dirname, '..')
 const list = JSON.parse(readFileSync(join(root, 'packages', 'module-framework', 'block-ids.json'), 'utf8')) as Record<string, string[]>

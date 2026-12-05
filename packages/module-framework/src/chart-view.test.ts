@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isChartView, type ChartViewData, type PluginChartView, type PluginSection } from './pages'
+import { isChartView } from './chart-datasets'
+import type { ChartViewData, PluginChartView, PluginSection } from './pages'
 
 const view: ChartViewData = {
   v: 1, title: 'Cash', institution: 'College', filters: [{ label: 'Range', value: '1 Nov 2026 to 30 Nov 2026' }], generatedAt: '2026-11-30T05:00:00.000Z',

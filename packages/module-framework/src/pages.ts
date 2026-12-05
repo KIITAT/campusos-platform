@@ -335,7 +335,6 @@ export type ChartViewData = Readonly<{
   rows: readonly (readonly (string | number | boolean | null)[])[]; svgDataUrl: string | null
   summary: string | null; notice: string | null; animate: boolean
 }>
-export const isChartView = (s: PluginSection): s is PluginChartView => s.kind === 'chart-view'
 
 export type PluginSection =
   | PluginChartView
@@ -427,37 +426,6 @@ export interface PluginPage {
    * (nothing chosen yet) renders the page as usual.
    */
   record?: (data: Record<string, unknown>) => PluginRecord | null
-}
-
-/** The data key a landing chart slug reads from. */
-export const chartDataKey = (slug: string): string => `p227_${slug.replace(/-/g, '_')}`
-
-/**
- * Run a page's optional chart supplement (P2-27a): nothing when none is declared or none is wanted,
- * only the requested keys back, and a failed or slow read gives `{}` so the page itself survives.
- */
-export async function runChartBlocks(
-  page: PluginPage,
-  actor: PluginActor,
-  req: Request,
-  blockIds?: readonly string[],
-  timeoutMs = 3000,
-): Promise<Record<string, unknown>> {
-  if (!page.loadChartBlocks || blockIds?.length === 0) return {}
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    const data = await Promise.race([
-      page.loadChartBlocks(actor, req, blockIds),
-      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs) }),
-    ])
-    if (!data) return {}
-    const wanted = blockIds ? new Set(blockIds.map(chartDataKey)) : null
-    return Object.fromEntries(Object.entries(data).filter(([k]) => k.startsWith('p227_') && (!wanted || wanted.has(k))))
-  } catch {
-    return {}
-  } finally {
-    clearTimeout(timer)
-  }
 }
 
 /** Substitute `{key}` placeholders in a template from a row. */

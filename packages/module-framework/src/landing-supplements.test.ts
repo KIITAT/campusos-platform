@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chartDataKey, runChartBlocks } from './pages'
+import { chartDataKey, runChartBlocks } from './chart-datasets'
 import type { PluginPage } from './pages'
 import type { PluginActor } from './plugin'
 

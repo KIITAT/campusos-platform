@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { assertGrowOnly, collectBlockIds } from './block-ids'
+import { collectBlockIds } from './block-ids'
+import { assertGrowOnly } from './grow-only'
 import type { PluginPage } from './pages'
 
 const page = (menu: string | undefined, sections: (d: Record<string, unknown>) => unknown[]): PluginPage =>
