@@ -8,7 +8,8 @@ import { authDb, institutions, users, withTenant } from '@campusos/db'
 
 /** Charts migration 0000 on a real database: tenant isolation, rights, constraints and the erasure hooks (P2-27 b1.15). */
 
-const { Pool } = createRequire(new URL('../../db/package.json', import.meta.url))('pg') as typeof import('pg')
+// pg is a dependency of @campusos/db, not of this module.
+const { Pool } = createRequire(new URL('../../db/package.json', import.meta.url))('pg') as { Pool: new (o: { connectionString?: string }) => { query(t: string, v?: unknown[]): Promise<{ rows: unknown[] }>; end(): Promise<void> } }
 const owner = new Pool({ connectionString: process.env.MIGRATION_DATABASE_URL })
 const file = new URL('./migrations/0000_chart_definitions.sql', import.meta.url)
 const ROLLBACK = `DROP FUNCTION IF EXISTS dpdp_retention.purge_charts(uuid), dpdp_subject.erase_charts(text);

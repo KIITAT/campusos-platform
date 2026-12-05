@@ -96,6 +96,7 @@ const NEW_FILES = new Set([
   'library/0004_record_search.sql',
   'ceremonies/0001_transfer_certificates.sql',
   'documents/0000_document_store.sql',
+  'charts/0000_chart_definitions.sql',
   'examinations/0008_issued_report_cards.sql',
   'fees/0014_charge_credit_notes_and_receipt_repairs.sql',
   'library/0005_library_sessions.sql',

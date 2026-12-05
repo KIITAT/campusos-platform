@@ -87,6 +87,8 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   assistant_events: { only: ['turn_id', 'ordinal', 'occurred_at', 'kind', 'status', 'tool', 'source', 'row_count'] },
   // The person's saved dashboard: block refs and sizes (P2-26).
   dashboard_layouts: 'export',
+  // A person's saved chart recipes: presentation choices and declared filters, never result rows (P2-27).
+  charts_definitions: 'export',
   // The subject's own recorded choices (P1-08b).
   guardian_consents: 'export',
 
@@ -212,6 +214,8 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   // documents (P2-19): bytes and titles are disclosed only through the document routes; requests carry digests of codes
   documents_files: { only: ['id', 'kind', 'scope', 'media_type', 'created_at', 'retention_basis', 'retain_until'] },
   documents_sign_requests: 'exclude',
+  // The institution's own chart palette; names no person.
+  charts_settings: 'exclude',
   documents_signatures: { only: ['id', 'document_id', 'signed_at', 'method', 'intent_version', 'sha256'] },
 
   // helpdesk
