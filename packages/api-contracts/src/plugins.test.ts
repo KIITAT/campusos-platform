@@ -24,6 +24,7 @@ import care from '@campusos/module-care/plugin'
 import timetable from '@campusos/module-timetable/plugin'
 import admissions from '@campusos/module-admissions/plugin'
 import alumni from '@campusos/module-alumni/plugin'
+import charts from '@campusos/module-charts/plugin'
 import crm from '@campusos/module-crm/plugin'
 import documents from '@campusos/module-documents/plugin'
 import helpdesk from '@campusos/module-helpdesk/plugin'
@@ -60,6 +61,7 @@ const PLUGINS: Plugin[] = [
   timetable,
   admissions,
   alumni,
+  charts,
   crm,
   documents,
   helpdesk,
