@@ -8,8 +8,9 @@ import { routes } from './routes'
 import { pages } from './pages'
 import { imports } from './imports'
 import { jobs } from './jobs'
+import { cashMovement } from './chart-data'
 
-export const plugin: Plugin = withRouteRoles(withImports({ manifest, aiTools, routes, openapiPaths, pages, jobs }, imports, withTenantBatch), routeRoles)
+export const plugin: Plugin = withRouteRoles(withImports({ manifest, aiTools, chartLoaders: { 'finance:cash-movement': { load: (actor, filters) => cashMovement(actor, filters) } }, routes, openapiPaths, pages, jobs }, imports, withTenantBatch), routeRoles)
 validatePlugin(plugin)
 
 export default plugin

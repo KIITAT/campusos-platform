@@ -1,6 +1,6 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { like } from 'drizzle-orm'
+import { like, sql } from 'drizzle-orm'
 import { authDb, institutions, users } from '@campusos/db'
 import { registerChartDatasets } from '@campusos/module-framework/chart-datasets'
 import { postEntry, reverseEntry, type Actor } from './api'
@@ -56,9 +56,12 @@ test('a later reversal counts on its own day, and another tenant never leaks in'
   const other = await books()
   const e = await post(b, '2026-10-05', [{ purpose: 'cash', debitPaise: 1_000 }, { purpose: 'fee_income', creditPaise: 1_000 }])
   await post(other, '2026-10-05', [{ purpose: 'cash', debitPaise: 9_999 }, { purpose: 'fee_income', creditPaise: 9_999 }])
-  await reverseEntry(b.admin, { entryId: (e as { id: string }).id, reason: 'test', postingDate: '2026-11-03' } as never)
-  const rows = (await load(b.admin, '2026-10-01', '2026-11-30')).rows
-  assert.deepEqual(rows, [['2026-10', 1_000, 0, 1_000, 1_000], ['2026-11', 0, 1_000, 1_000, -1_000]])
+  // A free-hand reversal is dated today, so it counts on the day it was made.
+  await reverseEntry(b.admin, { entryId: (e as { id: string }).id, reason: 'test reversal' })
+  const today = String(((await authDb.execute(sql`select (now() at time zone 'Asia/Kolkata')::date::text as d`)).rows[0] as { d: string }).d)
+  const rows = (await load(b.admin, '2026-10-01', today)).rows
+  assert.deepEqual(rows[0], ['2026-10', 1_000, 0, 1_000, 1_000])
+  assert.deepEqual(rows.find((r) => r[0] === today.slice(0, 7)), today.slice(0, 7) === '2026-10' ? ['2026-10', 1_000, 1_000, 2_000, 0] : [today.slice(0, 7), 0, 1_000, 1_000, -1_000])
 })
 
 test('roles, ranges and the month cap are enforced', async () => {
