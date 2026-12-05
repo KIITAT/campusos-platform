@@ -93,16 +93,46 @@ function validateDescriptor(moduleId: string, d: unknown): ChartDataset {
   return x
 }
 
-/** Check a loaded plugin's chart declarations (descriptors here; loaders and routes in b1.02). */
-export function validateChartDatasets(plugin: Plugin): void {
-  const defs = plugin.manifest.chartDatasets === undefined ? [] : plugin.manifest.chartDatasets
-  if (!Array.isArray(defs)) bad()
-  const seen = new Set<string>()
-  for (const d of defs) {
-    const ok = validateDescriptor(plugin.manifest.id, d)
-    if (seen.has(ok.id)) bad()
-    seen.add(ok.id)
-  }
+const canonical = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(canonical)
+  if (record(value)) return Object.fromEntries(Object.keys(value).sort().map(k => [k, canonical(value[k])]))
+  return value
 }
 
+/** Check a loaded plugin's chart declarations: descriptors, loaders, tool bindings and the anchor route. */
+export function validateChartDatasets(plugin: Plugin): void {
+  const { manifest, routes, chartLoaders } = plugin
+  const defs = manifest.chartDatasets === undefined ? [] : manifest.chartDatasets
+  if (!Array.isArray(defs) || (chartLoaders !== undefined && !record(chartLoaders))) bad()
+  const seen = new Set<string>()
+  for (const raw of defs) {
+    const d = validateDescriptor(manifest.id, raw)
+    if (seen.has(d.id)) bad()
+    seen.add(d.id)
+    if (manifest.routeRoles !== true || !d.roles.every(r => manifest.rolesWithAccess.includes(r))) bad()
+    const source = routes.filter(r => r.method === 'GET' && r.path === d.anchor)
+    if (source.length !== 1 || source[0]!.raw || !d.roles.every(r => source[0]!.roles?.includes(r))) bad()
+    const entry = chartLoaders && Object.hasOwn(chartLoaders, d.id) ? chartLoaders[d.id] : undefined
+    if (d.toolId) {
+      // An explicit tool: same module, same route, same projected fields, and no loader of its own.
+      const tool = (manifest.aiTools ?? []).find(t => t.id === d.toolId)
+      if (entry || !tool || tool.module !== manifest.id || tool.paths.length !== 1 || tool.paths[0] !== d.anchor ||
+          !d.roles.every(r => tool.roles.includes(r)) || tool.columns.length !== d.fields.length ||
+          !d.fields.every((f, i) => tool.columns[i]!.key === f.key && tool.columns[i]!.unit === f.unit)) bad()
+    } else {
+      if (!entry || !record(entry) || typeof entry.load !== 'function' || (entry.canLoad !== undefined && typeof entry.canLoad !== 'function')) bad()
+      if (d.scope === 'assigned' && !entry!.canLoad) bad()
+    }
+  }
+  if (Object.keys(chartLoaders ?? {}).some(k => !seen.has(k))) bad()
+}
 
+/** The second argument comes from the verified installation record, or null for an unverified install. */
+export function registerChartDatasets(plugin: Plugin, verified: ModuleManifest | null): readonly ChartDataset[] {
+  if (!verified) return []
+  validateChartDatasets(plugin)
+  const loaded = plugin.manifest
+  if (verified.id !== loaded.id || verified.version !== loaded.version || verified.routeRoles !== loaded.routeRoles ||
+      JSON.stringify(canonical(verified.chartDatasets ?? [])) !== JSON.stringify(canonical(loaded.chartDatasets ?? []))) bad()
+  return loaded.chartDatasets ?? []
+}

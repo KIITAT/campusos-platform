@@ -212,6 +212,7 @@ export function validatePlugin(plugin: Plugin): void {
 
   validateOptionalManifestFields(plugin)
   validateAiTools(plugin)
+  validateChartDatasets(plugin)
 
   const pagePaths = new Set<string>()
   for (const page of plugin.pages ?? []) {
