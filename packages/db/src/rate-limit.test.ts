@@ -113,5 +113,6 @@ test('RATE_LIMITS is the table in the plan', () => {
     'search.lookup': { limit: 120, windowSeconds: 60 },
     'assistant.ask': { limit: 6, windowSeconds: 60 },
     'assistant.output': { limit: 12, windowSeconds: 60 },
+    'dashboard.write': { limit: 20, windowSeconds: 60 },
   })
 })
