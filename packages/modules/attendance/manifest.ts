@@ -1,5 +1,6 @@
 import type { ModuleManifest } from '@campusos/module-framework'
 import { aiTools } from './ai-tools'
+import { chartDatasets } from './chart-datasets'
 
 /**
  * The wedge feature, and the first module with a real dependency. Priced
@@ -45,5 +46,6 @@ export const manifest: ModuleManifest = {
 
   routeRoles: true,
   aiTools,
+  chartDatasets,
   apiBasePath: '/api/v1/modules/attendance',
 }

@@ -5,6 +5,8 @@ import { projectors as aiTools } from './ai-tools'
 import { paths as openapiPaths } from './api/openapi'
 import { routes } from './routes'
 import { pages } from './pages'
+import { canChart, sessionsByDay } from './chart-data'
+import type { Actor } from './api'
 
 /**
  * The single entry point the host imports after installing this package.
@@ -14,7 +16,11 @@ import { pages } from './pages'
  * apiBasePath that does not match its id -- fails on load rather than on the
  * first request in a corridor.
  */
-export const plugin: Plugin = withRouteRoles({ manifest, aiTools, routes, openapiPaths, pages }, routeRoles)
+export const plugin: Plugin = withRouteRoles({
+  manifest, aiTools,
+  chartLoaders: { 'attendance:sessions-by-day': { load: (actor, filters) => sessionsByDay(actor as Actor, filters), canLoad: (actor) => canChart(actor as Actor) } },
+  routes, openapiPaths, pages,
+}, routeRoles)
 validatePlugin(plugin)
 
 export default plugin
