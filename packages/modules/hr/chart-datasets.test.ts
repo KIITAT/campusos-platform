@@ -53,9 +53,9 @@ test('the dataset is office-only, shareable, counts only, and registers from a v
 
 test('active staff are counted by employment type: former and future joiners are out, ties follow the enum', async () => {
   assert.deepEqual((await load(A(ids.acc, 'accounts_staff'))).rows, [['permanent', 3], ['contract', 2]])
-  // The same people a day earlier IST: the contract leaver and the joiner are unchanged, and a past date drops no one new.
-  assert.deepEqual((await load(A(ids.acc, 'accounts_staff'), new Date('2026-05-31T05:00:00Z'))).rows, [['permanent', 3], ['contract', 2]])
-  assert.deepEqual((await load(A(ids.acc, 'accounts_staff'), new Date('2026-06-01T05:00:00Z'))).rows, [['permanent', 3], ['contract', 1]])
+  // A leaver is active until the day before left_on: still counted on 31 May, gone on 1 June.
+  assert.deepEqual((await load(A(ids.acc, 'accounts_staff'), new Date('2026-05-31T05:00:00Z'))).rows, [['permanent', 3], ['contract', 3]])
+  assert.deepEqual((await load(A(ids.acc, 'accounts_staff'), new Date('2026-06-01T05:00:00Z'))).rows, [['permanent', 3], ['contract', 2]])
 })
 
 test('another tenant, faculty and no row at all stay out', async () => {
