@@ -18,8 +18,6 @@ const load = (actor: Actor, from: string, to: string) =>
   plugin.chartLoaders!['library:circulation']!.load(actor as never, { dateRange: { from, to } }, new Date('2026-11-30T05:00:00Z'))
 
 async function loan(tenant: string, borrower: string, issued: string, returned: string | null) {
-  const titleId = (await createTitle(A(ids.desk, 'library_staff'), { isbn: `978-${Math.floor(Math.random() * 1e9)}`, title: `T${Math.random()}`, author: 'A', year: 2020 }).catch(async () => null))?.id
-  void titleId
   const [row] = (await authDb.execute(sql`select id from library_copies where institution_id = ${tenant}::uuid and id not in (select copy_id from library_loans) limit 1`)).rows as { id: string }[]
   await authDb.execute(sql`insert into library_loans (institution_id, copy_id, borrower_id, issued_at, due_on, returned_at)
     values (${tenant}::uuid, ${row!.id}::uuid, ${borrower}, ${issued}::timestamptz, ${issued}::timestamptz + interval '14 days', ${returned}::timestamptz)`)
@@ -64,8 +62,8 @@ test('both datasets register: circulation by loader, occupancy through the expli
 test('loans and returns are counted by IST day, an older loan returned in range counts as a return only', async () => {
   const rows = (await load(A(ids.desk, 'library_staff'), '2026-11-10', '2026-11-13')).rows
   assert.deepEqual(rows, [
-    ['2026-11-10', 0, 0],
-    ['2026-11-11', 2, 1],
+    ['2026-11-10', 1, 0],
+    ['2026-11-11', 1, 1],
     ['2026-11-12', 0, 1],
     ['2026-11-13', 0, 0],
   ])

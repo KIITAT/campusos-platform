@@ -8,6 +8,8 @@ import { routes } from './routes'
 import { pages } from './pages'
 import { imports } from './imports'
 import { jobs } from './jobs'
+import { circulation } from './chart-data'
+import type { Actor } from './api'
 
 /**
  * The single entry point the host imports after installing this package.
@@ -17,7 +19,11 @@ import { jobs } from './jobs'
  * apiBasePath that does not match its id -- fails on load rather than on the
  * first request in a corridor.
  */
-export const plugin: Plugin = withRouteRoles(withImports({ manifest, aiTools, routes, openapiPaths, pages, jobs }, imports, withTenantBatch), routeRoles)
+export const plugin: Plugin = withRouteRoles(withImports({
+  manifest, aiTools,
+  chartLoaders: { 'library:circulation': { load: (actor, filters) => circulation(actor as Actor, filters) } },
+  routes, openapiPaths, pages, jobs,
+}, imports, withTenantBatch), routeRoles)
 validatePlugin(plugin)
 
 export default plugin
