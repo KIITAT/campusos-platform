@@ -136,3 +136,46 @@ export function registerChartDatasets(plugin: Plugin, verified: ModuleManifest |
       JSON.stringify(canonical(verified.chartDatasets ?? [])) !== JSON.stringify(canonical(loaded.chartDatasets ?? []))) bad()
   return loaded.chartDatasets ?? []
 }
+
+// --- helpers the module loaders share -------------------------------------
+
+/** A database integer (bigint arrives as a string) as a safe JS number; anything else refuses the read. */
+export function safeInt(v: unknown): number {
+  const n = typeof v === 'string' && /^-?\d+$/.test(v) ? Number(v) : v
+  if (typeof n !== 'number' || !Number.isSafeInteger(n)) throw new Error('chart value out of range')
+  return n
+}
+
+const dayMs = (iso: string) => Date.parse(`${iso}T00:00:00Z`)
+const isoOf = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+
+/** Every calendar day from `from` to `to` inclusive, as ISO dates (IST dates are plain dates). */
+export function daysBetween(from: string, to: string): string[] {
+  const out: string[] = []
+  for (let t = dayMs(from); t <= dayMs(to); t += 86_400_000) out.push(isoOf(t))
+  return out
+}
+
+/** Every `YYYY-MM` the range touches. */
+export function monthsBetween(from: string, to: string): string[] {
+  const out: string[] = []
+  let [y, m] = from.slice(0, 7).split('-').map(Number) as [number, number]
+  const end = to.slice(0, 7)
+  for (;;) {
+    const key = `${y}-${String(m).padStart(2, '0')}`
+    out.push(key)
+    if (key >= end) return out
+    if (++m > 12) { m = 1; y++ }
+  }
+}
+
+/** The IST window of a date range as two instants: midnight of `from` to midnight after `to`. */
+export function istWindow(from: string, to: string): { start: string; end: string } {
+  return { start: `${from}T00:00:00+05:30`, end: `${isoOf(dayMs(to) + 86_400_000)}T00:00:00+05:30` }
+}
+
+/** The required date range, or a refusal: loaders never read an open window. */
+export function requireRange(filters: ResolvedFilters): FixedRange {
+  if (!filters.dateRange) throw new Error('chart needs a date range')
+  return filters.dateRange
+}
