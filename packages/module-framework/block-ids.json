@@ -9,6 +9,9 @@
     "still-owed",
     "windows-open"
   ],
+  "fees": [
+    "posted-by-term"
+  ],
   "finance": [
     "cash",
     "income-expenditure",
