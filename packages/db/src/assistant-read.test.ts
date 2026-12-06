@@ -114,7 +114,9 @@ test('both assistant counter buckets are defined', () => {
 test('a second bundled copy of the package joins the host read-only batch (NEW-660)', async t => {
   const a = await actor(t)
   useSharedPool(corePool)
-  const copy = (await import('./client?second-copy')) as typeof import('./client')
+  // The query makes this a distinct module at runtime. Type it from the original module.
+  const secondCopy = './client?second-copy'
+  const copy = (await import(secondCopy)) as typeof import('./client')
   assert.notEqual(copy.withTenant, withTenant, 'the test needs a distinct module instance')
   await withAssistantRead(a.institutionId, async () => {
     const seen = await copy.withTenant(a.institutionId, async tx => (await tx.execute(setting('transaction_read_only'))).rows[0]!.v)
