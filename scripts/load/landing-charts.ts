@@ -1,0 +1,58 @@
+import { resolve } from 'node:path'
+import type { PluginPage } from '@campusos/module-framework'
+import { authDb, corePool } from '../../packages/db/src/index'
+import { evaluateDatasets, time, type Run } from './chart-datasets'
+import { validateLoadEnvironment } from './seed'
+
+/**
+ * The 1.5 s gate for the module-landing charts at load scale (P2-27a step 10, decision 1717): 20 sequential runs
+ * of each landing's guarded read as the tenant administrator, p95 (the 19th observation) at most 1,500 ms and no
+ * run that is not ok. Finance has no query of its own, so its row is the whole landing `load` (the existing
+ * queue counts). `evaluateLanding` is the pure gate; `main` measures the real pages.
+ */
+export const LANDINGS = [
+  { id: 'finance:work-queues', module: 'finance', slug: 'work-queues' },
+  { id: 'fees:posted-by-term', module: 'fees', slug: 'posted-by-term' },
+  { id: 'attendance:sessions-by-day', module: 'attendance', slug: 'sessions-by-day' },
+  { id: 'hostel:beds-by-block', module: 'hostel', slug: 'beds-by-block' },
+  { id: 'library:circulation-by-week', module: 'library', slug: 'circulation-by-week' },
+  { id: 'hr:staff-by-employment', module: 'hr', slug: 'staff-by-employment' },
+  { id: 'admissions:applications-by-status', module: 'admissions', slug: 'applications-by-status' },
+  { id: 'examinations:exams-by-kind', module: 'examinations', slug: 'exams-by-kind' },
+] as const
+
+export const evaluateLanding = (measured: Record<string, Run[]>) => evaluateDatasets(LANDINGS.map((l) => l.id), measured)
+
+async function adminOf(slug: string) {
+  const r = await authDb.$client.query(`select u.id, u.email, u.institution_id from users u join institutions i on i.id = u.institution_id where i.slug = $1 and u.role = 'institution_admin' limit 1`, [slug])
+  return r.rows.length ? { id: r.rows[0].id as string, email: r.rows[0].email as string, institutionId: r.rows[0].institution_id as string, role: 'institution_admin' as const } : null
+}
+
+async function main() {
+  try {
+    validateLoadEnvironment(process.env)
+    const slug = process.env.CHART_LOAD_TENANT ?? 'load-00'
+    const admin = await adminOf(slug)
+    if (!admin) throw new Error(`${slug} is not seeded`)
+    const feesAdmin = (await adminOf('load-fees')) ?? admin
+    const req = new Request('http://load.local/')
+    const measured: Record<string, Run[]> = {}
+    for (const l of LANDINGS) {
+      const { pages } = (await import(`../../packages/modules/${l.module}/pages.ts`)) as { pages: PluginPage[] }
+      const page = pages.find((p) => p.path === '/' && p.menu)!
+      const who = l.module === 'fees' ? feesAdmin : admin
+      // Finance: the full landing load; the rest: the landing chart supplement for this slug.
+      measured[l.id] = await time(() => (l.module === 'finance' ? page.load(who as never, req) : page.loadChartBlocks!(who as never, req, [l.slug]).then((d) => { if (!Object.keys(d).length) throw new Error('empty') })))
+    }
+    const { failures, p95 } = evaluateLanding(measured)
+    process.stdout.write(`${JSON.stringify({ tenant: slug, p95, failures })}\n`)
+    if (failures.length) process.exitCode = 1
+  } catch (error) {
+    process.stderr.write(`${(error as Error).message}\n`)
+    process.exitCode = 1
+  } finally {
+    await Promise.all([corePool.end(), authDb.$client.end()])
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === resolve('scripts/load/landing-charts.ts')) void main()
