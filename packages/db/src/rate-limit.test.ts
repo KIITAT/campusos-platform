@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import pg from 'pg'
 import { sql } from 'drizzle-orm'
 import { authDb, db } from './client'
-import { RATE_LIMITS, rateLimit } from './rate-limit'
+import { RATE_LIMITS, rateLimit, type RateBucket } from './rate-limit'
 
 /**
  * The counter behind every sign-in limit (SEC-02).
@@ -117,7 +117,16 @@ test('RATE_LIMITS is the table in the plan', () => {
     'charts.read': { limit: 30, windowSeconds: 60 },
     'charts.write': { limit: 20, windowSeconds: 60 },
     'charts.export': { limit: 10, windowSeconds: 60 },
+    'certificate.verify.ip': { limit: 30, windowSeconds: 600 },
   })
+})
+
+test('public certificate verification allows thirty attempts in ten minutes, then waits (UX-06)', async () => {
+  const s = subject()
+  const bucket = 'certificate.verify.ip' as RateBucket
+  for (let i = 0; i < 30; i++) assert.equal(await rateLimit(bucket, s), 0, `attempt ${i + 1}`)
+  const wait = await rateLimit(bucket, s)
+  assert.ok(wait >= 1 && wait <= 600, `wait ${wait}`)
 })
 
 test('the chart buckets are exactly read 30, write 20 and export 10 per minute (P2-27)', async () => {
