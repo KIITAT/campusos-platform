@@ -26,6 +26,8 @@ export const RATE_LIMITS = {
   'charts.read': { limit: 30, windowSeconds: 60 },
   'charts.write': { limit: 20, windowSeconds: 60 },
   'charts.export': { limit: 10, windowSeconds: 60 },
+  // Public certificate verification (P1-09d): one trusted client address, across institutions.
+  'certificate.verify.ip': { limit: 30, windowSeconds: 600 },
 } as const
 
 export type RateBucket = keyof typeof RATE_LIMITS
