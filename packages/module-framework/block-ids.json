@@ -43,6 +43,9 @@
     "payroll-by-month",
     "vacancies"
   ],
+  "library": [
+    "circulation-by-week"
+  ],
   "mentoring": [
     "students",
     "with-a-mentor",
