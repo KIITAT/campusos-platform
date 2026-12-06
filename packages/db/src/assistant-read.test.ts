@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { test, type TestContext } from 'node:test'
 import { eq, sql } from 'drizzle-orm'
 import { appendEvent, commitment, withAssistantRead } from './assistant'
-import { authDb, withTenant, withTenantBatch } from './client'
+import { authDb, corePool, useSharedPool, withTenant, withTenantBatch } from './client'
 import { RATE_LIMITS } from './rate-limit'
 import { institutions, users } from './schema'
 
@@ -109,4 +109,18 @@ test('an unrecognised call is stored with no tool and no source, and bad values 
 test('both assistant counter buckets are defined', () => {
   assert.deepEqual(RATE_LIMITS['assistant.ask'], { limit: 6, windowSeconds: 60 })
   assert.deepEqual(RATE_LIMITS['assistant.output'], { limit: 12, windowSeconds: 60 })
+})
+
+test('a second bundled copy of the package joins the host read-only batch (NEW-660)', async t => {
+  const a = await actor(t)
+  useSharedPool(corePool)
+  const copy = (await import('./client?second-copy')) as typeof import('./client')
+  assert.notEqual(copy.withTenant, withTenant, 'the test needs a distinct module instance')
+  await withAssistantRead(a.institutionId, async () => {
+    const seen = await copy.withTenant(a.institutionId, async tx => (await tx.execute(setting('transaction_read_only'))).rows[0]!.v)
+    assert.equal(seen, 'on')
+  })
+  await copy.withTenant(a.institutionId, async tx => {
+    assert.equal((await tx.execute(setting('transaction_read_only'))).rows[0]!.v, 'off')
+  })
 })

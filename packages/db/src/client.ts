@@ -112,7 +112,12 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
  * The batch a withTenant call is running inside, if any. Set only by
  * withTenantBatch, so every ordinary request keeps its own transaction.
  */
-const batch = new AsyncLocalStorage<{ institutionId: string; tx: Tx }>()
+// On globalThis beside the pool: Next bundles one copy of this file per layer
+// (page render, route handler), and a batch opened by one copy must be seen by
+// a plugin's withTenant running on another (NEW-660).
+type Batch = AsyncLocalStorage<{ institutionId: string; tx: Tx }>
+const batchHolder = globalThis as { __campusosBatch?: Batch }
+const batch: Batch = (batchHolder.__campusosBatch ??= new AsyncLocalStorage())
 
 /**
  * Runs `fn` in a transaction scoped to one institution. RLS policies read
