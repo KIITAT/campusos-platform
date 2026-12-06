@@ -2,6 +2,8 @@ import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { and, eq, like, sql } from 'drizzle-orm'
 import { createRequire } from 'node:module'
+import QRCode from 'qrcode'
+import { PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { authDb, corePool, institutionModules, institutions, users, withTenant } from '@campusos/db'
 import { printedText } from '@campusos/module-framework/pdf'
@@ -52,6 +54,7 @@ import { candidates, certificates } from './schema'
  */
 
 const SLUG = 'cer-test-'
+const CANONICAL_CODE = /^[A-Za-z0-9_-]{21}[AQgw]$/
 let n = 0
 
 interface Campus {
@@ -323,6 +326,7 @@ test('revoke needs a reason; a revoked certificate is reissued under a new seria
   assert.equal(re.amended_from, cert!.id)
   assert.equal(re.serial, 'CERT-2026-0002')
   assert.notEqual(re.verification_code, cert!.verificationCode)
+  for (const v of [cert!.verificationCode, String(re.verification_code)]) assert.match(v, CANONICAL_CODE, 'a new code is 16 random bytes in base64url (P1-09d)')
 
   const view = await certificateView(c.admin, cert!.id)
   assert.equal(view.replacedBy?.serial, 'CERT-2026-0002')
@@ -416,6 +420,56 @@ test('another institution sees none of it', async () => {
   const seen = await withTenant(d.id, (tx) => tx.select().from(certificates))
   assert.equal(seen.length, 0)
   await assert.rejects(runEligibility(d.admin, { ceremonyId: e.id }), (x) => code(x) === 'no_such_ceremony')
+})
+
+/** The RGB pixels of the single image on the page, and its size. */
+async function qrImage(bytes: Uint8Array) {
+  const doc = await PDFDocument.load(bytes)
+  const images = doc.context
+    .enumerateIndirectObjects()
+    .map(([, o]) => o)
+    .filter((o): o is PDFRawStream => o instanceof PDFRawStream && o.dict.get(PDFName.of('Subtype')) === PDFName.of('Image'))
+  return images.map((o) => ({ w: Number(o.dict.get(PDFName.of('Width'))), h: Number(o.dict.get(PDFName.of('Height'))), rgb: decodePDFRawStream(o).decode() }))
+}
+
+test('a standing certificate prints a QR for the tenant verification page, whatever host asked (UX-06)', async () => {
+  const c = await campus()
+  const e = await ceremonyFor(c)
+  await eligibility(c, e)
+  await issueCertificates(c.admin, { ceremonyId: e.id })
+  const [cert] = await withTenant(c.id, (tx) => tx.select().from(certificates))
+  assert.match(cert!.verificationCode, CANONICAL_CODE)
+  const [inst] = await authDb.select({ slug: institutions.slug }).from(institutions).where(eq(institutions.id, c.id))
+  const root = process.env.NEXT_PUBLIC_ROOT_DOMAIN
+  const run = async (domain: string | undefined, host: Record<string, string> = {}) => {
+    if (domain === undefined) delete process.env.NEXT_PUBLIC_ROOT_DOMAIN
+    else process.env.NEXT_PUBLIC_ROOT_DOMAIN = domain
+    const r = plugin.routes.find((x) => x.method === 'GET' && x.path === '/certificate.pdf')!
+    const res = (await r.handler(c.admin as never, new Request(`http://evil.example/api/certificate.pdf?certificateId=${cert!.id}`, { headers: host }))) as Response
+    return new Uint8Array(await res.arrayBuffer())
+  }
+  try {
+    const expected = `https://${inst!.slug}.campusos.example/verify/certificate#${cert!.verificationCode}`
+    const bytes = await run('campusos.example', { host: 'evil.example', 'x-forwarded-host': 'evil.example' })
+    const [img] = await qrImage(bytes)
+    assert.equal((await qrImage(bytes)).length, 1, 'one image on the page')
+    const qr = QRCode.create(expected, { errorCorrectionLevel: 'M' }).modules
+    assert.equal(img!.w, (qr.size + 8) * 5)
+    assert.equal(img!.h, img!.w)
+    const dark = (px: number, py: number) => img!.rgb[(py * img!.w + px) * 3] === 0
+    for (let i = 0; i < img!.w; i++) for (const j of [0, 19, img!.w - 1]) assert.equal(dark(i, j), false, 'quiet zone')
+    for (let r = 0; r < qr.size; r++) for (let k = 0; k < qr.size; k++) assert.equal(dark((k + 4) * 5 + 2, (r + 4) * 5 + 2), qr.get(r, k) === 1, `module ${r},${k}`)
+    const text = await printedText(bytes)
+    assert.ok(text.includes(cert!.serial) && text.includes(`Verification code ${cert!.verificationCode}`))
+
+    assert.equal((await qrImage(await run('localhost:3000'))).length, 1, 'a non-production localhost port is allowed')
+    const bare = await run(undefined)
+    assert.equal((await qrImage(bare)).length, 0, 'no usable host: the code stays printed, with no image')
+    assert.ok((await printedText(bare)).includes(`Verification code ${cert!.verificationCode}`))
+  } finally {
+    if (root === undefined) delete process.env.NEXT_PUBLIC_ROOT_DOMAIN
+    else process.env.NEXT_PUBLIC_ROOT_DOMAIN = root
+  }
 })
 
 test('a certificate prints an Odia name (UX-01)', async () => {
