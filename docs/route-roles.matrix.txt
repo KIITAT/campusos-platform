@@ -341,7 +341,7 @@ GET /api/v1/modules/fees/record-search                                   SI..A..
 GET /api/v1/modules/fees/student-choices                                 SI..A..... op
 GET /api/v1/modules/fees/receipt.pdf                                     SI..A..s.. gate
 
-## finance 0.28.0
+## finance 0.27.0
 GET /api/v1/modules/finance/accounts                                     SI..A..... op
 POST /api/v1/modules/finance/accounts                                    SI........ op
 POST /api/v1/modules/finance/accounts/update                             SI........ op

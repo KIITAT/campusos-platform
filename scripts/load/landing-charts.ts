@@ -7,11 +7,10 @@ import { validateLoadEnvironment } from './seed'
 /**
  * The 1.5 s gate for the module-landing charts at load scale (P2-27a step 10, decision 1717): 20 sequential runs
  * of each landing's guarded read as the tenant administrator, p95 (the 19th observation) at most 1,500 ms and no
- * run that is not ok. Finance has no query of its own, so its row is the whole landing `load` (the existing
- * queue counts). `evaluateLanding` is the pure gate; `main` measures the real pages.
+ * run that is not ok. The finance work-queues candidate was measured as the whole landing `load` (the chart adds no
+ * query): 16 s p95 at 10M journal lines, so it was dropped and is not listed (P2-27a section 12). `evaluateLanding` is the pure gate; `main` measures the real pages.
  */
 export const LANDINGS = [
-  { id: 'finance:work-queues', module: 'finance', slug: 'work-queues' },
   { id: 'fees:posted-by-term', module: 'fees', slug: 'posted-by-term' },
   { id: 'attendance:sessions-by-day', module: 'attendance', slug: 'sessions-by-day' },
   { id: 'hostel:beds-by-block', module: 'hostel', slug: 'beds-by-block' },
@@ -44,8 +43,7 @@ async function main() {
       const { pages } = (await import(`../../packages/modules/${l.module}/pages.ts`)) as { pages: PluginPage[] }
       const page = pages.find((p) => p.path === '/' && p.menu)!
       const who = l.module === 'fees' ? feesAdmin : admin
-      // Finance: the full landing load; the rest: the landing chart supplement for this slug.
-      measured[l.id] = await time(() => (l.module === 'finance' ? page.load(who as never, req) : page.loadChartBlocks!(who as never, req, [l.slug]).then((d) => { if (!Object.keys(d).length) throw new Error('empty') })))
+      measured[l.id] = await time(() => page.loadChartBlocks!(who as never, req, [l.slug]).then((d) => { if (!Object.keys(d).length) throw new Error('empty') }))
     }
     const { failures, p95 } = evaluateLanding(measured, chosen.map((l) => l.id))
     process.stdout.write(`${JSON.stringify({ tenant: slug, p95, failures })}\n`)

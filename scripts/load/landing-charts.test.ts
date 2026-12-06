@@ -7,9 +7,9 @@ import { evaluateLanding, LANDINGS } from './landing-charts'
 const runs = (ms: number, n = 20, status = 'ok') => Array.from({ length: n }, () => ({ ms, status }))
 const all = (r: ReturnType<typeof runs>) => Object.fromEntries(LANDINGS.map((l) => [l.id, r]))
 
-test('the eight candidates are named by module and slug', () => {
+test('the seven shipped candidates are named by module and slug', () => {
   assert.deepEqual(LANDINGS.map((l) => l.id), [
-    'finance:work-queues', 'fees:posted-by-term', 'attendance:sessions-by-day', 'hostel:beds-by-block',
+    'fees:posted-by-term', 'attendance:sessions-by-day', 'hostel:beds-by-block',
     'library:circulation-by-week', 'hr:staff-by-employment', 'admissions:applications-by-status', 'examinations:exams-by-kind',
   ])
 })
