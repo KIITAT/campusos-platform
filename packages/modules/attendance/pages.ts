@@ -8,6 +8,8 @@ import {
   roster,
   type Actor,
 } from './api'
+import { chartDataKey } from '@campusos/module-framework/chart-datasets'
+import { readLandingChart } from './landing-chart'
 import { myAttendancePage, summaryPages } from './summary-pages'
 
 const STAFF = ['institution_admin', 'super_admin', 'faculty', 'hod'] as const
@@ -52,12 +54,22 @@ export const pages: PluginPage[] = [
           : null,
       }
     },
+    async loadChartBlocks(actor, _req, ids) {
+      if (ids && !ids.includes('sessions-by-day')) return {}
+      return { [chartDataKey('sessions-by-day')]: await readLandingChart(actor as Actor) }
+    },
     sections: (data) => [
       {
         kind: 'note',
         text:
           'Students sign scans on their approved phone after biometric or PIN verification. Offline scans remain pending until synced; late submissions are flagged for review.',
       },
+      ...(Array.isArray(data.p227_sessions_by_day)
+        ? [{
+            kind: 'chart' as const, id: 'sessions-by-day', title: 'Sessions opened in the last 14 days', type: 'line' as const, rows: 'p227_sessions_by_day',
+            x: 'day', unit: 'number' as const, series: [{ key: 'sessions', label: 'Sessions' }], empty: 'No data for these filters.',
+          }]
+        : []),
       {
         kind: 'table',
         title: 'Open sessions',

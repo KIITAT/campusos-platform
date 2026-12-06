@@ -1,4 +1,7 @@
 {
+  "attendance": [
+    "sessions-by-day"
+  ],
   "ceremonies": [
     "certificates-issued",
     "cleared-to-graduate",
