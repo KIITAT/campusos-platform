@@ -114,6 +114,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 -f docker/init.sql
       - run: pnpm db:migrate
+      # migration-upgrade.test.mjs asks about the web host's restricted auth role, which the web's migrate script
+      # creates on a real host. Platform CI has no web, so the role is created here, without a login.
+      - name: the host's auth role exists
+        run: |
+          psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          do $$ begin
+            if not exists (select 1 from pg_roles where rolname = 'campusos_auth') then create role campusos_auth nologin; end if;
+          end $$;
+          SQL
       - run: pnpm db:check
       - name: apply every module's migrations
         run: node scripts/apply-module-migrations.mjs
