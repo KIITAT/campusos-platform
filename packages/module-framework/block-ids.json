@@ -31,6 +31,9 @@
     "waiting-store-requests",
     "work-queues"
   ],
+  "hostel": [
+    "beds-by-block"
+  ],
   "hr": [
     "claims-to-decide",
     "employed",
