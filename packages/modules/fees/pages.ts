@@ -91,13 +91,6 @@ export const pages: PluginPage[] = [
       return { [chartDataKey('posted-by-term')]: await readLandingChart(actor as Actor) }
     },
     sections: (data) => [
-      ...(Array.isArray(data.p227_posted_by_term)
-        ? [{
-            kind: 'chart' as const, id: 'posted-by-term', title: 'Posted fees by term', type: 'bar' as const, rows: 'p227_posted_by_term', x: 'term',
-            unit: 'money' as const, empty: 'No data for these filters.',
-            series: [{ key: 'billedPaise', label: 'Billed' }, { key: 'collectedPaise', label: 'Collected' }, { key: 'refundedPaise', label: 'Refunded' }],
-          }]
-        : []),
       {
         kind: 'note',
         text:
@@ -108,6 +101,13 @@ export const pages: PluginPage[] = [
           'Give a charge a due date to make it an instalment. Waivers and payments are ' +
           'per student, from the dues list.',
       },
+      ...(Array.isArray(data.p227_posted_by_term)
+        ? [{
+            kind: 'chart' as const, id: 'posted-by-term', title: 'Posted fees by term', type: 'bar' as const, rows: 'p227_posted_by_term', x: 'term',
+            unit: 'money' as const, empty: 'No data for these filters.',
+            series: [{ key: 'billedPaise', label: 'Billed' }, { key: 'collectedPaise', label: 'Collected' }, { key: 'refundedPaise', label: 'Refunded' }],
+          }]
+        : []),
       {
         kind: 'table',
         title: 'Charges',
