@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { withTenant } from '@campusos/db'
 import {
-  FinanceError, accountFor, makeReturnWithin, returnSchema, saveDraftWithin, savePaymentWithin, submitPaymentWithin, submitWithin, paymentSchema,
+  FinanceError, accountFor, makeReturnWithin, refusal, returnSchema, saveDraftWithin, savePaymentWithin, submitPaymentWithin, submitWithin, paymentSchema,
 } from '@campusos/module-finance/api'
 import { fail, need, one, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
 import { financeLines } from './snapshot'
@@ -110,8 +110,9 @@ export async function postBill(tx: Tx, tenant: string, postingId: string, opts: 
     void done
     return 'posted'
   } catch (e) {
-    const code = e instanceof Stop ? e.code : e instanceof FinanceError ? (e.code === 'needs_approval' ? 'finance_approval_required' : e.code) : 'unknown'
-    const message = clean(e instanceof Error ? e.message : String(e))
+    const failure = e instanceof Error ? refusal(e) : e
+    const code = failure instanceof Stop ? failure.code : failure instanceof FinanceError ? (failure.code === 'needs_approval' ? 'finance_approval_required' : failure.code) : 'unknown'
+    const message = clean(failure instanceof Error ? failure.message : String(failure))
     await tx.execute(sql`update pos_postings set status = 'exception', exception_code = ${code}, exception_message = ${message}, attempts = attempts + 1,
       next_try_at = now() + make_interval(mins => least(power(2, attempts)::int, 60)), updated_at = now() where id = ${postingId}`)
     return 'exception'
