@@ -194,3 +194,50 @@ test('offboarding an institution still removes it and its trail', async () => {
          + (select count(*) from users where institution_id = ${gone!.id})::int as n`)
   assert.equal(left.rows[0]!.n, 0)
 })
+
+/**
+ * Installed access inventory (P1-15a.4): every ACL of the application and auth roles and PUBLIC in the public
+ * schema, and the SECURITY DEFINER functions anyone may execute, as recorded after migrate plus install --all
+ * (scripts/snapshot-grants.mjs --write). Any other right is drift.
+ */
+test('app and auth rights match the recorded inventory', async (t) => {
+  const { readFileSync } = await import('node:fs')
+  const { resolve } = await import('node:path')
+  const { createRequire } = await import('node:module')
+  const { snapshot } = (await import('../../../scripts/snapshot-grants.mjs')) as { snapshot: (c: { query: (t: string, v?: unknown[]) => Promise<{ rows: unknown[] }> }) => Promise<unknown> }
+  const require = createRequire(import.meta.url)
+  const { Client } = require('pg') as typeof import('pg')
+  const client = new Client({ connectionString: process.env.MIGRATION_DATABASE_URL })
+  await client.connect()
+  try {
+    const roles = await client.query(`select has_table_privilege('campusos_auth', 'users', 'select') as auth_ready`)
+    if (!roles.rows[0].auth_ready) return t.skip('the auth role has no grants here: run web migrate with AUTH_DATABASE_URL and install --all first')
+    const recorded = JSON.parse(readFileSync(resolve(import.meta.dirname, 'grants-inventory.json'), 'utf8'))
+    assert.deepEqual(await snapshot(client), recorded, 'rights drifted from packages/db/src/grants-inventory.json')
+
+    // Negative controls, each in a transaction that is rolled back: an unexpected app right and an unexpected PUBLIC execute.
+    await client.query('begin')
+    await client.query('grant insert on audit_chain to campusos_app')
+    assert.notDeepEqual(await snapshot(client), recorded, 'an extra app right must be reported')
+    await client.query('rollback')
+    await client.query('begin')
+    await client.query('create function public.p115_probe() returns int language sql security definer as $$ select 1 $$')
+    assert.notDeepEqual(await snapshot(client), recorded, 'an unexpected PUBLIC definer function must be reported')
+    await client.query('rollback')
+    assert.deepEqual(await snapshot(client), recorded, 'the controls left nothing behind')
+
+    // Credentials and internal counters are out of reach however the rights were obtained (effective, inherited ones too).
+    const effective = (role: string, table: string, privilege: string) =>
+      client.query('select has_table_privilege($1, $2, $3) as ok', [role, `public.${table}`, privilege]).then((r) => r.rows[0].ok as boolean)
+    for (const table of ['sessions', 'accounts', '"verificationToken"', 'device_tokens', 'rate_limit_counters', 'platform_audit_log']) {
+      for (const privilege of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) assert.equal(await effective('campusos_app', table, privilege), false, `app ${privilege} ${table}`)
+    }
+    const hasMfa = (await client.query(`select to_regclass('public.auth_mfa') is not null as p`)).rows[0].p
+    if (hasMfa) for (const privilege of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) assert.equal(await effective('campusos_app', 'auth_mfa', privilege), false, `app ${privilege} auth_mfa`)
+    for (const table of ['audit_log', 'audit_chain', 'institutions', 'institution_modules', 'plugin_migrations', 'installed_plugins']) {
+      assert.equal(await effective('campusos_app', table, 'SELECT'), true, `app SELECT ${table} is explicit`)
+    }
+  } finally {
+    await client.end()
+  }
+})
