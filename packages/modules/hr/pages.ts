@@ -10,6 +10,8 @@ import { leavePages } from './pages-leave'
 import { lifecyclePages } from './pages-lifecycle'
 import { formatPaise } from '@campusos/money'
 import { param, type PluginPage } from '@campusos/module-framework'
+import { chartDataKey } from '@campusos/module-framework/chart-datasets'
+import { readLandingChart } from './landing-chart'
 import {
   componentsFor,
   leaveBalances,
@@ -112,6 +114,10 @@ const corePages: PluginPage[] = [
         staffId: staffId ?? '',
       }
     },
+    async loadChartBlocks(actor, _req, ids) {
+      if (ids && !ids.includes('staff-by-employment')) return {}
+      return { [chartDataKey('staff-by-employment')]: await readLandingChart(actor as Actor) }
+    },
     sections: (data) => [
       {
         kind: 'figures',
@@ -131,6 +137,12 @@ const corePages: PluginPage[] = [
         ],
         empty: 'No payroll has been run yet.',
       },
+      ...(Array.isArray(data.p227_staff_by_employment)
+        ? [{
+            kind: 'chart' as const, id: 'staff-by-employment', title: 'Active staff by employment type', type: 'bar' as const, rows: 'p227_staff_by_employment',
+            x: 'employment', unit: 'number' as const, series: [{ key: 'staff', label: 'Staff' }], empty: 'No data for these filters.',
+          }]
+        : []),
       {
         kind: 'table',
         title: 'Staff',
