@@ -1,4 +1,7 @@
 {
+  "admissions": [
+    "applications-by-status"
+  ],
   "attendance": [
     "sessions-by-day"
   ],
