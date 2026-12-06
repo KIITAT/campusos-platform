@@ -66,8 +66,8 @@ test('exams from today through the 30th day by kind; unscheduled, past, later an
 })
 
 test('faculty and a head of department are refused the chart (they still load the page)', async () => {
-  await assert.rejects(readLandingChart(A(ids.fac, 'faculty'), NOW), /not permitted/)
-  await assert.rejects(readLandingChart(A(ids.hod, 'hod'), NOW), /not permitted/)
+  await assert.rejects(readLandingChart(A(ids.fac, 'faculty'), NOW), { status: 403 })
+  await assert.rejects(readLandingChart(A(ids.hod, 'hod'), NOW), { status: 403 })
   const page = pages.find((p) => p.path === '/')!
   assert.ok(page.roles.includes('faculty') && page.roles.includes('hod'))
   assert.deepEqual(await runChartBlocks(page, A(ids.fac, 'faculty') as never, new Request('http://x/')), {})

@@ -62,8 +62,8 @@ test('14 IST days including today, 18:29 and 18:30 UTC on different days, open s
 test('a teacher sees only their own sessions; a student and a reader outside the tenant get nothing', async () => {
   assert.deepEqual((await readLandingChart(A(ids.fac, 'faculty'), NOW)).filter((r) => r.sessions).map((r) => [r.day, r.sessions]), [['2026-11-10', 1], ['2026-11-11', 2]])
   assert.deepEqual((await readLandingChart(A(ids.fac2, 'faculty'), NOW)).filter((r) => r.sessions).map((r) => [r.day, r.sessions]), [['2026-11-12', 1]])
-  await assert.rejects(readLandingChart(A(ids.stu, 'student'), NOW), /not permitted/)
-  await assert.rejects(readLandingChart({ ...A(ids.adm, 'institution_admin'), institutionId: null } as never, NOW), /not permitted/)
+  await assert.rejects(readLandingChart(A(ids.stu, 'student'), NOW), { status: 403 })
+  await assert.rejects(readLandingChart({ ...A(ids.adm, 'institution_admin'), institutionId: null } as never, NOW), { status: 403 })
 })
 
 test('the page loads the chart only when asked and draws it only with its key', async () => {

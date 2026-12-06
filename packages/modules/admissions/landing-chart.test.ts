@@ -47,8 +47,8 @@ test('two accepted and one withdrawn, in order with zero buckets; an application
 
 test('faculty and a student are refused', async () => {
   const c = await college()
-  await assert.rejects(readLandingChart(c.faculty), /not permitted/)
-  await assert.rejects(readLandingChart(c.student), /not permitted/)
+  await assert.rejects(readLandingChart(c.faculty), { status: 403 })
+  await assert.rejects(readLandingChart(c.student), { status: 403 })
 })
 
 test('the page loads the chart only when asked and draws it only with its key', async () => {

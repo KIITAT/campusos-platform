@@ -51,7 +51,7 @@ test('active staff by employment type: former and future staff excluded, no pers
 })
 
 test('a lecturer and another tenant are refused or see nothing of this one', async () => {
-  await assert.rejects(readLandingChart(A(ids.fac, 'faculty'), NOW), /not permitted/)
+  await assert.rejects(readLandingChart(A(ids.fac, 'faculty'), NOW), { status: 403 })
   assert.deepEqual(await readLandingChart(A(ids.oacc, 'accounts_staff', other), NOW), [{ employment: 'probation', staff: 1 }])
 })
 

@@ -60,8 +60,8 @@ test('eight IST weeks from Monday, zero weeks filled, an older loan returned in 
 })
 
 test('a student is refused and nothing of another tenant is counted', async () => {
-  await assert.rejects(readLandingChart(A(ids.stu, 'student'), NOW), /not permitted/)
-  await assert.rejects(readLandingChart({ ...A(ids.desk, 'library_staff'), institutionId: null } as never, NOW), /not permitted/)
+  await assert.rejects(readLandingChart(A(ids.stu, 'student'), NOW), { status: 403 })
+  await assert.rejects(readLandingChart({ ...A(ids.desk, 'library_staff'), institutionId: null } as never, NOW), { status: 403 })
 })
 
 test('the page loads the chart only when asked and draws it only with its key', async () => {
