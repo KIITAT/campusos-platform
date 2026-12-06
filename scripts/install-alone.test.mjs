@@ -103,3 +103,55 @@ test('every module installs on core plus only its declared dependencies (DATA-03
   }
   assert.deepEqual(failures, [])
 })
+
+test('POS 0000 rolls back completely and can be reapplied on a fresh database', { skip: !url && 'MIGRATION_DATABASE_URL is not set' }, async (t) => {
+  const name = `${base}_pos_rollback`
+  await admin((c) => c.query(`create database "${name}" template "${CORE}"`))
+  try {
+    await withClient(at(name), async (c) => {
+      const finance = join(MODULES, 'finance', 'migrations')
+      for (const file of readdirSync(finance).filter((f) => f.endsWith('.sql')).sort()) {
+        await c.query(readFileSync(join(finance, file), 'utf8'))
+      }
+      const migration = readFileSync(join(MODULES, 'pos', 'migrations', '0000_restaurant_pos.sql'), 'utf8')
+      const rollback = migration.match(/^-- Rollback[^\n]*\n((?:-- {2,}[^\n]*\n)+)/m)?.[1]
+      assert.ok(rollback, 'the migration documents its rollback SQL')
+
+      await t.test('pre-flight refuses a database with only one existing POS table', async () => {
+        await c.query('create table public.pos_tables (id uuid primary key)')
+        try {
+          await assert.rejects(c.query(migration), /the pos tables already exist/)
+        } finally {
+          await c.query('drop table public.pos_tables')
+        }
+      })
+
+      const catalog = async () => (await c.query(`
+        select 'relation' as kind, nspname, relname as name, c.oid
+          from pg_class c join pg_namespace n on n.oid = c.relnamespace
+         where nspname = 'public'
+        union all
+        select 'function', nspname, proname, p.oid
+          from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where nspname in ('public', 'dpdp_subject', 'dpdp_retention')
+        order by kind, nspname, name, oid`)).rows
+      const posTables = async () => (await c.query(`
+        select relname from pg_class
+         where relnamespace = 'public'::regnamespace and relkind = 'r' and left(relname, 4) = 'pos_'
+         order by relname`)).rows
+      const before = await catalog()
+
+      await c.query(migration)
+      const installed = await posTables()
+      assert.equal(installed.length, 37)
+
+      await c.query(rollback.replace(/^--\s{2,}/gm, ''))
+      assert.deepEqual(await catalog(), before, 'rollback removes POS tables and functions and preserves core and finance objects')
+
+      await c.query(migration)
+      assert.deepEqual(await posTables(), installed)
+    })
+  } finally {
+    await admin((c) => c.query(`drop database "${name}"`))
+  }
+})
