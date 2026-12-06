@@ -23,8 +23,8 @@ test('every listed module has its own block-ids test, and every id is well forme
   }
 })
 
-// TODO(P2-27): compare with origin/main once P2-26 has merged; until then the P2-26 branch is the released registry.
-const BASE_REF = process.env.CAMPUSOS_BLOCK_IDS_BASE ?? 'feat/P2-26'
+// The released registry is origin/main (P2-26 has merged).
+const BASE_REF = process.env.CAMPUSOS_BLOCK_IDS_BASE ?? 'origin/main'
 
 test('the registry only grows against the released one (NEW-573)', () => {
   let base: Record<string, string[]>
