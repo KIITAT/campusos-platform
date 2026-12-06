@@ -1,8 +1,10 @@
 name: security
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
+    branches: [main]
+  workflow_dispatch:
   schedule:
     - cron: '17 3 * * 1'
 
@@ -13,9 +15,10 @@ jobs:
   # Every commit in the history, not only the last one (OPS-02).
   secrets:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with: { fetch-depth: 0 }
+        with: { fetch-depth: 0, persist-credentials: false }
       - name: gitleaks
         run: >-
           docker run --rm -v "$GITHUB_WORKSPACE:/repo"
@@ -25,8 +28,10 @@ jobs:
 
   sast:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
       - name: semgrep
         run: >-
           docker run --rm -v "$GITHUB_WORKSPACE:/src" -w /src
@@ -35,6 +40,7 @@ jobs:
 
   codeql:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     permissions:
       contents: read
       security-events: write
@@ -43,7 +49,21 @@ jobs:
         language: [javascript-typescript, actions]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
       - uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
         with: { languages: '${{ matrix.language }}' }
       - uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4
         with: { category: '/language:${{ matrix.language }}' }
+
+  # New or changed dependencies with a known high-severity advisory fail the pull request.
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - uses: actions/dependency-review-action@3c4e3dcb1aa7874d2c16be7d79418e9b7efd6261 # v4.8.2
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: never
