@@ -68,6 +68,14 @@ after(async () => {
   await authDb.execute(sql`delete from workflow_doc_types where doc_type = 'test_doc'`)
 })
 
+test('the app role can only read the workflow document catalogue', async () => {
+  const { rows } = await withTenant(A, (tx) => tx.execute(sql`
+    select has_table_privilege('workflow_doc_types', 'SELECT') as readable,
+           has_table_privilege('workflow_doc_types', 'INSERT, UPDATE, DELETE, TRUNCATE') as writable
+  `))
+  assert.deepEqual(rows, [{ readable: true, writable: false }])
+})
+
 test('workflow tables isolate institutions', async () => {
   const req = await request(A, a1)
   const [rule] = (await authDb.execute<{ id: string }>(sql`
