@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { eq, sql } from 'drizzle-orm'
 import { authDb, institutions, users } from '@campusos/db'
 import * as academic from '@campusos/module-academic/api'
+import { runChartBlocks } from '@campusos/module-framework/chart-datasets'
 import type { Actor } from './api'
 import { readLandingChart } from './landing-chart'
 import { pages } from './pages'
@@ -69,7 +70,7 @@ test('faculty and a head of department are refused the chart (they still load th
   await assert.rejects(readLandingChart(A(ids.hod, 'hod'), NOW), /not permitted/)
   const page = pages.find((p) => p.path === '/')!
   assert.ok(page.roles.includes('faculty') && page.roles.includes('hod'))
-  assert.deepEqual(await page.loadChartBlocks!(A(ids.fac, 'faculty') as never, new Request('http://x/')), {})
+  assert.deepEqual(await runChartBlocks(page, A(ids.fac, 'faculty') as never, new Request('http://x/')), {})
 })
 
 test('the page loads the chart only when asked and draws it only with its key', async () => {

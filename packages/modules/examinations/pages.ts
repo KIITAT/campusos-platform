@@ -15,6 +15,8 @@ import {
   transcript,
   type Actor,
 } from './api'
+import { chartDataKey } from '@campusos/module-framework/chart-datasets'
+import { readLandingChart } from './landing-chart'
 import { wallClock } from './api/time'
 import { cyclePages } from './cycle-pages'
 import { reportCardPages } from './report-card-pages'
@@ -86,8 +88,18 @@ export const pages: PluginPage[] = [
           : [],
       }
     },
+    async loadChartBlocks(actor, _req, ids) {
+      if (ids && !ids.includes('exams-by-kind')) return {}
+      return { [chartDataKey('exams-by-kind')]: await readLandingChart(actor as Actor) }
+    },
     sections: (data) => [
       { kind: 'links', title: 'Offering', links: data.offerings as never },
+      ...(Array.isArray(data.p227_exams_by_kind)
+        ? [{
+            kind: 'chart' as const, id: 'exams-by-kind', title: 'Scheduled exams by kind in the next 30 days', type: 'bar' as const, rows: 'p227_exams_by_kind',
+            x: 'examKind', unit: 'number' as const, series: [{ key: 'exams', label: 'Exams' }], empty: 'No data for these filters.',
+          }]
+        : []),
       {
         kind: 'table',
         title: 'Exams',

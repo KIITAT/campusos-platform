@@ -10,6 +10,9 @@
     "cleared-to-graduate",
     "upcoming"
   ],
+  "examinations": [
+    "exams-by-kind"
+  ],
   "feedback": [
     "given-in-open-windows",
     "still-owed",
