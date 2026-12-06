@@ -4,7 +4,8 @@ import { eq, inArray, sql } from 'drizzle-orm'
 import { authDb, institutions, users, withTenant } from '@campusos/db'
 import * as wf from '@campusos/db/workflow'
 import * as academic from '@campusos/module-academic/api'
-import { cancelStudentCharge, chargeStudent, createFeeItem, grantWaiver, issueInvoices, listStudentCharges, type Actor } from './api'
+import { trialBalance } from '@campusos/module-finance/api'
+import { cancelStudentCharge, chargeStudent, createFeeItem, grantWaiver, issueInvoices, listStudentCharges, studentLedger, type Actor } from './api'
 
 /**
  * Waivers and the cancelling of a manual charge can need an approval (P2-01,
@@ -13,12 +14,13 @@ import { cancelStudentCharge, chargeStudent, createFeeItem, grantWaiver, issueIn
 
 const SLUG = 'fees-approvals'
 let inst = ''
-const ids = { adm: '', adm2: '', s: [] as string[] }
+const ids = { adm: '', adm2: '', clerk: '', s: [] as string[] }
 const item = { bt: '' }
 let termId = ''
 
 const actor = (id: string): Actor => ({ id, role: 'institution_admin', institutionId: inst, email: null })
 const adm = () => actor(ids.adm)
+const clerk = (): Actor => ({ ...actor(ids.clerk), role: 'accounts_staff' })
 
 before(async () => {
   await authDb.delete(institutions).where(inArray(institutions.slug, [SLUG]))
@@ -29,12 +31,14 @@ before(async () => {
     .values([
       { email: 'adm@feeapprovals.test', institutionId: inst, role: 'institution_admin', name: 'Adm' },
       { email: 'adm2@feeapprovals.test', institutionId: inst, role: 'institution_admin', name: 'Adm Two' },
+      { email: 'clerk@feeapprovals.test', institutionId: inst, role: 'accounts_staff', name: 'Clerk' },
       ...[1, 2, 3, 4].map((i) => ({ email: `s${i}@feeapprovals.test`, institutionId: inst, role: 'student' as const, name: `Student ${i}` })),
     ])
     .returning({ id: users.id })
   ids.adm = people[0]!.id
   ids.adm2 = people[1]!.id
-  ids.s = people.slice(2).map((p) => p.id)
+  ids.clerk = people[2]!.id
+  ids.s = people.slice(3).map((p) => p.id)
   const dept = await academic.createDepartment(adm(), { code: 'gen', name: 'General' })
   const bt = await academic.createProgram(adm(), { departmentId: dept.id, code: 'BT', name: 'BTech', level: 'undergraduate', durationTerms: 8 })
   termId = (await academic.createTerm(adm(), { code: 'AUT26', name: 'Autumn', startsOn: '2026-07-01', endsOn: '2026-12-01' })).id
@@ -65,6 +69,7 @@ test('without a rule a waiver applies at once, as before', async () => {
   const w = await grantWaiver(adm(), { studentId: ids.s[0]!, feeItemId: item.bt, amount: '5000', reason: 'merit concession' })
   assert.ok((w as { id: string }).id)
   assert.equal((await waiverRows(ids.s[0]!)).rows.length, 1)
+  assert.equal((await studentLedger(adm(), ids.s[0]!, termId)).waivedPaise, 500_000)
 })
 
 test('with a rule a waiver waits for approval, then applies once', async () => {
@@ -74,6 +79,7 @@ test('with a rule a waiver waits for approval, then applies once', async () => {
   const asked = (await grantWaiver(adm(), input)) as { requested?: boolean; requestId?: string; notice?: string }
   assert.equal(asked.requested, true)
   assert.equal(asked.notice, 'Waiver requested. It needs approval before it applies.')
+  assert.ok(!('id' in asked), 'a pending request must not return a waiver id')
   assert.equal((await waiverRows(ids.s[1]!)).rows.length, 0)
   await approve(asked.requestId!)
   const done = (await grantWaiver(adm(), input)) as { id?: string; requested?: boolean }
@@ -82,6 +88,9 @@ test('with a rule a waiver waits for approval, then applies once', async () => {
   const entries = await waiverEntries()
   assert.equal(entries.length - before, 1)
   for (const e of entries) assert.equal(e.debit, e.credit)
+  const ledgers = await Promise.all(ids.s.map((id) => studentLedger(adm(), id, termId)))
+  const receivable = (await trialBalance(adm())).rows.find((r) => r.code === '1100')
+  assert.equal(receivable?.balancePaise, ledgers.reduce((sum, ledger) => sum + ledger.outstandingPaise, 0))
   // The approval is spent: the same input asks again.
   const again = (await grantWaiver(adm(), input)) as { requested?: boolean }
   assert.equal(again.requested, true)
@@ -97,11 +106,11 @@ test('charge cancellation waits when a rule says so', async () => {
   const ch = await chargeStudent(adm(), { studentId: ids.s[3]!, termId, label: 'Duplicate ID card', amount: '300' })
   await rule('fee_charge_cancel', 0)
   const input = { chargeId: ch.id, reason: 'the card was found' }
-  const asked = (await cancelStudentCharge(adm(), input)) as { requested?: boolean; requestId?: string; notice?: string }
+  const asked = (await cancelStudentCharge(clerk(), input)) as { requested?: boolean; requestId?: string; notice?: string }
   assert.equal(asked.requested, true)
   assert.equal(asked.notice, 'Cancellation requested. It needs approval before it applies.')
-  assert.equal((await listStudentCharges(adm(), termId)).find((c) => c.id === ch.id)!.state, 'pending')
+  assert.equal((await listStudentCharges(clerk(), termId)).rows.find((c) => c.id === ch.id)?.state, 'pending')
   await approve(asked.requestId!)
-  await cancelStudentCharge(adm(), input)
-  assert.equal((await listStudentCharges(adm(), termId)).find((c) => c.id === ch.id)!.state, 'cancelled')
+  await cancelStudentCharge(clerk(), input)
+  assert.equal((await listStudentCharges(clerk(), termId)).rows.find((c) => c.id === ch.id)?.state, 'cancelled')
 })
