@@ -460,7 +460,7 @@ test('a standing certificate prints a QR for the tenant verification page, whate
     for (let i = 0; i < img!.w; i++) for (const j of [0, 19, img!.w - 1]) assert.equal(dark(i, j), false, 'quiet zone')
     for (let r = 0; r < qr.size; r++) for (let k = 0; k < qr.size; k++) assert.equal(dark((k + 4) * 5 + 2, (r + 4) * 5 + 2), qr.get(r, k) === 1, `module ${r},${k}`)
     const text = await printedText(bytes)
-    assert.ok(text.includes(cert!.serial) && text.includes(`Verification code ${cert!.verificationCode}`))
+    assert.ok(text.includes(`Serial ${cert!.serial}`) && text.includes(`Verification code ${cert!.verificationCode}`))
 
     assert.equal((await qrImage(await run('localhost:3000'))).length, 1, 'a non-production localhost port is allowed')
     const bare = await run(undefined)
