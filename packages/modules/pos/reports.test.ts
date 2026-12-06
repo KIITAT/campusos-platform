@@ -61,6 +61,16 @@ test('tender report and the other reports load', async () => {
   assert.equal(((await api.pendingPostingReport(o.managerA)) as unknown[]).length, 0)
 })
 
+test('the tender report includes a closed register variance', async () => {
+  const o = await pos()
+  const session = await till(o, o.cashierA, o.regA, 10000)
+  await api.countSession(o.cashierA, { sessionId: session.id, countedCashPaise: 9500 })
+  await api.closeSession(o.managerA, { sessionId: session.id, varianceReason: 'Counted fifty rupees short' })
+  const [trading] = await q<{ date: string }>(o.id, sql`select business_date::text as date from pos_sessions where id = ${session.id}`)
+  const report = await api.tendersReport(o.managerA, { from: trading!.date, to: trading!.date })
+  assert.deepEqual(report.sessions, [{ sessionId: session.id, register: 'R1', date: trading!.date, status: 'closed', expected: 10000, counted: 9500, variance: -500 }])
+})
+
 test('a 400-day range is refused and a cashier cannot read reports', async () => {
   const { o } = await day()
   await assert.rejects(api.salesReport(o.managerA, { from: '2025-01-01', to: '2026-02-05' }), (e) => code(e) === 'bad_state')

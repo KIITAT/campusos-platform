@@ -36,6 +36,25 @@ test('a cash bill is issued with change and numbered by its register', async () 
   assert.equal(got.tenders[0]!.changePaise, 500)
 })
 
+test('an issued bill freezes its taxable line and the finance tax components', async () => {
+  const { o, m } = await ready()
+  const sold = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea, qty: 3 }]))
+  await api.saveItem(o.admin, { id: m.tea, code: 'TEA', name: 'New tea', category: 'Drinks', pricePaise: 15000, stationId: o.kit })
+
+  const { bill, lines, taxes } = await api.getBill(o.managerA, sold.billId)
+  assert.deepEqual([bill.netPaise, bill.taxPaise, bill.totalPaise], [30000, 1500, 31500])
+  assert.deepEqual(lines.map((line) => [line.name, line.ratePaise, line.taxablePaise]), [['Tea', 10000, 30000]])
+  assert.deepEqual(taxes.map((tax) => [tax.component, tax.taxPaise]), [['cgst', 750], ['sgst', 750]])
+})
+
+test('invoice rounding is recorded separately from the taxable amount and tax', async () => {
+  const { o, m } = await ready()
+  await api.saveItem(o.admin, { id: m.tea, code: 'TEA', name: 'Tea', category: 'Drinks', pricePaise: 10001, stationId: o.kit })
+  const sold = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea }]))
+  const { bill } = await api.getBill(o.managerA, sold.billId)
+  assert.deepEqual([bill.netPaise, bill.taxPaise, bill.roundingPaise, bill.totalPaise], [10001, 500, -1, 10500])
+})
+
 test('register B has its own series', async () => {
   const { o, m } = await ready()
   const a = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea }]))
@@ -63,6 +82,16 @@ test('a payment reference cannot be used twice', async () => {
   const { o, m } = await ready()
   await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea }]), [{ method: 'upi', reference: 'UTR-0001' }])
   await assert.rejects(sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea }]), [{ method: 'upi', reference: 'UTR-0001' }]), (e) => code(e) === 'duplicate_reference')
+})
+
+test('a stale checkout version cannot issue a bill', async () => {
+  const { o, m } = await ready()
+  const ord = await order(o, o.cashierA, [{ itemId: m.tea }])
+  const checkout = (await api.beginCheckout(o.cashierA, { orderId: ord.id, expectedVersion: ord.version })) as { checkoutId: string }
+  await assert.rejects(api.issueBill(o.cashierA, {
+    orderId: ord.id, expectedVersion: ord.version, checkoutId: checkout.checkoutId,
+    tenders: [{ method: 'cash', amountPaise: 10500 }],
+  }), (e) => code(e) === 'stale_order')
 })
 
 test('an order opened on register A is settled on register B, and only its own till issues', async () => {
@@ -96,13 +125,36 @@ test('a bill is immutable and its snapshot hash matches', async () => {
   assert.match(h, /^[0-9a-f]{64}$/)
 })
 
-test('an outlet that is not ready, an empty order and a huge bill are refused', async () => {
+test('an outlet that is not ready and an empty order are refused', async () => {
   const { o, m } = await ready()
   const empty = await order(o, o.cashierA, [])
   await assert.rejects(api.beginCheckout(o.cashierA, { orderId: empty.id, expectedVersion: empty.version }), (e) => code(e) === 'empty_order')
   await authDb.execute(sql`update pos_outlets set fssai_no = null where id = ${o.outletId}`)
   const ord = await order(o, o.cashierA, [{ itemId: m.tea }])
   await assert.rejects(api.beginCheckout(o.cashierA, { orderId: ord.id, expectedVersion: ord.version }), (e) => code(e) === 'outlet_not_ready')
+})
+
+test('checkout refuses a bill above the maximum', async () => {
+  const { o } = await ready()
+  const item = await api.saveItem(o.admin, { code: 'HIGH', name: 'High value', category: 'Test', pricePaise: 10_000_000, stationId: o.kit }) as { id: string }
+  const ord = await order(o, o.cashierA, [{ itemId: item.id, qty: 15 }])
+  await assert.rejects(api.beginCheckout(o.cashierA, { orderId: ord.id, expectedVersion: ord.version }), { code: 'bill_too_large' })
+})
+
+test('a guest earns points once for a sale only with loyalty consent', async () => {
+  const { o, m } = await ready({ loyaltyEnabled: true })
+  const attach = async () => {
+    const ord = await order(o, o.cashierA, [{ itemId: m.tea, qty: 3 }])
+    const guest = await api.attachGuest(o.cashierA, { orderId: ord.id, expectedVersion: ord.version, phone: '9876543210' }) as { guestId: string; version: number }
+    return { ...guest, id: ord.id }
+  }
+  const before = await sell(o, o.cashierA, await attach())
+  const guest = await attach()
+  await api.recordConsent(o.cashierA, { guestId: guest.guestId, purpose: 'loyalty', granted: true })
+  const afterConsent = await sell(o, o.cashierA, guest)
+  const earned = await withTenant(o.id, (tx) => tx.execute(sql`select bill_id, points from pos_loyalty_ledger where kind = 'earn'`))
+  assert.notEqual(before.billId, afterConsent.billId)
+  assert.deepEqual(earned.rows, [{ bill_id: afterConsent.billId, points: 3 }])
 })
 
 test('loyalty: points redeemed on one bill cannot be redeemed twice at the same time', async () => {

@@ -6,8 +6,8 @@ import * as api from './api'
 import { menu, order, pos, till } from './test-support.test'
 
 const code = (e: unknown) => (e as { code?: string }).code
-async function ready() {
-  const o = await pos({ loyaltyEnabled: true })
+async function ready(over: Record<string, unknown> = {}) {
+  const o = await pos({ loyaltyEnabled: true, ...over })
   const m = await menu(o)
   await till(o, o.cashierA, o.regA)
   return { o, m }
@@ -59,9 +59,11 @@ test('consents are separate', async () => {
 })
 
 test('redemption needs loyalty consent, the balance and the cap, and replaces a manual discount', async () => {
-  const { o, m } = await ready()
+  const { o, m } = await ready({ approvalThresholdPaise: 5000 })
   const ord = await order(o, o.cashierA, [{ itemId: m.tea, qty: 2 }]) // gross 20000
-  const a = await attach(o, ord)
+  const manual = await api.applyDiscount(o.cashierA, { orderId: ord.id, expectedVersion: ord.version, discountBp: 1000 }) as { version: number }
+  assert.equal((await api.getOrder(o.cashierA, ord.id)).order.discountKind, 'manual')
+  const a = await attach(o, { id: ord.id, version: manual.version })
   await give(o, a.guestId, 200)
   await assert.rejects(api.requestRedemption(o.cashierA, { orderId: ord.id, expectedVersion: a.version, points: 10 }), (e) => code(e) === 'bad_state')
   await api.recordConsent(o.cashierA, { guestId: a.guestId, purpose: 'loyalty', granted: true })

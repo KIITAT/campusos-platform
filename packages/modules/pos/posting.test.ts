@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { sql } from 'drizzle-orm'
 import { authDb, withTenant } from '@campusos/db'
-import { closePeriod, gstr1, outstandingOf, trialBalance } from '@campusos/module-finance/api'
+import { closePeriod, createItem, createStockEntry, createWarehouse, gstr1, outstandingOf, stockBalance, trialBalance } from '@campusos/module-finance/api'
 import * as api from './api'
 import { __testHooks } from './api/posting'
 import { menu, order, pos, sell, till } from './test-support.test'
@@ -99,6 +99,30 @@ test('a changed tax rate after issue is a snapshot mismatch and leaves no residu
   assert.equal(r.state, 'exception')
   assert.equal((await q<{ c: string }>(o.id, sql`select exception_code as c from pos_postings where id = ${b.postingId}`))[0]!.c, 'snapshot_mismatch')
   assert.equal((await q<{ n: number }>(o.id, sql`select count(*)::int as n from finance_invoices where source_module = 'pos'`))[0]!.n, 0)
+})
+
+test('posting a stocked item moves stock and cost, and insufficient stock leaves no finance invoice', async () => {
+  const { o } = await ready()
+  const { id: warehouseId } = await createWarehouse(o.admin, { code: 'POS', name: 'Cafe stock' })
+  const { id: financeItemId } = await createItem(o.accounts, { code: 'TEA', name: 'Tea', uom: 'Nos' })
+  await createStockEntry(o.accounts, { kind: 'receipt', lines: [{ itemId: financeItemId, toWarehouseId: warehouseId, qty: '10', rate: '15' }], submit: true })
+  await api.saveOutlet(o.admin, { id: o.outletId, code: 'CAFE', name: 'Test Cafe', fsaiNo: '12345678901234', taxTemplateId: o.templateId, warehouseId })
+  const { id: itemId } = await api.saveItem(o.admin, { code: 'PKT', name: 'Tea packet', category: 'Drinks', pricePaise: 10000, stationId: o.kit, financeItemId }) as { id: string }
+
+  const good = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId, qty: 2 }]))
+  assert.equal(good.postingState, 'posted')
+  const stock = async () => (await stockBalance(o.admin, { itemId: financeItemId, warehouseId }))[0]?.qtyMilli
+  assert.equal(await stock(), 8000)
+  const cogs = () => trialBalance(o.admin).then((tb) => tb.rows.find((row) => row.code === '5410')?.balancePaise)
+  assert.equal(await cogs(), 3000)
+
+  const short = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId, qty: 20 }]))
+  assert.equal(short.postingState, 'exception')
+  const [exception] = await q<{ code: string }>(o.id, sql`select exception_code as code from pos_postings where id = ${short.postingId}`)
+  assert.equal(exception?.code, 'finance_stock_negative')
+  assert.deepEqual(await q(o.id, sql`select id from finance_invoices where source_module = 'pos' and source_ref = ${'bill:' + short.billId}`), [])
+  assert.equal(await stock(), 8000)
+  assert.equal(await cogs(), 3000)
 })
 
 test('retry is for admin, office and managers; a cashier is refused', async () => {

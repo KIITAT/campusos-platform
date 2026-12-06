@@ -35,6 +35,15 @@ test('a ninth register is refused', async () => {
   await assert.rejects(api.saveRegister(o.admin, { code: 'RX', name: 'Dup', seriesCode: 'A' }), (e) => code(e) === 'bad_state' || code(e) === 'limit_reached')
 })
 
+test('an existing register series is refused before the outlet reaches its register limit', async () => {
+  const o = await pos()
+  await assert.rejects(
+    api.saveRegister(o.admin, { code: 'RX', name: 'Duplicate series', seriesCode: 'A' }),
+    (e) => code(e) === 'bad_state',
+  )
+  assert.equal((await api.getOutlet(o.admin)).registers.length, 2)
+})
+
 test('only an admin saves setup', async () => {
   const o = await pos()
   for (const who of [o.cashierA, o.managerA]) {

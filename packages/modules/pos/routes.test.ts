@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
-import { ADMIN, STAFF, type Role } from '@campusos/module-framework'
+import { ADMIN, STAFF, authorizeRoute, validatePlugin, type Role } from '@campusos/module-framework'
 import plugin from './plugin'
 import { routeRoles } from './route-roles'
 import { specs } from './routes'
@@ -43,6 +43,13 @@ test('the OpenAPI paths match the routes and the plugin validates', () => {
   assert.equal(paths.length > 0, true)
   for (const r of specs) assert.ok((plugin.openapiPaths as Record<string, Record<string, unknown>>)[`/api/v1/modules/pos${r.path}`]?.[r.method.toLowerCase()], key(r))
   assert.equal(plugin.manifest.id, 'pos')
+  validatePlugin(plugin)
+})
+
+test('the route gate denies a manager every administrator route', () => {
+  for (const route of specs.filter((r) => routeRoles[key(r)] === ADMIN)) {
+    assert.equal(authorizeRoute(plugin.manifest, route, 'faculty'), 'deny', key(route))
+  }
 })
 
 test('the plugin exports the receipt mailer and its two jobs', () => {

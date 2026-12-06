@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as api from './api'
-import { menu, order, pos, till } from './test-support.test'
+import { menu, order, pos, sell, till } from './test-support.test'
 
 const code = (e: unknown) => (e as { code?: string }).code
 async function ready() {
@@ -57,4 +57,11 @@ test('status moves forward only', async () => {
   const id = s.kots[0]!.id
   await api.setKotStatus(o.cashierA, { kotId: id, status: 'served' })
   await assert.rejects(api.setKotStatus(o.cashierA, { kotId: id, status: 'ready' }), (e) => code(e) === 'bad_state')
+})
+
+test('a billed order cannot send a kitchen ticket', async () => {
+  const { o, m } = await ready()
+  const ord = await order(o, o.cashierA, [{ itemId: m.tea }])
+  const bill = await sell(o, o.cashierA, ord)
+  await assert.rejects(api.sendKots(o.cashierA, { orderId: ord.id, expectedVersion: bill.version }), (e) => code(e) === 'bad_state')
 })

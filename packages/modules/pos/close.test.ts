@@ -56,6 +56,18 @@ test('a pending checkout blocks counting', async () => {
   await assert.rejects(api.countSession(o.cashierA, { sessionId: sA.id, countedCashPaise: 100000 }), (e) => code(e) === 'checkout_pending')
 })
 
+test('an older pending checkout appears as payment unknown at its register and in the order list', async () => {
+  const { o, m, sA, sB } = await ready()
+  const ord = await order(o, o.cashierA, [{ itemId: m.tea }])
+  const checkout = await api.beginCheckout(o.cashierA, { orderId: ord.id, expectedVersion: ord.version }) as { checkoutId: string }
+  assert.equal((await api.sessionSummary(o.managerA, { sessionId: sA.id })).paymentUnknown, 0)
+  await authDb.execute(sql`update pos_checkouts set created_at = now() - interval '16 minutes' where id = ${checkout.checkoutId}`)
+  assert.equal((await api.sessionSummary(o.managerA, { sessionId: sA.id })).paymentUnknown, 1)
+  assert.equal((await api.sessionSummary(o.managerA, { sessionId: sB.id })).paymentUnknown, 0)
+  const orders = await api.listOrders(o.cashierA, { status: 'paying' })
+  assert.equal(orders.find((row) => row.id === ord.id)?.paymentUnknown, true)
+})
+
 test('warnings list an unposted bill, an unmatched UPI tender and an open order', async () => {
   const { o, m, sA } = await ready()
   const b = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea }]), [{ method: 'upi', reference: 'UTR-7777' }])
@@ -65,6 +77,21 @@ test('warnings list an unposted bill, an unmatched UPI tender and an open order'
   assert.equal(c.warnings.unpostedBills, 1)
   assert.equal(c.warnings.unmatchedDigitalTenders, 1)
   assert.equal(c.warnings.openOrders, 1)
+})
+
+test('a pending digital refund is recorded at close and does not block it', async () => {
+  const { o, m, sA } = await ready()
+  const bill = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea }]), [{ method: 'upi', reference: 'UPI-REFUND' }])
+  const [line] = await q<{ id: string }>(o.id, sql`select id from pos_bill_lines where bill_id = ${bill.billId}`)
+  const lines = [{ billLineId: line!.id, qtyMilli: 1000 }]
+  const approval = await api.requestApproval(o.cashierA, { kind: 'credit', targetId: bill.billId, reason: 'guest complaint', lines }) as { approvalId: string }
+  await api.decideApproval(o.managerA, { approvalId: approval.approvalId, decision: 'approve' })
+  await api.createCredit(o.cashierA, { billId: bill.billId, lines, reason: 'guest returned the tea', approvalId: approval.approvalId, refundMethod: 'upi' })
+
+  await api.countSession(o.cashierA, { sessionId: sA.id, countedCashPaise: 100000 })
+  const closed = await api.closeSession(o.cashierA, { sessionId: sA.id })
+  assert.equal(closed.warnings.pendingRefunds, 1)
+  assert.deepEqual((await api.sessionSummary(o.managerA, { sessionId: sA.id })).session.closeWarnings, closed.warnings)
 })
 
 test('the roll-up sums two registers and says allClosed false until both are closed', async () => {

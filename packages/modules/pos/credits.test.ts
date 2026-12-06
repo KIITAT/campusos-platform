@@ -148,3 +148,19 @@ test('the credit series check shows no gaps', async () => {
   const g = await q<{ g: number }>(o.id, sql`select pos_series_gaps as g from pos_series_gaps(${o.outletId}::uuid, 'credit', (select scope from pos_series_counters where series = 'credit' limit 1), ${o.regA}::uuid)`)
   assert.equal(g.length, 0)
 })
+
+test('a full credit restores redeemed points and a redemption sale earns none', async () => {
+  const { o, m } = await ready({ loyaltyEnabled: true })
+  const ord = await order(o, o.cashierA, [{ itemId: m.tea }])
+  const guest = await api.attachGuest(o.cashierA, { orderId: ord.id, expectedVersion: ord.version, phone: '9876543210' }) as { guestId: string; version: number }
+  await api.recordConsent(o.cashierA, { guestId: guest.guestId, purpose: 'loyalty', granted: true })
+  await authDb.execute(sql`insert into pos_loyalty_ledger (institution_id, guest_id, kind, points) values (${o.id}, ${guest.guestId}, 'earn', 10)`)
+  const redemption = await api.requestRedemption(o.cashierA, { orderId: ord.id, expectedVersion: guest.version, points: 10 }) as { version: number }
+  const bill = await sell(o, o.cashierA, { id: ord.id, version: redemption.version })
+  const [line] = await billLines(o, bill.billId)
+  const lines = [{ billLineId: line!.id, qtyMilli: 1000 }]
+  const note = await credit(o, o.cashierA, bill.billId, lines, await approved(o, bill.billId, lines))
+
+  const ledger = await q(o.id, sql`select kind, points, credit_id from pos_loyalty_ledger where bill_id = ${bill.billId} order by kind`)
+  assert.deepEqual(ledger, [{ kind: 'redeem', points: -10, credit_id: null }, { kind: 'restore_redeem', points: 10, credit_id: note.creditId }])
+})
