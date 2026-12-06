@@ -7,32 +7,34 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 
 | Module | Version | Pages | API routes | Dependencies |
 |---|---|---:|---:|---|
-| [Academic Core](#academic) | 0.11.0 | 7 | 42 | None |
-| [Admissions](#admissions) | 0.7.0 | 3 | 9 | academic |
+| [Academic Core](#academic) | 0.23.0 | 8 | 47 | None |
+| [Admissions](#admissions) | 0.24.0 | 3 | 9 | academic |
 | [Alumni and events](#alumni) | 0.5.0 | 4 | 12 | None |
-| [Attendance & QR](#attendance) | 0.14.0 | 7 | 28 | academic, notices |
-| [Student Care](#care) | 0.10.0 | 7 | 24 | academic, notices |
-| [Ceremonies](#ceremonies) | 0.6.0 | 5 | 18 | academic |
-| [Sales CRM](#crm) | 0.4.0 | 4 | 32 | finance, notices |
-| [Enrollment](#enrollment) | 0.6.0 | 3 | 8 | academic |
-| [Examinations & Grading](#examinations) | 0.16.0 | 9 | 36 | academic, notices |
-| [Feedback](#feedback) | 0.7.0 | 8 | 19 | academic |
-| [Fees & Finance](#fees) | 0.20.0 | 10 | 39 | academic, finance, notices |
-| [Finance & Books](#finance) | 0.19.0 | 92 | 204 | None |
+| [Attendance & QR](#attendance) | 0.29.0 | 8 | 30 | academic, notices |
+| [Student Care](#care) | 0.21.0 | 7 | 24 | academic, notices |
+| [Ceremonies](#ceremonies) | 0.22.0 | 6 | 23 | academic |
+| [Charts](#charts) | 0.1.0 | 2 | 0 | None |
+| [Sales CRM](#crm) | 0.19.0 | 4 | 32 | finance, notices |
+| [Documents](#documents) | 0.1.0 | 1 | 8 | None |
+| [Enrollment](#enrollment) | 0.16.0 | 3 | 9 | academic |
+| [Examinations & Grading](#examinations) | 0.46.0 | 11 | 44 | academic, notices |
+| [Feedback](#feedback) | 0.18.0 | 8 | 19 | academic |
+| [Fees & Finance](#fees) | 0.43.0 | 14 | 56 | academic, finance, notices |
+| [Finance & Books](#finance) | 0.27.0 | 92 | 209 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.5.0 | 2 | 7 | None |
-| [Hostel](#hostel) | 0.9.0 | 5 | 18 | academic |
-| [HR & Payroll](#hr) | 0.21.0 | 18 | 134 | finance, notices |
-| [Library](#library) | 0.12.0 | 5 | 18 | academic |
-| [Mentoring](#mentoring) | 0.16.0 | 6 | 19 | academic, notices |
-| [Communication & Notices](#notices) | 0.13.0 | 4 | 13 | academic |
-| [Parent Portal](#parents) | 0.16.0 | 4 | 11 | academic |
-| [Placement](#placement) | 0.10.0 | 8 | 15 | academic, notices |
-| [Projects and timesheets](#projects) | 0.2.0 | 6 | 27 | finance |
-| [Quizzes](#quizzes) | 0.7.0 | 7 | 22 | academic |
-| [Reports](#reports) | 0.1.0 | 5 | 10 | notices |
-| [Skills](#skills) | 0.5.0 | 5 | 12 | None |
-| [Timetable](#timetable) | 0.8.0 | 12 | 42 | academic |
-| [Transport](#transport) | 0.4.0 | 4 | 12 | None |
+| [Hostel](#hostel) | 0.31.0 | 16 | 81 | academic, notices |
+| [HR & Payroll](#hr) | 0.37.0 | 18 | 134 | finance, notices |
+| [Library](#library) | 0.31.0 | 7 | 26 | academic, notices |
+| [Mentoring](#mentoring) | 0.48.0 | 6 | 19 | academic, notices |
+| [Communication & Notices](#notices) | 0.24.0 | 4 | 14 | academic |
+| [Parent Portal](#parents) | 0.48.0 | 4 | 13 | academic |
+| [Placement](#placement) | 0.21.0 | 8 | 15 | academic, notices |
+| [Projects and timesheets](#projects) | 0.8.0 | 6 | 27 | finance |
+| [Quizzes](#quizzes) | 0.18.0 | 7 | 22 | academic |
+| [Reports](#reports) | 0.12.0 | 5 | 10 | notices |
+| [Skills](#skills) | 0.6.0 | 5 | 12 | None |
+| [Timetable](#timetable) | 0.21.0 | 12 | 42 | academic |
+| [Transport](#transport) | 0.17.0 | 4 | 14 | None |
 
 <a id="academic"></a>
 ## Academic Core
@@ -52,6 +54,7 @@ Source: `campusos-platform/packages/modules/academic/`.
 | `/m/academic/cohorts` | Cohorts | institution_admin, super_admin, hod |
 | `/m/academic/curriculum` | Curriculum | institution_admin, super_admin, hod |
 | `/m/academic/record` | Record | institution_admin, super_admin, hod, faculty, student |
+| `/m/academic/promotion` | School promotion | institution_admin, super_admin |
 | `/m/academic/import` | Import from CSV | institution_admin, super_admin |
 
 ### Operations
@@ -66,10 +69,14 @@ Source: `campusos-platform/packages/modules/academic/`.
 | `POST /api/v1/modules/academic/terms/current` | Mark a term as current | `termId` |
 | `POST /api/v1/modules/academic/sections` | Create a cohort | `programId`, `label`, `admissionYear` |
 | `POST /api/v1/modules/academic/sections/class-teacher` | Set or clear a cohort's class teacher, by email | `sectionId`, `email` |
+| `POST /api/v1/modules/academic/programs/next` | Set or clear a school class's next class, for the year-end promotion | `programId`, `nextProgramId` |
+| `POST /api/v1/modules/academic/sections/promote` | Promote and detain a school section at the end of the session, once | `sourceSectionId`, `sourceTermId`, `nextTermId`, `promotedSectionId`, `detainedSectionId`, `detainedStudentIds`, `rosterToken`, `reason` |
 | `POST /api/v1/modules/academic/departments/head` | Set or clear a department's head (a HoD), by email | `departmentId`, `email` |
 | `POST /api/v1/modules/academic/sections/members` | Add a student to a cohort | `sectionId`, `userId` |
 | `POST /api/v1/modules/academic/offerings` | Offer a course to a cohort in a term | `termId`, `courseId`, `sectionId`, `facultyUserId` |
 | `POST /api/v1/modules/academic/slots` | Add a weekly timetable slot | `offeringId`, `roomId`, `dayOfWeek`, `startsAt`, `endsAt` |
+| `GET /api/v1/modules/academic/years` | The institution's terms, newest first, as { id, code, label, current }: what the desktop client's year selector shows | See runtime OpenAPI schema |
+| `GET /api/v1/modules/academic/term-codes` | Each term as { code, label, current }: the vocabulary the on-premises assistant host reads to turn a season into a term code | See runtime OpenAPI schema |
 | `GET /api/v1/modules/academic/timetable` | The weekly timetable for the current term, scoped to the caller: their cohorts if a student, what they teach if a lecturer, the whole institution for an admin | See runtime OpenAPI schema |
 | `POST /api/v1/modules/academic/terms/calendar` | Set a term's registration and drop dates | `termId`, `registrationOpensOn`, `registrationClosesOn`, `addDropEndsOn`, `withdrawEndsOn` |
 | `POST /api/v1/modules/academic/curricula` | Create a curriculum for a catalogue year | `programId`, `catalogYear`, `totalCredits` |
@@ -84,12 +91,13 @@ Source: `campusos-platform/packages/modules/academic/`.
 | `POST /api/v1/modules/academic/eligibility` | Whether a student may take a course, and what is missing if not | `studentId`, `courseId` |
 | `POST /api/v1/modules/academic/completions/correct` | Correct a completed course, with a reason that goes on the record | `completionId`, `credits`, `gradePoints`, `gradeLabel`, `passed`, `reason` |
 | `POST /api/v1/modules/academic/degree-audit` | What a student's degree still needs, and what the average is | `studentId`, `studentProgramId` |
-| `POST /api/v1/modules/academic/profile` | Set a student's roll and registration numbers, phone and address (the office) | `studentId`, `rollNo`, `registrationNo`, `phone`, `addressLine`, `city`, `state`, `postalCode`, `emergencyContact`, `dateOfBirth`, `apaarId` |
+| `POST /api/v1/modules/academic/profile` | Set a student's roll and registration numbers, phone and address (the office) | `studentId`, `rollNo`, `registrationNo`, `phone`, `addressLine`, `city`, `state`, `postalCode`, `emergencyContact`, `house`, `dateOfBirth`, `apaarId`, `category` |
 | `POST /api/v1/modules/academic/consents` | Record a choice for a student: a guardian for a minor, the student once adult, or the office from a form | `studentId`, `purpose`, `decision`, `note` |
 | `POST /api/v1/modules/academic/classes/change` | Cancel, move or hand to a substitute one meeting of a class | `slotId`, `onDate`, `kind`, `movedOn`, `movedStarts`, `movedEnds`, `movedRoomId`, `substituteId`, `reason` |
 | `POST /api/v1/modules/academic/classes/change/withdraw` | Withdraw a change: the class meets as usual | `changeId`, `reason` |
 | `GET /api/v1/modules/academic/week` | The week containing a date (date=YYYY-MM-DD), with changes applied, for the caller | See runtime OpenAPI schema |
 | `GET /api/v1/modules/academic/profile` | A student's roll and registration numbers, phone and address: their own, or any for staff (studentId) | See runtime OpenAPI schema |
+| `GET /api/v1/modules/academic/record-search` | Find a student by roll number, registration number or name (the office) | `q` (query) |
 | `GET /api/v1/modules/academic/consents` | A student's recorded choices (studentId): the privacy notice, counselling self-checks and the APAAR ID | See runtime OpenAPI schema |
 | `GET /api/v1/modules/academic/curricula` | Every curriculum, with its requirements | See runtime OpenAPI schema |
 | `GET /api/v1/modules/academic/gpa-policy` | The grade point average rules, oldest first | See runtime OpenAPI schema |
@@ -124,9 +132,9 @@ Source: `campusos-platform/packages/modules/admissions/`.
 | `GET /api/v1/modules/admissions/enquiries` | List enquiries | See runtime OpenAPI schema |
 | `GET /api/v1/modules/admissions/applications` | List applications | See runtime OpenAPI schema |
 | `POST /api/v1/modules/admissions/enquiries` | Record an enquiry | `name`, `email`, `phone`, `note` |
-| `POST /api/v1/modules/admissions/applications` | Submit an application | `enquiryId`, `programId`, `termId` |
+| `POST /api/v1/modules/admissions/applications` | Submit an application | `enquiryId`, `programId`, `termId`, `applicantName`, `applicantEmail`, `dateOfBirth`, `category` |
 | `POST /api/v1/modules/admissions/applications/decision` | Offer, reject or withdraw | `applicationId`, `decision`, `reason` |
-| `POST /api/v1/modules/admissions/applications/accept` | Accept and link academic student | `applicationId`, `studentId` |
+| `POST /api/v1/modules/admissions/applications/accept` | Accept and enrol | `applicationId`, `sectionId`, `studentId` |
 | `GET /api/v1/modules/admissions/imports` | What this module can import from CSV, with each file’s columns | See runtime OpenAPI schema |
 | `GET /api/v1/modules/admissions/imports/template` | A CSV template: the header and one example row (binary response) | `id` (query) |
 | `POST /api/v1/modules/admissions/imports/run` | Check a CSV file, or with apply import it: all rows or none | `importId`, `file`, `csv`, `apply` |
@@ -183,6 +191,7 @@ Source: `campusos-platform/packages/modules/attendance/`.
 | `/m/attendance/device` | My attendance device | student |
 | `/m/attendance/me` | My attendance | student |
 | `/m/attendance/absentees` | Absentees | institution_admin, super_admin, hod, faculty |
+| `/m/attendance/daily` | Daily register | institution_admin, super_admin, hod, faculty |
 | `/m/attendance/excuses` | Excused absence | institution_admin, super_admin, hod, faculty |
 
 ### Operations
@@ -203,6 +212,8 @@ Source: `campusos-platform/packages/modules/attendance/`.
 | `GET /api/v1/modules/attendance/excuses` | Excused absences: a student’s own, a teacher’s classes’, or all for the office | See runtime OpenAPI schema |
 | `POST /api/v1/modules/attendance/excuses` | Excuse absence over days, for one class or all of a student’s classes | `studentId`, `offeringId`, `fromOn`, `toOn`, `kind`, `reason` |
 | `POST /api/v1/modules/attendance/excuses/revoke` | Revoke an excuse, with a reason | `excuseId`, `reason` |
+| `GET /api/v1/modules/attendance/daily` | A section’s daily register for a day: its students and who is marked absent | `sectionId` (query), `onDate` (query) |
+| `POST /api/v1/modules/attendance/daily` | Mark a section’s attendance for a day; everyone not listed absent is present | `sectionId`, `onDate`, `absent` |
 | `GET /api/v1/modules/attendance/absentees` | Everybody in a class with their attendance, those short of the minimum first, and who missed the last session | `offeringId` (query) |
 | `GET /api/v1/modules/attendance/summary` | A student’s attendance class by class: held, present, excused, absent, percentage, and classes needed to reach the minimum | `studentId` (query), `termId` (query) |
 | `GET /api/v1/modules/attendance/sessions` | Open sessions the caller may act on | See runtime OpenAPI schema |
@@ -270,7 +281,7 @@ Source: `campusos-platform/packages/modules/care/`.
 <a id="ceremonies"></a>
 ## Ceremonies
 
-Convocation: who may graduate, found by the degree audit rather than by a list somebody typed; replies and guests; office holds; check-in on the day; and degree certificates, issued only to a student the audit cleared, revoked with a reason and reissued under a new serial.
+Convocation: who may graduate, found by the degree audit rather than by a list somebody typed; replies and guests; office holds; check-in on the day; and degree certificates, issued only to a student the audit cleared, revoked with a reason and reissued under a new serial; and numbered school transfer certificates (CBSE Annexure I), issued by the office once the pupil has left and the dues are clear.
 
 Module roles: `super_admin`, `institution_admin`, `hod`, `faculty`, `student`.
 Source: `campusos-platform/packages/modules/ceremonies/`.
@@ -284,6 +295,7 @@ Source: `campusos-platform/packages/modules/ceremonies/`.
 | `/m/ceremonies/certificate` | Certificate | institution_admin, super_admin, hod, student |
 | `/m/ceremonies/checkin` | Check-in | institution_admin, super_admin, hod, faculty |
 | `/m/ceremonies/me` | My graduation | student |
+| `/m/ceremonies/transfer-certificates` | Transfer certificates | institution_admin, super_admin |
 
 ### Operations
 
@@ -306,11 +318,36 @@ Source: `campusos-platform/packages/modules/ceremonies/`.
 | `POST /api/v1/modules/ceremonies/certificates/reissue` | Reissue a revoked certificate under a new serial | `certificateId` |
 | `GET /api/v1/modules/ceremonies/certificate` | One certificate; a student sees only their own | `certificateId` (query) |
 | `GET /api/v1/modules/ceremonies/certificate.pdf` | The certificate to print (binary response) | `certificateId` (query) |
+| `GET /api/v1/modules/ceremonies/transfer-certificates` | The confidential register of school transfer certificates: one pupil or one serial, newest 50 | `studentId` (query), `serial` (query) |
+| `POST /api/v1/modules/ceremonies/transfer-certificates/issue` | Issue a numbered school transfer certificate (CBSE Annexure I) | `studentProgramId`, `schoolAddress`, `affiliationNo`, `schoolCode`, `bookNo`, `admissionNo`, `motherName`, `fatherOrGuardianName`, `birthInWords`, `nationality`, `reservationCategory`, `firstAdmittedOn`, `firstClass`, `lastClassFigures`, `lastClassWords`, `lastExamResult`, `repeatCount`, `subjects`, `promotionEligible`, `promotionClassFigures`, `promotionClassWords`, `paidThroughMonth`, `feeConcession`, `workingDays`, `presentDays`, `activitiesUniformed`, `activitiesOther`, `conduct`, `appliedOn`, `leavingReason`, `remarks`, `checkedBy` |
+| `POST /api/v1/modules/ceremonies/transfer-certificates/revoke` | Revoke a transfer certificate, with a reason (no personal details) | `certificateId`, `reason` |
+| `POST /api/v1/modules/ceremonies/transfer-certificates/reissue` | Replace a revoked transfer certificate under a new serial | `certificateId`, `schoolAddress`, `affiliationNo`, `schoolCode`, `bookNo`, `admissionNo`, `motherName`, `fatherOrGuardianName`, `birthInWords`, `nationality`, `reservationCategory`, `firstAdmittedOn`, `firstClass`, `lastClassFigures`, `lastClassWords`, `lastExamResult`, `repeatCount`, `subjects`, `promotionEligible`, `promotionClassFigures`, `promotionClassWords`, `paidThroughMonth`, `feeConcession`, `workingDays`, `presentDays`, `activitiesUniformed`, `activitiesOther`, `conduct`, `appliedOn`, `leavingReason`, `remarks`, `checkedBy` |
+| `GET /api/v1/modules/ceremonies/transfer-certificate.pdf` | The school transfer certificate to print, from the saved snapshot (binary response) | `certificateId` (query) |
 | `GET /api/v1/modules/ceremonies/verify` | Check a certificate by the code printed on it | `code` (query) |
 
 ### Background jobs
 
 - `ceremonies.eligibility`: explicitly queued; roles institution_admin, super_admin.
+
+<a id="charts"></a>
+## Charts
+
+Build, save, share and export charts from the institution's own figures.
+
+Module roles: `institution_admin`, `super_admin`, `accounts_staff`, `hod`, `faculty`, `library_staff`, `hostel_staff`.
+Source: `campusos-platform/packages/modules/charts/`.
+
+### Screens
+
+| Path | Page | Roles |
+|---|---|---|
+| `/m/charts` | Charts | institution_admin, super_admin, accounts_staff, hod, faculty, library_staff, hostel_staff |
+| `/m/charts/view` | Chart | institution_admin, super_admin, accounts_staff, hod, faculty, library_staff, hostel_staff |
+
+### Operations
+
+| Method and path | Operation | Body fields / query parameters |
+|---|---|---|
 
 <a id="crm"></a>
 ## Sales CRM
@@ -370,6 +407,33 @@ Source: `campusos-platform/packages/modules/crm/`.
 
 - `crm.activity-reminders`: explicitly queued; roles institution_admin, accounts_staff, super_admin.
 
+<a id="documents"></a>
+## Documents
+
+Store institutional files and record electronic assent.
+
+Module roles: `institution_admin`, `super_admin`, `hod`, `faculty`, `accounts_staff`, `library_staff`, `hostel_staff`, `student`, `parent`.
+Source: `campusos-platform/packages/modules/documents/`.
+
+### Screens
+
+| Path | Page | Roles |
+|---|---|---|
+| `/m/documents` | Documents | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff, student, parent |
+
+### Operations
+
+| Method and path | Operation | Body fields / query parameters |
+|---|---|---|
+| `GET /api/v1/modules/documents/files` | List documents the caller may open | `studentId` (query) |
+| `GET /api/v1/modules/documents/file` | Download the exact stored file (binary response) | `id` (query) |
+| `GET /api/v1/modules/documents/receipt.pdf` | Download the assent record as a separate PDF (binary response) | `id` (query) |
+| `POST /api/v1/modules/documents/verify` | Verify a stored file, its evidence and optionally a copy by digest | `documentId`, `sha256` |
+| `POST /api/v1/modules/documents/upload` | File a document | `title`, `kind`, `scope`, `subjectUserId`, `retainUntil`, `retentionBasis`, `authorityRef`, `file` |
+| `POST /api/v1/modules/documents/request` | Ask the named member to record assent | `documentId`, `reason`, `approvedInternalUse` |
+| `POST /api/v1/modules/documents/sign` | Record assent with the mailbox code | `requestId`, `code`, `consent` |
+| `POST /api/v1/modules/documents/close` | Decline (the signer) or cancel (an administrator) a request | `requestId`, `decision`, `reason` |
+
 <a id="enrollment"></a>
 ## Enrollment
 
@@ -393,6 +457,7 @@ Source: `campusos-platform/packages/modules/enrollment/`.
 | `POST /api/v1/modules/enrollment/register` | Register a student for an offering, or place them on its waiting list | `studentId`, `offeringId`, `effectiveOn`, `reason` |
 | `POST /api/v1/modules/enrollment/drop` | Drop or withdraw from an offering, whichever the term calendar allows | `studentId`, `offeringId`, `effectiveOn`, `reason` |
 | `POST /api/v1/modules/enrollment/seats` | Set how many may sit in an offering, and how many may queue | `offeringId`, `capacity`, `waitlistCapacity` |
+| `POST /api/v1/modules/enrollment/sections/feed` | Whether a section's membership follows registration; marking it brings in the students already registered | `sectionId`, `fed` |
 | `GET /api/v1/modules/enrollment/seats` | Every capped offering, with seats taken and queued | See runtime OpenAPI schema |
 | `GET /api/v1/modules/enrollment/roster` | Who is on an offering, with waiting-list places in order | See runtime OpenAPI schema |
 | `GET /api/v1/modules/enrollment/registrations` | A student's registrations; the caller's own without a studentId | See runtime OpenAPI schema |
@@ -404,7 +469,7 @@ Source: `campusos-platform/packages/modules/enrollment/`.
 
 Exam scheduling, marks entry with publish-locking, configurable grade scales and transcripts; the examination cycle -- enrolment, admit cards, backlog booking, semester grade reports, sealed question papers -- and statistics.
 
-Module roles: `super_admin`, `institution_admin`, `hod`, `faculty`, `student`.
+Module roles: `super_admin`, `institution_admin`, `hod`, `faculty`, `student`, `parent`.
 Source: `campusos-platform/packages/modules/examinations/`.
 
 ### Screens
@@ -419,6 +484,8 @@ Source: `campusos-platform/packages/modules/examinations/`.
 | `/m/examinations/paper` | Question paper | institution_admin, super_admin, hod, faculty |
 | `/m/examinations/stats` | Exam statistics | institution_admin, super_admin, hod, faculty |
 | `/m/examinations/performance` | Performance | institution_admin, super_admin, hod, faculty, student |
+| `/m/examinations/report-cards` | School report cards | institution_admin, super_admin, hod, faculty |
+| `/m/examinations/my-report-cards` | School report cards | student, parent |
 | `/m/examinations/import` | Import from CSV | faculty, hod, institution_admin, super_admin |
 
 ### Operations
@@ -431,7 +498,10 @@ Source: `campusos-platform/packages/modules/examinations/`.
 | `POST /api/v1/modules/examinations/exams/unpublish` | Withdraw published results. Admin only, reason mandatory. | `examId`, `reason` |
 | `GET /api/v1/modules/examinations/marks` | The marks sheet for one exam, absent students included | See runtime OpenAPI schema |
 | `POST /api/v1/modules/examinations/marks` | Enter or amend marks for an unpublished exam | `examId`, `marks` |
-| `POST /api/v1/modules/examinations/marks/revise` | Change a published mark. The reason is mandatory and audited. | `examId`, `studentId`, `obtained`, `absent`, `reason` |
+| `POST /api/v1/modules/examinations/marks/revise` | Propose a different score or an absence for a published mark | `examId`, `studentId`, `obtained`, `absent`, `expectedRevision`, `requestId`, `reason` |
+| `POST /api/v1/modules/examinations/marks/recheck` | A student asks for a recheck or re-evaluation of their own published mark | `markId`, `kind`, `reason` |
+| `POST /api/v1/modules/examinations/marks/decide` | Approve a proposed revision, or close a review. Administrator only, never the proposer. | `requestId`, `decision`, `reason` |
+| `GET /api/v1/modules/examinations/marks/requests` | Reviews of marks, newest first, 50 at a time | See runtime OpenAPI schema |
 | `POST /api/v1/modules/examinations/finalise` | Turn a course’s published marks into the academic record, correcting it where a mark has since been revised | `offeringId`, `reason` |
 | `GET /api/v1/modules/examinations/scales` | Grading schemes for this institution | See runtime OpenAPI schema |
 | `GET /api/v1/modules/examinations/scales/programs` | Programmes that grade on their own scale rather than the default | See runtime OpenAPI schema |
@@ -448,11 +518,16 @@ Source: `campusos-platform/packages/modules/examinations/`.
 | `POST /api/v1/modules/examinations/enrol` | Enrol for the term’s examinations, confirming one’s details | `termId`, `confirm` |
 | `GET /api/v1/modules/examinations/enrolments` | Who is enrolled for a term, and who has classes but is not | `termId` (query) |
 | `POST /api/v1/modules/examinations/enrolments/cancel` | Cancel an enrolment, with a reason | `enrolmentId`, `reason` |
+| `POST /api/v1/modules/examinations/eligibility/waiver` | Grant or revoke a per-term eligibility waiver (attendance or posted fees), with an audited reason | `termId`, `studentId`, `check`, `action`, `reason` |
 | `GET /api/v1/modules/examinations/admit-card.pdf` | The admit card for an enrolment (binary response) | `termId` (query), `studentId` (query) |
 | `POST /api/v1/modules/examinations/backlogs` | Book a failed paper to sit again | `termId`, `courseId`, `bookingType` |
 | `POST /api/v1/modules/examinations/backlogs/cancel` | Cancel a backlog booking and its fee | `bookingId`, `reason` |
 | `GET /api/v1/modules/examinations/backlogs` | Backlog papers booked for a term | `termId` (query) |
 | `GET /api/v1/modules/examinations/grade-report.pdf` | A term’s grade report from the official record, with SGPA and CGPA (binary response) | `termId` (query), `studentId` (query) |
+| `POST /api/v1/modules/examinations/report-card/template` | Save a class’s school report template for a term (administrators) | `termId`, `programId`, `expectedRevision`, `template` |
+| `POST /api/v1/modules/examinations/report-card/entry` | Set one area’s grade, or the remark, on a pupil’s school report (the class teacher or an administrator) | `termId`, `sectionId`, `studentId`, `area`, `value` |
+| `POST /api/v1/modules/examinations/report-card/publication` | Publish, withdraw or reissue a pupil’s school report, with a reason (the class teacher or an administrator) | `termId`, `sectionId`, `studentId`, `published`, `reason`, `republish`, `expectedVersion` |
+| `GET /api/v1/modules/examinations/report-card.pdf` | The issued school term report as a PDF (binary response) | `termId` (query), `sectionId` (query), `studentId` (query) |
 | `POST /api/v1/modules/examinations/papers` | Upload a question paper (PDF), sealed until shortly before the exam | `examId`, `paper` |
 | `GET /api/v1/modules/examinations/papers` | The sealed question papers for an exam, without their contents | `examId` (query) |
 | `GET /api/v1/modules/examinations/paper.pdf` | A question paper, for the examination cell, from its release time (binary response) | `paperId` (query) |
@@ -521,14 +596,18 @@ Source: `campusos-platform/packages/modules/fees/`.
 |---|---|---|
 | `/m/fees` | Fees | institution_admin, super_admin, accounts_staff |
 | `/m/fees/student-charges` | Charges on one student | institution_admin, super_admin, accounts_staff |
-| `/m/fees/dues` | Dues | institution_admin, super_admin, accounts_staff, hod |
+| `/m/fees/dues` | Dues | institution_admin, super_admin, accounts_staff |
 | `/m/fees/student` | Student ledger | institution_admin, super_admin, accounts_staff, hod |
 | `/m/fees/me` | My fees | student |
 | `/m/fees/aid` | Aid and refunds | institution_admin, super_admin |
-| `/m/fees/transfer` | Pay by bank transfer | student |
+| `/m/fees/reconciliation` | Fee ledger against the books | institution_admin, super_admin, accounts_staff |
+| `/m/fees/transfer` | Pay fees | student |
 | `/m/fees/letter` | Demand letter | student |
-| `/m/fees/transfers` | Reported transfers | institution_admin, super_admin, accounts_staff |
+| `/m/fees/transfers` | Reported payments | institution_admin, super_admin, accounts_staff |
 | `/m/fees/accounts` | Accounts and letters | institution_admin, super_admin, accounts_staff |
+| `/m/fees/statement` | Bank statement | super_admin, institution_admin, accounts_staff |
+| `/m/fees/charge-credit` | Credit a student charge | institution_admin, super_admin |
+| `/m/fees/receipt-repairs` | Repair a reversed receipt | institution_admin, super_admin |
 
 ### Operations
 
@@ -536,10 +615,14 @@ Source: `campusos-platform/packages/modules/fees/`.
 |---|---|---|
 | `GET /api/v1/modules/fees/bank-accounts` | The institution's accounts fees are paid into | See runtime OpenAPI schema |
 | `POST /api/v1/modules/fees/bank-accounts` | Add an account | `label`, `accountName`, `bankName`, `branch`, `accountNumber`, `ifsc` |
+| `POST /api/v1/modules/fees/bank-accounts/upi` | Set or clear an account's UPI ID | `accountId`, `vpa`, `merchant` |
+| `GET /api/v1/modules/fees/statement` | Unmatched credits on the fees bank account, a page at a time | `q` (query), `sort` (query), `dir` (query), `n` (query), `after` (query) |
+| `POST /api/v1/modules/fees/statement/match` | Match the bank statement to reported payments and payment references | See runtime OpenAPI schema |
+| `POST /api/v1/modules/fees/statement/receipt` | Receipt a statement line | `lineId`, `studentId`, `termId`, `method`, `reference`, `drawerIfsc`, `drawerAccount` |
 | `POST /api/v1/modules/fees/bank-accounts/retire` | Retire an account | `accountId` |
-| `POST /api/v1/modules/fees/transfers` | Report an RTGS, NEFT or IMPS transfer (the student who made it) | `termId`, `accountId`, `mode`, `remitterBank`, `remitterBranch`, `remitterIfsc`, `accountHolder`, `contactPhone`, `transferredOn`, `amount`, `utr`, `bankReference` |
+| `POST /api/v1/modules/fees/transfers` | Report a payment by RTGS, NEFT, IMPS, UPI or a deposited cheque | `termId`, `accountId`, `mode`, `remitterBank`, `remitterBranch`, `remitterIfsc`, `drawerAccount`, `accountHolder`, `contactPhone`, `transferredOn`, `amount`, `studentId`, `utr`, `bankReference` |
 | `GET /api/v1/modules/fees/transfers/mine` | The signed-in student's reported transfers | See runtime OpenAPI schema |
-| `GET /api/v1/modules/fees/transfers` | Reported transfers, pending first | `status` (query) |
+| `GET /api/v1/modules/fees/transfers` | Reported payments, pending first, a page at a time | `status` (query), `q` (query), `n` (query), `after` (query) |
 | `POST /api/v1/modules/fees/transfers/verify` | Verify a transfer against the bank statement | `claimId`, `note` |
 | `POST /api/v1/modules/fees/transfers/reject` | Reject a reported transfer, with a reason | `claimId`, `reason` |
 | `GET /api/v1/modules/fees/letters/settings` | Who signs demand letters, and what they say | See runtime OpenAPI schema |
@@ -548,9 +631,13 @@ Source: `campusos-platform/packages/modules/fees/`.
 | `GET /api/v1/modules/fees/letters` | Demand letters: a student's own, or the office's register | See runtime OpenAPI schema |
 | `GET /api/v1/modules/fees/letters/verify` | Confirm a letter by its number | `number` (query) |
 | `GET /api/v1/modules/fees/demand-letter.pdf` | A demand letter as a PDF (binary response) | `letterId` (query) |
-| `GET /api/v1/modules/fees/charges` | Charges on single students -- a backlog paper, a duplicate admit card -- optionally for one term | See runtime OpenAPI schema |
+| `GET /api/v1/modules/fees/charges` | Charges on single students -- a backlog paper, a duplicate admit card -- optionally for one term, newest first, a page at a time | See runtime OpenAPI schema |
 | `POST /api/v1/modules/fees/charges` | Charge one student, billed on their next invoice | `studentId`, `termId`, `label`, `amount`, `Idempotency-Key` (header) |
 | `POST /api/v1/modules/fees/charges/cancel` | Cancel a charge not yet invoiced | `chargeId`, `reason` |
+| `POST /api/v1/modules/fees/charges/credit` | Credit an invoiced student charge | `chargeId`, `amount`, `reason`, `Idempotency-Key` (header) |
+| `GET /api/v1/modules/fees/receipt-repairs` | Find a receipt to repair, and the repairs waiting for a decision | `receiptNo` (query) |
+| `POST /api/v1/modules/fees/receipt-repairs/request` | Ask for a legacy reversed receipt to be voided | `paymentId`, `reason` |
+| `POST /api/v1/modules/fees/receipt-repairs/decide` | Apply or reject a receipt repair | `repairId`, `decision`, `reason` |
 | `GET /api/v1/modules/fees/scholarships` | The scholarships this institution funds and defines | See runtime OpenAPI schema |
 | `POST /api/v1/modules/fees/scholarships` | Define a scholarship: who qualifies, and how much | `code`, `name`, `kind`, `basis`, `amountPaise`, `percentBps`, `minCredits`, `minCgpa` |
 | `GET /api/v1/modules/fees/aid` | Every live scholarship against one student's term, with the amount and, where not eligible, why not | See runtime OpenAPI schema |
@@ -562,17 +649,31 @@ Source: `campusos-platform/packages/modules/fees/`.
 | `GET /api/v1/modules/fees/drops` | Credits already worked out for courses dropped in a term | See runtime OpenAPI schema |
 | `POST /api/v1/modules/fees/drops/prorate` | Work a term's drops into credits, once each, and post them | `termId`, `studentId` |
 | `GET /api/v1/modules/fees/items` | Charged fee lines, optionally for one term | See runtime OpenAPI schema |
-| `POST /api/v1/modules/fees/items` | Define a charge for a programme and term | `programId`, `termId`, `label`, `amount`, `proratable`, `dueOn` |
+| `POST /api/v1/modules/fees/items` | Define a charge for a programme and term | `programId`, `termId`, `label`, `amount`, `proratable`, `dueOn`, `admissionYear`, `category` |
+| `GET /api/v1/modules/fees/late-fees` | Late-fee rules, optionally for one term | See runtime OpenAPI schema |
+| `POST /api/v1/modules/fees/late-fees` | Charge a flat late fee for an instalment still unpaid this many days after its due date | `termId`, `afterDays`, `amount` |
+| `POST /api/v1/modules/fees/late-fees/remove` | Remove a late-fee rule; late fees already raised stay | `lateFeeId`, `reason` |
 | `POST /api/v1/modules/fees/waivers` | Grant or revise a scholarship or waiver. Reason mandatory and audited. | `studentId`, `feeItemId`, `amount`, `reason` |
 | `POST /api/v1/modules/fees/waivers/revoke` | Withdraw a waiver. Reason mandatory and audited. | `waiverId`, `reason` |
-| `POST /api/v1/modules/fees/payments` | Record a payment and issue a receipt number | `studentId`, `termId`, `amount`, `method`, `reference`, `receivedAt`, `notes`, `Idempotency-Key` (header) |
+| `POST /api/v1/modules/fees/payments` | Record a payment and issue a receipt number | `studentId`, `termId`, `amount`, `method`, `reference`, `receivedAt`, `notes`, `drawerIfsc`, `drawerAccount`, `allowAdvance`, `Idempotency-Key` (header) |
 | `POST /api/v1/modules/fees/payments/reconcile` | Confirm a payment against the bank. Reason mandatory and audited. | `paymentId`, `reason` |
-| `GET /api/v1/modules/fees/invoices` | What has been issued for a term, and for how much | See runtime OpenAPI schema |
+| `GET /api/v1/modules/fees/invoices` | What has been issued for a term, and for how much, a page at a time | See runtime OpenAPI schema |
 | `POST /api/v1/modules/fees/invoices` | Issue a term's charges and post them to the books | `termId`, `studentId` |
 | `POST /api/v1/modules/fees/refunds` | Return money against the payment it came in on | `paymentId`, `amount`, `reason`, `method`, `reference`, `Idempotency-Key` (header) |
+| `POST /api/v1/modules/fees/payments/void` | Void a receipt recorded by mistake | `paymentId`, `reason` |
+| `POST /api/v1/modules/fees/payments/bounce` | Record a cheque returned unpaid by the bank | `paymentId`, `bouncedOn`, `reason`, `drawerIfsc`, `drawerAccount`, `charge` |
+| `POST /api/v1/modules/fees/invoices/void` | Void a student's invoice for a term, issued in error | `studentId`, `termId`, `reason` |
 | `GET /api/v1/modules/fees/ledger` | One student’s charges, waivers and payments for a term | See runtime OpenAPI schema |
-| `GET /api/v1/modules/fees/dues` | Outstanding balances for a term, worst first | See runtime OpenAPI schema |
+| `GET /api/v1/modules/fees/reconciliation` | The student ledgers against the fees receivable account | See runtime OpenAPI schema |
+| `GET /api/v1/modules/fees/dues` | Balances for a term from the books, worst first, a page at a time | See runtime OpenAPI schema |
+| `GET /api/v1/modules/fees/record-search` | Find a fee receipt by its number, old or fiscal-year style (the accounts office) | `q` (query) |
+| `GET /api/v1/modules/fees/student-choices` | Find a student by roll, registration or name for a form (the accounts office) | `q` (query) |
 | `GET /api/v1/modules/fees/receipt.pdf` | A payment receipt as a PDF (binary response) | See runtime OpenAPI schema |
+
+### Background jobs
+
+- `fees.check-receivable`: daily scheduled; roles institution_admin, accounts_staff, super_admin.
+- `fees.late-fees`: daily scheduled; roles institution_admin, accounts_staff, super_admin.
 
 <a id="finance"></a>
 ## Finance & Books
@@ -718,6 +819,7 @@ Source: `campusos-platform/packages/modules/finance/`.
 | `POST /api/v1/modules/finance/approval-rules` | Set an approval rule | `docType`, `minAmount`, `approver` |
 | `POST /api/v1/modules/finance/approval-rules/remove` | Remove an approval rule | See runtime OpenAPI schema |
 | `POST /api/v1/modules/finance/approvals/decide` | Approve or refuse a draft as it stands | `docType`, `docId`, `decision`, `note` |
+| `GET /api/v1/modules/finance/approvals/feed` | Waiting drafts as the cross-module approvals feed reads them | See runtime OpenAPI schema |
 | `GET /api/v1/modules/finance/approvals/pending` | Drafts waiting for an approval this reader may give | See runtime OpenAPI schema |
 | `GET /api/v1/modules/finance/sod` | Whether single-officer mode is on | See runtime OpenAPI schema |
 | `POST /api/v1/modules/finance/sod/single-officer` | Turn single-officer mode on or off | `enabled`, `reason` |
@@ -729,10 +831,11 @@ Source: `campusos-platform/packages/modules/finance/`.
 | `POST /api/v1/modules/finance/taxes` | Add a tax template | `name`, `kind`, `treatment`, `components` |
 | `POST /api/v1/modules/finance/taxes/archive` | Retire a tax template | See runtime OpenAPI schema |
 | `POST /api/v1/modules/finance/tds-sections` | Add a TDS section | `code`, `name`, `ratePercent`, `rateNoPanPercent`, `thresholdSingle`, `thresholdAnnual`, `payableAccountCode` |
+| `POST /api/v1/modules/finance/tds-sections/return-codes` | Set a TDS section's codes in the Form 140 and 144 statements | `sectionId`, `returnCode`, `nrReturnCode`, `nrRemittance` |
 | `POST /api/v1/modules/finance/taxes/india-preset` | Load the India starter set: GST accounts and slabs, TDS sections (to be checked) | See runtime OpenAPI schema |
 | `GET /api/v1/modules/finance/parties` | Customers and suppliers, with what each owes or is owed | See runtime OpenAPI schema |
-| `POST /api/v1/modules/finance/parties` | Add a customer or supplier | `code`, `name`, `isCustomer`, `isSupplier`, `gstin`, `pan`, `stateCode`, `gstCategory`, `address`, `email`, `phone`, `currency`, `paymentTermsDays`, `creditLimit`, `tdsSectionId`, `msme`, `msmeNumber`, `bankName`, `bankAccount`, `ifsc` |
-| `POST /api/v1/modules/finance/parties/update` | Change a party | `code`, `name`, `isCustomer`, `isSupplier`, `gstin`, `pan`, `stateCode`, `gstCategory`, `address`, `email`, `phone`, `currency`, `paymentTermsDays`, `creditLimit`, `tdsSectionId`, `msme`, `msmeNumber`, `bankName`, `bankAccount`, `ifsc`, `partyId` |
+| `POST /api/v1/modules/finance/parties` | Add a customer or supplier | `code`, `name`, `isCustomer`, `isSupplier`, `gstin`, `pan`, `stateCode`, `gstCategory`, `address`, `email`, `phone`, `currency`, `paymentTermsDays`, `creditLimit`, `tdsSectionId`, `msme`, `msmeNumber`, `bankName`, `bankAccount`, `ifsc`, `tdsStatus`, `countryCode`, `foreignTaxId`, `foreignAddress` |
+| `POST /api/v1/modules/finance/parties/update` | Change a party | `code`, `name`, `isCustomer`, `isSupplier`, `gstin`, `pan`, `stateCode`, `gstCategory`, `address`, `email`, `phone`, `currency`, `paymentTermsDays`, `creditLimit`, `tdsSectionId`, `msme`, `msmeNumber`, `bankName`, `bankAccount`, `ifsc`, `tdsStatus`, `countryCode`, `foreignTaxId`, `foreignAddress`, `partyId` |
 | `POST /api/v1/modules/finance/parties/archive` | Archive or restore a party | See runtime OpenAPI schema |
 | `GET /api/v1/modules/finance/parties/statement` | A party's statement of account | See runtime OpenAPI schema |
 | `POST /api/v1/modules/finance/parties/apply-advances` | Set a party's advances and credit notes against their open invoices | See runtime OpenAPI schema |
@@ -869,9 +972,12 @@ Source: `campusos-platform/packages/modules/finance/`.
 | `GET /api/v1/modules/finance/reports/cost-centers` | Income and expenditure by cost centre | See runtime OpenAPI schema |
 | `GET /api/v1/modules/finance/reports/gstr1` | GSTR-1 tables for a period | See runtime OpenAPI schema |
 | `POST /api/v1/modules/finance/tds/challans` | Record a TDS challan against a month of deductions | `form`, `month`, `depositedOn`, `bsrCode`, `challanSerial`, `interest`, `fee`, `accountId` |
+| `POST /api/v1/modules/finance/tds/deductor` | Save the deductor's details for TDS statements | `deductorType`, `address1`, `address2`, `address3`, `address4`, `address5`, `country`, `stateCode`, `pincode`, `email`, `phoneCountry`, `phone`, `responsibleName`, `responsibleDesignation`, `responsiblePan`, `responsibleAddress1`, `responsibleAddress2`, `responsibleAddress3`, `responsibleAddress4`, `responsibleAddress5`, `responsibleCountry`, `responsibleStateCode`, `responsiblePincode`, `responsibleEmail`, `responsiblePhoneCountry`, `responsiblePhone` |
+| `GET /api/v1/modules/finance/tds/deductor` | The deductor's details for TDS statements | See runtime OpenAPI schema |
 | `POST /api/v1/modules/finance/tds/challans/void` | Void a TDS challan | `challanId`, `reason` |
 | `GET /api/v1/modules/finance/tds/challans` | TDS challans recorded | See runtime OpenAPI schema |
 | `GET /api/v1/modules/finance/tds/quarter` | The TDS working statement for a quarter as CSV (fy, quarter, form) (binary response) | See runtime OpenAPI schema |
+| `GET /api/v1/modules/finance/tds/statement` | The quarterly TDS statement file for the FVU (fy, quarter, form, earlierFiled, previousToken) (binary response) | See runtime OpenAPI schema |
 | `GET /api/v1/modules/finance/tds/certificate.pdf` | The TDS statement for one payee and quarter, printed (binary response) | See runtime OpenAPI schema |
 | `GET /api/v1/modules/finance/tds/deductions` | The deductions of a quarter (fy, quarter, form) | See runtime OpenAPI schema |
 | `GET /api/v1/modules/finance/tds/interest` | Interest on TDS deposited late | See runtime OpenAPI schema |
@@ -923,7 +1029,7 @@ Source: `campusos-platform/packages/modules/helpdesk/`.
 <a id="hostel"></a>
 ## Hostel
 
-Blocks and rooms, allocation with occupancy limits, nightly roll call, leave records and the visitor register. Uses the Attendance module for scan-based roll call when it is enabled, and a manual register when it is not.
+Blocks and rooms, allocation with occupancy limits, room-change and swap requests, a condition checklist, the mess (menus, plans, rebates, ratings), nightly roll call, leave records and the visitor register. Uses the Attendance module for scan-based roll call when it is enabled, and a manual register when it is not.
 
 Module roles: `super_admin`, `institution_admin`, `hostel_staff`, `student`.
 Source: `campusos-platform/packages/modules/hostel/`.
@@ -935,7 +1041,18 @@ Source: `campusos-platform/packages/modules/hostel/`.
 | `/m/hostel` | Hostel | institution_admin, super_admin, hostel_staff |
 | `/m/hostel/rollcall` | Roll call | institution_admin, super_admin, hostel_staff |
 | `/m/hostel/visitors` | Visitors | institution_admin, super_admin, hostel_staff |
+| `/m/hostel/presence` | Curfew cases | institution_admin, super_admin, hostel_staff |
+| `/m/hostel/late-stay` | Late stay | institution_admin, super_admin, hostel_staff, student |
+| `/m/hostel/wardens` | Wardens and curfew | institution_admin, super_admin |
+| `/m/hostel/night` | Night attendance | institution_admin, super_admin, hostel_staff |
+| `/m/hostel/dashboard` | Headcount | institution_admin, super_admin, hostel_staff |
+| `/m/hostel/resident` | Resident | institution_admin, super_admin, hostel_staff |
+| `/m/hostel/room` | Room | institution_admin, super_admin, hostel_staff |
 | `/m/hostel/me` | My hostel | student |
+| `/m/hostel/tickets` | Maintenance | institution_admin, super_admin, hostel_staff, student |
+| `/m/hostel/ticket-settings` | Maintenance settings | institution_admin, super_admin |
+| `/m/hostel/mess` | Mess | institution_admin, super_admin, hostel_staff, student |
+| `/m/hostel/requests` | Room requests | institution_admin, super_admin, hostel_staff, student |
 | `/m/hostel/import` | Import from CSV | hostel_staff, institution_admin, super_admin |
 
 ### Operations
@@ -946,6 +1063,8 @@ Source: `campusos-platform/packages/modules/hostel/`.
 | `POST /api/v1/modules/hostel/blocks` | Create a block | `code`, `name`, `kind`, `wardenUserId` |
 | `GET /api/v1/modules/hostel/rooms` | Rooms with their current residents and free beds | See runtime OpenAPI schema |
 | `POST /api/v1/modules/hostel/rooms` | Add rooms to a block, a floor at a time | `blockId`, `numbers`, `floor`, `capacity` |
+| `POST /api/v1/modules/hostel/rooms/fee` | Set the fee per bed per term on a block's rooms (administrators). Reason mandatory and audited. | `blockId`, `capacity`, `termFee`, `reason` |
+| `POST /api/v1/modules/hostel/charges` | Charge every resident of a term who has no charge for it yet, through Fees (administrators) | `termId` |
 | `POST /api/v1/modules/hostel/allocations` | Allocate a bed | `roomId`, `studentId`, `allocatedOn` |
 | `POST /api/v1/modules/hostel/allocations/vacate` | Vacate a bed. Reason mandatory and audited. | `allocationId`, `vacatedOn`, `reason` |
 | `POST /api/v1/modules/hostel/leave` | Record approved leave, so an empty bed is expected rather than missing | `studentId`, `fromOn`, `toOn`, `reason` |
@@ -953,13 +1072,80 @@ Source: `campusos-platform/packages/modules/hostel/`.
 | `GET /api/v1/modules/hostel/rollcall/qr` | The rotating code for a gate screen | See runtime OpenAPI schema |
 | `POST /api/v1/modules/hostel/rollcall/scan` | A resident scanning in at the gate | `code`, `blockId`, `onNight` |
 | `POST /api/v1/modules/hostel/rollcall/mark` | The manual register: a warden ticking names off a list | `blockId`, `studentId`, `onNight`, `status`, `note` |
-| `GET /api/v1/modules/hostel/visitors` | The gate register | See runtime OpenAPI schema |
+| `GET /api/v1/modules/hostel/visitors` | The gate register, newest first, a page at a time | See runtime OpenAPI schema |
 | `POST /api/v1/modules/hostel/visitors` | Sign a visitor in | `blockId`, `studentId`, `name`, `phone`, `relation`, `purpose` |
 | `POST /api/v1/modules/hostel/visitors/out` | Sign a visitor out | `visitorId` |
+| `GET /api/v1/modules/hostel/presence/cases` | Curfew cases, open by default (?resolved=1 for resolved ones), newest first, a page at a time | See runtime OpenAPI schema |
+| `POST /api/v1/modules/hostel/presence/cases/resolve` | Resolve a case by hand: verified in person, or closed with a note. Audited. | `caseId`, `resolution`, `note` |
+| `GET /api/v1/modules/hostel/presence/student` | One resident's presence, recent cases and log, and emergency contact. Reading it is logged as a sensitive read. | See runtime OpenAPI schema |
+| `GET /api/v1/modules/hostel/late-stay/windows` | Late-stay windows | See runtime OpenAPI schema |
+| `POST /api/v1/modules/hostel/late-stay/windows` | Move curfew for a block or all blocks on given nights (administrators or a chief warden) | `blockId`, `fromOn`, `toOn`, `untilTime`, `reason` |
+| `POST /api/v1/modules/hostel/late-stay/windows/cancel` | Cancel a late-stay window | `windowId` |
+| `GET /api/v1/modules/hostel/late-stay/passes` | Late-stay passes (a resident sees their own) | See runtime OpenAPI schema |
+| `POST /api/v1/modules/hostel/late-stay/passes` | A resident asks for tonight's late-stay pass | `untilTime`, `nextDay`, `reason` |
+| `POST /api/v1/modules/hostel/late-stay/passes/decide` | Approve or refuse a late-stay pass; the resident is told | `passId`, `decision` |
+| `GET /api/v1/modules/hostel/policy` | The curfew and ladder policy, or the defaults | See runtime OpenAPI schema |
+| `PUT /api/v1/modules/hostel/policy` | Set the curfew and ladder policy (administrators). Reason mandatory and audited. | `curfewTime`, `nudgeAfterMin`, `wardenAfterMin`, `womensWardenAfterMin`, `guardianAfterMin`, `walkBackMin`, `caseWindowHours`, `latePassLatestTime`, `notifyWardenOnLibraryEntry`, `presenceRetentionDays`, `scopedAccess`, `reason` |
+| `POST /api/v1/modules/hostel/blocks/curfew` | Set one block's own curfew, or null to follow the institution's (administrators) | `blockId`, `curfewTime` |
+| `GET /api/v1/modules/hostel/scopes` | Warden scopes (administrators) | See runtime OpenAPI schema |
+| `POST /api/v1/modules/hostel/scopes` | Give a hostel staff member a floor, block, chief or estate scope (administrators) | `userId`, `level`, `blockId`, `floor` |
+| `POST /api/v1/modules/hostel/scopes/remove` | Remove a warden scope (administrators) | `scopeId` |
+| `GET /api/v1/modules/hostel/mess/messes` | The messes (kitchens) | See runtime OpenAPI schema |
+| `POST /api/v1/modules/hostel/mess/messes` | Add a mess, for one block or the whole campus | `name`, `blockId` |
+| `GET /api/v1/modules/hostel/mess/menu` | The weekly menu of a mess (?messId=), by weekday and meal, each line tagged veg, non_veg or jain; a resident gets their own mess | See runtime OpenAPI schema |
+| `PUT /api/v1/modules/hostel/mess/menu` | Set one slot of the weekly menu; empty items clear it | `messId`, `weekday`, `meal`, `diet`, `items` |
+| `GET /api/v1/modules/hostel/mess/plans` | Meal plans with their monthly fee | See runtime OpenAPI schema |
+| `POST /api/v1/modules/hostel/mess/plans` | Create a meal plan (administrators) | `messId`, `name`, `monthlyFee`, `meals` |
+| `POST /api/v1/modules/hostel/mess/subscriptions` | Take a plan: a resident for themself, a warden for a named resident. The fee is charged through Fees in the same transaction | `planId`, `studentId`, `diet`, `from` |
+| `POST /api/v1/modules/hostel/mess/subscriptions/end` | End a plan; a charge not yet invoiced shrinks to the days used | `studentId`, `on` |
+| `POST /api/v1/modules/hostel/mess/charges` | Charge every mess subscription covering a term that has no charge for it yet (administrators); safe to repeat | `termId` |
+| `GET /api/v1/modules/hostel/mess/counts` | Expected diners at each meal on a day (?date=): subscribed residents less those on leave or on an approved rebate | See runtime OpenAPI schema |
+| `GET /api/v1/modules/hostel/mess/me` | The resident's own plan | See runtime OpenAPI schema |
+| `POST /api/v1/modules/hostel/mess/ratings` | A resident rates a meal, one to five, once a day; a second rating replaces the first | `meal`, `stars`, `comment`, `date` |
+| `GET /api/v1/modules/hostel/mess/ratings` | Averages by meal and the latest comments, without names (?days=) | See runtime OpenAPI schema |
+| `GET /api/v1/modules/hostel/mess/rebates` | Rebate requests: the queue for wardens, their own for a resident | See runtime OpenAPI schema |
+| `POST /api/v1/modules/hostel/mess/rebates` | A resident asks for a rebate for days away | `fromOn`, `toOn`, `reason` |
+| `POST /api/v1/modules/hostel/mess/rebates/decide` | Approve or refuse a rebate. An approval records what the days are worth against the charge as it stands; an administrator posts it | `rebateId`, `decision`, `note` |
+| `POST /api/v1/modules/hostel/mess/rebates/post` | Post an approved rebate to Fees (administrators): credited through the credit note, only once the term is invoiced; once only | `rebateId` |
+| `GET /api/v1/modules/hostel/room-requests` | Room requests: the open queue for wardens; for a resident, their own and swaps asked of them | See runtime OpenAPI schema |
+| `POST /api/v1/modules/hostel/room-requests` | A resident asks to change rooms or to swap with a named resident | `kind`, `reason`, `preferredBlockId`, `preferredRoomId`, `peerEmail` |
+| `POST /api/v1/modules/hostel/room-requests/peer` | The named resident accepts or declines a swap | `requestId`, `accept` |
+| `POST /api/v1/modules/hostel/room-requests/cancel` | A resident withdraws an open request | `requestId` |
+| `POST /api/v1/modules/hostel/room-requests/decide` | Approve or refuse. Approval vacates and allocates in one transaction, fees following; refusal needs a reason | `requestId`, `decision`, `roomId`, `reason`, `on` |
+| `GET /api/v1/modules/hostel/conditions` | The room condition checklist of one stay (?allocationId=); a resident sees only their own | See runtime OpenAPI schema |
+| `POST /api/v1/modules/hostel/conditions` | Record one item of the room condition at check-in or check-out | `allocationId`, `phase`, `item`, `condition`, `note` |
+| `POST /api/v1/modules/hostel/conditions/damage` | Charge a damaged item found at check-out to the fee account (administrators); once per line, reason audited | `checkId`, `amount`, `reason`, `on`, `confirm` |
+| `POST /api/v1/modules/hostel/conditions/damage/cancel` | Cancel a damage charge not yet invoiced, with a reason (administrators); the line can be charged again | `checkId`, `reason` |
+| `GET /api/v1/modules/hostel/night` | Tonight's roll call for a block (and optionally a floor): residents the evidence accounts for, and the exceptions to verify. At most 1,000 residents. | See runtime OpenAPI schema |
+| `GET /api/v1/modules/hostel/dashboard` | Headcount per block and floor with consent coverage and alerts; ?status= lists the residents with that status (at most 200) | See runtime OpenAPI schema |
+| `GET /api/v1/modules/hostel/residents/view` | One resident for a warden: presence, late-coming, discipline, leave, emergency contact. Logged as a sensitive read. | See runtime OpenAPI schema |
+| `GET /api/v1/modules/hostel/rooms/view` | One room: who sleeps there and how full it is | See runtime OpenAPI schema |
+| `POST /api/v1/modules/hostel/discipline` | Record a disciplinary point (administrators, the chief warden, or the block warden). A fine raises no charge. Audited. | `studentId`, `points`, `action`, `reason` |
+| `POST /api/v1/modules/hostel/discipline/withdraw` | Withdraw a disciplinary record (administrators and the chief warden). Audited. | `id`, `reason` |
+| `GET /api/v1/modules/hostel/tickets` | Tickets the caller may see, newest first, a page at a time (filters: status, level, category, blockId, floor, overdue, mine) | See runtime OpenAPI schema |
+| `GET /api/v1/modules/hostel/tickets/view` | One ticket with its history, photos, service time and what the caller may do | See runtime OpenAPI schema |
+| `POST /api/v1/modules/hostel/tickets` | Raise a ticket for a room or a common area (a student for their own, a warden in scope, an administrator anywhere) | `category`, `priority`, `title`, `description`, `roomId`, `blockId`, `floor`, `forStudentId` |
+| `POST /api/v1/modules/hostel/tickets/photos` | Add a PNG or JPEG photo (at most 3, 5 MiB each); location data is stripped | `ticketId`, `file` |
+| `GET /api/v1/modules/hostel/tickets/photo` | A photo, served as its checked type (binary response) | See runtime OpenAPI schema |
+| `POST /api/v1/modules/hostel/tickets/acknowledge` | Take a ticket (the first warden to do so keeps it) | `ticketId` |
+| `POST /api/v1/modules/hostel/tickets/status` | Mark a ticket in progress, or resolved with a note | `ticketId`, `status`, `note` |
+| `POST /api/v1/modules/hostel/tickets/assign` | Give a ticket to a member of hostel staff who covers it. Audited. | `ticketId`, `userId` |
+| `POST /api/v1/modules/hostel/tickets/cancel` | Cancel a ticket: the reporter in the first hour while open, or a warden with a reason. Audited. | `ticketId`, `reason` |
+| `POST /api/v1/modules/hostel/tickets/confirm` | Confirm a resolved ticket is fixed, with a rating. Audited. | `ticketId`, `rating`, `comment` |
+| `POST /api/v1/modules/hostel/tickets/reopen` | Reopen a resolved ticket within 7 days. Audited. | `ticketId`, `reason` |
+| `POST /api/v1/modules/hostel/tickets/escalate` | Pass a ticket up the chain, with a reason. Audited. | `ticketId`, `reason`, `toLevel` |
+| `GET /api/v1/modules/hostel/tickets/categories` | The ticket categories and their service times | See runtime OpenAPI schema |
+| `PUT /api/v1/modules/hostel/tickets/categories` | Set service times and add or switch off categories (administrators). Audited. | `categories` |
 | `GET /api/v1/modules/hostel/me` | Where a student lives, who with, and their recent nights | See runtime OpenAPI schema |
 | `GET /api/v1/modules/hostel/imports` | What this module can import from CSV, with each file’s columns | See runtime OpenAPI schema |
 | `GET /api/v1/modules/hostel/imports/template` | A CSV template: the header and one example row (binary response) | `id` (query) |
 | `POST /api/v1/modules/hostel/imports/run` | Check a CSV file, or with apply import it: all rows or none | `importId`, `file`, `csv`, `apply` |
+
+### Background jobs
+
+- `hostel.consume-library-events`: explicitly queued; roles institution_admin, super_admin, hostel_staff.
+- `hostel.curfew-sweep`: explicitly queued; roles institution_admin, super_admin, hostel_staff.
+- `hostel.ticket-sweep`: explicitly queued; roles institution_admin, super_admin.
 
 <a id="hr"></a>
 ## HR & Payroll
@@ -1146,6 +1332,8 @@ Source: `campusos-platform/packages/modules/library/`.
 | `/m/library` | Library desk | institution_admin, super_admin, library_staff |
 | `/m/library/catalogue` | Catalogue | institution_admin, super_admin, library_staff, faculty, student |
 | `/m/library/overdue` | Overdue | institution_admin, super_admin, library_staff |
+| `/m/library/door` | Door code | institution_admin, super_admin, library_staff |
+| `/m/library/inside` | Inside now | institution_admin, super_admin, library_staff |
 | `/m/library/me` | My library | student, faculty |
 | `/m/library/import` | Import from CSV | library_staff, institution_admin, super_admin |
 
@@ -1153,24 +1341,36 @@ Source: `campusos-platform/packages/modules/library/`.
 
 | Method and path | Operation | Body fields / query parameters |
 |---|---|---|
+| `GET /api/v1/modules/library/record-search` | Find a book by title, author or ISBN (the catalogue readers) | `q` (query) |
 | `GET /api/v1/modules/library/titles` | Search the catalogue by title, author or ISBN | See runtime OpenAPI schema |
 | `POST /api/v1/modules/library/titles` | Catalogue a new title | `isbn`, `title`, `author`, `publisher`, `year`, `category` |
 | `GET /api/v1/modules/library/copies` | The physical copies of one title, with who holds each | See runtime OpenAPI schema |
 | `POST /api/v1/modules/library/copies` | Add copies of a title, one accession number each | `titleId`, `accessionNos`, `shelf`, `replacement` |
 | `POST /api/v1/modules/library/copies/status` | Withdraw a copy, write it off as lost, or return it to service | `copyId`, `status`, `reason` |
-| `GET /api/v1/modules/library/loans` | Everything currently out, soonest due first | See runtime OpenAPI schema |
+| `GET /api/v1/modules/library/door/qr` | The library door code for the screen at the door, rotating every 20 seconds (needs the Attendance module) | See runtime OpenAPI schema |
+| `POST /api/v1/modules/library/door/scan` | A student scans the door code to enter or leave. Outside opening hours (less 15 minutes before opening) the answer is library_closed. | `code`, `direction` |
+| `POST /api/v1/modules/library/sessions/enter` | Desk entry: record a student walking in, at any hour. Idempotent while they are inside. | `studentId` |
+| `POST /api/v1/modules/library/sessions/exit` | Desk exit: record a student leaving | `studentId` |
+| `GET /api/v1/modules/library/sessions` | Who is inside now, newest first, a page at a time | See runtime OpenAPI schema |
+| `GET /api/v1/modules/library/occupancy` | How many are inside now | See runtime OpenAPI schema |
+| `GET /api/v1/modules/library/sessions/mine` | A student's own recent visits and whether they are inside | See runtime OpenAPI schema |
+| `GET /api/v1/modules/library/loans` | Everything currently out, soonest due first, a page at a time | See runtime OpenAPI schema |
 | `POST /api/v1/modules/library/loans/issue` | Issue a copy to a borrower | `copyId`, `accessionNo`, `borrowerId` |
 | `POST /api/v1/modules/library/loans/return` | Take a copy back and settle the fine | `copyId`, `accessionNo`, `markLost` |
 | `POST /api/v1/modules/library/loans/renew` | Extend a loan from its current due date | `loanId` |
-| `POST /api/v1/modules/library/fines/waive` | Forgive part or all of a fine. Reason mandatory and audited. | `loanId`, `amount`, `reason` |
-| `POST /api/v1/modules/library/fines/settle` | Record a fine paid at the desk | `loanId` |
+| `POST /api/v1/modules/library/fines/waive` | Forgive part or all of a fine not yet settled. Reason mandatory and audited. | `loanId`, `amount`, `reason` |
+| `POST /api/v1/modules/library/fines/settle` | Record how a fine was paid: cash, UPI, bank transfer, or moved to the student's fee account | `loanId`, `method` |
 | `GET /api/v1/modules/library/status` | One borrower's open loans, history, fines and whether they may borrow | See runtime OpenAPI schema |
-| `GET /api/v1/modules/library/overdue` | Loans past their due date, longest overdue first | See runtime OpenAPI schema |
-| `GET /api/v1/modules/library/settings` | Circulation rules in force, or the built-in defaults | See runtime OpenAPI schema |
-| `PUT /api/v1/modules/library/settings` | Set the circulation rules | `loanDays`, `graceDays`, `finePerDay`, `maxConcurrentLoans`, `maxRenewals`, `maxFine`, `blockAtOutstanding` |
+| `GET /api/v1/modules/library/overdue` | Loans past their due date, longest overdue first, a page at a time; the fine total covers all of them | See runtime OpenAPI schema |
+| `GET /api/v1/modules/library/settings` | Circulation rules in force, or the built-in defaults, with door hours and presence timings | See runtime OpenAPI schema |
+| `PUT /api/v1/modules/library/settings` | Set the circulation rules. Reason mandatory and audited. | `loanDays`, `graceDays`, `finePerDay`, `maxConcurrentLoans`, `maxRenewals`, `maxFine`, `blockAtOutstanding`, `opensAt`, `closesAt`, `closingReminderMin`, `autoCloseAfterMin`, `presenceRetentionDays`, `reason` |
 | `GET /api/v1/modules/library/imports` | What this module can import from CSV, with each file’s columns | See runtime OpenAPI schema |
 | `GET /api/v1/modules/library/imports/template` | A CSV template: the header and one example row (binary response) | `id` (query) |
 | `POST /api/v1/modules/library/imports/run` | Check a CSV file, or with apply import it: all rows or none | `importId`, `file`, `csv`, `apply` |
+
+### Background jobs
+
+- `library.closing-sweep`: explicitly queued; roles institution_admin, super_admin, library_staff.
 
 <a id="mentoring"></a>
 ## Mentoring
@@ -1246,8 +1446,9 @@ Source: `campusos-platform/packages/modules/notices/`.
 | `GET /api/v1/modules/notices/board/attachment` | A document on a notice, for whoever may read the notice (binary response) | `id` (query) |
 | `GET /api/v1/modules/notices/inbox` | This user’s notification centre | See runtime OpenAPI schema |
 | `POST /api/v1/modules/notices/inbox` | Mark one notification read, or the whole inbox | `notificationId` |
-| `GET /api/v1/modules/notices/preferences` | Your notification categories | See runtime OpenAPI schema |
+| `GET /api/v1/modules/notices/preferences` | Your notification preferences | See runtime OpenAPI schema |
 | `POST /api/v1/modules/notices/preferences` | Mute or unmute a category for yourself | `moduleId`, `muted` |
+| `POST /api/v1/modules/notices/preferences/email` | Turn notification email on or off for yourself | `optedOut` |
 | `POST /api/v1/modules/notices/preferences/mandatory` | Make a category mandatory, or optional again | `moduleId`, `mandatory`, `reason` |
 
 ### Background jobs
@@ -1280,7 +1481,9 @@ Source: `campusos-platform/packages/modules/parents/`.
 | `POST /api/v1/modules/parents/links/decide` | Verify or refuse a claimed link. Reason mandatory and audited. | `linkId`, `approve`, `reason` |
 | `POST /api/v1/modules/parents/links/revoke` | Withdraw a verified link. Reason mandatory and audited. | `linkId`, `approve`, `reason` |
 | `POST /api/v1/modules/parents/consents` | A parent or guardian gives, refuses or withdraws a consent for a child under 18. Audited. | `studentId`, `purpose`, `decision` |
+| `POST /api/v1/modules/parents/fee-claims` | Report a payment made for your child | `termId`, `accountId`, `mode`, `remitterBank`, `remitterBranch`, `remitterIfsc`, `drawerAccount`, `accountHolder`, `contactPhone`, `transferredOn`, `amount`, `studentId`, `utr`, `bankReference` |
 | `POST /api/v1/modules/parents/links/adult` | A student aged 18 or over keeps or ends a guardian’s access. Audited. | `linkId`, `keep` |
+| `GET /api/v1/modules/parents/student-choices` | Find a student by roll, registration or name for the guardian invitation (the administrators) | `q` (query) |
 | `GET /api/v1/modules/parents/guardians` | Guardian invitations: open, accepted, expired or withdrawn, and for which children | See runtime OpenAPI schema |
 | `POST /api/v1/modules/parents/guardians/invite` | Invite a guardian, at their own address, for a child | `email`, `studentId`, `relation`, `days` |
 | `POST /api/v1/modules/parents/guardians/withdraw` | Withdraw a guardian invitation, and the access it gave | `invitationId`, `reason` |
@@ -1604,6 +1807,8 @@ Source: `campusos-platform/packages/modules/transport/`.
 | `POST /api/v1/modules/transport/stops` | Add stop | `routeId`, `name`, `position` |
 | `POST /api/v1/modules/transport/assignments` | Allocate student seat | `routeId`, `stopId`, `studentId` |
 | `POST /api/v1/modules/transport/assignments/release` | Release student seat | `assignmentId`, `reason` |
+| `POST /api/v1/modules/transport/routes/fee` | Set the fee per seat per term on a route (reason mandatory, audited) | `routeId`, `termFee`, `reason` |
+| `POST /api/v1/modules/transport/charges` | Charge every rider of a term who has no charge for it yet, through Fees | `termId` |
 | `GET /api/v1/modules/transport/imports` | What this module can import from CSV, with each file’s columns | See runtime OpenAPI schema |
 | `GET /api/v1/modules/transport/imports/template` | A CSV template: the header and one example row (binary response) | `id` (query) |
 | `POST /api/v1/modules/transport/imports/run` | Check a CSV file, or with apply import it: all rows or none | `importId`, `file`, `csv`, `apply` |

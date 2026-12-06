@@ -1,15 +1,17 @@
 import type { ModuleManifest } from '@campusos/module-framework'
+import { chartDatasets } from './chart-datasets'
 
 export const manifest: ModuleManifest = {
   id: 'examinations',
   name: 'Examinations & Grading',
   description:
     'Exam scheduling, marks entry with publish-locking, configurable grade scales and transcripts; the examination cycle -- enrolment, admit cards, backlog booking, semester grade reports, sealed question papers -- and statistics.',
-  version: '0.19.0',
+  version: '0.47.0',
   alwaysEnabled: false,
   dependsOn: ['academic', 'notices'],
-  softDependsOn: ['feedback', 'fees'],
+  softDependsOn: ['attendance', 'feedback', 'fees'],
   pricing: { model: 'not_priced_yet', priceINR: null },
+  chartDatasets,
 
   rolesWithAccess: [
     'super_admin',
@@ -17,15 +19,18 @@ export const manifest: ModuleManifest = {
     'hod',
     'faculty',
     'student',
+    'parent',
   ],
 
   navEntries: [
-    { label: 'Examinations', href: '/m/examinations', roles: ['institution_admin', 'hod', 'faculty'] },
-    { label: 'Exam cycle', href: '/m/examinations/cycle', roles: ['institution_admin', 'hod'] },
+    { label: 'Examinations', href: '/m/examinations', roles: ['super_admin', 'institution_admin', 'hod', 'faculty'] },
+    { label: 'Exam cycle', href: '/m/examinations/cycle', roles: ['super_admin', 'institution_admin', 'hod'] },
     { label: 'Exam booking', href: '/m/examinations/booking', roles: ['student'] },
     { label: 'My results', href: '/m/examinations/me', roles: ['student'] },
     { label: 'My performance', href: '/m/examinations/performance', roles: ['student'] },
-    { label: 'Grade scales', href: '/m/examinations/scales', roles: ['institution_admin'] },
+    { label: 'School report cards', href: '/m/examinations/report-cards', roles: ['super_admin', 'institution_admin', 'hod', 'faculty'] },
+    { label: 'School report cards', href: '/m/examinations/my-report-cards', roles: ['student', 'parent'] },
+    { label: 'Grade scales', href: '/m/examinations/scales', roles: ['super_admin', 'institution_admin'] },
   ],
 
   routeRoles: true,

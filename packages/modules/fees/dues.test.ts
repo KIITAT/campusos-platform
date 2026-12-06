@@ -107,7 +107,7 @@ test('the dues report shows what is not yet invoiced', async () => {
 
 test('the head of department is not offered a report they cannot open (LOW-01)', () => {
   const entry = manifest.navEntries!.find((e) => e.label === 'Dues')!
-  assert.deepEqual(entry.roles, ['institution_admin', 'accounts_staff'])
+  assert.deepEqual(entry.roles, ['super_admin', 'institution_admin', 'accounts_staff'])
   assert.ok(!pages.find((p) => p.path === '/dues')!.roles.includes('hod'))
 })
 

@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm'
 import { audit, withTenant } from '@campusos/db'
 import { assertCanAccessStudent, moduleEnabled, readUpload, UploadError, type StudentPurpose } from '@campusos/module-framework'
-import { gpaPolicyVersions, studentProfile, type Actor as AcademicActor } from '@campusos/module-academic/api'
+import { gpaPolicyVersions, rosterDateIST, sectionRosterOn, studentProfile, type Actor as AcademicActor } from '@campusos/module-academic/api'
 import { gradePointAverage, type Attempt } from '@campusos/module-academic/gpa'
 import { completion, type Actor as FeedbackActor } from '@campusos/module-feedback/api'
 import { manifest as feedbackManifest } from '@campusos/module-feedback/manifest'
@@ -22,6 +22,8 @@ import {
 } from '../schema'
 import { courseCompletions, courses, institutions, offerings, programs, sectionMembers, sections, studentPrograms, terms, users } from './joins'
 import { ExamError, type Actor } from './operations'
+import { recomputePending, recomputeRequired } from './finalise'
+import { assertEligible, eligibilityWithin, lockEligibility } from './eligibility'
 import {
   bookBacklogSchema,
   cancelBacklogSchema,
@@ -92,6 +94,8 @@ const REFUSALS: Record<string, [400 | 403 | 409, string]> = {
   exam_settings_release: [400, 'the release lead is between 5 minutes and a day'],
   fee_student_charge_invoiced: [409, 'the fee for that booking is already on an invoice; the accounts office refunds it'],
 }
+
+const refusal = (c: string) => new ExamError(REFUSALS[c]![0], c, REFUSALS[c]![1])
 
 async function named<T>(fn: () => Promise<T>): Promise<T> {
   try {
@@ -233,11 +237,12 @@ async function classesOf(tx: Tx, studentId: string, termId: string) {
     .from(offerings)
     .innerJoin(sectionMembers, and(eq(sectionMembers.sectionId, offerings.sectionId), eq(sectionMembers.userId, studentId)))
     .innerJoin(courses, eq(courses.id, offerings.courseId))
-    .where(eq(offerings.termId, termId))
+    .innerJoin(terms, eq(terms.id, offerings.termId))
+    .where(and(eq(offerings.termId, termId), sectionRosterOn(sectionMembers.sectionId, terms.startsOn)))
     .orderBy(asc(courses.code))
 }
 
-async function leadingProgramme(tx: Tx, studentId: string) {
+async function leadingProgramme(tx: Tx, studentId: string, onDate: string | null): Promise<string | null> {
   const [p] = await tx
     .select({ code: programs.code, name: programs.name })
     .from(studentPrograms)
@@ -251,7 +256,8 @@ async function leadingProgramme(tx: Tx, studentId: string) {
     .from(sectionMembers)
     .innerJoin(sections, eq(sections.id, sectionMembers.sectionId))
     .innerJoin(programs, eq(programs.id, sections.programId))
-    .where(eq(sectionMembers.userId, studentId))
+    .where(and(eq(sectionMembers.userId, studentId),
+      sectionRosterOn(sectionMembers.sectionId, onDate ? sql`${onDate}` : rosterDateIST(sql`now()`))))
     .limit(1)
   return s ? `${s.code} ${s.name}` : null
 }
@@ -329,8 +335,9 @@ export async function myExamCycle(actor: Actor, termId?: string | null) {
       .innerJoin(terms, eq(terms.id, courseCompletions.termId))
       .where(eq(courseCompletions.studentId, actor.id))
       .orderBy(asc(terms.startsOn))
-    const programme = await leadingProgramme(tx, actor.id)
-    return { term, enrolWindow, backlogWindow, enrolment, papers, classes, backlogs, bookings, reportTerms, programme }
+    const programme = await leadingProgramme(tx, actor.id, term.startsOn)
+    const eligibility = await eligibilityWithin(tx, tenant, actor.id, term.id)
+    return { eligibility, term, enrolWindow, backlogWindow, enrolment, papers, classes, backlogs, bookings, reportTerms, programme }
   })
   if (!base) return null
   const feedbackOn = await moduleEnabled(KNOWN, 'feedback', tenant)
@@ -347,6 +354,7 @@ export async function myExamCycle(actor: Actor, termId?: string | null) {
     programme: base.programme,
     feedback: feedbackOn ? { complete: gate.complete, owed: gate.owed } : null,
     enrolWindow: showWindow(base.enrolWindow),
+    eligibility: base.eligibility,
     enrolment: base.enrolment,
     papers: base.papers,
     classes: base.classes,
@@ -370,14 +378,21 @@ export async function enrol(actor: Actor, input: unknown) {
   const p = await studentProfile(actor as unknown as AcademicActor, actor.id)
   return named(() =>
     withTenant(tenant, async (tx) => {
+      await lockEligibility(tx, tenant, actor.id, d.termId)
       const classes = await classesOf(tx, actor.id, d.termId)
       if (!classes.length) throw new ExamError(409, 'no_papers', 'you have no classes this term to sit')
+      // The window and the one-enrolment rule keep their place ahead of eligibility; the database guards stay authoritative.
+      const open = await tx.execute(sql`
+        select now() >= opens_at and now() < closes_at as open from exam_windows where term_id = ${d.termId} and kind = 'enrolment'`)
+      if (!(open.rows[0] as { open: boolean } | undefined)?.open) throw refusal('exam_enrolment_window')
+      if (await activeEnrolment(tx, actor.id, d.termId)) throw refusal('exam_enrolments_once')
+      assertEligible(await eligibilityWithin(tx, tenant, actor.id, d.termId))
       const confirmed = {
         name: p.name,
         email: p.email,
         rollNo: p.rollNo,
         registrationNo: p.registrationNo,
-        programme: await leadingProgramme(tx, actor.id),
+        programme: await leadingProgramme(tx, actor.id, (await currentTerm(tx, d.termId))?.startsOn ?? null),
         phone: p.phone,
         address: p.address,
       }
@@ -433,14 +448,16 @@ export async function enrolmentList(actor: Actor, termId: string) {
              (select count(*)::int from exam_enrolment_papers ep where ep.enrolment_id = e.id) as papers,
              (select count(distinct o.id)::int from academic_offerings o
                 join academic_section_members m2 on m2.section_id = o.section_id and m2.user_id = u.id
-               where o.term_id = ${termId}) as classes
+                join academic_terms t on t.id = o.term_id
+               where o.term_id = ${termId} and ${sectionRosterOn(sql`m2.section_id`, sql`t.starts_on`)}) as classes
         from users u
         left join academic_student_profiles p on p.student_id = u.id
         left join exam_enrolments e on e.student_id = u.id and e.term_id = ${termId} and e.cancelled_at is null
        where u.role = 'student'
          and exists (select 1 from academic_offerings o
                        join academic_section_members m on m.section_id = o.section_id and m.user_id = u.id
-                      where o.term_id = ${termId})
+                       join academic_terms t on t.id = o.term_id
+                      where o.term_id = ${termId} and ${sectionRosterOn(sql`m.section_id`, sql`t.starts_on`)})
        order by e.id is null desc, name`)
     return (rows.rows as {
       student_id: string
@@ -478,10 +495,12 @@ export interface AdmitCard {
 
 export async function admitCard(actor: Actor, studentId: string, termId: string): Promise<AdmitCard> {
   const tenant = tenantOf(actor)
-  await mayRead(actor, studentId, 'admit_card')
   return withTenant(tenant, async (tx) => {
+    await assertCanAccessStudent(tx, actor, studentId, 'admit_card')
+    await lockEligibility(tx, tenant, studentId, termId)
     const e = await activeEnrolment(tx, studentId, termId)
     if (!e) throw new ExamError(409, 'not_enrolled', 'there is an admit card only for an enrolment; enrol first')
+    assertEligible(await eligibilityWithin(tx, tenant, studentId, termId))
     const [t] = await tx.select().from(terms).where(eq(terms.id, termId))
     const [inst] = await tx.select({ name: institutions.name }).from(institutions).where(eq(institutions.id, tenant))
     const [w] = await tx.select().from(examWindows).where(and(eq(examWindows.termId, termId), eq(examWindows.kind, 'enrolment')))
@@ -662,12 +681,16 @@ export async function gradeReport(actor: Actor, studentId: string, termId: strin
         grade: courseCompletions.gradeLabel,
         points: courseCompletions.gradePoints,
         passed: courseCompletions.passed,
+        pending: recomputePending(studentId),
       })
       .from(courseCompletions)
       .innerJoin(courses, eq(courses.id, courseCompletions.courseId))
       .innerJoin(terms, eq(terms.id, courseCompletions.termId))
       .where(and(eq(courseCompletions.studentId, studentId), sql`${terms.startsOn} <= ${t.startsOn}`))
       .orderBy(asc(courses.code))
+    // The cumulative average reads every term up to this one, so a revised mark
+    // in any of them holds the report until its course is finalised again.
+    if (rows.some((r) => r.pending)) throw recomputeRequired()
     const shape = (r: (typeof rows)[number]): Attempt => ({
       courseId: r.courseId,
       termStartsOn: r.startsOn,
@@ -681,7 +704,7 @@ export async function gradeReport(actor: Actor, studentId: string, termId: strin
     return {
       institution: inst?.name ?? '',
       term: { code: t.code, name: t.name },
-      student: { name: p.name, rollNo: p.rollNo, registrationNo: p.registrationNo, programme: await leadingProgramme(tx, studentId) },
+      student: { name: p.name, rollNo: p.rollNo, registrationNo: p.registrationNo, programme: await leadingProgramme(tx, studentId, t.startsOn) },
       courses: these.map((r) => ({
         code: r.code,
         title: r.title,

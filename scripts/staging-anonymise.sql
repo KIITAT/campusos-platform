@@ -35,6 +35,8 @@ UPDATE public.users
  WHERE id IN (SELECT id FROM staging_people);
 UPDATE public.users SET email = 'person+' || id || '@staging.invalid' WHERE id NOT IN (SELECT id FROM staging_people);
 
+-- Assistant events are a disposable trail of production questions (P2-25a1): none is copied.
+TRUNCATE public.assistant_events;
 DELETE FROM public.device_tokens;
 DELETE FROM public."verificationToken";
 -- An invitation nobody accepted is linked to no user, so the erasure never reached it.

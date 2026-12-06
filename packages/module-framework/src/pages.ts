@@ -38,6 +38,8 @@ export interface PluginColumn {
   key: string
   label: string
   kind?: CellKind
+  /** The row key a CSV export writes instead of `key`, when `key` holds display text: the plain amount behind a formatted one. */
+  exportKey?: string
   /**
    * A row template for a link, `{key}` substituted from the row:
    * `/m/fees/student?studentId={studentId}`. Absent means plain text.
@@ -56,6 +58,13 @@ export interface PluginColumn {
 export interface PluginTable {
   kind: 'table'
   title?: string
+  /**
+   * `register` asks a client with room for it to draw the table densely, as
+   * an accountant's register (P2-23, F1). The web portal ignores it.
+   */
+  variant?: 'register'
+  /** Headings spanning several columns, for a register: each names the column keys it covers, in order. */
+  groups?: { label: string; keys: string[] }[]
   note?: string
   /** Key into the page's loaded data; must be an array. */
   rows: string
@@ -149,6 +158,14 @@ export interface PluginField {
    */
   columns?: PluginField[]
   /**
+   * For a text field naming a student (or another record): search this
+   * module's own lookup route instead of choosing from a preloaded list
+   * (P1-09c). `path` is `/record-search` or `/student-choices`; `initialLabel`
+   * names the record already chosen. The field keeps its name and posted value,
+   * and an older host shows the plain text box.
+   */
+  lookup?: { path: string; initialLabel?: string }
+  /**
    * For lines: how many rows to offer. Default 6. The page can offer more by
    * linking to itself with a larger number -- the grid needs no script. For
    * lines, `value` names a data key holding rows already entered -- a draft
@@ -226,7 +243,7 @@ export interface PluginProse {
 export interface PluginFigures {
   kind: 'figures'
   title?: string
-  figures: { label: string; value: string; tone?: 'due' | 'clear'; hint?: string; href?: string }[]
+  figures: { id?: string; label: string; value: string; tone?: 'due' | 'clear'; hint?: string; href?: string }[]
 }
 
 export interface PluginLinks {
@@ -262,7 +279,7 @@ export interface PluginKanban {
 export interface PluginShortcuts {
   kind: 'shortcuts'
   title?: string
-  items: { label: string; href: string; description?: string; count?: string; tone?: Tone }[]
+  items: { id?: string; label: string; href: string; description?: string; count?: string; tone?: Tone }[]
 }
 
 /**
@@ -271,6 +288,8 @@ export interface PluginShortcuts {
  */
 export interface PluginChart {
   kind: 'chart'
+  /** A stable block id for the dashboard (P2-26): `^[a-z][a-z0-9-]{0,39}$`, never changed once shipped. */
+  id?: string
   title?: string
   note?: string
   type: 'bar' | 'line' | 'area'
@@ -289,9 +308,36 @@ export interface PluginChart {
   empty?: string
 }
 
+/**
+ * A QR code the host draws from a string -- a UPI payment link -- with a caption.
+ */
+export interface PluginQr {
+  kind: 'qr'
+  title?: string
+  /** What the code encodes; at most 512 characters. */
+  value: string
+  caption?: string
+  /** Text of a link to `value`, drawn only for a `upi://pay?` value. */
+  link?: string
+}
+
 export type Tone = 'gray' | 'blue' | 'green' | 'orange' | 'red' | 'violet'
 
+/**
+ * A drawn chart (P2-27): the host builds `data[view]` as a `ChartViewData` from the viewer's own authorized
+ * read. Only the typed values, a passive image and plain text cross; no recipe, owner or source row.
+ */
+export type PluginChartView = { kind: 'chart-view'; title: string; view: string }
+export type ChartViewData = Readonly<{
+  v: 1; title: string; institution: string
+  filters: readonly { label: string; value: string }[]; generatedAt: string
+  columns: readonly { key: string; label: string; unit: 'text' | 'date' | 'month' | 'boolean' | 'count' | 'paise' | 'percent' }[]
+  rows: readonly (readonly (string | number | boolean | null)[])[]; svgDataUrl: string | null
+  summary: string | null; notice: string | null; animate: boolean
+}>
+
 export type PluginSection =
+  | PluginChartView
   | PluginTable
   | PluginForm
   | PluginNote
@@ -301,6 +347,7 @@ export type PluginSection =
   | PluginKanban
   | PluginShortcuts
   | PluginChart
+  | PluginQr
 
 /**
  * The lifecycle a record can opt into: draft, then submitted, then possibly
@@ -328,6 +375,17 @@ export interface PluginRecord {
   modifiedAt?: string | null
   modifiedBy?: string | null
   audit?: { entity: string; entityId: string }
+  /**
+   * Optional layout declarations for clients that draw records as documents
+   * (P2-23, F3); the web portal ignores them. `tabs` name groups of the
+   * page's sections by index; `related` are links to other records, inside
+   * this module; `steps` is the ordered list of states and the current one;
+   * `readOnlyReason` says why the record cannot be changed.
+   */
+  tabs?: { label: string; sections: number[] }[]
+  related?: { label: string; href: string; status?: string }[]
+  steps?: { states: string[]; current: string }
+  readOnlyReason?: string
   /** Anything else worth a line in the timeline, merged with the audit trail. */
   timeline?: { at: string; who?: string | null; text: string }[]
   docStatus?: {
@@ -356,6 +414,12 @@ export interface PluginPage {
   menu?: string
   load: (actor: PluginActor, req: Request) => Promise<Record<string, unknown>>
   sections: (data: Record<string, unknown>) => PluginSection[]
+  /**
+   * Optional supplemental chart data for this page's landing charts (P2-27a). `blockIds` are the
+   * chart slugs wanted: missing means all, an empty list means none. Returns data keyed `p227_<slug>`;
+   * a chart whose key is absent is left out of `sections`.
+   */
+  loadChartBlocks?: (actor: PluginActor, request: Request, blockIds?: readonly string[]) => Promise<Record<string, unknown>>
   /**
    * Present, and returning a record, makes this a form view: the sections
    * render in the main column beside the record's sidebar. Returning null

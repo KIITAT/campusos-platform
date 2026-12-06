@@ -1,11 +1,13 @@
 import type { ModuleManifest } from '@campusos/module-framework'
+import { aiTools } from './ai-tools'
+import { chartDatasets } from './chart-datasets'
 
 export const manifest: ModuleManifest = {
   id: 'fees',
   name: 'Fees & Finance',
   description:
     'Fee structures per programme and term, scholarships and waivers, payment recording with manual reconciliation, receipts and defaulter reporting.',
-  version: '0.23.0',
+  version: '0.44.0',
   alwaysEnabled: false,
   /**
    * finance, because every charge, payment, waiver and refund posts a balanced
@@ -24,6 +26,7 @@ export const manifest: ModuleManifest = {
    */
   softDependsOn: ['enrollment'],
   pricing: { model: 'not_priced_yet', priceINR: null },
+  chartDatasets,
 
   rolesWithAccess: [
     'super_admin',
@@ -37,17 +40,20 @@ export const manifest: ModuleManifest = {
     {
       label: 'Aid',
       href: '/m/fees/aid',
-      roles: ['institution_admin', 'accounts_staff'],
+      roles: ['institution_admin', 'super_admin'],
     },
-    { label: 'Fees', href: '/m/fees', roles: ['institution_admin', 'accounts_staff'] },
-    { label: 'Dues', href: '/m/fees/dues', roles: ['institution_admin', 'accounts_staff'] },
-    { label: 'Reconciliation', href: '/m/fees/reconciliation', roles: ['institution_admin', 'accounts_staff'] },
+    { label: 'Fees', href: '/m/fees', roles: ['super_admin', 'institution_admin', 'accounts_staff'] },
+    { label: 'Dues', href: '/m/fees/dues', roles: ['super_admin', 'institution_admin', 'accounts_staff'] },
+    { label: 'Reconciliation', href: '/m/fees/reconciliation', roles: ['super_admin', 'institution_admin', 'accounts_staff'] },
     { label: 'My fees', href: '/m/fees/me', roles: ['student'] },
-    { label: 'Bank transfer', href: '/m/fees/transfer', roles: ['student'] },
+    { label: 'Pay fees', href: '/m/fees/transfer', roles: ['student'] },
     { label: 'Demand letter', href: '/m/fees/letter', roles: ['student'] },
-    { label: 'Transfers', href: '/m/fees/transfers', roles: ['institution_admin', 'accounts_staff'] },
+    { label: 'Reported payments', href: '/m/fees/transfers', roles: ['super_admin', 'institution_admin', 'accounts_staff'] },
+    { label: 'Bank statement', href: '/m/fees/statement', roles: ['super_admin', 'institution_admin', 'accounts_staff'] },
+    { label: 'Receipt repairs', href: '/m/fees/receipt-repairs', roles: ['super_admin', 'institution_admin'] },
   ],
 
   routeRoles: true,
+  aiTools,
   apiBasePath: '/api/v1/modules/fees',
 }

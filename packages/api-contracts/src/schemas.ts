@@ -79,6 +79,10 @@ export const meSchema = z
     institutionId: z.uuid().nullable(),
     institutionSlug: z.string().nullable(),
     enabledModules: z.array(z.string()),
+    /** The institution's display name (P2-23, W7). */
+    institutionName: z.string().nullable(),
+    /** Terms the caller may see, newest first, from the module that keeps them (P2-23, W5); empty when none. */
+    academicYears: z.array(z.object({ id: z.string(), label: z.string(), current: z.boolean() })),
   })
   .meta({ id: 'Me' })
 
@@ -120,3 +124,8 @@ export const eraseUserSchema = z
 export const consentStateSchema = z
   .object({ current: z.boolean() })
   .meta({ id: 'ConsentState' })
+
+/** The host's mail route for Documents confirmation codes (P2-19). */
+export const documentChallengeSchema = z
+  .strictObject({ requestId: z.uuid(), documentId: z.uuid().optional() })
+  .meta({ id: 'DocumentChallenge' })

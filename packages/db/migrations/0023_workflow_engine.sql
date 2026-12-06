@@ -1,7 +1,7 @@
 -- P2-01: the workflow engine (decisions 526 to 555). New objects only; no
 -- existing row can violate anything.
 --
--- Rollback (owner; also remove the 0018 entry from meta/_journal.json and the
+-- Rollback (owner; also remove the 0023 entry from meta/_journal.json and the
 -- snapshot):
 --   DROP SCHEMA workflow_approver_sets CASCADE;
 --   DROP TABLE workflow_decisions, workflow_requests, workflow_delegations,

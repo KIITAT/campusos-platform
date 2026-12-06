@@ -10,6 +10,7 @@ import {
   programChoices,
   type Actor,
 } from './api'
+import { transferPage } from './transfer-page'
 
 const OFFICE = ['institution_admin', 'super_admin'] as const
 const READERS = ['institution_admin', 'super_admin', 'hod'] as const
@@ -54,9 +55,9 @@ export const pages: PluginPage[] = [
         {
           kind: 'figures',
           figures: [
-            { label: 'Upcoming ceremonies', value: String(t.upcoming) },
-            { label: 'Cleared to graduate', value: String(t.cleared), hint: 'by the degree audit' },
-            { label: 'Certificates issued', value: String(t.issued) },
+            { id: 'upcoming', label: 'Upcoming ceremonies', value: String(t.upcoming) },
+            { id: 'cleared-to-graduate', label: 'Cleared to graduate', value: String(t.cleared), hint: 'by the degree audit' },
+            { id: 'certificates-issued', label: 'Certificates issued', value: String(t.issued) },
           ],
         },
         {
@@ -475,4 +476,5 @@ export const pages: PluginPage[] = [
       },
     ],
   },
+  transferPage,
 ]

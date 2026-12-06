@@ -8,7 +8,7 @@
   },
   "scripts": {
     "openapi": "tsx src/openapi.ts",
-    "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "test": "node --import tsx --test --test-concurrency=1 \"src/**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
@@ -25,6 +25,8 @@
     "@campusos/module-attendance": "workspace:*",
     "@campusos/module-care": "workspace:*",
     "@campusos/module-ceremonies": "workspace:*",
+    "@campusos/module-charts": "workspace:*",
+    "@campusos/module-documents": "workspace:*",
     "@campusos/module-enrollment": "workspace:*",
     "@campusos/module-examinations": "workspace:*",
     "@campusos/module-feedback": "workspace:*",

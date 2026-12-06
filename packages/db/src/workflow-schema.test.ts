@@ -5,7 +5,7 @@ import { authDb, withTenant } from './client'
 import { institutions, users } from './schema'
 
 /**
- * The workflow engine's tables (core 0018, P2-01): isolation between
+ * The workflow engine's tables (core 0023, P2-01): isolation between
  * institutions, and the two guards the database keeps against a person
  * approving their own request or two steps of one request.
  */

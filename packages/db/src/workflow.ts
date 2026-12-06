@@ -6,7 +6,7 @@ import { audit } from './audit'
  *
  * A subpath export (`@campusos/db/workflow`) lent to plugins by the host, so a
  * module asks for an approval inside its own transaction without depending on
- * another module. Plain SQL throughout: the tables are core 0018 and are not
+ * another module. Plain SQL throughout: the tables are core 0023 and are not
  * declared in the drizzle schema (the `sensitive_reads` pattern).
  */
 

@@ -8,6 +8,16 @@ import { eq } from 'drizzle-orm'
 import { db, institutions } from '@campusos/db'
 import {
   addBankAccount,
+  issueChargeCredit,
+  receiptRepairView,
+  requestReceiptRepair,
+  decideReceiptRepair,
+  searchFeeReceipts,
+  searchFeeStudents,
+  bouncePayment,
+  voidInvoice,
+  voidPayment,
+  claimPage,
   claimQueue,
   claimTransfer,
   demandLetter,
@@ -16,6 +26,7 @@ import {
   letterSettingsOf,
   listBankAccounts,
   listDemandLetters,
+  matchStatement,
   myClaims,
   rejectClaim,
   retireBankAccount,
@@ -25,9 +36,13 @@ import {
   cancelStudentCharge,
   chargeStudent,
   listStudentCharges,
+  chargePage,
   assessAid,
   awardScholarship,
   createFeeItem,
+  createLateFee,
+  listLateFees,
+  removeLateFee,
   createScholarship,
   duesPage,
   duesReport,
@@ -49,7 +64,11 @@ import {
   recordPayment,
   reconcilePayment,
   refundPayment,
+  receiptLine,
   revokeWaiver,
+  setAccountUpi,
+  statementPage,
+  statementView,
   studentLedger,
   type Actor,
 } from './api'
@@ -57,10 +76,14 @@ import {
 export const routes: PluginRoute[] = [
   { method: 'GET', path: '/bank-accounts', handler: (actor) => listBankAccounts(actor as Actor) },
   { method: 'POST', path: '/bank-accounts', handler: async (actor, req) => addBankAccount(actor as Actor, await jsonBody(req)) },
+  { method: 'POST', path: '/bank-accounts/upi', handler: async (actor, req) => setAccountUpi(actor as Actor, await jsonBody(req)) },
+  { method: 'GET', path: '/statement', handler: (actor, req) => statementView(actor as Actor, statementPage(req, '')) },
+  { method: 'POST', path: '/statement/match', handler: (actor) => matchStatement(actor as Actor) },
+  { method: 'POST', path: '/statement/receipt', handler: async (actor, req) => receiptLine(actor as Actor, await jsonBody(req)) },
   { method: 'POST', path: '/bank-accounts/retire', handler: async (actor, req) => retireBankAccount(actor as Actor, await jsonBody(req)) },
   { method: 'POST', path: '/transfers', handler: async (actor, req) => claimTransfer(actor as Actor, await jsonBody(req)) },
   { method: 'GET', path: '/transfers/mine', handler: (actor) => myClaims(actor as Actor) },
-  { method: 'GET', path: '/transfers', handler: (actor, req) => claimQueue(actor as Actor, param(req, 'status')) },
+  { method: 'GET', path: '/transfers', handler: (actor, req) => claimQueue(actor as Actor, param(req, 'status'), claimPage(req, '')) },
   { method: 'POST', path: '/transfers/verify', handler: async (actor, req) => verifyClaim(actor as Actor, await jsonBody(req)) },
   { method: 'POST', path: '/transfers/reject', handler: async (actor, req) => rejectClaim(actor as Actor, await jsonBody(req)) },
   { method: 'GET', path: '/letters/settings', handler: (actor) => letterSettingsOf(actor as Actor) },
@@ -88,7 +111,7 @@ export const routes: PluginRoute[] = [
   {
     method: 'GET',
     path: '/charges',
-    handler: (actor, req) => listStudentCharges(actor as Actor, param(req, 'termId') ?? undefined),
+    handler: (actor, req) => listStudentCharges(actor as Actor, param(req, 'termId') ?? undefined, chargePage(req, '')),
   },
   {
     method: 'POST',
@@ -99,6 +122,26 @@ export const routes: PluginRoute[] = [
     method: 'POST',
     path: '/charges/cancel',
     handler: async (actor, req) => cancelStudentCharge(actor as Actor, await jsonBody(req)),
+  },
+  {
+    method: 'POST',
+    path: '/charges/credit',
+    handler: async (actor, req) => issueChargeCredit(actor as Actor, await jsonBody(req)),
+  },
+  {
+    method: 'GET',
+    path: '/receipt-repairs',
+    handler: (actor, req) => receiptRepairView(actor as Actor, param(req, 'receiptNo') ?? undefined),
+  },
+  {
+    method: 'POST',
+    path: '/receipt-repairs/request',
+    handler: async (actor, req) => requestReceiptRepair(actor as Actor, await jsonBody(req)),
+  },
+  {
+    method: 'POST',
+    path: '/receipt-repairs/decide',
+    handler: async (actor, req) => decideReceiptRepair(actor as Actor, await jsonBody(req)),
   },
   {
     method: 'GET',
@@ -172,6 +215,22 @@ export const routes: PluginRoute[] = [
   },
 
   {
+    method: 'GET',
+    path: '/late-fees',
+    handler: (actor, req) => listLateFees(actor as Actor, param(req, 'termId')),
+  },
+  {
+    method: 'POST',
+    path: '/late-fees',
+    handler: async (actor, req) => createLateFee(actor as Actor, await jsonBody(req)),
+  },
+  {
+    method: 'POST',
+    path: '/late-fees/remove',
+    handler: async (actor, req) => removeLateFee(actor as Actor, await jsonBody(req)),
+  },
+
+  {
     method: 'POST',
     path: '/waivers',
     handler: async (actor, req) => grantWaiver(actor as Actor, await jsonBody(req)),
@@ -212,6 +271,21 @@ export const routes: PluginRoute[] = [
     path: '/refunds',
     handler: async (actor, req) => refundPayment(actor as Actor, await jsonBody(req)),
   },
+  {
+    method: 'POST',
+    path: '/payments/void',
+    handler: async (actor, req) => voidPayment(actor as Actor, await jsonBody(req)),
+  },
+  {
+    method: 'POST',
+    path: '/payments/bounce',
+    handler: async (actor, req) => bouncePayment(actor as Actor, await jsonBody(req)),
+  },
+  {
+    method: 'POST',
+    path: '/invoices/void',
+    handler: async (actor, req) => voidInvoice(actor as Actor, await jsonBody(req)),
+  },
 
   {
     method: 'GET',
@@ -234,6 +308,10 @@ export const routes: PluginRoute[] = [
     handler: (actor, req) => duesReport(actor as Actor, requiredParam(req, 'termId'), duesPage(req, '')),
   },
 
+  // Record lookups for the office (P1-09c): a receipt by number, a student for a form.
+  { method: 'GET', path: '/record-search', lookup: 'global', handler: (actor, req) => searchFeeReceipts(actor as Actor, req) },
+  { method: 'GET', path: '/student-choices', lookup: 'picker', handler: (actor, req) => searchFeeStudents(actor as Actor, req) },
+
   {
     method: 'GET',
     path: '/receipt.pdf',
@@ -253,13 +331,13 @@ export const routes: PluginRoute[] = [
 
       const bytes = await receiptPdf({
         ...payment,
-        institutionName: inst?.name ?? 'Institution',
+        institutionName: payment.legalName ?? inst?.name ?? 'Institution',
       })
 
       return new Response(bytes as unknown as BodyInit, {
         headers: {
           'content-type': 'application/pdf',
-          'content-disposition': `inline; filename="receipt-${payment.receiptNo}.pdf"`,
+          'content-disposition': `inline; filename="receipt-${payment.receiptNo.replaceAll('/', '-')}.pdf"`,
           // A receipt gains a reconciliation stamp later, so never cache it.
           'cache-control': 'no-store',
         },

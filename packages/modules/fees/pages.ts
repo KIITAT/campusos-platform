@@ -1,6 +1,7 @@
 import { formatPaise } from '@campusos/money'
 import { param, type PluginPage } from '@campusos/module-framework'
 import { listStructure } from '@campusos/module-academic/api'
+import { CATEGORY_LABELS, STUDENT_CATEGORIES } from '@campusos/module-academic/schema'
 import {
   duesPage,
   duesReport,
@@ -8,16 +9,22 @@ import {
   listAwards,
   listDropCredits,
   listFeeItems,
+  listLateFees,
   listInvoices,
   listRefundRules,
   listScholarships,
   listStudentCharges,
+  cancellableCharges,
+  chargePage,
   reconciliation,
-  studentChoices,
   studentLedger,
   type Actor,
+  qrSection,
+  upiFor,
+  type UpiPay,
 } from './api'
 import { transferPages } from './transfer-pages'
+import { correctionPages, creditNotesSection } from './correction-pages'
 
 /**
  * The finance desk, declared rather than drawn.
@@ -54,11 +61,18 @@ export const pages: PluginPage[] = [
     roles: [...OFFICE],
     async load(actor) {
       const a = actor as Actor
-      const [items, structure] = await Promise.all([listFeeItems(a), listStructure(a)])
+      const [items, structure, lateFees] = await Promise.all([listFeeItems(a), listStructure(a), listLateFees(a)])
       return {
         items: items.map((i) => ({
           ...i,
           dueOn: i.dueOn ? i.dueOn.toISOString() : null,
+          category: i.category ? CATEGORY_LABELS[i.category as keyof typeof CATEGORY_LABELS] : null,
+        })),
+        categoryOptions: STUDENT_CATEGORIES.map((v) => ({ value: v, label: CATEGORY_LABELS[v] })),
+        lateFees,
+        lateFeeOptions: lateFees.map((r) => ({
+          value: r.id,
+          label: `${r.termCode}: ${formatPaise(r.amountPaise)} after ${r.afterDays} days`,
         })),
         programs: structure.programs.map((p) => ({
           value: p.id,
@@ -75,8 +89,11 @@ export const pages: PluginPage[] = [
         kind: 'note',
         text:
           'A charge belongs to a programme and a term, so every student enrolled ' +
-          'in that programme is charged it. Waivers and payments are per student, ' +
-          'from the dues list.',
+          'in that programme is charged it. A charge may be for one batch (admission ' +
+          'year) or one category; a student is charged the most specific line of each ' +
+          'name, so "Tuition" for the 2026 batch replaces the programme\'s "Tuition". ' +
+          'Give a charge a due date to make it an instalment. Waivers and payments are ' +
+          'per student, from the dues list.',
       },
       {
         kind: 'table',
@@ -87,6 +104,8 @@ export const pages: PluginPage[] = [
           { key: 'programCode', label: 'Programme', kind: 'code' },
           { key: 'termCode', label: 'Term', kind: 'code' },
           { key: 'label', label: 'Item' },
+          { key: 'admissionYear', label: 'Batch' },
+          { key: 'category', label: 'Category' },
           { key: 'amountPaise', label: 'Amount', kind: 'money' },
           { key: 'dueOn', label: 'Due', kind: 'date' },
         ],
@@ -107,7 +126,50 @@ export const pages: PluginPage[] = [
             kind: 'money',
             hint: 'Rupees. 45000 or 1,234.56 both work; it is stored in paise.',
           },
-          { name: 'dueOn', label: 'Due on', kind: 'date', optional: true },
+          { name: 'dueOn', label: 'Due on', kind: 'date', optional: true, hint: 'For an instalment: the date it is due.' },
+          { name: 'admissionYear', label: 'Batch', kind: 'number', optional: true, hint: 'Admission year, for one batch only. Leave empty for every batch.' },
+          { name: 'category', label: 'Category', kind: 'select', options: 'categoryOptions', optional: true, hint: 'The category on the student profile. Leave empty for every category.' },
+        ],
+      },
+      {
+        kind: 'table',
+        title: 'Late fees',
+        rows: 'lateFees',
+        empty: 'No late fees.',
+        columns: [
+          { key: 'termCode', label: 'Term', kind: 'code' },
+          { key: 'afterDays', label: 'Days after the due date' },
+          { key: 'amountPaise', label: 'Amount', kind: 'money' },
+        ],
+      },
+      {
+        kind: 'note',
+        text:
+          'A late fee is charged once for each instalment still unpaid that many days after its due date, ' +
+          "and billed with the term's next issue. To waive one before it is invoiced, cancel it under Student charges.",
+      },
+      {
+        kind: 'form',
+        title: 'Add a late fee',
+        submit: 'Add late fee',
+        path: '/late-fees',
+        roles: [...ADMIN],
+        fields: [
+          { name: 'termId', label: 'Term', kind: 'select', options: 'terms' },
+          { name: 'afterDays', label: 'Days after the due date', kind: 'number' },
+          { name: 'amount', label: 'Amount', kind: 'money' },
+        ],
+      },
+      {
+        kind: 'form',
+        title: 'Remove a late fee',
+        submit: 'Remove',
+        path: '/late-fees/remove',
+        roles: [...ADMIN],
+        tone: 'danger',
+        fields: [
+          { name: 'lateFeeId', label: 'Late fee', kind: 'select', options: 'lateFeeOptions' },
+          { name: 'reason', label: 'Reason', hint: 'At least five characters' },
         ],
       },
     ],
@@ -118,16 +180,23 @@ export const pages: PluginPage[] = [
     title: 'Charges on one student',
     menu: 'Student charges',
     roles: [...OFFICE],
-    async load(actor) {
+    async load(actor, req) {
       const a = actor as Actor
-      const [rows, structure, students] = await Promise.all([listStudentCharges(a), listStructure(a), studentChoices(a)])
+      const [page, structure, cancellable] = await Promise.all([
+        listStudentCharges(a, undefined, chargePage(req, 'rows')),
+        listStructure(a),
+        cancellableCharges(a),
+      ])
+      const admin = a.role === 'institution_admin' || a.role === 'super_admin'
       return {
-        rows: rows.map((r) => ({ ...r, cancellable: r.state === 'pending' && r.sourceModule === 'fees' })),
-        students,
+        rows: page.rows.map((r) => ({
+          ...r,
+          creditText: admin && r.state === 'invoiced' ? 'Issue credit note' : '',
+          creditHref: admin && r.state === 'invoiced' ? `/m/fees/charge-credit?chargeId=${r.id}` : '',
+        })),
+        rowsPage: { total: page.total, next: page.next },
         terms: structure.terms.map((t) => ({ value: t.id, label: `${t.code} - ${t.name}${t.isCurrent ? ' (current)' : ''}` })),
-        cancellable: rows
-          .filter((r) => r.state === 'pending' && r.sourceModule === 'fees')
-          .map((r) => ({ value: r.id, label: `${r.student}: ${r.label}` })),
+        cancellable,
       }
     },
     sections: () => [
@@ -143,6 +212,7 @@ export const pages: PluginPage[] = [
         title: 'Charges on one student',
         rows: 'rows',
         empty: 'None.',
+        paging: { data: 'rowsPage', sorts: ['created'] },
         columns: [
           { key: 'student', label: 'Student' },
           { key: 'term', label: 'Term', kind: 'code' },
@@ -151,6 +221,7 @@ export const pages: PluginPage[] = [
           { key: 'sourceModule', label: 'Raised by' },
           { key: 'state', label: 'State', kind: 'status' },
           { key: 'cancelReason', label: 'Cancelled because' },
+          { key: 'creditText', label: 'Credit', href: '{creditHref}' },
         ],
       },
       {
@@ -159,7 +230,7 @@ export const pages: PluginPage[] = [
         submit: 'Charge',
         path: '/charges',
         fields: [
-          { name: 'studentId', label: 'Student', kind: 'select', options: 'students' },
+          { name: 'studentId', label: 'Student', hint: 'Search by roll number, registration number or name.', lookup: { path: '/student-choices' } },
           { name: 'termId', label: 'Term', kind: 'select', options: 'terms' },
           { name: 'label', label: 'For', hint: 'e.g. Duplicate admit card' },
           { name: 'amount', label: 'Amount', kind: 'money', hint: 'Rupees.' },
@@ -197,12 +268,13 @@ export const pages: PluginPage[] = [
         termId: term.id,
         issuedCount: invoices.total,
         total: report.totalOutstandingPaise,
+        overdueTotal: report.totalOverduePaise,
         defaulters: report.defaulterCount,
         notYetInvoiced: report.notYetInvoicedPaise,
         rows: report.rows.map((r) => ({
           ...r,
           who: r.studentName ?? r.studentEmail,
-          overdue: r.outstandingPaise > 0,
+          overdue: r.overduePaise > 0,
         })),
         rowsPage: { total: report.total, next: report.next },
         terms: structure.terms.map((t) => ({
@@ -223,6 +295,11 @@ export const pages: PluginPage[] = [
             label: 'Outstanding',
             value: formatPaise(Number(data.total)),
             tone: Number(data.total) > 0 ? 'due' : 'clear',
+          },
+          {
+            label: 'Overdue',
+            value: formatPaise(Number(data.overdueTotal ?? 0)),
+            tone: Number(data.overdueTotal ?? 0) > 0 ? 'due' : 'clear',
           },
           { label: 'Not yet invoiced', value: formatPaise(Number(data.notYetInvoiced ?? 0)) },
         ],
@@ -248,12 +325,8 @@ export const pages: PluginPage[] = [
           { key: 'programCode', label: 'Programme', kind: 'code' },
           { key: 'payablePaise', label: 'Payable', kind: 'money' },
           { key: 'paidPaise', label: 'Paid', kind: 'money' },
-          {
-            key: 'outstandingPaise',
-            label: 'Outstanding',
-            kind: 'money',
-            alertWhen: 'overdue',
-          },
+          { key: 'outstandingPaise', label: 'Outstanding', kind: 'money' },
+          { key: 'overduePaise', label: 'Overdue', kind: 'money', alertWhen: 'overdue' },
           { key: 'overpaidPaise', label: 'In credit', kind: 'money' },
           { key: 'notYetInvoicedPaise', label: 'Not yet invoiced', kind: 'money' },
         ],
@@ -293,11 +366,13 @@ export const pages: PluginPage[] = [
         credited: l.creditedPaise,
         paid: l.paidPaise,
         outstanding: l.outstandingPaise,
+        overdue: l.overduePaise,
         overpaid: l.overpaidPaise,
         notYetInvoiced: l.notYetInvoicedPaise,
         unreconciled: l.unreconciledPaise,
         refunded: l.refundedPaise,
         invoiced: !!l.invoicedAt,
+        creditNotes: l.creditNotes,
         termId: term.id,
         lines: l.lines.map((line) => ({
           ...line,
@@ -310,19 +385,27 @@ export const pages: PluginPage[] = [
         payments: l.payments.map((p) => ({
           ...p,
           receiptHref: `/api/v1/modules/fees/receipt.pdf?paymentId=${p.id}`,
-          status: p.reconciledAt ? 'confirmed' : 'pending',
-          pending: !p.reconciledAt,
+          status: p.status === 'voided' ? 'void' : p.status === 'bounced' ? 'returned unpaid' : p.reconciledAt ? 'confirmed' : 'pending',
+          pending: p.status === 'live' && !p.reconciledAt,
         })),
         pending: l.payments
-          .filter((p) => !p.reconciledAt)
+          .filter((p) => p.status === 'live' && !p.reconciledAt)
           .map((p) => ({
             value: p.id,
             label: `${p.receiptNo} - ${formatPaise(p.amountPaise)}`,
           })),
-        receipts: l.payments.map((p) => ({
-          value: p.id,
-          label: `${p.receiptNo} - ${formatPaise(p.amountPaise)}`,
-        })),
+        receipts: l.payments
+          .filter((p) => p.status === 'live')
+          .map((p) => ({
+            value: p.id,
+            label: `${p.receiptNo} - ${formatPaise(p.amountPaise)}`,
+          })),
+        cheques: l.payments
+          .filter((p) => p.status === 'live' && p.method === 'cheque')
+          .map((p) => ({
+            value: p.id,
+            label: `${p.receiptNo} - ${formatPaise(p.amountPaise)}${p.reference ? ' - ' + p.reference : ''}`,
+          })),
       }
     },
     sections: (data) => [
@@ -346,6 +429,7 @@ export const pages: PluginPage[] = [
             value: formatPaise(Number(data.outstanding ?? 0)),
             tone: Number(data.outstanding ?? 0) > 0 ? 'due' : 'clear',
           },
+          { label: 'Overdue', value: formatPaise(Number(data.overdue ?? 0)), tone: Number(data.overdue ?? 0) > 0 ? 'due' : 'clear' },
           ...(Number(data.notYetInvoiced ?? 0) > 0 ? [{ label: 'Not yet invoiced', value: formatPaise(Number(data.notYetInvoiced)) }] : []),
           ...(Number(data.overpaid ?? 0) > 0
             ? [
@@ -389,12 +473,15 @@ export const pages: PluginPage[] = [
         empty: 'No charges for this term.',
         columns: [
           { key: 'label', label: 'Item' },
+          { key: 'dueOn', label: 'Due', kind: 'date' },
           { key: 'chargedPaise', label: 'Charged', kind: 'money' },
           { key: 'waivedPaise', label: 'Waived', kind: 'money' },
           { key: 'payablePaise', label: 'Payable', kind: 'money' },
           { key: 'waiverReason', label: 'Reason' },
         ],
       },
+      ...creditNotesSection(data),
+      ...(data.upi ? [qrSection(data.upi as UpiPay)] : []),
       {
         kind: 'table',
         title: 'Payments',
@@ -440,7 +527,10 @@ export const pages: PluginPage[] = [
             optional: true,
             hint: 'Cheque number, UPI reference, whatever identifies it on the statement',
           },
+          { name: 'drawerIfsc', label: "Drawer's IFSC", optional: true, hint: 'Cheques: printed on the cheque' },
+          { name: 'drawerAccount', label: "Drawer's account number", optional: true },
           { name: 'notes', label: 'Notes', optional: true },
+          { name: 'allowAdvance', label: 'Record the excess as an advance', kind: 'checkbox', optional: true },
         ],
       },
       {
@@ -487,6 +577,64 @@ export const pages: PluginPage[] = [
       },
       {
         kind: 'form',
+        title: 'Void a receipt',
+        note:
+          'For a receipt recorded by mistake: the wrong student, the wrong amount, entered twice. ' +
+          'The receipt stays on record marked void, its entry in the books is reversed today, and ' +
+          'the student and their guardians are told.',
+        submit: 'Void receipt',
+        path: '/payments/void',
+        roles: [...ADMIN],
+        fields: [
+          { name: 'paymentId', label: 'Receipt', kind: 'select', options: 'receipts' },
+          { name: 'reason', label: 'Reason', hint: 'At least five characters' },
+        ],
+      },
+      {
+        kind: 'form',
+        title: 'Cheque returned unpaid',
+        note:
+          "The bank's return memo gives the date and the reason. The receipt is reversed on that date " +
+          'and the amount is due again. A charge, if any, is billed when the term is next issued.',
+        submit: 'Record return',
+        path: '/payments/bounce',
+        roles: [...OFFICE],
+        fields: [
+          { name: 'paymentId', label: 'Cheque', kind: 'select', options: 'cheques' },
+          { name: 'bouncedOn', label: 'Returned on', kind: 'date' },
+          {
+            name: 'drawerIfsc',
+            label: "Drawer's IFSC",
+            optional: true,
+            hint: 'Printed on the cheque; needed if not recorded with the receipt',
+          },
+          { name: 'drawerAccount', label: "Drawer's account number", optional: true },
+          { name: 'charge', label: 'Bounce charge', kind: 'money', optional: true, hint: 'Rupees, at most 10,000' },
+          { name: 'reason', label: "Bank's reason" },
+        ],
+      },
+      ...(data.invoiced
+        ? [
+            {
+              kind: 'form' as const,
+              title: "Void this term's invoice",
+              note:
+                'For an invoice issued in error, such as to a student who was not enrolled. Nothing may be ' +
+                'paid or credited against the term. The student is no longer billed; issuing the term again ' +
+                'bills them afresh if they are enrolled.',
+              submit: 'Void invoice',
+              path: '/invoices/void',
+              roles: [...ADMIN],
+              fields: [
+                { name: 'studentId', kind: 'hidden' as const, label: '', value: String(data.studentId ?? '') },
+                { name: 'termId', kind: 'hidden' as const, label: '', value: String(data.termId ?? '') },
+                { name: 'reason', label: 'Reason', hint: 'At least five characters' },
+              ],
+            },
+          ]
+        : []),
+      {
+        kind: 'form',
         title: 'Waive a charge',
         note:
           'A waiver cannot exceed the charge it applies to. Granting one against ' +
@@ -516,14 +664,17 @@ export const pages: PluginPage[] = [
 
       const l = await studentLedger(a, a.id, term.id)
       return {
+        upi: await upiFor(a, a.id, term.id),
         termCode: l.termCode,
         payable: l.payablePaise,
         credited: l.creditedPaise,
         paid: l.paidPaise,
         outstanding: l.outstandingPaise,
+        overdue: l.overduePaise,
         overpaid: l.overpaidPaise,
         notYetInvoiced: l.notYetInvoicedPaise,
         unreconciled: l.unreconciledPaise,
+        creditNotes: l.creditNotes,
         lines: l.lines.map((line) => ({
           ...line,
           payablePaise: line.chargedPaise - line.waivedPaise,
@@ -531,8 +682,8 @@ export const pages: PluginPage[] = [
         payments: l.payments.map((p) => ({
           ...p,
           receiptHref: `/api/v1/modules/fees/receipt.pdf?paymentId=${p.id}`,
-          status: p.reconciledAt ? 'confirmed' : 'pending',
-          pending: !p.reconciledAt,
+          status: p.status === 'voided' ? 'void' : p.status === 'bounced' ? 'returned unpaid' : p.reconciledAt ? 'confirmed' : 'pending',
+          pending: p.status === 'live' && !p.reconciledAt,
         })),
         terms: structure.terms.map((t) => ({
           label: t.code,
@@ -562,6 +713,7 @@ export const pages: PluginPage[] = [
             value: formatPaise(Number(data.outstanding ?? 0)),
             tone: Number(data.outstanding ?? 0) > 0 ? 'due' : 'clear',
           },
+          { label: 'Overdue', value: formatPaise(Number(data.overdue ?? 0)), tone: Number(data.overdue ?? 0) > 0 ? 'due' : 'clear' },
           ...(Number(data.notYetInvoiced ?? 0) > 0 ? [{ label: 'Not yet invoiced', value: formatPaise(Number(data.notYetInvoiced)) }] : []),
           ...(Number(data.overpaid ?? 0) > 0
             ? [{ label: 'In credit', value: formatPaise(Number(data.overpaid)), tone: 'clear' as const }]
@@ -586,11 +738,13 @@ export const pages: PluginPage[] = [
         empty: 'Nothing charged yet.',
         columns: [
           { key: 'label', label: 'Item' },
+          { key: 'dueOn', label: 'Due', kind: 'date' },
           { key: 'chargedPaise', label: 'Charged', kind: 'money' },
           { key: 'waivedPaise', label: 'Waived', kind: 'money' },
           { key: 'payablePaise', label: 'Payable', kind: 'money' },
         ],
       },
+      ...creditNotesSection(data),
       {
         kind: 'table',
         title: 'Payments',
@@ -865,4 +1019,5 @@ export const pages: PluginPage[] = [
   },
 
   ...transferPages,
+  ...correctionPages,
 ]

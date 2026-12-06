@@ -44,7 +44,8 @@ test('all finance screens load complete table and nested form choices from the t
   const material = await load('/material-request/new', institution.faculty)
   assert.equal(material.parties, undefined)
   assert.equal(material.accounts, undefined)
-  for (const path of ['/invoice/new', '/bank', '/reports/aging']) await assert.rejects(load(path, institution.faculty), error => object(error).code === 'forbidden')
+  // A refusal is shown as a note, not thrown (the host would turn a throw into a 500).
+  for (const path of ['/invoice/new', '/bank', '/reports/aging']) assert.equal(typeof (await load(path, institution.faculty)).__refused, 'string', path)
 })
 
 test('invoice and payment forms round-trip currency units, allocations and linked draft lines', async () => {

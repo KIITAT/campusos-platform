@@ -53,6 +53,8 @@ export const SAFE_COLUMNS: readonly string[] = [
   // The public half of the student's device key. The private half never
   // leaves the phone.
   'attendance_devices.public_key',
+  // The key of a preset remark in the class's report template ("steady"), not a credential.
+  'exam_report_card_entries.remark_key',
 ]
 
 /**
@@ -81,10 +83,16 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   // The institution's record of an incident, not about the person who recorded it (P1-08d).
   breach_incidents: 'exclude',
   installed_plugins: { only: ['module_id', 'version', 'installed_at'] },
+  // The assistant's trail (P2-25a1): what was asked of which tool and how it ended, never a commitment or a key version.
+  assistant_events: { only: ['turn_id', 'ordinal', 'occurred_at', 'kind', 'status', 'tool', 'source', 'row_count'] },
+  // The person's saved dashboard: block refs and sizes (P2-26).
+  dashboard_layouts: 'export',
+  // A person's saved chart recipes: presentation choices and declared filters, never result rows (P2-27).
+  charts_definitions: 'export',
   // The subject's own recorded choices (P1-08b).
   guardian_consents: 'export',
 
-  // workflow (core 0018, P2-01): who authorised what. No payload, title or note.
+  // workflow (core 0023, P2-01): who authorised what. No payload, title or note.
   workflow_requests: { only: ['id', 'doc_type', 'doc_id', 'status', 'step', 'creator_id', 'created_at', 'closed_at'] },
   workflow_decisions: { only: ['id', 'request_id', 'step', 'decision', 'decided_by', 'on_behalf_of', 'created_at'] },
   workflow_delegations: 'export',
@@ -99,7 +107,7 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   academic_prerequisite_waivers: 'export',
   academic_section_members: 'export',
   academic_sections: 'export',
-  academic_student_profiles: 'export',
+  academic_student_profiles: { omit: ['roll_key', 'registration_key'] },
   academic_student_programs: 'export',
 
   admissions_applications: 'export',
@@ -109,6 +117,7 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
 
   // attendance. The QR signing secrets are the teacher's credential for the
   // class: anybody holding one can mint scans for it (NEW-01).
+  attendance_daily_marks: 'export',
   attendance_devices: { omit: ['device_hash'] },
   attendance_excuses: 'export',
   attendance_offline_credentials: 'exclude',
@@ -131,6 +140,9 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   ceremony_certificates: 'export',
   ceremony_events: 'export',
   ceremony_holds: 'export',
+  // School transfer certificates (P1-13d): the header is about the pupil; the printable snapshot is erased with them.
+  ceremony_transfer_certificates: 'export',
+  ceremony_transfer_payloads: 'export',
 
   // crm (P2-16): a contact is not a user. A staff member's export shows that they owned or
   // worked a lead, never the contact's data (decision 405).
@@ -147,20 +159,33 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
 
   // examinations
   exam_backlog_bookings: 'export',
+  exam_eligibility_waivers: 'export',
   exam_enrolments: 'export',
+  exam_mark_requests: 'export',
   exam_marks: 'export',
+  exam_marks_history: 'export',
   exam_question_papers: 'export',
+  exam_report_card_entries: 'export',
+  // Issued report cards (P1-13b.3): the pupil's own version metadata and printable payload; erasure empties the payload.
+  exam_report_card_versions: 'export',
   exam_windows: 'export',
   exams: 'export',
 
   // fees
+  fee_charge_credit_notes: {
+    only: ['id', 'student_id', 'term_id', 'invoice_id', 'charge_id', 'amount_paise', 'posting_date'],
+  },
   fee_demand_letters: 'export',
   fee_drop_credits: 'export',
   // Replay guards on payments, refunds and charges (P0-06): ids and a hash,
   // nothing the person said or did that the receipt does not already record.
   fee_idempotency_keys: 'exclude',
+  // Operational records of how a credit was attributed and of an audited repair: not exported (P1-03f, decision 1142).
+  fee_invoice_student_charges: 'exclude',
   fee_invoices: 'export',
-  fee_payments: 'export',
+  fee_late_fees: 'export',
+  fee_payments: { omit: ['receipt_no_key'] },
+  fee_receipt_repairs: 'exclude',
   fee_refunds: 'export',
   fee_scholarship_awards: 'export',
   fee_student_charges: 'export',
@@ -192,6 +217,13 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   finance_staff: 'export',
   finance_stock_entries: 'export',
 
+  // documents (P2-19): bytes and titles are disclosed only through the document routes; requests carry digests of codes
+  documents_files: { only: ['id', 'kind', 'scope', 'media_type', 'created_at', 'retention_basis', 'retain_until'] },
+  documents_sign_requests: 'exclude',
+  // The institution's own chart palette; names no person.
+  charts_settings: 'exclude',
+  documents_signatures: { only: ['id', 'document_id', 'signed_at', 'method', 'intent_version', 'sha256'] },
+
   // helpdesk
   helpdesk_cases: 'export',
   helpdesk_messages: 'export',
@@ -202,6 +234,28 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   hostel_check_ins: 'export',
   hostel_leaves: 'export',
   hostel_visitors: 'export',
+  hostel_warden_scopes: 'export',
+  hostel_late_passes: 'export',
+  hostel_discipline: 'export',
+  hostel_curfew_cases: 'export',
+  hostel_presence_log: 'export',
+  hostel_policy: 'exclude',
+  hostel_event_cursors: 'exclude',
+  hostel_late_stay_windows: 'exclude',
+  // The mess and room requests (P2-22d, P2-22e): what a resident said or was charged goes in the export; the kitchen's own setup does not.
+  hostel_mess_subscriptions: 'export',
+  hostel_mess_rebates: 'export',
+  hostel_mess_ratings: 'export',
+  hostel_room_requests: 'export',
+  hostel_condition_checks: 'export',
+  hostel_messes: 'exclude',
+  hostel_mess_plans: 'exclude',
+  hostel_mess_menu: 'exclude',
+  hostel_tickets: 'export',
+  hostel_ticket_events: 'export',
+  hostel_ticket_categories: 'exclude',
+  // A photo is the resident's evidence; the file itself stays out of an export, its facts go in.
+  hostel_ticket_photos: { only: ['id', 'ticket_id', 'name', 'type', 'size', 'created_at'] },
 
   // hr
   hr_appraisal_feedback: 'export',
@@ -243,6 +297,8 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   hr_staff: 'export',
 
   library_loans: 'export',
+  library_sessions: 'export',
+  library_events: 'exclude',
 
   // mentoring
   mentor_assignments: 'export',
@@ -255,6 +311,7 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   notices: 'export',
   notifications: 'export',
   notification_opt_outs: 'export',
+  notification_email_opt_outs: 'export',
 
   // parents
   parent_guardian_invites: 'export',
@@ -328,6 +385,9 @@ export function retentionBasis(table: string): string {
   }
   if (table.startsWith('hr_')) {
     return 'an employment and payroll record, kept for the period labour and tax law requires'
+  }
+  if (table.startsWith('documents_')) {
+    return 'signed file evidence retained to its documented purpose or legal-obligation deadline'
   }
   if (table.startsWith('reports_')) return 'a report definition the institution keeps; stored results are deleted after 90 days'
   if (table.startsWith('projects_')) {

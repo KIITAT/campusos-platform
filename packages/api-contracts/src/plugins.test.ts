@@ -25,7 +25,9 @@ import timetable from '@campusos/module-timetable/plugin'
 import admissions from '@campusos/module-admissions/plugin'
 import alumni from '@campusos/module-alumni/plugin'
 import approvals from '@campusos/module-approvals/plugin'
+import charts from '@campusos/module-charts/plugin'
 import crm from '@campusos/module-crm/plugin'
+import documents from '@campusos/module-documents/plugin'
 import helpdesk from '@campusos/module-helpdesk/plugin'
 import placement from '@campusos/module-placement/plugin'
 import projects from '@campusos/module-projects/plugin'
@@ -61,7 +63,9 @@ const PLUGINS: Plugin[] = [
   admissions,
   alumni,
   approvals,
+  charts,
   crm,
+  documents,
   helpdesk,
   placement,
   projects,
@@ -155,8 +159,27 @@ test('the whole product still answers the same number of endpoints', () => {
   // P2-05: +10 (reports: datasets, reports read/create/update/archive/run, run CSV, Parquet, dashboard)
   // P1-05d: +4 (finance: deductor details read and save, section return codes, statement file)
   // P1-03a: +1 (fees: the reconciliation of the student ledgers to the receivable)
-  // P2-01: +8 (approvals: inbox, decide, rules read, set and remove, delegations read, give and revoke)
-  assert.equal(total, 844, `expected 844 endpoints across all modules, found ${total}`)
+  // P1-07a: +1 (enrollment: a section's membership follows registration); P1-13a: +2 (attendance: the daily register, read and mark)
+  // P1-03b: +3 (fees: void a receipt, a cheque returned unpaid, void an invoice)
+  // P1-03e: +4 (hostel: room fee and term charges; transport: route fee and term charges)
+  // P1-07b: +1 (examinations: grant or revoke an eligibility waiver)
+  // P1-07c: +3 (examinations: a student asks for a mark review, an administrator decides it, reviews read; revise now proposes)
+  // P1-03c: +5 (fees: account UPI, statement page, match, receipt a line; parents: report a child's payment)
+  // P2-19: +8 (documents: list, file, assent record, verify, upload, request, sign, close)
+  // P1-13b: +4 (examinations: school report card template, entry, publication, and the PDF)
+  // P1-13c: +2 (academic: a school class's next class, promote and detain a section)
+  // P1-13d: +5 (ceremonies: transfer certificate list, issue, read, void, and the PDF)
+  // P1-09c: +5 (academic: student search; fees: receipt search and student picker; library: book search; parents: student picker)
+  // P1-02b: +1 (notices: POST /preferences/email, the notification e-mail opt-out)
+  // P2-23: +2 (finance: approvals feed; academic: years)
+  // P1-03d: +3 (fees: late-fee rules, listed, added, removed)
+  // P2-22a: +22 (library: sessions, desk and presence; hostel: presence, curfew ladder, late-stay and consent)
+  // P2-22b: +6 (hostel: night view, headcount, resident view, room view, record and withdraw discipline)
+  // P1-03f: +4 (fees: credit a charge, list credits, request and decide a receipt repair)
+  // P2-22d, P2-22e: +26 (hostel: mess 16, room requests, condition checklist and damage charge 10)
+  // P2-22c: +14 (hostel: maintenance tickets, photos, categories, lifecycle and escalation)
+  // P2-01: +8 (approvals: inbox, decisions, rules and delegations)
+  assert.equal(total, 966, `expected 966 endpoints across all modules, found ${total}`)
 })
 
 test('a longer path is never swallowed by a shorter one', () => {
@@ -183,10 +206,14 @@ test('only the document routes return bytes instead of JSON', () => {
     'admissions/imports/template',
     'alumni/imports/template',
     'ceremonies/certificate.pdf',
+    'ceremonies/transfer-certificate.pdf',
+    'documents/file',
+    'documents/receipt.pdf',
     'examinations/admit-card.pdf',
     'examinations/grade-report.pdf',
     'examinations/imports/template',
     'examinations/paper.pdf',
+    'examinations/report-card.pdf',
     'examinations/transcript.pdf',
     'fees/demand-letter.pdf',
     'fees/receipt.pdf',
@@ -199,6 +226,7 @@ test('only the document routes return bytes instead of JSON', () => {
     'finance/tds/quarter',
     'finance/tds/statement',
     'hostel/imports/template',
+    'hostel/tickets/photo',
     'hr/imports/template',
     'hr/payroll/bank-advice',
     'hr/payroll/ecr',

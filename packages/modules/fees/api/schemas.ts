@@ -1,5 +1,6 @@
 import * as z from 'zod'
 import { ticked } from '@campusos/module-framework'
+import { STUDENT_CATEGORIES } from '@campusos/module-academic/schema'
 import { awardBasisEnum, paymentMethodEnum, scholarshipKindEnum } from '../schema'
 import { parseRupeesToPaise } from '@campusos/money'
 
@@ -21,6 +22,27 @@ const rupees = z.union([z.string(), z.number()]).transform((v, ctx) => {
 
 const positiveRupees = rupees.refine((p) => p > 0, 'must be more than zero')
 
+/** An empty form field is no answer at all. */
+const blank = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? undefined : v)
+
+/** The drawer's IFSC and account, as printed on a CTS-2010 cheque (D16). */
+export const drawerIfsc = z.preprocess(
+  blank,
+  z
+    .string()
+    .transform((s) => s.replace(/\s+/g, '').toUpperCase())
+    .pipe(z.string().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, 'an IFSC is four letters, a zero and six letters or digits'))
+    .optional(),
+)
+export const drawerAccount = z.preprocess(
+  blank,
+  z
+    .string()
+    .transform((s) => s.replace(/\s+/g, '').toUpperCase())
+    .pipe(z.string().regex(/^[0-9A-Z]{6,20}$/, 'an account number is 6 to 20 letters or digits'))
+    .optional(),
+)
+
 export const createFeeItemSchema = z
   .object({
     programId: uuid,
@@ -32,9 +54,27 @@ export const createFeeItemSchema = z
      * registration or examination fee does not.
      */
     proratable: z.preprocess(ticked, z.boolean()).default(false),
+    /** An instalment: the date this line is due. */
     dueOn: z.iso.date().nullish(),
+    /** For one batch (admission year) only; empty is every batch. */
+    admissionYear: z.preprocess(blank, z.coerce.number().int().min(1900).max(2200).optional()),
+    /** For one reservation category only (the profile's); empty is every category. */
+    category: z.preprocess(blank, z.enum(STUDENT_CATEGORIES).optional()),
   })
   .meta({ id: 'FeeItemCreate' })
+
+/** A late-fee rule for a term: charged once for each instalment still unpaid this many days after its due date. */
+export const createLateFeeSchema = z
+  .object({
+    termId: uuid,
+    afterDays: z.coerce.number().int().min(0).max(365),
+    amount: positiveRupees.refine((p) => p <= 10_000_000, 'at most ₹1,00,000'),
+  })
+  .meta({ id: 'FeeLateFeeCreate' })
+
+export const removeLateFeeSchema = z
+  .object({ lateFeeId: uuid, reason: z.string().trim().min(5).max(500) })
+  .meta({ id: 'FeeLateFeeRemove' })
 
 /** The reason is required at every layer: schema, column, and audit row. */
 export const grantWaiverSchema = z
@@ -62,6 +102,10 @@ export const recordPaymentSchema = z
     reference: z.string().max(120).trim().nullish(),
     receivedAt: z.iso.datetime().nullish(),
     notes: z.string().max(500).trim().nullish(),
+    drawerIfsc,
+    drawerAccount,
+    /** Confirms an amount above what is due for the term (LOW-03). */
+    allowAdvance: z.preprocess(ticked, z.boolean()).default(false),
   })
   .meta({ id: 'FeePaymentRecord' })
 
@@ -99,6 +143,53 @@ export const reconcilePaymentSchema = z
   })
   .meta({ id: 'FeePaymentReconcile' })
 
+/** A receipt recorded by mistake (ACC-23). */
+export const voidPaymentSchema = z
+  .object({
+    paymentId: uuid,
+    reason: z.string().trim().min(5).max(500),
+  })
+  .meta({ id: 'FeePaymentVoid' })
+
+/** A cheque the bank returned unpaid, on the date of its return memo (ACC-23). */
+export const bouncePaymentSchema = z
+  .object({
+    paymentId: uuid,
+    bouncedOn: z.iso.date(),
+    reason: z.string().trim().min(5).max(500),
+    drawerIfsc,
+    drawerAccount,
+    charge: z.preprocess(blank, positiveRupees.optional()),
+  })
+  .meta({ id: 'FeeChequeReturn' })
+
+/** An invoice issued in error, such as to a student who was not enrolled. */
+export const voidInvoiceSchema = z
+  .object({
+    studentId: z.string().min(1),
+    termId: uuid,
+    reason: z.string().trim().min(5).max(500),
+  })
+  .meta({ id: 'FeeInvoiceVoid' })
+
+/** A credit note against one invoiced student charge (NEW-102, decisions 1120-1121). */
+export const chargeCreditSchema = z
+  .object({
+    chargeId: uuid,
+    amount: positiveRupees.refine((p) => Number.isSafeInteger(p), 'not a valid rupee amount'),
+    reason: z.string().trim().min(5).max(240),
+  })
+  .meta({ id: 'FeeChargeCredit' })
+
+/** A request to void a receipt that was reversed free-hand in Finance (NEW-92, decisions 1131-1133). */
+export const receiptRepairRequestSchema = z
+  .object({ paymentId: uuid, reason: z.string().trim().min(5).max(240) })
+  .meta({ id: 'FeeReceiptRepairRequest' })
+
+export const receiptRepairDecisionSchema = z
+  .object({ repairId: uuid, decision: z.enum(['applied', 'rejected']), reason: z.string().trim().min(5).max(240) })
+  .meta({ id: 'FeeReceiptRepairDecision' })
+
 // --- reads -----------------------------------------------------------------
 
 export const ledgerLineSchema = z
@@ -110,6 +201,8 @@ export const ledgerLineSchema = z
     waivedPaise: z.number().int(),
     waiverId: uuid.nullable(),
     waiverReason: z.string().nullable(),
+    /** The instalment date (YYYY-MM-DD); null when the line is due once invoiced. */
+    dueOn: z.string().nullable(),
   })
   .meta({ id: 'FeeLedgerLine' })
 
@@ -122,6 +215,7 @@ export const paymentSchema = z
     reference: z.string().nullable(),
     receivedAt: z.string(),
     reconciledAt: z.string().nullable(),
+    status: z.enum(['live', 'voided', 'bounced']),
   })
   .meta({ id: 'FeePayment' })
 
@@ -148,8 +242,12 @@ export const studentLedgerSchema = z
     overpaidPaise: z.number().int(),
     /** On today's price list for the term and not yet issued: not owed until it is. */
     notYetInvoicedPaise: z.number().int(),
+    /** Due before today and unpaid, earliest instalments first. */
+    overduePaise: z.number().int(),
     /** Null until the term's charges have been issued to this student. */
     invoicedAt: z.string().nullable(),
+    /** Credit notes against invoiced charges, newest first: no reason, no approver. */
+    creditNotes: z.array(z.object({ id: uuid, chargeLabel: z.string(), amountPaise: z.number().int(), issuedAt: z.string() })),
   })
   .meta({ id: 'FeeStudentLedger' })
 
@@ -167,6 +265,7 @@ export const duesRowSchema = z
     outstandingPaise: z.number().int(),
     overpaidPaise: z.number().int(),
     notYetInvoicedPaise: z.number().int(),
+    overduePaise: z.number().int(),
   })
   .meta({ id: 'FeeDuesRow' })
 
@@ -177,6 +276,8 @@ export const duesReportSchema = z
     defaulterCount: z.number().int(),
     notYetInvoicedPaise: z.number().int(),
     notYetInvoicedCount: z.number().int(),
+    totalOverduePaise: z.number().int(),
+    overdueCount: z.number().int(),
     rows: z.array(duesRowSchema),
     total: z.number().int(),
     next: z.string().nullable(),

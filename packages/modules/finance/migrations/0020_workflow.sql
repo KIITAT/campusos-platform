@@ -1,4 +1,4 @@
--- P2-01: finance's approvals move onto the workflow engine (core 0018).
+-- P2-01: finance's approvals move onto the workflow engine (core 0023).
 -- finance_approval_rules and finance_approvals are left as they are: they hold
 -- the rules and decisions from before this migration, and finance reads a
 -- legacy approval from finance_approvals (decision 543).
@@ -11,7 +11,7 @@
 -- then restore finance 0.20.0, which reads the old tables.
 DO $$ BEGIN
   IF to_regclass('public.workflow_requests') IS NULL THEN
-    RAISE EXCEPTION 'core migration 0018 (workflow engine) must be applied first';
+    RAISE EXCEPTION 'core migration 0023 (workflow engine) must be applied first';
   END IF;
 END $$;
 --> statement-breakpoint

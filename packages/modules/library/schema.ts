@@ -7,6 +7,7 @@ import {
   pgTable,
   smallint,
   text,
+  time,
   timestamp,
   uniqueIndex,
   uuid,
@@ -57,6 +58,8 @@ export const titles = pgTable(
     isbn: text(),
     title: text().notNull(),
     author: text().notNull(),
+    titleKey: text('title_key').generatedAlwaysAs(sql`lower(title)`),
+    authorKey: text('author_key').generatedAlwaysAs(sql`lower(author)`),
     publisher: text(),
     year: smallint(),
     category: text(),
@@ -67,6 +70,9 @@ export const titles = pgTable(
       .on(t.institutionId, t.isbn)
       .where(sql`isbn is not null`),
     index('library_titles_search').on(t.institutionId, t.title),
+    // Record search (P1-09c, 0004): a title or author found ignoring case, one tenant at a time.
+    index('library_titles_title_key').on(t.institutionId, t.titleKey),
+    index('library_titles_author_key').on(t.institutionId, t.authorKey),
     check('library_titles_title', sql`length(trim(title)) > 0`),
     check(
       'library_titles_year',
@@ -143,6 +149,8 @@ export const loans = pgTable(
     fineWaivedPaise: paise('fine_waived_paise').notNull().default(0),
     fineWaiverReason: text('fine_waiver_reason'),
     finePaidAt: timestamp('fine_paid_at', { withTimezone: true }),
+    /** How the fine was settled: cash, upi, bank_transfer or fee_account (ACC-27). */
+    fineSettledBy: text('fine_settled_by'),
     issuedBy: text('issued_by').references(() => users.id, { onDelete: 'set null' }),
     returnedBy: text('returned_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
@@ -164,6 +172,11 @@ export const loans = pgTable(
       sql`fine_waived_paise <= fine_paise`,
     ),
     check('library_loans_renewals', sql`renewals >= 0`),
+    check(
+      'library_loans_settled_by',
+      sql`fine_settled_by is null or fine_settled_by in ('cash', 'upi', 'bank_transfer', 'fee_account')`,
+    ),
+    check('library_loans_settled_by_paid', sql`fine_settled_by is null or fine_paid_at is not null`),
     tenantPolicy('library_loans'),
   ],
 )
@@ -189,6 +202,12 @@ export const settings = pgTable(
     maxFinePaise: paise('max_fine_paise'),
     /** Owing more than this blocks further borrowing. Zero means never block. */
     blockAtOutstandingPaise: paise('block_at_outstanding_paise').notNull().default(0),
+    /** Door hours (local time): the door scan is refused outside them (P2-22a, D1331, D1332). */
+    opensAt: time('opens_at').notNull().default('09:00'),
+    closesAt: time('closes_at').notNull().default('20:00'),
+    closingReminderMin: smallint('closing_reminder_min').notNull().default(15),
+    autoCloseAfterMin: smallint('auto_close_after_min').notNull().default(30),
+    presenceRetentionDays: smallint('presence_retention_days').notNull().default(90),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   () => [
@@ -199,7 +218,73 @@ export const settings = pgTable(
     check('library_settings_limits', sql`max_concurrent_loans between 1 and 50`),
     check('library_settings_renewals', sql`max_renewals between 0 and 20`),
     check('library_settings_block', sql`block_at_outstanding_paise >= 0`),
+    check('library_settings_hours', sql`closes_at > opens_at`),
+    check('library_settings_reminder', sql`closing_reminder_min between 5 and 120`),
+    check('library_settings_auto_close', sql`auto_close_after_min between 0 and 240`),
+    check('library_settings_presence_retention', sql`presence_retention_days between 30 and 730`),
     tenantPolicy('library_settings'),
+  ],
+)
+
+/**
+ * Who is inside the library (P2-22a). One open session per student, by a partial
+ * unique index; the hostel reads the open ones at query time and the events
+ * below as history.
+ */
+export const sessions = pgTable(
+  'library_sessions',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    enteredAt: timestamp('entered_at', { withTimezone: true }).notNull().defaultNow(),
+    exitedAt: timestamp('exited_at', { withTimezone: true }),
+    entryMethod: text('entry_method').notNull(),
+    exitMethod: text('exit_method'),
+    recordedBy: text('recorded_by').references(() => users.id, { onDelete: 'set null' }),
+    exitRecordedBy: text('exit_recorded_by').references(() => users.id, { onDelete: 'set null' }),
+    reminderSentAt: timestamp('reminder_sent_at', { withTimezone: true }),
+    unconfirmedReportedAt: timestamp('unconfirmed_reported_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('library_sessions_one_open')
+      .on(t.studentId)
+      .where(sql`exited_at is null`),
+    index('library_sessions_open')
+      .on(t.institutionId)
+      .where(sql`exited_at is null`),
+    index('library_sessions_student').on(t.studentId, t.enteredAt.desc()),
+    check('library_sessions_entry_method', sql`entry_method in ('door_qr', 'desk')`),
+    check('library_sessions_exit_method', sql`exit_method in ('door_qr', 'desk', 'auto_close')`),
+    check('library_sessions_closed_together', sql`(exited_at is null) = (exit_method is null)`),
+    check('library_sessions_order', sql`exited_at is null or exited_at >= entered_at`),
+    tenantPolicy('library_sessions'),
+  ],
+)
+
+/** The outbox the hostel polls by cursor (D1334): the id is an identity, so it orders by commit. */
+export const events = pgTable(
+  'library_events',
+  {
+    id: bigint({ mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+    institutionId: tenantId(),
+    kind: text().notNull(),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => sessions.id, { onDelete: 'cascade' }),
+    at: timestamp({ withTimezone: true }).notNull(),
+    method: text(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('library_events_feed').on(t.institutionId, t.id),
+    check('library_events_kind', sql`kind in ('session_started', 'session_ended', 'session_unconfirmed')`),
+    tenantPolicy('library_events'),
   ],
 )
 

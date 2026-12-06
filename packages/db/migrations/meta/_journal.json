@@ -131,8 +131,43 @@
     {
       "idx": 18,
       "version": "7",
-      "when": 1794254603862,
-      "tag": "0018_workflow_engine",
+      "when": 1795234740883,
+      "tag": "0018_record_search",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795335560966,
+      "tag": "0019_job_lanes",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1795679653894,
+      "tag": "0020_hostel_presence_consent",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796358044179,
+      "tag": "0021_assistant_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796459994743,
+      "tag": "0022_dashboard_layouts",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796553374975,
+      "tag": "0023_workflow_engine",
       "breakpoints": true
     }
   ]

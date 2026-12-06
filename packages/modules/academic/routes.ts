@@ -5,6 +5,7 @@ import {
   withdrawChange,
   setGpaPolicy,
   recordStudentConsent,
+  searchAcademicRecords,
   setStudentProfile,
   studentConsents,
   studentProfile,
@@ -18,11 +19,15 @@ import {
   createRoom,
   createSection,
   setClassTeacher,
+  setNextSchoolProgram,
+  promoteSection,
   setDepartmentHead,
   createCurriculum,
   createRequirement,
   createSlot,
   createTerm,
+  listTermCodes,
+  listYears,
   checkEligibility,
   correctCompletion,
   declareProgram,
@@ -58,10 +63,14 @@ export const routes: PluginRoute[] = [
   post('/terms/current', setCurrentTerm),
   post('/sections', createSection),
   post('/sections/class-teacher', setClassTeacher),
+  post('/programs/next', setNextSchoolProgram),
+  post('/sections/promote', promoteSection),
   post('/departments/head', setDepartmentHead),
   post('/sections/members', addSectionMember),
   post('/offerings', createOffering),
   post('/slots', createSlot),
+  { method: 'GET', path: '/years', handler: (actor) => listYears(actor as Actor) },
+  { method: 'GET', path: '/term-codes', handler: (actor) => listTermCodes(actor as Actor) },
   { method: 'GET', path: '/timetable', handler: (actor) => getTimetable(actor as Actor) },
 
   // The registrar's half: what a degree requires, what a course requires, and
@@ -89,6 +98,9 @@ export const routes: PluginRoute[] = [
     path: '/profile',
     handler: (actor, req) => studentProfile(actor as Actor, param(req, 'studentId') || (actor as Actor).id),
   },
+
+  // The portal's search for a student (P1-09c): roll, registration or name.
+  { method: 'GET', path: '/record-search', lookup: 'global', handler: (actor, req) => searchAcademicRecords(actor as Actor, req) },
 
   {
     method: 'GET',

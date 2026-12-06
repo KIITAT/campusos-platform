@@ -4,12 +4,14 @@ import {
   boolean,
   check,
   date,
+  foreignKey,
   index,
   integer,
   jsonb,
   numeric,
   pgEnum,
   pgTable,
+  primaryKey,
   smallint,
   text,
   timestamp,
@@ -80,14 +82,53 @@ export const feeItems = pgTable(
      * an audit finding.
      */
     proratable: boolean().notNull().default(false),
+    /** An instalment is a line with a due date (P1-03d). */
     dueOn: timestamp('due_on', { withTimezone: true }),
+    /** For one batch only (the admission year); null is every batch. */
+    admissionYear: smallint('admission_year'),
+    /** For one reservation category only (STUDENT_CATEGORIES); null is every category. */
+    category: text(),
     createdAt: createdAt(),
   },
   (t) => [
-    uniqueIndex('fee_items_identity').on(t.programId, t.termId, t.label),
+    uniqueIndex('fee_items_identity').on(
+      t.programId,
+      t.termId,
+      t.label,
+      sql`coalesce(${t.admissionYear}, 0)`,
+      sql`coalesce(${t.category}, '')`,
+    ),
     index('fee_items_term').on(t.termId),
     check('fee_items_amount', sql`amount_paise > 0`),
+    check('fee_items_admission_year', sql`admission_year is null or admission_year between 1900 and 2200`),
+    check('fee_items_category', sql`category is null or category in ('general','ews','obc','sc','st')`),
     tenantPolicy('fee_items'),
+  ],
+)
+
+/**
+ * A late-fee rule for a term: a student still owing on an instalment `afterDays`
+ * after its due date is charged `amountPaise` once (P1-03d). Several rules on
+ * a term are slabs.
+ */
+export const lateFees = pgTable(
+  'fee_late_fees',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    termId: uuid('term_id')
+      .notNull()
+      .references(() => terms.id, { onDelete: 'cascade' }),
+    afterDays: smallint('after_days').notNull(),
+    amountPaise: paise('amount_paise').notNull(),
+    createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('fee_late_fees_slab').on(t.termId, t.afterDays),
+    check('fee_late_fees_days', sql`after_days between 0 and 365`),
+    check('fee_late_fees_amount', sql`amount_paise between 1 and 10000000`),
+    tenantPolicy('fee_late_fees'),
   ],
 )
 
@@ -166,21 +207,55 @@ export const feePayments = pgTable(
     recordedBy: text('recorded_by').references(() => users.id, { onDelete: 'set null' }),
     /** Human-readable receipt number, unique per institution. */
     receiptNo: text('receipt_no').notNull(),
+    receiptNoKey: text('receipt_no_key').generatedAlwaysAs(sql`lower(receipt_no)`),
     reconciledAt: timestamp('reconciled_at', { withTimezone: true }),
     reconciledBy: text('reconciled_by').references(() => users.id, { onDelete: 'set null' }),
     notes: text(),
     createdAt: createdAt(),
+    /**
+     * A payment is never deleted (ACC-23, fees 0009): a mistake is voided and a
+     * returned cheque is bounced. Either is final, reverses the journal entry
+     * and leaves the student ledger, which counts live payments only.
+     */
+    status: text().$type<'live' | 'voided' | 'bounced'>().notNull().default('live'),
+    /** When the void or the return was recorded. */
+    voidedAt: timestamp('voided_at', { withTimezone: true }),
+    voidedBy: text('voided_by').references(() => users.id, { onDelete: 'set null' }),
+    voidReason: text('void_reason'),
+    /** The bank's date of return, for a bounced cheque only. */
+    bouncedOn: date('bounced_on', { mode: 'string' }),
+    /** The drawer's IFSC and account, printed on a CTS-2010 cheque. */
+    drawerIfsc: text('drawer_ifsc'),
+    drawerAccount: text('drawer_account'),
+    /** The fee heads at recording, as printed on the receipt (ACC-30). */
+    breakup: jsonb().$type<{ heads: { label: string; chargedPaise: number; waivedPaise: number }[] }>(),
   },
   (t) => [
     uniqueIndex('fee_payments_receipt').on(t.institutionId, t.receiptNo),
-    // One receipt per UTR or UPI reference (ACC-18, fees 0007). Cheque numbers
-    // repeat across banks, so cheques are not in it.
+    // One live receipt per UTR or UPI reference (ACC-18, fees 0007; live only
+    // since 0009). Cheque numbers repeat across banks, so cheques are unique by
+    // drawer IFSC, account and number instead.
     uniqueIndex('fee_payments_reference')
       .on(t.institutionId, sql`upper(btrim(${t.reference}))`)
-      .where(sql`method IN ('bank_transfer', 'upi') AND reference IS NOT NULL AND btrim(reference) <> ''`),
+      .where(sql`method IN ('bank_transfer', 'upi') AND reference IS NOT NULL AND btrim(reference) <> '' AND status = 'live'`),
+    uniqueIndex('fee_payments_cheque')
+      .on(t.institutionId, t.drawerIfsc, t.drawerAccount, sql`upper(btrim(${t.reference}))`)
+      .where(sql`method = 'cheque' AND drawer_ifsc IS NOT NULL AND reference IS NOT NULL AND btrim(reference) <> '' AND status = 'live'`),
+    // Record search (P1-09c, 0013): a receipt number found ignoring case, one tenant at a time.
+    index('fee_payments_receipt_key').on(t.institutionId, t.receiptNoKey),
     index('fee_payments_student').on(t.studentId),
     index('fee_payments_term').on(t.termId),
     check('fee_payments_amount', sql`amount_paise > 0`),
+    check('fee_payments_status', sql`status IN ('live', 'voided', 'bounced')`),
+    check(
+      'fee_payments_void_shape',
+      sql`(status = 'live') = (voided_at IS NULL) AND (status = 'live' OR length(btrim(coalesce(void_reason, ''))) >= 5) AND ((status = 'bounced') = (bounced_on IS NOT NULL))`,
+    ),
+    check('fee_payments_bounce_cheque', sql`status <> 'bounced' OR method = 'cheque'`),
+    check(
+      'fee_payments_drawer',
+      sql`(drawer_ifsc IS NULL) = (drawer_account IS NULL) AND (drawer_ifsc IS NULL OR (method = 'cheque' AND drawer_ifsc ~ '^[A-Z]{4}0[A-Z0-9]{6}$' AND drawer_account ~ '^[0-9A-Z]{6,20}$'))`,
+    ),
     tenantPolicy('fee_payments'),
   ],
 )
@@ -199,6 +274,28 @@ export const receiptCounters = pgTable(
     next: bigint({ mode: 'number' }).notNull().default(1),
   },
   () => [tenantPolicy('fee_receipt_counters')],
+)
+
+/**
+ * Receipt numbering per institution and fiscal year (ACC-30, fees 0009): a
+ * gap-free series that restarts each year, <prefix>/<fy>/<n>. The prefix is
+ * still fee_receipt_counters.prefix; that table's own counter is no longer used.
+ */
+export const receiptSeries = pgTable(
+  'fee_receipt_series',
+  {
+    institutionId: uuid('institution_id')
+      .notNull()
+      .references(() => institutions.id, { onDelete: 'cascade' }),
+    fiscalYear: text('fiscal_year').notNull(),
+    next: bigint({ mode: 'number' }).notNull().default(1),
+  },
+  (t) => [
+    primaryKey({ name: 'fee_receipt_series_pk', columns: [t.institutionId, t.fiscalYear] }),
+    check('fee_receipt_series_year', sql`fiscal_year ~ '^[0-9]{2}([0-9]{2})?$'`),
+    check('fee_receipt_series_next', sql`next >= 1`),
+    tenantPolicy('fee_receipt_series'),
+  ],
 )
 
 // --- what is issued --------------------------------------------------------
@@ -232,13 +329,35 @@ export const feeInvoices = pgTable(
     /** Incremented by a supplementary issue, so each posting has its own ref. */
     version: integer().notNull().default(1),
     issuedAt: timestamp('issued_at', { withTimezone: true }).notNull().defaultNow(),
+    /** When each version was issued, version k at index k: what had been invoiced by a given day (P1-03d late fees). */
+    versionsIssuedAt: timestamp('versions_issued_at', { withTimezone: true }).array().notNull().default(sql`ARRAY[now()]`),
+    /**
+     * What the invoice asked for, net of the waivers posted against the term,
+     * after each issue, each waiver change and each void, and when: what was
+     * owed as at a given day (P1-03d late fees). owed_dues[k] is the amount from
+     * owed_at[k] per due date ({"2026-10-17": paise, "undated": paise}), empty
+     * for a void; an instalment's figure is the keys up to its day and 'undated'.
+     */
+    owedAt: timestamp('owed_at', { withTimezone: true }).array().notNull().default(sql`'{}'`),
+    owedDues: jsonb('owed_dues').array().notNull().default(sql`'{}'`),
     issuedBy: text('issued_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
+    /** An invoice issued in error is voided, never deleted (fees 0009). */
+    voidedAt: timestamp('voided_at', { withTimezone: true }),
+    voidedBy: text('voided_by').references(() => users.id, { onDelete: 'set null' }),
+    voidReason: text('void_reason'),
   },
   (t) => [
-    uniqueIndex('fee_invoices_once').on(t.studentId, t.termId),
+    // One live invoice per student and term; a voided one frees them.
+    uniqueIndex('fee_invoices_once').on(t.studentId, t.termId).where(sql`voided_at IS NULL`),
     index('fee_invoices_term').on(t.termId),
     check('fee_invoices_amount', sql`charged_paise > 0`),
+    check('fee_invoices_versions', sql`cardinality(versions_issued_at) = version`),
+    check('fee_invoices_owed', sql`cardinality(owed_at) = cardinality(owed_dues)`),
+    check(
+      'fee_invoices_void_shape',
+      sql`(voided_at IS NULL) = (void_reason IS NULL) AND (void_reason IS NULL OR length(btrim(void_reason)) >= 5)`,
+    ),
     tenantPolicy('fee_invoices'),
   ],
 )
@@ -533,16 +652,22 @@ export const bankAccounts = pgTable(
     ifsc: text().notNull(),
     retiredAt: timestamp('retired_at', { withTimezone: true }),
     createdAt: createdAt(),
+    /** The account's UPI ID (VPA), lower-case; shown to payers as a QR (P1-03c). */
+    upiVpa: text('upi_vpa'),
+    /** A merchant VPA, whose QR may carry the amount due. */
+    upiMerchant: boolean('upi_merchant').notNull().default(false),
   },
   (t) => [
     uniqueIndex('fee_bank_accounts_number').on(t.institutionId, t.accountNumber),
     check('fee_bank_accounts_ifsc', sql`ifsc ~ '^[A-Z]{4}0[A-Z0-9]{6}$'`),
     check('fee_bank_accounts_number_digits', sql`account_number ~ '^[0-9]{6,20}$'`),
+    check('fee_bank_accounts_vpa', sql`upi_vpa IS NULL OR upi_vpa ~ '^[a-z0-9][a-z0-9._-]{1,255}@[a-z][a-z0-9.-]{1,63}$'`),
+    check('fee_bank_accounts_merchant', sql`NOT upi_merchant OR upi_vpa IS NOT NULL`),
     tenantPolicy('fee_bank_accounts'),
   ],
 )
 
-export const transferModeEnum = pgEnum('fee_transfer_mode', ['rtgs', 'neft', 'imps'])
+export const transferModeEnum = pgEnum('fee_transfer_mode', ['rtgs', 'neft', 'imps', 'upi', 'cheque'])
 export const claimStatusEnum = pgEnum('fee_claim_status', ['pending', 'verified', 'rejected'])
 
 /**
@@ -570,6 +695,8 @@ export const transferClaims = pgTable(
     remitterBank: text('remitter_bank').notNull(),
     remitterBranch: text('remitter_branch'),
     remitterIfsc: text('remitter_ifsc'),
+    /** The account number printed on a deposited cheque; set exactly for mode 'cheque'. */
+    drawerAccount: text('drawer_account'),
     accountHolder: text('account_holder').notNull(),
     contactPhone: text('contact_phone').notNull(),
     transferredOn: date('transferred_on').notNull(),
@@ -589,10 +716,18 @@ export const transferClaims = pgTable(
     index('fee_transfer_claims_pending').on(t.institutionId, t.status),
     uniqueIndex('fee_transfer_claims_utr')
       .on(t.institutionId, sql`upper(${t.utr})`)
-      .where(sql`status <> 'rejected'`),
+      .where(sql`status <> 'rejected' AND drawer_account IS NULL`),
+    uniqueIndex('fee_transfer_claims_cheque')
+      .on(t.institutionId, t.remitterIfsc, t.drawerAccount, t.utr)
+      .where(sql`status <> 'rejected' AND drawer_account IS NOT NULL`),
     check('fee_transfer_claims_amount', sql`amount_paise > 0`),
     check('fee_transfer_claims_utr_shape', sql`utr ~ '^[A-Za-z0-9]{6,30}$'`),
     check('fee_transfer_claims_ifsc', sql`remitter_ifsc is null or remitter_ifsc ~ '^[A-Z]{4}0[A-Z0-9]{6}$'`),
+    check('fee_transfer_claims_upi_shape', sql`mode::text <> 'upi' OR utr ~ '^[0-9]{12}$'`),
+    check(
+      'fee_transfer_claims_cheque_shape',
+      sql`(mode::text = 'cheque') = (drawer_account IS NOT NULL) AND (mode::text <> 'cheque' OR (utr ~ '^[0-9]{6}$' AND remitter_ifsc IS NOT NULL AND drawer_account ~ '^[0-9A-Z]{6,20}$'))`,
+    ),
     check('fee_transfer_claims_phone', sql`contact_phone ~ '^[0-9+() -]{7,20}$'`),
     check(
       'fee_transfer_claims_decided',
@@ -648,7 +783,7 @@ export interface DemandLetterContent {
   balancePaise: number
   student: { name: string; rollNo: string | null; registrationNo: string | null; programme: string | null }
   term: { code: string; name: string; startsOn: string; endsOn: string }
-  account: { accountName: string; bankName: string; branch: string; accountNumber: string; ifsc: string } | null
+  account: { accountName: string; bankName: string; branch: string; accountNumber: string; ifsc: string; upiVpa?: string | null } | null
 }
 
 /** Who signs a demand letter, and what it says around the figures. One row; absent is the default. */
@@ -666,6 +801,108 @@ export const letterSettings = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   () => [tenantPolicy('fee_letter_settings')],
+)
+
+// --- credit notes and receipt repairs (P1-03f) ---------------------------------
+
+/**
+ * Which invoice billed which student charge (decision 1122), written when a
+ * positive invoice issue posts. A credit note is attributed through it.
+ * Retained and fixed (fees 0014): a link is evidence of what was billed.
+ */
+export const invoiceStudentCharges = pgTable(
+  'fee_invoice_student_charges',
+  {
+    institutionId: tenantId(),
+    invoiceId: uuid('invoice_id')
+      .notNull()
+      .references(() => feeInvoices.id, { onDelete: 'no action' }),
+    chargeId: uuid('charge_id')
+      .notNull()
+      .references(() => studentCharges.id, { onDelete: 'no action' }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.invoiceId, t.chargeId] }),
+    index('fee_invoice_student_charges_charge').on(t.institutionId, t.chargeId),
+    tenantPolicy('fee_invoice_student_charges'),
+  ],
+)
+
+/**
+ * A noncash correction of one invoiced student charge: Dr fee income, Cr fees
+ * receivable, journal ref `charge-credit:<id>` (decisions 1120, 1125). Final
+ * once written (decision 1144); `postingDate` is the institution's local day
+ * the journal carries, which late fees compare with a student's own cutoff.
+ */
+export const chargeCreditNotes = pgTable(
+  'fee_charge_credit_notes',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    invoiceId: uuid('invoice_id')
+      .notNull()
+      .references(() => feeInvoices.id, { onDelete: 'no action' }),
+    chargeId: uuid('charge_id')
+      .notNull()
+      .references(() => studentCharges.id, { onDelete: 'no action' }),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'no action' }),
+    termId: uuid('term_id')
+      .notNull()
+      .references(() => terms.id, { onDelete: 'no action' }),
+    amountPaise: paise('amount_paise').notNull(),
+    reason: text().notNull(),
+    issuedBy: text('issued_by').references(() => users.id, { onDelete: 'set null' }),
+    issuedAt: timestamp('issued_at', { withTimezone: true }).notNull().defaultNow(),
+    postingDate: date('posting_date', { mode: 'string' }).notNull(),
+    /** Who asked for it when a module credits on its own account (a mess rebate); once per source (NEW-362). */
+    sourceRef: text('source_ref'),
+  },
+  (t) => [
+    uniqueIndex('fee_charge_credit_notes_source_ref')
+      .on(t.institutionId, t.sourceRef)
+      .where(sql`source_ref is not null`),
+    foreignKey({ columns: [t.invoiceId, t.chargeId], foreignColumns: [invoiceStudentCharges.invoiceId, invoiceStudentCharges.chargeId] }).onDelete('no action'),
+    index('fee_charge_credit_notes_charge').on(t.institutionId, t.chargeId),
+    index('fee_charge_credit_notes_term').on(t.institutionId, t.termId, t.studentId, t.postingDate),
+    check('fee_charge_credit_notes_amount', sql`amount_paise > 0 AND amount_paise <= 9007199254740991`),
+    check('fee_charge_credit_notes_reason', sql`length(btrim(reason)) BETWEEN 5 AND 240`),
+    tenantPolicy('fee_charge_credit_notes'),
+  ],
+)
+
+/**
+ * A request to void a receipt whose journal entry was reversed free-hand in
+ * Finance before Fees owned that act (NEW-92, decisions 1131-1136). Two
+ * administrators: the requester and the decider differ. The apply changes the
+ * receipt only; the reversal already in the books is not repeated.
+ */
+export const receiptRepairs = pgTable(
+  'fee_receipt_repairs',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    paymentId: uuid('payment_id')
+      .notNull()
+      .references(() => feePayments.id, { onDelete: 'no action' }),
+    reversalId: uuid('reversal_id').notNull(),
+    requestedBy: text('requested_by').notNull(),
+    requestedAt: timestamp('requested_at', { withTimezone: true }).notNull().defaultNow(),
+    requestReason: text('request_reason').notNull(),
+    decidedBy: text('decided_by'),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    decisionReason: text('decision_reason'),
+    decision: text(),
+  },
+  (t) => [
+    uniqueIndex('fee_receipt_repairs_open').on(t.institutionId, t.paymentId).where(sql`decision IS NULL OR decision = 'applied'`),
+    uniqueIndex('fee_receipt_repairs_reversal').on(t.institutionId, t.reversalId).where(sql`decision IS NULL OR decision = 'applied'`),
+    check('fee_receipt_repairs_request_reason', sql`length(btrim(request_reason)) BETWEEN 5 AND 240`),
+    check('fee_receipt_repairs_decision_reason', sql`length(btrim(decision_reason)) BETWEEN 5 AND 240`),
+    check('fee_receipt_repairs_decision', sql`decision IN ('applied', 'rejected')`),
+    tenantPolicy('fee_receipt_repairs'),
+  ],
 )
 
 // --- one act per idempotency key ---------------------------------------------

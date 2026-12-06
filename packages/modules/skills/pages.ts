@@ -123,14 +123,15 @@ export const pages: PluginPage[] = [
         {
           kind: 'figures',
           figures: [
-            { label: 'Frameworks', value: String(t.frameworks) },
-            { label: 'Live skills', value: String(t.skills) },
-            { label: 'Students judged', value: String(t.students), href: '/m/skills/students' },
+            { id: 'frameworks', label: 'Frameworks', value: String(t.frameworks) },
+            { id: 'live-skills', label: 'Live skills', value: String(t.skills) },
+            { id: 'students-judged', label: 'Students judged', value: String(t.students), href: '/m/skills/students' },
           ],
         },
         { kind: 'note', text: SEPARATE },
         {
           kind: 'chart',
+          id: 'average-level',
           title: 'Average level, self and teacher',
           note: "Each student's latest judgement from each side.",
           type: 'bar',

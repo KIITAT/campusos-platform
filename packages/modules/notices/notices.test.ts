@@ -1,6 +1,6 @@
 import { after, before, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { eq, gte, sql } from 'drizzle-orm'
+import { and, eq, gte, sql } from 'drizzle-orm'
 import { auditLog, authDb, db, institutions, users, withTenant } from '@campusos/db'
 import * as academic from '@campusos/module-academic/api'
 import {
@@ -14,6 +14,7 @@ import {
   noticeView,
   notify,
   publishNotice,
+  preferences,
   readNotice,
   registerNotificationChannel,
   removeAttachment,
@@ -24,6 +25,7 @@ import {
   type Delivery,
 } from './api'
 import { plugin } from './plugin'
+import { authorizeRoute } from '@campusos/module-framework'
 import { noticeAttachments, notices, notificationMandatory, notificationOptOuts, notifications } from './schema'
 
 // The audit trail is append-only (AUD-01): a reset cannot empty it, so each
@@ -303,9 +305,12 @@ test('withdrawing takes the notice and its inbox copies away, and is audited', a
   assert.equal((await board(student(ids.s1))).rows.length, 0)
 
   const trail = await withTenant(inst, (tx) =>
-    tx.select({ action: auditLog.action, reason: auditLog.reason }).from(auditLog).where(gte(auditLog.at, since)),
+    tx
+      .select({ action: auditLog.action, reason: auditLog.reason })
+      .from(auditLog)
+      .where(and(gte(auditLog.at, since), eq(auditLog.action, 'notice.withdrawn'), eq(auditLog.entityId, n.id))),
   )
-  assert.equal(trail[0]!.action, 'notice.withdrawn')
+  assert.equal(trail.length, 1)
   assert.match(trail[0]!.reason!, /wrong cohort/)
 })
 
@@ -332,6 +337,59 @@ test('preferences are per institution', async () => {
 })
 
 // --- preferences, mandatory categories, channels (P1-02) -------------------
+
+test('the member email preference route changes only the signed-in user', async () => {
+  const route = plugin.routes.find((entry) => entry.method === 'POST' && entry.path === '/preferences/email')
+  assert.ok(route, 'the member email preference route is installed')
+  const caller = student(ids.s1)
+  const update = (actor: Actor, input: unknown) => route.handler(actor, new Request('http://localhost/preferences/email', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+  }))
+  assert.equal(authorizeRoute(plugin.manifest, route, 'student'), 'allow')
+  assert.equal(authorizeRoute(plugin.manifest, route, 'pending'), 'deny')
+  const initial = await preferences(caller)
+  assert.equal(initial.emailOptedOut, false)
+  assert.deepEqual(await update(caller, { optedOut: true }), { notice: 'Notification email turned off.' })
+  assert.deepEqual(await preferences(caller), { ...initial, emailOptedOut: true })
+  assert.equal((await preferences(student(ids.s2))).emailOptedOut, false)
+  await assert.rejects(update(caller, { optedOut: false, userId: ids.s2, institutionId: other }))
+  await assert.rejects(update(caller, { optedOut: 'on' }))
+  await assert.rejects(update(A({ id: ids.pending, role: 'pending' }), { optedOut: true }), (e: unknown) => status(e) === 403)
+  await assert.rejects(update({ ...caller, institutionId: other }, { optedOut: true }), saysDb(/row-level security/))
+  assert.deepEqual(await update(caller, { optedOut: 'false' }), { notice: 'Notification email turned on.' })
+  assert.deepEqual(await preferences(caller), initial)
+})
+
+test('notification settings offer only the signed-in member’s email toggle', async () => {
+  const page = plugin.pages!.find((entry) => entry.path === '/preferences')!
+  const route = plugin.routes.find((entry) => entry.method === 'POST' && entry.path === '/preferences/email')!
+  const actor = student(ids.s1)
+  const url = 'http://localhost/m/notices/preferences'
+  const form = async () => {
+    const sections = page.sections(await page.load(actor, new Request(url)))
+    const section = sections.find((entry) => entry.kind === 'form' && entry.path === '/preferences/email')
+    assert.ok(section?.kind === 'form', 'the settings page offers a notification email toggle')
+    return section
+  }
+  const off = await form()
+  assert.equal(off.title, 'Notification email')
+  assert.equal(off.note, 'This setting does not change in-app notifications or sign-in emails.')
+  assert.equal(off.submit, 'Stop notification emails')
+  assert.deepEqual(off.fields.map(({ name, value }) => [name, value]), [['optedOut', 'true']])
+  // The host translates form fields into a JSON request before calling the route.
+  const post = (optedOut: string) => route.handler(actor, new Request(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ optedOut }),
+  }))
+  await post('true')
+  try {
+    const on = await form()
+    assert.equal(on.submit, 'Send notification emails')
+    assert.deepEqual(on.fields.map(({ name, value }) => [name, value]), [['optedOut', 'false']])
+    assert.equal((await preferences(student(ids.s2))).emailOptedOut, false)
+  } finally {
+    await post('false')
+  }
+})
 
 const titlesFor = async (id: string, noticeId: string) =>
   (await inbox(student(id))).items.filter((i) => i.noticeId === noticeId)
@@ -531,4 +589,27 @@ test('readNotice opens a notice that is not on the first page (DATA-01)', async 
   const [row] = (await withTenant(inst, (tx) => tx.execute<{ id: string }>(sql`select id from notices where title = 'N205'`))).rows
   const one = await readNotice(student(ids.s1), row!.id)
   assert.equal(one.title, 'N205')
+})
+
+test('hostel, hostel_safety and library are valid categories', async () => {
+  for (const moduleId of ['hostel', 'hostel_safety', 'library']) {
+    const n = await withTenant(inst, (tx) => notify(tx, inst, { userIds: [ids.s1], moduleId, title: `t-${moduleId}`, body: 'b' }))
+    assert.equal(n, 1)
+  }
+})
+
+test('hostel_safety cannot be muted', async () => {
+  await assert.rejects(
+    () => setPreference(student(ids.s1), { moduleId: 'hostel_safety', muted: true }),
+    (e: unknown) => code(e) === 'category_mandatory' && status(e) === 409,
+  )
+  // A row inserted directly (an older mute, or a hand edit) does not stop delivery.
+  await withTenant(inst, (tx) => tx.insert(notificationOptOuts).values({ institutionId: inst, userId: ids.s1, moduleId: 'hostel_safety' }))
+  const n = await withTenant(inst, (tx) => notify(tx, inst, { userIds: [ids.s1], moduleId: 'hostel_safety', title: 'alert', body: 'b' }))
+  assert.equal(n, 1)
+  const listed = (await preferences(student(ids.s1))).categories.find((c) => c.moduleId === 'hostel_safety')
+  assert.equal(listed?.mandatory, true)
+  // An ordinary category with a mute is still muted.
+  await setPreference(student(ids.s1), { moduleId: 'library', muted: true })
+  assert.equal(await withTenant(inst, (tx) => notify(tx, inst, { userIds: [ids.s1], moduleId: 'library', title: 'x', body: 'b' })), 0)
 })

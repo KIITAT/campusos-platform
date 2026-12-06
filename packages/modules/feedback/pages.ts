@@ -148,9 +148,9 @@ export const pages: PluginPage[] = [
         {
           kind: 'figures',
           figures: [
-            { label: 'Windows open', value: String(f.open) },
-            { label: 'Given in open windows', value: String(f.given) },
-            { label: 'Still owed', value: String(Math.max(0, f.owed - f.given)) },
+            { id: 'windows-open', label: 'Windows open', value: String(f.open) },
+            { id: 'given-in-open-windows', label: 'Given in open windows', value: String(f.given) },
+            { id: 'still-owed', label: 'Still owed', value: String(Math.max(0, f.owed - f.given)) },
           ],
         },
         {

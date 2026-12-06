@@ -183,9 +183,9 @@ export const pages: PluginPage[] = [
         {
           kind: 'figures',
           figures: [
-            { label: 'Open now', value: String(c.open) },
-            { label: 'Drafts', value: String(c.drafts) },
-            { label: 'Students who took one', value: String(c.submissions), hint: 'across every quiz' },
+            { id: 'open-now', label: 'Open now', value: String(c.open) },
+            { id: 'drafts', label: 'Drafts', value: String(c.drafts) },
+            { id: 'students-who-took-one', label: 'Students who took one', value: String(c.submissions), hint: 'across every quiz' },
           ],
         },
         {

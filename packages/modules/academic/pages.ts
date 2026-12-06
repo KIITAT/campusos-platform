@@ -18,6 +18,8 @@ import {
   listWaivers,
   type Actor,
 } from './api'
+import { promotionPage } from './promotion-page'
+import { CATEGORY_LABELS, STUDENT_CATEGORIES } from './schema'
 
 const REGISTRAR = ['institution_admin', 'super_admin'] as const
 const EVERYONE = [
@@ -28,7 +30,7 @@ const EVERYONE = [
   'student',
 ] as const
 
-const PURPOSE_LABEL: Record<string, string> = { privacy_notice: 'Privacy notice', care_self_checks: 'Counselling self-checks', apaar: 'APAAR ID' }
+const PURPOSE_LABEL: Record<string, string> = { privacy_notice: 'Privacy notice', care_self_checks: 'Counselling self-checks', apaar: 'APAAR ID', hostel_presence: 'Hostel presence (library and class status, curfew alerts)' }
 
 const DAYS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
@@ -293,10 +295,12 @@ export const pages: PluginPage[] = [
             label: 'Level',
             kind: 'select',
             options: [
+              { value: 'school', label: 'school class' },
+              { value: 'certificate', label: 'certificate' },
+              { value: 'diploma', label: 'diploma' },
               { value: 'undergraduate', label: 'undergraduate' },
               { value: 'postgraduate', label: 'postgraduate' },
               { value: 'doctoral', label: 'doctoral' },
-              { value: 'diploma', label: 'diploma' },
             ],
           },
           { name: 'durationTerms', label: 'Terms', kind: 'number' },
@@ -451,7 +455,7 @@ export const pages: PluginPage[] = [
         fields: [
           { name: 'programId', label: 'Programme', kind: 'select', options: 'programOptions' },
           { name: 'label', label: 'Label', hint: 'e.g. a, b' },
-          { name: 'admissionYear', label: 'Admission year', kind: 'number' },
+          { name: 'admissionYear', label: 'Admission year', kind: 'number', hint: 'For a school class, the year the session starts (2026 for 2026-27).' },
         ],
       },
       {
@@ -474,7 +478,7 @@ export const pages: PluginPage[] = [
         roles: [...REGISTRAR],
         fields: [
           { name: 'sectionId', label: 'Cohort', kind: 'select', options: 'sectionOptions' },
-          { name: 'userId', label: 'Student' },
+          { name: 'userId', label: 'Student', hint: 'Search by roll number, registration number or name.', lookup: { path: '/record-search' } },
         ],
       },
       {
@@ -835,8 +839,10 @@ export const pages: PluginPage[] = [
               { what: 'Phone', value: profile.phone ?? 'not recorded' },
               { what: 'Address', value: profile.address ?? 'not recorded' },
               { what: 'Emergency contact', value: profile.emergencyContact ?? 'not recorded' },
+              { what: 'House', value: profile.house ?? 'not recorded' },
               { what: 'Date of birth', value: profile.dateOfBirth ?? 'not recorded' },
               { what: 'APAAR ID (as given; not verified with APAAR)', value: profile.apaarId ?? 'not recorded' },
+              { what: 'Category', value: profile.category ? CATEGORY_LABELS[profile.category] : 'not recorded' },
             ]
           : [],
         consentRows: (consents ?? []).map((c) => ({
@@ -960,8 +966,17 @@ export const pages: PluginPage[] = [
                   optional: true,
                   value: (data.profile as { emergencyContact: string | null }).emergencyContact ?? '',
                 },
+                { name: 'house', label: 'House', optional: true, value: (data.profile as { house: string | null }).house ?? '' },
                 { name: 'dateOfBirth', label: 'Date of birth (YYYY-MM-DD)', optional: true, value: (data.profile as { dateOfBirth: string | null }).dateOfBirth ?? '' },
                 { name: 'apaarId', label: 'APAAR ID (12 digits, as given)', optional: true, value: (data.profile as { apaarId: string | null }).apaarId ?? '' },
+                {
+                  name: 'category',
+                  label: 'Category',
+                  kind: 'select' as const,
+                  optional: true,
+                  options: STUDENT_CATEGORIES.map((v) => ({ value: v, label: CATEGORY_LABELS[v] })),
+                  value: (data.profile as { category: string | null }).category ?? '',
+                },
               ],
             },
           ]
@@ -1119,4 +1134,5 @@ export const pages: PluginPage[] = [
       },
     ],
   },
+  promotionPage,
 ]

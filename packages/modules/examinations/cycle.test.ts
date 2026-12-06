@@ -12,15 +12,20 @@ import {
   cancelBacklog,
   cancelEnrolment,
   createExam,
+  decideMarkReview,
   downloadPaper,
   enrol,
   enrolmentList,
   ExamError,
+  enterMarks,
   examStats,
+  finaliseCourse,
   gradeReport,
   gradeReportPdf,
   myExamCycle,
   papersFor,
+  publishExam,
+  reviseMark,
   setExamCycleSettings,
   setWindow,
   studentPerformance,
@@ -41,7 +46,7 @@ let n = 0
 const H = 3600_000
 const iso = (ms: number) => new Date(Date.now() + ms).toISOString()
 
-async function campus() {
+async function campus(school = false) {
   const tag = `${SLUG}${++n}`
   const [i] = await authDb
     .insert(institutions)
@@ -62,7 +67,10 @@ async function campus() {
   const admin: Actor = { id: adm, email: `adm@${tag}.test`, role: 'institution_admin', institutionId: id }
   const a = admin as unknown as academic.Actor
   const dept = await academic.createDepartment(a, { code: 'CSE', name: 'Computing' })
-  const prog = await academic.createProgram(a, { departmentId: dept.id, code: 'BTCS', name: 'B.Tech CSE', level: 'undergraduate', durationTerms: 8 })
+  const prog = await academic.createProgram(a, {
+    departmentId: dept.id, code: school ? 'VI' : 'BTCS', name: school ? 'Class VI' : 'B.Tech CSE',
+    level: school ? 'school' : 'undergraduate', durationTerms: school ? 2 : 8,
+  })
   const past = await academic.createTerm(a, { code: `S${n}`, name: 'Spring', startsOn: '2026-01-05', endsOn: '2026-05-30' })
   const term = await academic.createTerm(a, { code: `A${n}`, name: 'Autumn', startsOn: '2026-07-01', endsOn: '2026-11-30' })
   await academic.setCurrentTerm(a, { termId: term.id })
@@ -98,6 +106,7 @@ async function campus() {
   })
   return {
     id,
+    programId: prog.id,
     admin,
     teacher: { id: t, role: 'faculty', institutionId: id } as Actor,
     otherTeacher: { id: t2, role: 'faculty', institutionId: id } as Actor,
@@ -114,6 +123,19 @@ async function campus() {
 }
 
 const code = (e: unknown) => (e as ExamError).code
+
+test('the July exam cycle omits the retained section from its first day', async () => {
+  const c = await campus(true)
+  const successor = await academic.createSection(c.admin, { programId: c.programId, label: 'A', admissionYear: 2026 })
+  for (const pupil of [c.asha, c.bilal]) await academic.addSectionMember(c.admin, { sectionId: successor.id, userId: pupil.id })
+  await withTenant(c.id, (tx) => tx.execute(sql`update academic_sections set school_promoted_at = '2026-06-30T18:30:00Z'
+    where id = (select section_id from academic_offerings where id = ${c.offDs})`))
+  const cycle = await myExamCycle(c.asha, c.termId)
+  assert.ok(cycle)
+  assert.deepEqual(cycle.classes, [])
+  assert.deepEqual(await enrolmentList(c.admin, c.termId), [])
+})
+
 const enable = (institutionId: string, ...ids: string[]) =>
   authDb
     .insert(institutionModules)
@@ -194,7 +216,7 @@ test('a backlog is a course the record shows failed, booked in its window at its
     bookBacklog(c.asha, { termId: c.termId, courseId: c.maId, bookingType: 'internal' }),
     (e) => code(e) === 'exam_backlog_bookings_once',
   )
-  const charges = await listStudentCharges(c.admin as unknown as FeeActor, c.termId)
+  const charges = (await listStudentCharges(c.admin as unknown as FeeActor, c.termId)).rows
   assert.equal(charges.length, 1)
   assert.equal(charges[0]!.amountPaise, 200_000)
   assert.equal(charges[0]!.sourceId, b.id)
@@ -202,7 +224,7 @@ test('a backlog is a course the record shows failed, booked in its window at its
   // Cancelling takes the fee with it.
   await assert.rejects(cancelBacklog(c.bilal, { bookingId: b.id, reason: 'not mine to cancel' }), (e) => code(e) === 'forbidden')
   await cancelBacklog(c.asha, { bookingId: b.id, reason: 'I will sit it next year' })
-  assert.equal((await listStudentCharges(c.admin as unknown as FeeActor, c.termId))[0]!.state, 'cancelled')
+  assert.equal((await listStudentCharges(c.admin as unknown as FeeActor, c.termId)).rows[0]!.state, 'cancelled')
   await assert.rejects(
     withTenant(c.id, (tx) => tx.update(backlogBookings).set({ bookingType: 'internal' }).where(eq(backlogBookings.id, b.id))),
     (x) => String((x as { cause?: { constraint?: string } }).cause?.constraint) === 'exam_backlog_fixed',
@@ -317,4 +339,27 @@ test('statistics: an exam’s spread and pass rate, and a student beside their c
   const mine = await studentPerformance(c.asha, c.asha.id)
   assert.deepEqual(mine.map((r) => [r.exam, r.percent, r.classMean, r.versus]), [['Quiz', 90, 60, 30]])
   await assert.rejects(studentPerformance(c.asha, c.bilal.id), (e) => code(e) === 'not_your_student')
+})
+
+test('a grade report waits for a revised mark’s course to be finalised again', async () => {
+  const c = await campus()
+  const mid = await createExam(c.admin, { offeringId: c.offDs, name: 'Mid semester', kind: 'midterm', maxMarks: 100, weightPercent: 50 })
+  for (const exam of [mid.id, c.finalDs]) {
+    await enterMarks(c.admin, { examId: exam, marks: [{ studentId: c.asha.id, obtained: 80 }, { studentId: c.bilal.id, obtained: 70 }] })
+    await publishExam(c.admin, { examId: exam })
+  }
+  await finaliseCourse(c.admin, { offeringId: c.offDs })
+  assert.equal((await gradeReport(c.asha, c.asha.id, c.termId)).courses.length, 1)
+
+  const p = await reviseMark(c.teacher, { examId: c.finalDs, studentId: c.asha.id, obtained: 95, expectedRevision: 0, reason: 'a page of the answer book was missed' })
+  // Proposed only: nothing has moved, so the report still prints.
+  assert.equal((await gradeReport(c.asha, c.asha.id, c.termId)).courses.length, 1)
+  await decideMarkReview(c.admin, { requestId: p.requestId, decision: 'approve', reason: 'checked against the script' })
+
+  await assert.rejects(gradeReport(c.asha, c.asha.id, c.termId), (e) => code(e) === 'marks_recompute_required')
+  // Bilal's mark was not revised, and the staff view of the office is held the same way for Asha only.
+  assert.equal((await gradeReport(c.bilal, c.bilal.id, c.termId)).courses.length, 1)
+
+  await finaliseCourse(c.admin, { offeringId: c.offDs, reason: 'corrected after the approved revision' })
+  assert.equal((await gradeReport(c.asha, c.asha.id, c.termId)).courses.length, 1)
 })

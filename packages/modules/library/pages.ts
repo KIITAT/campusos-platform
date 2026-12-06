@@ -3,8 +3,17 @@ import { param, type PluginPage } from '@campusos/module-framework'
 import {
   borrowerStatus,
   catalogue,
+  LibraryError,
   copiesOf,
+  doorCode,
+  encodeQr,
   getSettings,
+  mySessions,
+  occupancy,
+  openSessions,
+  sessionPage,
+  loanPage,
+  titlePage,
   openLoans,
   overdueReport,
   type Actor,
@@ -27,12 +36,13 @@ const loanRow = (l: {
   finePaise: number
   fineWaivedPaise: number
   finePaidAt: string | null
+  fineSettledBy?: string | null
 }) => ({
   ...l,
   who: l.borrowerName ?? l.borrowerEmail,
   owing: l.finePaise - l.fineWaivedPaise,
   late: l.daysOverdue > 0,
-  settled: l.finePaidAt ? 'paid' : l.finePaise > 0 ? 'owing' : '-',
+  settled: l.finePaidAt ? (l.fineSettledBy === 'fee_account' ? 'on fee account' : 'paid') : l.finePaise > 0 ? 'owing' : '-',
 })
 
 export const pages: PluginPage[] = [
@@ -41,15 +51,16 @@ export const pages: PluginPage[] = [
     title: 'Library desk',
     menu: 'Desk',
     roles: [...DESK],
-    async load(actor) {
+    async load(actor, req) {
       const a = actor as Actor
-      const [loans, rules] = await Promise.all([openLoans(a), getSettings(a)])
+      const [loans, rules] = await Promise.all([openLoans(a, loanPage(req, 'loans')), getSettings(a)])
       return {
-        loans: loans.map(loanRow),
+        loans: loans.rows.map(loanRow),
+        loansPage: { total: loans.total, next: loans.next },
         loanDays: rules.loanDays,
         finePerDay: formatPaise(rules.finePerDayPaise),
-        out: loans.length,
-        late: loans.filter((l) => l.daysOverdue > 0).length,
+        out: loans.total,
+        late: loans.late,
       }
     },
     sections: (data) => [
@@ -77,7 +88,7 @@ export const pages: PluginPage[] = [
         title: 'Return',
         note:
           'The fine is worked out on return. Tick the box only if the book did ' +
-          'not come back, or came back unusable.',
+          'not come back, or came back unusable: its replacement cost is then added to the fine.',
         submit: 'Return',
         path: '/loans/return',
         fields: [
@@ -94,6 +105,7 @@ export const pages: PluginPage[] = [
         kind: 'table',
         title: 'Out now',
         rows: 'loans',
+        paging: { data: 'loansPage', sorts: ['due'] },
         empty: 'Nothing out.',
         columns: [
           { key: 'title', label: 'Book' },
@@ -114,11 +126,12 @@ export const pages: PluginPage[] = [
     async load(actor, req) {
       const a = actor as Actor
       const q = param(req, 'q')
-      const rows = await catalogue(a, q)
+      const page = await catalogue(a, q, titlePage(req, 'rows'))
       const titleId = param(req, 'titleId')
       return {
         q: q ?? '',
-        rows: rows.map((r) => ({ ...r, none: r.available === 0 })),
+        rows: page.rows.map((r) => ({ ...r, none: r.available === 0 })),
+        rowsPage: { total: page.total, next: page.next },
         copies: titleId ? await copiesOf(a, titleId) : [],
       }
     },
@@ -141,6 +154,7 @@ export const pages: PluginPage[] = [
       {
         kind: 'table',
         rows: 'rows',
+        paging: { data: 'rowsPage', sorts: ['title'] },
         empty: 'Nothing matches.',
         columns: [
           {
@@ -215,13 +229,14 @@ export const pages: PluginPage[] = [
     title: 'Overdue',
     menu: 'Overdue',
     roles: [...DESK],
-    async load(actor) {
+    async load(actor, req) {
       const a = actor as Actor
-      const report = await overdueReport(a)
+      const report = await overdueReport(a, loanPage(req, 'rows'))
       return {
         rows: report.rows.map(loanRow),
+        rowsPage: { total: report.total, next: report.next },
         total: formatPaise(report.totalAccruedPaise),
-        count: report.rows.length,
+        count: report.total,
       }
     },
     sections: (data) => [
@@ -234,6 +249,7 @@ export const pages: PluginPage[] = [
       {
         kind: 'table',
         rows: 'rows',
+        paging: { data: 'rowsPage', sorts: ['due'] },
         empty: 'Nothing overdue.',
         columns: [
           { key: 'title', label: 'Book' },
@@ -251,7 +267,20 @@ export const pages: PluginPage[] = [
           'open loan would bank a figure that is still rising.',
         submit: 'Mark paid',
         path: '/fines/settle',
-        fields: [{ name: 'loanId', label: 'Loan id' }],
+        fields: [
+          { name: 'loanId', label: 'Loan id' },
+          {
+            name: 'method',
+            label: 'How it was paid',
+            kind: 'select',
+            options: [
+              { value: 'cash', label: 'Cash' },
+              { value: 'upi', label: 'UPI' },
+              { value: 'bank_transfer', label: 'Bank transfer' },
+              { value: 'fee_account', label: 'To the fee account (students; billed with the term)' },
+            ],
+          },
+        ],
       },
       {
         kind: 'form',
@@ -270,6 +299,81 @@ export const pages: PluginPage[] = [
   },
 
   {
+    path: '/door',
+    title: 'Door code',
+    menu: 'Door code',
+    roles: [...DESK],
+    async load(actor) {
+      try {
+        const qr = await doorCode(actor as Actor)
+        return { available: true, code: encodeQr(qr), seconds: Math.max(1, Math.ceil(qr.expiresInMs / 1000)) }
+      } catch (e) {
+        if (e instanceof LibraryError && e.code === 'door_scan_unavailable') return { available: false, code: '', seconds: 0 }
+        throw e
+      }
+    },
+    sections: (data) => [
+      data.available
+        ? {
+            kind: 'qr' as const,
+            title: 'Library door',
+            value: String(data.code),
+            caption: 'Students scan this with the library page on their phone, choosing in or out. It changes every 20 seconds: reload this page for a fresh code.',
+          }
+        : {
+            kind: 'note' as const,
+            text: 'Door scan needs the Attendance module, which is not enabled here. Record entries and exits at the desk on the Inside now page.',
+          },
+    ],
+  },
+
+  {
+    path: '/inside',
+    title: 'Inside now',
+    menu: 'Inside now',
+    roles: [...DESK],
+    async load(actor, req) {
+      const a = actor as Actor
+      const [now, head] = await Promise.all([openSessions(a, sessionPage(req, 'inside')), occupancy(a)])
+      return {
+        inside: now.rows.map((r) => ({ ...r, enteredAt: r.enteredAt.toISOString(), who: r.name, how: r.entryMethod === 'door_qr' ? 'door code' : 'desk' })),
+        insidePage: { total: now.total, next: now.next },
+        count: head.inside,
+      }
+    },
+    sections: (data) => [
+      { kind: 'figures', figures: [{ label: 'Inside now', value: String(data.count) }] },
+      {
+        kind: 'table',
+        title: 'Inside',
+        rows: 'inside',
+        paging: { data: 'insidePage', sorts: ['entered'] },
+        empty: 'Nobody is recorded as inside.',
+        columns: [
+          { key: 'who', label: 'Student' },
+          { key: 'enteredAt', label: 'In', kind: 'when' },
+          { key: 'how', label: 'How' },
+        ],
+      },
+      {
+        kind: 'form',
+        title: 'Record an entry',
+        note: 'For a student without a phone, or when the door code is not used. Allowed at any hour.',
+        submit: 'Enter',
+        path: '/sessions/enter',
+        fields: [{ name: 'studentId', label: 'Student', hint: 'Their id' }],
+      },
+      {
+        kind: 'form',
+        title: 'Record an exit',
+        submit: 'Exit',
+        path: '/sessions/exit',
+        fields: [{ name: 'studentId', label: 'Student', hint: 'Their id' }],
+      },
+    ],
+  },
+
+  {
     path: '/me',
     title: 'My library',
     menu: 'My library',
@@ -277,9 +381,14 @@ export const pages: PluginPage[] = [
     async load(actor) {
       const a = actor as Actor
       const s = await borrowerStatus(a, a.id)
+      const visit = a.role === 'student' ? await mySessions(a) : null
       return {
+        isStudent: a.role === 'student',
+        inside: visit?.inside ?? false,
+        visits: (visit?.rows ?? []).map((r) => ({ ...r, enteredAt: r.enteredAt.toISOString(), how: r.entryMethod === 'door_qr' ? 'door code' : 'desk', out: r.exitedAt ? r.exitedAt.toISOString() : null })),
         open: s.open.map(loanRow),
         history: s.history.map(loanRow),
+        historyCut: s.historyTotal > s.history.length ? `Showing the 100 most recent of ${s.historyTotal}.` : null,
         openCount: s.openCount,
         max: s.maxConcurrentLoans,
         fines: formatPaise(s.outstandingFinePaise),
@@ -290,6 +399,33 @@ export const pages: PluginPage[] = [
       }
     },
     sections: (data) => [
+      ...(data.isStudent
+        ? [
+            { kind: 'note' as const, text: data.inside ? 'You are recorded as inside the library. Check out at the door or the desk before it closes.' : 'You are not recorded as inside the library.' },
+            {
+              kind: 'form' as const,
+              title: 'Check in or out',
+              note: 'Scan the code on the library door, or type it, and choose in or out.',
+              submit: 'Send',
+              path: '/door/scan',
+              fields: [
+                { name: 'code', label: 'Door code' },
+                { name: 'direction', label: 'In or out', kind: 'select' as const, options: [{ value: 'in', label: 'in' }, { value: 'out', label: 'out' }] },
+              ],
+            },
+            {
+              kind: 'table' as const,
+              title: 'Recent visits',
+              rows: 'visits',
+              empty: 'No visits recorded.',
+              columns: [
+                { key: 'enteredAt', label: 'In', kind: 'when' as const },
+                { key: 'out', label: 'Out', kind: 'when' as const },
+                { key: 'how', label: 'How' },
+              ],
+            },
+          ]
+        : []),
       {
         kind: 'figures',
         figures: [
@@ -335,6 +471,7 @@ export const pages: PluginPage[] = [
         path: '/loans/renew',
         fields: [{ name: 'loanId', label: 'Book', kind: 'select', options: 'renewable' }],
       },
+      ...(data.historyCut ? [{ kind: 'note' as const, text: String(data.historyCut) }] : []),
       {
         kind: 'table',
         title: 'Returned',

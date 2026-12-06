@@ -8,12 +8,22 @@ import {
   letterSettingsSchema,
   rejectClaimSchema,
   retireBankAccountSchema,
+  setAccountUpiSchema,
   verifyClaimSchema,
 } from './transfers'
+import { receiptLineSchema } from './statement'
 import {
   aidAssessmentSchema,
   awardScholarshipSchema,
+  bouncePaymentSchema,
+  voidInvoiceSchema,
+  voidPaymentSchema,
+  chargeCreditSchema,
+  receiptRepairDecisionSchema,
+  receiptRepairRequestSchema,
   createFeeItemSchema,
+  createLateFeeSchema,
+  removeLateFeeSchema,
   createScholarshipSchema,
   prorateDropsSchema,
   revokeAwardSchema,
@@ -64,7 +74,23 @@ const keyRefusals = {
   },
 }
 
+const lookup = (summary: string) => ({
+  get: {
+    summary,
+    tags: ['fees'],
+    parameters: [{ name: 'q', in: 'query', required: true, description: 'One to 100 characters', schema: { type: 'string', minLength: 1, maxLength: 100 } }],
+    responses: {
+      '200': { description: 'At most 12 hits: id, title, detail and href (null for a picker)' },
+      '400': { description: 'invalid_search' },
+      '403': { description: 'Forbidden, or the module is not enabled' },
+      '429': { description: 'Too many lookups (120 a minute); see Retry-After' },
+    },
+  },
+})
+
 export const paths = {
+  [`${base}/record-search`]: lookup('Find a fee receipt by its number, old or fiscal-year style (the accounts office)'),
+  [`${base}/student-choices`]: lookup('Find a student by roll, registration or name for a form (the accounts office)'),
   [`${base}/scholarships`]: {
     get: {
       summary: 'The scholarships this institution funds and defines',
@@ -150,9 +176,33 @@ export const paths = {
   ...transfersAndLetters(),
   [`${base}/charges`]: {
     get: {
-      summary: 'Charges on single students -- a backlog paper, a duplicate admit card -- optionally for one term',
+      summary: 'Charges on single students -- a backlog paper, a duplicate admit card -- optionally for one term, newest first, a page at a time',
       tags: ['fees'],
-      responses: { '200': { description: 'OK' }, ...gated },
+      responses: {
+        '200': {
+          description: 'OK',
+          content: json(
+            z.object({
+              rows: z.array(
+                z.object({
+                  id: z.string(),
+                  studentId: z.string(),
+                  student: z.string(),
+                  termId: z.string(),
+                  term: z.string(),
+                  label: z.string(),
+                  amountPaise: z.number().int(),
+                  sourceModule: z.string(),
+                  state: z.enum(['pending', 'invoiced', 'cancelled']),
+                }),
+              ),
+              total: z.number().int(),
+              next: z.string().nullable(),
+            }),
+          ),
+        },
+        ...gated,
+      },
     },
     post: {
       summary: 'Charge one student, billed on their next invoice',
@@ -185,6 +235,37 @@ export const paths = {
         '200': { description: 'Created' },
         ...gated,
         '409': { description: 'That label already exists for the term', content: json(err) },
+      },
+    },
+  },
+
+  [`${base}/late-fees`]: {
+    get: {
+      summary: 'Late-fee rules, optionally for one term',
+      tags: ['fees'],
+      responses: { '200': { description: 'OK' }, ...gated },
+    },
+    post: {
+      summary: 'Charge a flat late fee for an instalment still unpaid this many days after its due date',
+      tags: ['fees'],
+      requestBody: { content: json(createLateFeeSchema) },
+      responses: {
+        '200': { description: 'Created' },
+        ...gated,
+        '404': { description: 'No such term', content: json(err) },
+        '409': { description: 'A rule for those days already exists on the term', content: json(err) },
+      },
+    },
+  },
+  [`${base}/late-fees/remove`]: {
+    post: {
+      summary: 'Remove a late-fee rule; late fees already raised stay',
+      tags: ['fees'],
+      requestBody: { content: json(removeLateFeeSchema) },
+      responses: {
+        '200': { description: 'Removed' },
+        ...gated,
+        '404': { description: 'No such late fee', content: json(err) },
       },
     },
   },
@@ -235,12 +316,83 @@ export const paths = {
     },
   },
 
+  [`${base}/charges/credit`]: {
+    post: {
+      summary: 'Credit an invoiced student charge',
+      description:
+        'A noncash correction of one charge already on the invoice of the student (a hostel or transport stay ' +
+        'ended early, say): Dr fee income, Cr fees receivable, dated the local day of the institution. The charge ' +
+        'stays billed; no money is refunded. Money already paid comes back through a refund against its receipt. ' +
+        'An Idempotency-Key is required.',
+      tags: ['fees'],
+      ...idempotent('credit note'),
+      requestBody: { content: json(chargeCreditSchema) },
+      responses: {
+        '200': { description: 'Credit note issued, or replayed' },
+        ...keyRefusals,
+        '400': { description: 'idempotency_key_required: A request key is required; or invalid input', content: json(err) },
+        '404': { description: 'no_such_charge: No such student charge.', content: json(err) },
+        '409': {
+          description:
+            'charge_not_creditable: This charge cannot be matched to a live invoice.; charge_credit_exceeds_limit: The credit exceeds the remaining amount.; ' +
+            'period_closed; idempotency_key_reused',
+          content: json(err),
+        },
+        ...gated,
+      },
+    },
+  },
+  [`${base}/receipt-repairs`]: {
+    get: {
+      summary: 'Find a receipt to repair, and the repairs waiting for a decision',
+      description:
+        'With an exact receipt number: that receipt as a repair candidate (a live receipt whose entry was reversed free-hand in Finance) ' +
+        'and its pending request. Without: the newest 50 pending requests.',
+      tags: ['fees'],
+      parameters: [{ name: 'receiptNo', in: 'query', required: false, schema: { type: 'string', maxLength: 64 } }],
+      responses: { '200': { description: 'The candidate and the pending requests' }, '400': { description: 'bad_receipt_number', content: json(err) }, ...gated },
+    },
+  },
+  [`${base}/receipt-repairs/request`]: {
+    post: {
+      summary: 'Ask for a legacy reversed receipt to be voided',
+      description: 'Changes nothing but records the request. A different administrator decides it.',
+      tags: ['fees'],
+      requestBody: { content: json(receiptRepairRequestSchema) },
+      responses: {
+        '200': { description: 'Repair requested' },
+        '400': { description: 'Invalid input', content: json(err) },
+        '409': { description: 'receipt_repair_ineligible: This receipt has no eligible legacy reversal.; receipt_repair_closed: This repair request is closed.', content: json(err) },
+        ...gated,
+      },
+    },
+  },
+  [`${base}/receipt-repairs/decide`]: {
+    post: {
+      summary: 'Apply or reject a receipt repair',
+      description:
+        'A different administrator from the requester, who also did not record the receipt, to apply. Applying voids the receipt ' +
+        'row only: the reversal is already in the books, no journal entry is added, and the family is told.',
+      tags: ['fees'],
+      requestBody: { content: json(receiptRepairDecisionSchema) },
+      responses: {
+        ...gated,
+        '200': { description: 'Decided' },
+        '400': { description: 'Invalid input', content: json(err) },
+        '403': { description: 'separation_of_duties: A different administrator must decide this repair.', content: json(err) },
+        '404': { description: 'no_such_receipt_repair: No such receipt repair.', content: json(err) },
+        '409': { description: 'receipt_repair_ineligible; receipt_repair_closed', content: json(err) },
+      },
+    },
+  },
+
   [`${base}/refunds`]: {
     post: {
       summary: 'Return money against the payment it came in on',
       description:
         'The payment itself is never deleted or amended. Never more can go ' +
-        'back than came in, which the database enforces as well as this module.',
+        'back than came in, which the database enforces as well as this module. In a term that carries a credit ' +
+        'note, no more goes back than the student holds in credit (409 refund_exceeds_credit).',
       tags: ['fees'],
       ...idempotent('refund'),
       requestBody: { content: json(refundPaymentSchema) },
@@ -252,6 +404,68 @@ export const paths = {
           content: json(err),
         },
         '404': { description: 'No such payment', content: json(err) },
+        ...gated,
+      },
+    },
+  },
+
+  [`${base}/payments/void`]: {
+    post: {
+      summary: 'Void a receipt recorded by mistake',
+      description:
+        'The receipt stays on record marked void; its journal entry is reversed today in the ' +
+        "institution's zone and the amount is owed again. An administrator who did not record " +
+        'the payment voids it; the student and their guardians are told.',
+      tags: ['fees'],
+      requestBody: { content: json(voidPaymentSchema) },
+      responses: {
+        '200': { description: 'Voided' },
+        '400': { description: 'Invalid input', content: json(err) },
+        '403': { description: 'separation_of_duties: you recorded it; forbidden: not an administrator; or the module is not enabled', content: json(err) },
+        '404': { description: 'no_such_payment', content: json(err) },
+        '409': { description: 'payment_not_live: already void or returned; payment_refunded: refunds stand against it', content: json(err) },
+      },
+    },
+  },
+  [`${base}/payments/bounce`]: {
+    post: {
+      summary: 'Record a cheque returned unpaid by the bank',
+      description:
+        "The receipt stays on record marked returned unpaid; its journal entry is reversed on the bank's " +
+        "date of return and the amount is owed again. The drawer's IFSC and account are required if the " +
+        'receipt lacks them. An optional bounce charge is billed when the term is next issued.',
+      tags: ['fees'],
+      requestBody: { content: json(bouncePaymentSchema) },
+      responses: {
+        '200': { description: 'Marked returned unpaid' },
+        '400': {
+          description: 'not_a_cheque, drawer_required, bounce_before_receipt, future_bounce or bad_charge',
+          content: json(err),
+        },
+        '403': { description: 'separation_of_duties: you recorded it; forbidden; or the module is not enabled', content: json(err) },
+        '404': { description: 'no_such_payment', content: json(err) },
+        '409': { description: 'payment_not_live: already void or returned; payment_refunded: refunds stand against it', content: json(err) },
+      },
+    },
+  },
+
+  [`${base}/invoices/void`]: {
+    post: {
+      summary: "Void a student's invoice for a term, issued in error",
+      description:
+        'For an invoice issued to a student who was not enrolled, for example. Nothing may be paid or ' +
+        'credited against the term. One entry today takes the student back to owing nothing; issuing ' +
+        'the term again bills them afresh if they are enrolled.',
+      tags: ['fees'],
+      requestBody: { content: json(voidInvoiceSchema) },
+      responses: {
+        '200': { description: 'Voided' },
+        '400': { description: 'Invalid input', content: json(err) },
+        '404': { description: 'no_such_invoice: no live invoice for that student and term', content: json(err) },
+        '409': {
+          description: 'invoice_has_payments: money is paid against the term; invoice_has_credits: a term with posted credits: This invoice cannot be voided while its term has posted credits.',
+          content: json(err),
+        },
         ...gated,
       },
     },
@@ -390,10 +604,14 @@ function transfersAndLetters() {
       ...get("The institution's accounts fees are paid into"),
       ...post('Add an account', addBankAccountSchema),
     },
+    [`${base}/bank-accounts/upi`]: post("Set or clear an account's UPI ID", setAccountUpiSchema, 'Payers see its QR; a merchant ID makes the QR carry the amount due.'),
+    [`${base}/statement`]: get('Unmatched credits on the fees bank account, a page at a time', ['q?', 'sort?', 'dir?', 'n?', 'after?']),
+    [`${base}/statement/match`]: post('Match the bank statement to reported payments and payment references', z.object({})),
+    [`${base}/statement/receipt`]: post('Receipt a statement line', receiptLineSchema),
     [`${base}/bank-accounts/retire`]: post('Retire an account', retireBankAccountSchema, 'Claims already made into it stand.'),
     [`${base}/transfers`]: {
-      ...get('Reported transfers, pending first', ['status?']),
-      ...post('Report an RTGS, NEFT or IMPS transfer (the student who made it)', claimTransferSchema, 'A UTR already claimed is refused.'),
+      ...get('Reported payments, pending first, a page at a time', ['status?', 'q?', 'n?', 'after?']),
+      ...post('Report a payment by RTGS, NEFT, IMPS, UPI or a deposited cheque', claimTransferSchema, 'A UTR already claimed is refused.'),
     },
     [`${base}/transfers/mine`]: get("The signed-in student's reported transfers"),
     [`${base}/transfers/verify`]: post(

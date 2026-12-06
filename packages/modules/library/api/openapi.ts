@@ -5,12 +5,14 @@ import {
   borrowerStatusSchema,
   catalogueRowSchema,
   createTitleSchema,
+  enterSchema,
   issueSchema,
   librarySettingsSchema,
   loanRowSchema,
   overdueReportSchema,
   renewSchema,
   returnSchema,
+  scanSchema,
   setCopyStatusSchema,
   settleFineSchema,
   waiveFineSchema,
@@ -23,7 +25,22 @@ const gated = {
   '403': { description: 'Forbidden, or the module is not enabled', content: json(err) },
 }
 
+const lookup = (summary: string) => ({
+  get: {
+    summary,
+    tags: ['library'],
+    parameters: [{ name: 'q', in: 'query', required: true, description: 'One to 100 characters', schema: { type: 'string', minLength: 1, maxLength: 100 } }],
+    responses: {
+      '200': { description: 'At most 12 hits: id, title, detail (the author) and href' },
+      '400': { description: 'invalid_search' },
+      '403': { description: 'Forbidden, or the module is not enabled' },
+      '429': { description: 'Too many lookups (120 a minute); see Retry-After' },
+    },
+  },
+})
+
 export const paths = {
+  [`${base}/record-search`]: lookup('Find a book by title, author or ISBN (the catalogue readers)'),
   [`${base}/titles`]: {
     get: {
       summary: 'Search the catalogue by title, author or ISBN',
@@ -32,7 +49,7 @@ export const paths = {
         'filing cabinet. Counts of total and available copies come back with each row.',
       tags: ['library'],
       responses: {
-        '200': { description: 'OK', content: json(z.array(catalogueRowSchema)) },
+        '200': { description: 'OK', content: json(z.object({ rows: z.array(catalogueRowSchema), total: z.number().int(), next: z.string().nullable() })) },
         ...gated,
       },
     },
@@ -83,10 +100,10 @@ export const paths = {
 
   [`${base}/loans`]: {
     get: {
-      summary: 'Everything currently out, soonest due first',
+      summary: 'Everything currently out, soonest due first, a page at a time',
       tags: ['library'],
       responses: {
-        '200': { description: 'OK', content: json(z.array(loanRowSchema)) },
+        '200': { description: 'OK', content: json(z.object({ rows: z.array(loanRowSchema), total: z.number().int(), next: z.string().nullable(), late: z.number().int() })) },
         ...gated,
       },
     },
@@ -139,25 +156,25 @@ export const paths = {
 
   [`${base}/fines/waive`]: {
     post: {
-      summary: 'Forgive part or all of a fine. Reason mandatory and audited.',
+      summary: 'Forgive part or all of a fine not yet settled. Reason mandatory and audited.',
       tags: ['library'],
       requestBody: { content: json(waiveFineSchema) },
-      responses: { '200': { description: 'Waived' }, ...gated },
+      responses: { '200': { description: 'Waived' }, ...gated, '409': { description: 'Already settled', content: json(err) } },
     },
   },
   [`${base}/fines/settle`]: {
     post: {
-      summary: 'Record a fine paid at the desk',
+      summary: "Record how a fine was paid: cash, UPI, bank transfer, or moved to the student's fee account",
       description:
-        'Deliberately not a Fees charge: Fees is an optional module, and a library that cannot ' +
-        'take a five-rupee fine because the institution did not buy the finance module is a ' +
-        'library that has stopped working.',
+        'Cash posts to cash and UPI or a transfer to the bank, when the institution keeps books. ' +
+        "To the fee account raises a charge on the term running today, billed with the term's fees; " +
+        'the library then posts nothing. A settled fine cannot be waived.',
       tags: ['library'],
       requestBody: { content: json(settleFineSchema) },
       responses: {
         '200': { description: 'Settled' },
         ...gated,
-        '409': { description: 'Already settled', content: json(err) },
+        '409': { description: 'Already settled; or, to the fee account: Fees not enabled, not a student, or no term running', content: json(err) },
       },
     },
   },
@@ -174,7 +191,7 @@ export const paths = {
   },
   [`${base}/overdue`]: {
     get: {
-      summary: 'Loans past their due date, longest overdue first',
+      summary: 'Loans past their due date, longest overdue first, a page at a time; the fine total covers all of them',
       tags: ['library'],
       responses: {
         '200': { description: 'OK', content: json(overdueReportSchema) },
@@ -182,14 +199,58 @@ export const paths = {
       },
     },
   },
+  [`${base}/door/qr`]: {
+    get: {
+      summary: 'The library door code for the screen at the door, rotating every 20 seconds (needs the Attendance module)',
+      tags: ['library'],
+      responses: { '200': { description: 'OK' }, ...gated, '409': { description: 'door_scan_unavailable', content: json(err) } },
+    },
+  },
+  [`${base}/door/scan`]: {
+    post: {
+      summary: 'A student scans the door code to enter or leave. Outside opening hours (less 15 minutes before opening) the answer is library_closed.',
+      tags: ['library'],
+      requestBody: { content: json(scanSchema) },
+      responses: {
+        '200': { description: 'Session opened (idempotent) or closed' },
+        ...gated,
+        '409': { description: 'not_inside, library_closed, door_scan_unavailable, stale_code or invalid_code', content: json(err) },
+      },
+    },
+  },
+  [`${base}/sessions/enter`]: {
+    post: {
+      summary: 'Desk entry: record a student walking in, at any hour. Idempotent while they are inside.',
+      tags: ['library'],
+      requestBody: { content: json(enterSchema) },
+      responses: { '200': { description: 'Session' }, ...gated, '404': { description: 'no_such_student', content: json(err) } },
+    },
+  },
+  [`${base}/sessions/exit`]: {
+    post: {
+      summary: 'Desk exit: record a student leaving',
+      tags: ['library'],
+      requestBody: { content: json(enterSchema) },
+      responses: { '200': { description: 'Session closed' }, ...gated, '409': { description: 'not_inside', content: json(err) } },
+    },
+  },
+  [`${base}/sessions`]: {
+    get: { summary: 'Who is inside now, newest first, a page at a time', tags: ['library'], responses: { '200': { description: 'OK' }, ...gated } },
+  },
+  [`${base}/occupancy`]: {
+    get: { summary: 'How many are inside now', tags: ['library'], responses: { '200': { description: 'OK' }, ...gated } },
+  },
+  [`${base}/sessions/mine`]: {
+    get: { summary: 'A student\'s own recent visits and whether they are inside', tags: ['library'], responses: { '200': { description: 'OK' }, ...gated } },
+  },
   [`${base}/settings`]: {
     get: {
-      summary: 'Circulation rules in force, or the built-in defaults',
+      summary: 'Circulation rules in force, or the built-in defaults, with door hours and presence timings',
       tags: ['library'],
       responses: { '200': { description: 'OK' }, ...gated },
     },
     put: {
-      summary: 'Set the circulation rules',
+      summary: 'Set the circulation rules. Reason mandatory and audited.',
       tags: ['library'],
       requestBody: { content: json(librarySettingsSchema) },
       responses: { '200': { description: 'Saved' }, ...gated },

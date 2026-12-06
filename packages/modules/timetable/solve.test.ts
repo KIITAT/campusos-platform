@@ -83,3 +83,13 @@ test('a real solve in a thread returns what the solver returns', async () => {
   }
   assert.deepEqual(same(await s.result), same(solve(tiny())))
 })
+
+test('two sections may share a period once their only overlap has ended', () => {
+  const input = tiny()
+  input.periods = input.periods.slice(0, 1)
+  input.rooms.push({ ...input.rooms[0]!, id: 'R2' })
+  input.offerings[1]!.sectionId = 'B'
+  for (const need of input.needs) need.blocks = 1
+  assert.equal(solve({ ...input, sectionConflicts: [['A', 'B']] }).unplaced.length, 1)
+  assert.equal(solve({ ...input, sectionConflicts: [] }).unplaced.length, 0)
+})

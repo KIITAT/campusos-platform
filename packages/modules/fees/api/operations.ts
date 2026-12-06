@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, notLike, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, notLike, sql } from 'drizzle-orm'
 import { audit, auditLog, users, withIdempotencyKey, withTenant } from '@campusos/db'
 import * as wf from '@campusos/db/workflow'
 import {
@@ -21,8 +21,11 @@ import {
   feeItems,
   feePayments,
   feeRefunds,
+  chargeCreditNotes,
   feeWaivers,
+  invoiceStudentCharges,
   receiptCounters,
+  receiptSeries,
   studentCharges,
 } from '../schema'
 import {
@@ -36,10 +39,10 @@ import {
   type DuesReport,
   type StudentLedger,
 } from './schemas'
-import { postedOf, postedSql, receivableReport } from './books'
+import { overdueSql, postedOf, postedSql, receivableReport } from './books'
 import { postInvoice, postPayment, postRefund, postWaiverChange } from './posting'
-import { enrolledPrograms, notEnrolled, priceListSql, termRoster } from './enrolment'
-import { checkOtherPerson } from '@campusos/module-finance/api'
+import { notEnrolled, priceListSql, termRoster } from './enrolment'
+import { checkOtherPerson, fiscalShort, localToday, settingsWithin } from '@campusos/module-finance/api'
 import { notify } from '@campusos/module-notices/api'
 
 const MODULE = 'fees'
@@ -82,7 +85,7 @@ export class FeeError extends Error {
   }
 }
 
-const tenantOf = (actor: Actor): string => {
+export const tenantOf = (actor: Actor): string => {
   if (!actor.institutionId) {
     throw new FeeError(400, 'no_institution', 'no institution for this session')
   }
@@ -96,7 +99,7 @@ const isFinance = (r: Role) =>
 /** Waiving money and defining charges is a decision, not a clerk's task. */
 const canWaive = (r: Role) => r === 'institution_admin' || r === 'super_admin'
 
-const requireFinance = (actor: Actor) => {
+export const requireFinance = (actor: Actor) => {
   const tenant = tenantOf(actor)
   if (!isFinance(actor.role)) throw new FeeError(403, 'forbidden', 'not permitted')
   return tenant
@@ -114,12 +117,27 @@ export const requireAdmin = (actor: Actor) => {
 
 type Tx = Parameters<Parameters<typeof withTenant>[1]>[0]
 
+/** The calendar day of a moment, in the institution's own zone. */
+export async function localDayOf(tx: Tx, tenant: string, at: Date): Promise<string> {
+  const s = await settingsWithin(tx, tenant)
+  const res = await tx.execute(sql`select (${at.toISOString()}::timestamptz at time zone ${s.timeZone})::date::text as day`)
+  return String((res.rows[0] as { day: string }).day)
+}
+
+/**
+ * The term's issue lock: issuing, voiding an invoice, granting and revoking a
+ * waiver all take it before they read what they are about to change, so each
+ * sees the others' committed work (one lock, so no order to get wrong).
+ */
+export const lockTermIssue = (tx: Tx, termId: string) =>
+  tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'fees.issue:' + termId}, 0))`)
+
 /** Whether this student's charges for this term have been issued yet. */
 async function invoiceFor(tx: Tx, studentId: string, termId: string) {
   const [row] = await tx
     .select()
     .from(feeInvoices)
-    .where(and(eq(feeInvoices.studentId, studentId), eq(feeInvoices.termId, termId)))
+    .where(and(eq(feeInvoices.studentId, studentId), eq(feeInvoices.termId, termId), isNull(feeInvoices.voidedAt)))
   return row ?? null
 }
 
@@ -147,6 +165,8 @@ export async function createFeeItem(actor: Actor, input: unknown) {
         amountPaise: data.amount,
         proratable: data.proratable,
         dueOn: data.dueOn ? new Date(data.dueOn) : null,
+        admissionYear: data.admissionYear ?? null,
+        category: data.category ?? null,
       })
       .onConflictDoNothing()
       .returning()
@@ -166,6 +186,8 @@ export async function listFeeItems(actor: Actor, termId?: string) {
         label: feeItems.label,
         amountPaise: feeItems.amountPaise,
         dueOn: feeItems.dueOn,
+        admissionYear: feeItems.admissionYear,
+        category: feeItems.category,
         programCode: programs.code,
         programId: feeItems.programId,
         termCode: terms.code,
@@ -175,7 +197,13 @@ export async function listFeeItems(actor: Actor, termId?: string) {
       .innerJoin(programs, eq(programs.id, feeItems.programId))
       .innerJoin(terms, eq(terms.id, feeItems.termId))
       .where(termId ? eq(feeItems.termId, termId) : undefined)
-      .orderBy(asc(programs.code), asc(terms.code), asc(feeItems.label)),
+      .orderBy(
+        asc(programs.code),
+        asc(terms.code),
+        asc(feeItems.label),
+        sql`${feeItems.admissionYear} nulls first`,
+        sql`${feeItems.category} nulls first`,
+      ),
   )
 }
 
@@ -210,12 +238,12 @@ export async function grantWaiver(actor: Actor, input: unknown) {
       .from(feeItems)
       .where(eq(feeItems.id, data.feeItemId))
     if (!item) throw new FeeError(404, 'no_such_item', 'no such charge')
+    await lockTermIssue(tx, item.termId)
 
     // Only a charge the student actually has (ACC-22): an item of a programme
     // they are enrolled in for its term, by the rule that bills them. Anything
     // else would post waiver expense against a debt that was never raised.
-    const enrolled = await enrolledPrograms(tx, data.studentId, item.termId)
-    if (!enrolled.some((p) => p.programId === item.programId)) {
+    if (!(await itemsCharged(tx, data.studentId, item.termId)).includes(data.feeItemId)) {
       throw new FeeError(
         400,
         'item_not_charged',
@@ -305,11 +333,60 @@ export async function grantWaiver(actor: Actor, input: unknown) {
         label: item.label,
         studentName: await nameOf(tx, data.studentId),
       })
+      await noteWaiver(tx, data.studentId, data.feeItemId, data.amount - (existing?.postedPaise ?? 0))
     }
 
     if (g.requestId) await wf.markDone(tx, g.requestId)
     return row!
   })
+}
+
+/**
+ * Notes on each live invoice of these students what it asks for, per due date
+ * and net of the waivers posted against the term (P1-03d): late fees judge an
+ * instalment on what had been scheduled up to its day as at that day, not on
+ * what is owed today. The student's late fees are not instalments and stay out,
+ * as they do in the late-fee run. Read from the price list as it stands, so only
+ * for an issue, where the price list and the invoice agree; a waiver change
+ * goes through noteWaiver.
+ */
+export async function noteOwed(tx: Tx, termId: string, studentIds: string[]) {
+  if (studentIds.length === 0) return
+  await tx.execute(sql`
+    update fee_invoices i
+       set owed_at = array_append(i.owed_at, now()),
+           owed_dues = array_append(i.owed_dues, coalesce(
+             (select jsonb_object_agg(x.k, x.net)
+                from (select coalesce(l.due_on::text, 'undated') as k, sum(l.charged - l.waived)::bigint as net
+                        from (${priceListSql(termId, studentIds)}) l
+                        left join fee_student_charges c on c.id = l.student_charge_id
+                       where l.student_id = i.student_id
+                         and (c.id is null or not (c.source_module = 'fees' and c.source_id like 'late:%'))
+                       group by 1) x), '{}'::jsonb))
+     where i.term_id = ${termId}::uuid and i.voided_at is null
+       and i.student_id = any(array[${sql.join(studentIds.map((s) => sql`${s}`), sql`, `)}]::text[])`)
+}
+
+/**
+ * A waiver granted, revised or revoked moves one line of what the invoice asks
+ * for: the line's due-date key falls by the amount newly posted (negative when
+ * a waiver is taken back), and nothing else changes. The key is not floored at
+ * zero: a waiver above what the invoice asks at that date (a corrected line not
+ * yet issued) leaves it negative, which is what the books say, so that a
+ * revoke restores it exactly (fix verification 5 HIGH 1). Not read from the price
+ * list: a category or batch correction that has not been issued is not owed yet,
+ * whatever a waiver on the corrected line does (fix verification 4 HIGH 1).
+ */
+async function noteWaiver(tx: Tx, studentId: string, feeItemId: string, deltaPaise: number) {
+  await tx.execute(sql`
+    with k as (select coalesce((f.due_on at time zone 'UTC')::date::text, 'undated') as key from fee_items f where f.id = ${feeItemId}::uuid)
+    update fee_invoices i
+       set owed_at = array_append(i.owed_at, now()),
+           owed_dues = array_append(i.owed_dues, coalesce(i.owed_dues[cardinality(i.owed_dues)], '{}'::jsonb)
+             || jsonb_build_object(k.key, coalesce((i.owed_dues[cardinality(i.owed_dues)] ->> k.key)::bigint, 0) - ${deltaPaise}::bigint))
+      from k
+     where i.student_id = ${studentId} and i.voided_at is null
+       and i.term_id = (select f.term_id from fee_items f where f.id = ${feeItemId}::uuid)`)
 }
 
 export async function revokeWaiver(actor: Actor, input: unknown) {
@@ -318,6 +395,14 @@ export async function revokeWaiver(actor: Actor, input: unknown) {
   const data = revokeWaiverSchema.parse(input)
 
   await withTenant(tenant, async (tx) => {
+    const [at] = await tx
+      .select({ termId: feeItems.termId })
+      .from(feeWaivers)
+      .innerJoin(feeItems, eq(feeItems.id, feeWaivers.feeItemId))
+      .where(eq(feeWaivers.id, data.waiverId))
+    if (!at) throw new FeeError(404, 'no_such_waiver', 'no such waiver')
+    await lockTermIssue(tx, at.termId)
+    // Read again under the lock: a void that held it has since changed posted_paise.
     const [row] = await tx
       .select()
       .from(feeWaivers)
@@ -359,30 +444,67 @@ export async function revokeWaiver(actor: Actor, input: unknown) {
     }
 
     await tx.delete(feeWaivers).where(eq(feeWaivers.id, data.waiverId))
+    if (row.postedPaise > 0) await noteWaiver(tx, row.studentId, row.feeItemId, -row.postedPaise)
   })
 }
 
 // --- payments -------------------------------------------------------------
 
 /**
- * Next receipt number for the institution. A counter row updated in the same
- * transaction, not a count of payments: two clerks taking money at once must
- * not be handed the same number, and the row lock makes that impossible.
+ * Next receipt number: one gap-free series per institution and fiscal year
+ * (ACC-30, D15), <prefix>/<fy>/<n>, such as R/2627/000001. The year is that of
+ * the money's date in the institution's zone, which is the year the journal
+ * posts it in. A series row updated in the same transaction, not a count of
+ * payments: two clerks taking money at once must not be handed the same
+ * number, and the row lock makes that impossible. The prefix is still the old
+ * counter's; its own count is no longer used. Receipts issued before keep
+ * their R-000001 numbers.
  */
-async function nextReceiptNo(tx: Tx, tenant: string): Promise<string> {
-  await tx
-    .insert(receiptCounters)
-    .values({ institutionId: tenant })
-    .onConflictDoNothing()
-
-  const [row] = await tx
-    .update(receiptCounters)
-    .set({ next: sql`${receiptCounters.next} + 1` })
+async function nextReceiptNo(tx: Tx, tenant: string, day: string): Promise<string> {
+  const [counter] = await tx
+    .select({ prefix: receiptCounters.prefix })
+    .from(receiptCounters)
     .where(eq(receiptCounters.institutionId, tenant))
-    .returning({ prefix: receiptCounters.prefix, next: receiptCounters.next })
+  const prefix = counter?.prefix ?? 'R'
+  const { short } = await fiscalShort(tx, tenant, day)
+
+  await tx.insert(receiptSeries).values({ institutionId: tenant, fiscalYear: short }).onConflictDoNothing()
+  const [row] = await tx
+    .update(receiptSeries)
+    .set({ next: sql`${receiptSeries.next} + 1` })
+    .where(and(eq(receiptSeries.institutionId, tenant), eq(receiptSeries.fiscalYear, short)))
+    .returning({ next: receiptSeries.next })
 
   // `next` comes back already incremented, so the number issued is one less.
-  return `${row!.prefix}-${String(row!.next - 1).padStart(6, '0')}`
+  return `${prefix}/${short}/${String(row!.next - 1).padStart(6, '0')}`
+}
+
+/** A browser's clock may run a little ahead; five minutes is allowed (D18). */
+const FUTURE_SKEW_MS = 300_000
+
+/**
+ * Taking more than is due for the term needs saying so (LOW-03, D19). Due is
+ * the balance plus what today's price list has not yet invoiced, so a school
+ * may take fees before issuing the term. A check, not a lock: two payments at
+ * once may together go past it.
+ */
+async function assertWithinDue(tx: Tx, studentId: string, termId: string, amountPaise: number) {
+  const [row] = (await tx.execute(sql`select * from (${postedSql({ termId, studentId })}) p`)).rows
+  const p = postedOf(row as Record<string, unknown> | undefined)
+  const [l] = (
+    await tx.execute(sql`
+      select coalesce(sum(charged), 0)::bigint as listed, coalesce(sum(unposted_waived), 0)::bigint as unposted
+        from (${priceListSql(termId, [studentId])}) l`)
+  ).rows as { listed: string | number; unposted: string | number }[]
+  const notYet = Math.max(0, Number(l?.listed ?? 0) - Number(l?.unposted ?? 0) - p.invoicedPaise)
+  const due = Math.max(0, p.balancePaise + notYet)
+  if (amountPaise > due) {
+    throw new FeeError(
+      409,
+      'exceeds_outstanding',
+      `${rupees(amountPaise)} is more than the ${rupees(due)} due for this term. Tick "Record the excess as an advance" to record it anyway.`,
+    )
+  }
 }
 
 /**
@@ -392,6 +514,13 @@ async function nextReceiptNo(tx: Tx, tenant: string): Promise<string> {
  * number above all -- so a form submitted twice waits for the first
  * submission and is answered with its receipt, and the series keeps no gap.
  */
+/**
+ * What a payment key is hashed on. allowAdvance joined the request after keys
+ * were being kept, so an unticked box stays out of the hash: a retry of a
+ * payment recorded before the upgrade must still match its stored fingerprint.
+ */
+const fingerprint = (d: ReturnType<typeof recordPaymentSchema.parse>) => (d.allowAdvance ? d : { ...d, allowAdvance: undefined })
+
 export async function recordPayment(actor: Actor, input: unknown) {
   const tenant = requireFinance(actor)
   const data = recordPaymentSchema.parse(input)
@@ -399,9 +528,12 @@ export async function recordPayment(actor: Actor, input: unknown) {
     const { value, replayed } = await withIdempotencyKey(
       tx,
       feeIdempotencyKeys,
-      { institutionId: tenant, actorId: actor.id, operation: 'payment', key: actor.idempotencyKey, request: data },
-      () =>
-        recordPaymentWithin(tx, tenant, actor, {
+      { institutionId: tenant, actorId: actor.id, operation: 'payment', key: actor.idempotencyKey, request: fingerprint(data) },
+      async () => {
+        // With a void, an issue run and an award: nothing is paid or credited while one reads.
+        await lockTermIssue(tx, data.termId)
+        if (!data.allowAdvance) await assertWithinDue(tx, data.studentId, data.termId, data.amount)
+        return recordPaymentWithin(tx, tenant, actor, {
           studentId: data.studentId,
           termId: data.termId,
           amountPaise: data.amount,
@@ -409,7 +541,10 @@ export async function recordPayment(actor: Actor, input: unknown) {
           reference: data.reference ?? null,
           receivedAt: data.receivedAt ? new Date(data.receivedAt) : new Date(),
           notes: data.notes ?? null,
-        }),
+          drawerIfsc: data.drawerIfsc ?? null,
+          drawerAccount: data.drawerAccount ?? null,
+        })
+      },
       async (id) => (await tx.select().from(feePayments).where(eq(feePayments.id, id)))[0],
     )
     return replayed
@@ -426,6 +561,9 @@ export interface PaymentInput {
   reference: string | null
   receivedAt: Date
   notes: string | null
+  /** A cheque's drawer, as printed on it (D16). */
+  drawerIfsc?: string | null
+  drawerAccount?: string | null
 }
 
 /**
@@ -444,9 +582,25 @@ export async function recordPaymentWithin(tx: Tx, tenant: string, actor: Actor, 
     throw new FeeError(400, 'not_a_student', 'fees are recorded against students')
   }
 
+  // No receipt for money that has not arrived yet (LOW-03, D18).
+  if (data.receivedAt.getTime() > Date.now() + FUTURE_SKEW_MS) {
+    throw new FeeError(400, 'future_receipt', 'a receipt cannot be dated in the future')
+  }
+
+  // A cheque's drawer, both or neither, and only on a cheque (D16).
+  const ifsc = data.drawerIfsc ?? null
+  const account = data.drawerAccount ?? null
+  if ((ifsc === null) !== (account === null)) {
+    throw new FeeError(400, 'drawer_incomplete', 'give both the IFSC and the account number, or neither')
+  }
+  if (ifsc !== null && data.method !== 'cheque') {
+    throw new FeeError(400, 'drawer_not_cheque', 'drawer details belong to a cheque')
+  }
+
   // A UTR already receipted -- typed twice, or typed once and now arriving as
   // the student's verified claim -- is refused before it takes a receipt
   // number. The unique index is what holds when two requests race past this.
+  // A voided receipt no longer holds its UTR (D17).
   const reference = data.reference?.trim() || null
   if (reference && onePerReference(data.method)) {
     const [prior] = await tx
@@ -454,6 +608,7 @@ export async function recordPaymentWithin(tx: Tx, tenant: string, actor: Actor, 
       .from(feePayments)
       .where(
         and(
+          eq(feePayments.status, 'live'),
           inArray(feePayments.method, [...ONE_RECEIPT_PER_REFERENCE]),
           sql`${feePayments.reference} is not null and btrim(${feePayments.reference}) <> ''`,
           sql`upper(btrim(${feePayments.reference})) = upper(${reference})`,
@@ -464,7 +619,39 @@ export async function recordPaymentWithin(tx: Tx, tenant: string, actor: Actor, 
     }
   }
 
-  const receiptNo = await nextReceiptNo(tx, tenant)
+  // A cheque is receipted once per drawer IFSC, account and number while it
+  // is live; a returned cheque presented again can be receipted again (D16).
+  if (reference && ifsc && account && data.method === 'cheque') {
+    const [prior] = await tx
+      .select({ receiptNo: feePayments.receiptNo })
+      .from(feePayments)
+      .where(
+        and(
+          eq(feePayments.status, 'live'),
+          eq(feePayments.method, 'cheque'),
+          eq(feePayments.drawerIfsc, ifsc),
+          eq(feePayments.drawerAccount, account),
+          sql`upper(btrim(${feePayments.reference})) = upper(${reference})`,
+        ),
+      )
+    if (prior) {
+      throw new FeeError(409, 'duplicate_cheque', `cheque ${reference} on ${ifsc} ${account} is already receipted as ${prior.receiptNo}`)
+    }
+  }
+
+  // The accounting day, worked out once: the receipt's year, the day it prints and
+  // the journal's posting day all come from it, whatever the zone does meanwhile.
+  const day = await localDayOf(tx, tenant, data.receivedAt)
+  const receiptNo = await nextReceiptNo(tx, tenant, day)
+
+  // The fee heads as they stand now, printed on the receipt and kept (ACC-30, D20).
+  const breakup = {
+    heads: (await chargesFor(tx, data.studentId, data.termId)).map((h) => ({
+      label: h.label,
+      chargedPaise: h.chargedPaise,
+      waivedPaise: h.waivedPaise ?? 0,
+    })),
+  }
 
   let row: typeof feePayments.$inferSelect | undefined
   try {
@@ -481,11 +668,17 @@ export async function recordPaymentWithin(tx: Tx, tenant: string, actor: Actor, 
         recordedBy: actor.id,
         receiptNo,
         notes: data.notes,
+        drawerIfsc: ifsc,
+        drawerAccount: account,
+        breakup,
       })
       .returning()
   } catch (e) {
     if (constraintOf(e) === 'fee_payments_reference') {
       throw new FeeError(409, 'duplicate_reference', `${reference} has just been receipted by another request`)
+    }
+    if (constraintOf(e) === 'fee_payments_cheque') {
+      throw new FeeError(409, 'duplicate_cheque', `cheque ${reference} has just been receipted by another request`)
     }
     throw e
   }
@@ -506,6 +699,8 @@ export async function recordPaymentWithin(tx: Tx, tenant: string, actor: Actor, 
       amountPaise: data.amountPaise,
       method: data.method,
       reference,
+      drawerIfsc: ifsc,
+      drawerAccount: account,
     },
   })
 
@@ -517,7 +712,7 @@ export async function recordPaymentWithin(tx: Tx, tenant: string, actor: Actor, 
   // and not an accounting event: the entry the student's receipt describes
   // happened when the money changed hands. A cheque that bounces is a
   // reversing entry, which is what the journal is for.
-  await postPayment(tx, tenant, actor.id, row!)
+  await postPayment(tx, tenant, actor.id, row!, day)
 
   return row!
 }
@@ -525,7 +720,7 @@ export async function recordPaymentWithin(tx: Tx, tenant: string, actor: Actor, 
 /** Students per transaction when a term is issued (REL-09, decision 528). */
 export const ISSUE_CHUNK = 500
 
-interface IssuedInvoice {
+export interface IssuedInvoice {
   studentId: string
   studentName: string | null
   invoiceId: string
@@ -600,16 +795,17 @@ async function issueChunk(
   termCode: string,
   students: { studentId: string; studentName: string | null }[],
 ) {
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'fees.issue:' + termId}, 0))`)
+  await lockTermIssue(tx, termId)
 
   const ids = students.map((s) => s.studentId)
   const lines = (await tx.execute(priceListSql(termId, ids))).rows as Record<string, unknown>[]
-  const priced = new Map<string, { listed: number; unposted: number; freshWaivers: string[] }>()
+  const priced = new Map<string, { listed: number; unposted: number; freshWaivers: string[]; chargeIds: string[] }>()
   for (const l of lines) {
-    const g = priced.get(String(l.student_id)) ?? { listed: 0, unposted: 0, freshWaivers: [] }
+    const g = priced.get(String(l.student_id)) ?? { listed: 0, unposted: 0, freshWaivers: [], chargeIds: [] }
     g.listed += Number(l.charged)
     g.unposted += Number(l.unposted_waived)
     if (l.waiver_id && Number(l.unposted_waived) > 0) g.freshWaivers.push(String(l.waiver_id))
+    if (l.student_charge_id != null) g.chargeIds.push(String(l.student_charge_id))
     priced.set(String(l.student_id), g)
   }
 
@@ -623,7 +819,7 @@ async function issueChunk(
           version: feeInvoices.version,
         })
         .from(feeInvoices)
-        .where(and(eq(feeInvoices.termId, termId), inArray(feeInvoices.studentId, ids)))
+        .where(and(eq(feeInvoices.termId, termId), inArray(feeInvoices.studentId, ids), isNull(feeInvoices.voidedAt)))
     ).map((i) => [i.studentId, i]),
   )
 
@@ -659,7 +855,10 @@ async function issueChunk(
       )[0]!.id
 
     if (invoice) {
-      await tx.update(feeInvoices).set({ chargedPaise: listed, version }).where(eq(feeInvoices.id, invoice.id))
+      await tx
+        .update(feeInvoices)
+        .set({ chargedPaise: listed, version, versionsIssuedAt: sql`array_append(${feeInvoices.versionsIssuedAt}, now())` })
+        .where(eq(feeInvoices.id, invoice.id))
     }
 
     // Waivers the books have not been told about: everything granted before
@@ -693,19 +892,24 @@ async function issueChunk(
 
   if (issued.length > 0) {
     const issuedIds = issued.map((i) => i.studentId)
-    // The student's own charges are in the books now: from here they are
-    // waived or refunded, not cancelled.
-    await tx
-      .update(studentCharges)
-      .set({ invoicedAt: new Date() })
-      .where(
-        and(
-          eq(studentCharges.termId, termId),
-          inArray(studentCharges.studentId, issuedIds),
-          isNull(studentCharges.cancelledAt),
-          isNull(studentCharges.invoicedAt),
-        ),
-      )
+    await noteOwed(tx, termId, issuedIds)
+    // The student's own charges this run priced are in the books now: from
+    // here they are waived or refunded, not cancelled. Only those (NEW-91): a
+    // charge raised while the chunk ran was not billed and stays cancellable.
+    const chargeIds = issuedIds.flatMap((s) => priced.get(s)?.chargeIds ?? [])
+    if (chargeIds.length > 0) {
+      await tx
+        .update(studentCharges)
+        .set({ invoicedAt: new Date() })
+        .where(
+          and(
+            inArray(studentCharges.id, chargeIds),
+            isNull(studentCharges.cancelledAt),
+            isNull(studentCharges.invoicedAt),
+          ),
+        )
+    }
+    await linkInvoiceChargesWithin(tx, tenant, issued, priced)
     await notify(tx, tenant, {
       userIds: issuedIds,
       moduleId: 'fees',
@@ -717,6 +921,48 @@ async function issueChunk(
   }
 
   return { issued, unchanged }
+}
+
+/**
+ * Which invoice billed which of the student's own charges (P1-03f, decision
+ * 1122): one row per charge each issued invoice priced, older stamped charges
+ * carried again included. A credit note is attributed through it. Only charges
+ * that now carry the stamp and are not cancelled are linked: one cancelled
+ * while the chunk ran was not billed (NEW-91), and the table refuses it.
+ */
+export async function linkInvoiceChargesWithin(
+  tx: Tx,
+  tenant: string,
+  issued: IssuedInvoice[],
+  priced: ReadonlyMap<string, { chargeIds: string[] }>,
+): Promise<void> {
+  const pairs = issued.flatMap((i) => (priced.get(i.studentId)?.chargeIds ?? []).map((chargeId) => ({ invoiceId: i.invoiceId, chargeId })))
+  if (pairs.length === 0) return
+  const billed = new Set(
+    (
+      await tx
+        .select({ id: studentCharges.id })
+        .from(studentCharges)
+        .where(and(inArray(studentCharges.id, [...new Set(pairs.map((p) => p.chargeId))]), isNotNull(studentCharges.invoicedAt), isNull(studentCharges.cancelledAt)))
+    ).map((r) => r.id),
+  )
+  const rows = pairs.filter((p) => billed.has(p.chargeId)).map((p) => ({ institutionId: tenant, ...p }))
+  if (rows.length > 0) await tx.insert(invoiceStudentCharges).values(rows).onConflictDoNothing()
+}
+
+/**
+ * One student's charges for one term, issued in the caller's transaction
+ * (P1-12a): an admission and its fee invoice commit together or not at all.
+ * The same chunk as a term run, under the same term lock, so a later run
+ * sees this invoice and posts only a difference. Null when nothing new is owed.
+ */
+export async function issueStudentWithin(tx: Tx, actor: Actor, termId: string, studentId: string): Promise<IssuedInvoice | null> {
+  const tenant = requireAdmin(actor)
+  const [term] = await tx.select({ code: terms.code }).from(terms).where(eq(terms.id, termId))
+  if (!term) throw new FeeError(404, 'no_such_term', 'no such term')
+  const roster = await termRoster(tx, termId, studentId)
+  const { issued } = await issueChunk(tx, tenant, actor, termId, term.code, roster)
+  return issued[0] ?? null
 }
 
 export async function listInvoices(actor: Actor, termId: string, page = invoicePage(new Request('https://x/'), '')) {
@@ -736,13 +982,13 @@ export async function listInvoices(actor: Actor, termId: string, page = invoiceP
       })
       .from(feeInvoices)
       .innerJoin(users, eq(users.id, feeInvoices.studentId))
-      .where(and(eq(feeInvoices.termId, termId), keyset(keys, page)))
+      .where(and(eq(feeInvoices.termId, termId), isNull(feeInvoices.voidedAt), keyset(keys, page)))
       .orderBy(...orderKeys(keys, page.dir))
       .limit(page.limit + 1)
     const [count] = await tx
       .select({ n: sql<number>`count(*)::int` })
       .from(feeInvoices)
-      .where(eq(feeInvoices.termId, termId))
+      .where(and(eq(feeInvoices.termId, termId), isNull(feeInvoices.voidedAt)))
     return finishPage(rows, page, Number(count!.n))
   })
 }
@@ -777,11 +1023,19 @@ export async function refundPayment(actor: Actor, input: unknown) {
 type RefundInput = ReturnType<typeof refundPaymentSchema.parse>
 
 async function refundWithin(tx: Tx, tenant: string, actor: Actor, data: RefundInput) {
+  // The term's issue lock first, as a payment and a credit take it: two refunds of one student's credit, against two receipts, take turns.
+  const [seen] = await tx.select({ termId: feePayments.termId }).from(feePayments).where(eq(feePayments.id, data.paymentId))
+  if (seen) await lockTermIssue(tx, seen.termId)
+  // Locked: a refund and a void of one receipt take turns (D7).
   const [payment] = await tx
     .select()
     .from(feePayments)
     .where(eq(feePayments.id, data.paymentId))
+    .for('update')
   if (!payment) throw new FeeError(404, 'no_such_payment', 'no such payment')
+  if (payment.status !== 'live') {
+    throw new FeeError(409, 'payment_not_live', `receipt ${payment.receiptNo} is void or returned unpaid`)
+  }
   if ((await checkOtherPerson(tx, actor, tenant, { creatorId: payment.recordedBy, act: 'refund', moduleId: MODULE, entity: 'fee_payments', entityId: payment.id })) === 'refused') {
     throw new FeeError(403, 'separation_of_duties', 'you recorded this payment, so someone else must refund it')
   }
@@ -798,6 +1052,18 @@ async function refundWithin(tx: Tx, tenant: string, actor: Actor, data: RefundIn
       'refund_exceeds_payment',
       `receipt ${payment.receiptNo} has ${payment.amountPaise - already} paise left to refund`,
     )
+  }
+
+  // Where the term carries a credit note (P1-03f review), money goes back only as far as the student holds credit: the note
+  // leaves an overpayment, and that overpayment is not refunded twice, whichever receipt it is refunded against. A refund of
+  // a receipt in a term with no note keeps its old rule (the debt comes back on), which the office relies on.
+  const [noted] = (await tx.execute(sql`select 1 from fee_charge_credit_notes where student_id = ${payment.studentId} and term_id = ${payment.termId}::uuid limit 1`)).rows
+  if (noted) {
+    const [posted] = (await tx.execute(sql`select * from (${postedSql({ termId: payment.termId, studentId: payment.studentId })}) p`)).rows
+    const held = Math.max(0, -postedOf(posted as Record<string, unknown> | undefined).balancePaise)
+    if (data.amount > held) {
+      throw new FeeError(409, 'refund_exceeds_credit', `the student holds ${rupees(held)} of credit for this term, which is all that can be refunded`)
+    }
   }
 
   const [row] = await tx
@@ -856,7 +1122,11 @@ export async function reconcilePayment(actor: Actor, input: unknown) {
       .select()
       .from(feePayments)
       .where(eq(feePayments.id, data.paymentId))
+      .for('update')
     if (!row) throw new FeeError(404, 'no_such_payment', 'no such payment')
+    if (row.status !== 'live') {
+      throw new FeeError(409, 'payment_not_live', `receipt ${row.receiptNo} is void or returned unpaid`)
+    }
     if (row.reconciledAt) {
       throw new FeeError(409, 'already_reconciled', 'that payment is already reconciled')
     }
@@ -909,12 +1179,21 @@ export async function paymentTrail(actor: Actor, paymentId: string) {
 
 // --- reads ----------------------------------------------------------------
 
+/** The fee items one student is charged for in a term: the price list's pick (ACC-21). */
+async function itemsCharged(tx: Tx, studentId: string, termId: string): Promise<string[]> {
+  const rows = (
+    await tx.execute(sql`select fee_item_id from (${priceListSql(termId, [studentId])}) l where fee_item_id is not null`)
+  ).rows as { fee_item_id: string }[]
+  return rows.map((r) => String(r.fee_item_id))
+}
+
 /**
- * Charges applying to one student in one term: the fee items of the
- * programmes they are enrolled in for it (ACC-19), and their own charges.
+ * Charges applying to one student in one term: the fee items the price list
+ * picks for them (the programmes they are enrolled in, ACC-19; the most
+ * specific line of each label, ACC-21), and their own charges.
  */
-async function chargesFor(tx: Tx, studentId: string, termId: string) {
-  const progs = await enrolledPrograms(tx, studentId, termId)
+export async function chargesFor(tx: Tx, studentId: string, termId: string) {
+  const ids = await itemsCharged(tx, studentId, termId)
 
   // Charges on this student alone -- a backlog paper -- whatever programme
   // they read, billed beside the programme's own lines.
@@ -939,15 +1218,17 @@ async function chargesFor(tx: Tx, studentId: string, termId: string) {
     waivedPaise: null as number | null,
     waiverReason: null as string | null,
     postedPaise: null as number | null,
+    dueOn: null as string | null,
   }))
 
-  if (progs.length === 0) return own
+  if (ids.length === 0) return own
 
   const items = await tx
     .select({
       feeItemId: feeItems.id,
       label: feeItems.label,
       chargedPaise: feeItems.amountPaise,
+      dueOn: feeItems.dueOn,
       waiverId: feeWaivers.id,
       waivedPaise: feeWaivers.amountPaise,
       waiverReason: feeWaivers.reason,
@@ -958,14 +1239,28 @@ async function chargesFor(tx: Tx, studentId: string, termId: string) {
       feeWaivers,
       and(eq(feeWaivers.feeItemId, feeItems.id), eq(feeWaivers.studentId, studentId)),
     )
-    .where(
-      and(
-        eq(feeItems.termId, termId),
-        inArray(feeItems.programId, progs.map((p) => p.programId)),
-      ),
-    )
+    .where(inArray(feeItems.id, ids))
     .orderBy(asc(feeItems.label))
-  return [...items.map((i) => ({ ...i, feeItemId: i.feeItemId as string | null, studentChargeId: null as string | null })), ...own]
+  return [
+    ...items.map((i) => ({
+      ...i,
+      feeItemId: i.feeItemId as string | null,
+      studentChargeId: null as string | null,
+      dueOn: i.dueOn ? i.dueOn.toISOString().slice(0, 10) : (null as string | null),
+    })),
+    ...own,
+  ]
+}
+
+/** The credit notes of one student for one term, newest first, for their ledger (decision 1141): no reason, no approver. */
+async function chargeCreditNotesOf(tx: Tx, studentId: string, termId: string) {
+  const rows = await tx
+    .select({ id: chargeCreditNotes.id, label: studentCharges.label, amountPaise: chargeCreditNotes.amountPaise, issuedAt: chargeCreditNotes.issuedAt })
+    .from(chargeCreditNotes)
+    .innerJoin(studentCharges, eq(studentCharges.id, chargeCreditNotes.chargeId))
+    .where(and(eq(chargeCreditNotes.studentId, studentId), eq(chargeCreditNotes.termId, termId)))
+    .orderBy(desc(chargeCreditNotes.postingDate), desc(chargeCreditNotes.id))
+  return rows.map((r) => ({ id: r.id, chargeLabel: r.label, amountPaise: r.amountPaise, issuedAt: r.issuedAt.toISOString() }))
 }
 
 export async function studentLedger(
@@ -1004,6 +1299,8 @@ export async function studentLedger(
     const listed = charges.reduce((n, c) => n + c.chargedPaise, 0)
     const unposted = charges.reduce((n, c) => n + Math.max(0, (c.waivedPaise ?? 0) - (c.postedPaise ?? 0)), 0)
     const payablePaise = p.invoicedPaise - p.waivedPaise - p.creditedPaise
+    const today = await localToday(tx, tenant)
+    const [od] = (await tx.execute(overdueSql(termId, studentId, today))).rows as { overdue_paise: string | number }[]
 
     return {
       studentId,
@@ -1018,6 +1315,7 @@ export async function studentLedger(
         waivedPaise: c.waivedPaise ?? 0,
         waiverId: c.waiverId,
         waiverReason: c.waiverReason,
+        dueOn: c.dueOn,
       })),
       payments: payments.map((p) => ({
         id: p.id,
@@ -1027,6 +1325,7 @@ export async function studentLedger(
         reference: p.reference,
         receivedAt: p.receivedAt.toISOString(),
         reconciledAt: p.reconciledAt?.toISOString() ?? null,
+        status: p.status,
       })),
       chargedPaise: p.invoicedPaise,
       waivedPaise: p.waivedPaise,
@@ -1039,7 +1338,9 @@ export async function studentLedger(
       outstandingPaise: Math.max(0, p.balancePaise),
       overpaidPaise: Math.max(0, -p.balancePaise),
       notYetInvoicedPaise: Math.max(0, listed - unposted - p.invoicedPaise),
+      overduePaise: Number(od?.overdue_paise ?? 0),
       invoicedAt: invoice?.issuedAt.toISOString() ?? null,
+      creditNotes: await chargeCreditNotesOf(tx, studentId, termId),
     }
   })
 }
@@ -1074,10 +1375,12 @@ export async function duesReport(
       .from(terms)
       .where(eq(terms.id, termId))
     if (!term) throw new FeeError(404, 'no_such_term', 'no such term')
+    const today = await localToday(tx, tenant)
 
     const cte = sql`
       with posted as (${postedSql({ termId })}),
-      listed as (select student_id, sum(charged)::bigint as listed_paise, sum(unposted_waived)::bigint as unposted_paise
+      listed as (select student_id, sum(charged)::bigint as listed_paise, sum(unposted_waived)::bigint as unposted_paise,
+                     coalesce(sum(charged - waived) filter (where due_on is null or due_on < ${today}::date), 0)::bigint as scheduled_paise
                    from (${priceListSql(termId, null)}) l group by student_id),
       d as (
         select coalesce(p.student_id, l.student_id) as student_id,
@@ -1088,7 +1391,10 @@ export async function duesReport(
                coalesce(p.unreconciled_paise, 0) as unreconciled_paise,
                greatest(coalesce(p.balance_paise, 0), 0) as outstanding_paise,
                greatest(-coalesce(p.balance_paise, 0), 0) as overpaid_paise,
-               greatest(coalesce(l.listed_paise, 0) - coalesce(l.unposted_paise, 0) - coalesce(p.invoiced_paise, 0), 0) as not_yet_invoiced_paise
+               greatest(coalesce(l.listed_paise, 0) - coalesce(l.unposted_paise, 0) - coalesce(p.invoiced_paise, 0), 0) as not_yet_invoiced_paise,
+               -- overdueSql's arithmetic on the scheduled amount already priced above, not a second pass over the price list.
+               greatest(0, least(coalesce(p.invoiced_paise, 0) - coalesce(p.waived_paise, 0), coalesce(l.scheduled_paise, 0))
+                           - coalesce(p.credited_paise, 0) - (coalesce(p.paid_paise, 0) - coalesce(p.refunded_paise, 0)))::bigint as overdue_paise
           from posted p full join listed l on l.student_id = p.student_id)`
     const shown = sql`(d.payable_paise <> 0 or d.paid_paise <> 0 or d.not_yet_invoiced_paise <> 0)`
     const search = searchAny(page.q, [sql`u.name`, sql`u.email`])
@@ -1114,7 +1420,9 @@ export async function duesReport(
              coalesce(sum(d.outstanding_paise), 0)::bigint as outstanding,
              count(*) filter (where d.outstanding_paise > 0)::int as defaulters,
              coalesce(sum(d.not_yet_invoiced_paise), 0)::bigint as nyi,
-             count(*) filter (where d.not_yet_invoiced_paise > 0)::int as nyi_count
+             count(*) filter (where d.not_yet_invoiced_paise > 0)::int as nyi_count,
+             coalesce(sum(d.overdue_paise), 0)::bigint as overdue,
+             count(*) filter (where d.overdue_paise > 0)::int as overdue_count
         from d join users u on u.id = d.student_id
        where ${where}`)).rows as Record<string, unknown>[]
 
@@ -1131,6 +1439,7 @@ export async function duesReport(
       outstandingPaise: Number(r.outstanding_paise),
       overpaidPaise: Number(r.overpaid_paise),
       notYetInvoicedPaise: Number(r.not_yet_invoiced_paise),
+      overduePaise: Number(r.overdue_paise),
       _cursor: r._cursor as string[],
     }))
     return {
@@ -1139,6 +1448,8 @@ export async function duesReport(
       defaulterCount: Number(sum!.defaulters),
       notYetInvoicedPaise: Number(sum!.nyi),
       notYetInvoicedCount: Number(sum!.nyi_count),
+      totalOverduePaise: Number(sum!.overdue),
+      overdueCount: Number(sum!.overdue_count),
       ...finishPage(mapped, page, Number(sum!.total)),
     }
   })
@@ -1157,9 +1468,16 @@ export async function paymentForReceipt(actor: Actor, paymentId: string) {
         reference: feePayments.reference,
         receivedAt: feePayments.receivedAt,
         reconciledAt: feePayments.reconciledAt,
+        status: feePayments.status,
+        voidedAt: feePayments.voidedAt,
+        bouncedOn: feePayments.bouncedOn,
+        voidReason: feePayments.voidReason,
+        breakup: feePayments.breakup,
         studentId: feePayments.studentId,
         studentName: users.name,
         studentEmail: users.email,
+        receivedOn: sql<string | null>`(select e.posting_date::text from finance_journal_entries e where e.source_module = 'fees' and e.source_ref = 'payment:' || fee_payments.id)`,
+        voidedOn: sql<string | null>`(select r.posting_date::text from finance_journal_entries r join finance_journal_entries e on e.id = r.reversal_of where e.source_module = 'fees' and e.source_ref = 'payment:' || fee_payments.id)`,
         termCode: terms.code,
         termName: terms.name,
       })
@@ -1178,7 +1496,9 @@ export async function paymentForReceipt(actor: Actor, paymentId: string) {
         throw new FeeError(403, 'forbidden', 'not permitted')
       }
     }
-    return row
+    // The institution's identity for the receipt's head (ACC-30, D21).
+    const s = await settingsWithin(tx, tenant)
+    return { ...row, legalName: s.legalName, address: s.address, pan: s.pan }
   })
 }
 
