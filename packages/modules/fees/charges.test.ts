@@ -1,6 +1,6 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { like } from 'drizzle-orm'
+import { like, sql } from 'drizzle-orm'
 import { authDb, institutions, users, withTenant } from '@campusos/db'
 import * as academic from '@campusos/module-academic/api'
 import { trialBalance, type Actor as Books } from '@campusos/module-finance/api'
@@ -16,6 +16,7 @@ import {
   issueInvoices,
   listStudentCharges,
   studentLedger,
+  voidInvoice,
   type Actor,
 } from './api'
 
@@ -56,6 +57,13 @@ async function campus() {
   await academic.declareProgram(admin, { studentId: people[2]!.id, programId: program.id, declaredOn: '2025-07-01' })
   await createFeeItem(admin, { programId: program.id, termId: term.id, label: 'Tuition', amount: '45000' })
   return { id, admin, clerk, faculty, studentId: people[2]!.id, facultyId: people[3]!.id, termId: term.id }
+}
+
+/** A campus whose only invoiced lines are the student's own charges. */
+async function campusLineage() {
+  const c = await campus()
+  await withTenant(c.id, (tx) => tx.execute(sql`delete from fee_items`))
+  return c
 }
 
 const code = (e: unknown) => (e as FeeError).code
@@ -145,4 +153,49 @@ test('the charge list pages, and the cancel picker lists only what can be cancel
   assert.equal((await cancellableCharges(c.clerk)).length, 3)
   await issueInvoices(c.admin, { termId: c.termId })
   assert.equal((await cancellableCharges(c.clerk)).length, 0, 'invoiced charges are not offered')
+})
+
+test('an invoice records which of the student charges it billed (P1-03f, decision 1122)', async () => {
+  const c = await campusLineage()
+  const linked = async () =>
+    withTenant(c.id, async (tx) =>
+      (
+        await tx.execute(sql`
+          select l.invoice_id, l.charge_id from fee_invoice_student_charges l
+            join fee_student_charges ch on ch.id = l.charge_id order by ch.label`)
+      ).rows as { invoice_id: string; charge_id: string }[],
+    )
+  const invoiceId = async () =>
+    String((await withTenant(c.id, async (tx) => (await tx.execute(sql`select id from fee_invoices where voided_at is null`)).rows[0]!)).id)
+
+  const one = await chargeStudent(c.clerk, { studentId: c.studentId, termId: c.termId, label: 'A first', amount: '100' })
+  await issueInvoices(c.admin, { termId: c.termId })
+  let rows = await linked()
+  assert.deepEqual(rows.map((r) => r.charge_id), [one.id])
+  const first = await invoiceId()
+  assert.equal(rows[0]!.invoice_id, first)
+
+  // Raised after the issue: not billed, so not linked, until a supplementary issue prices it.
+  const two = await chargeStudent(c.clerk, { studentId: c.studentId, termId: c.termId, label: 'B second', amount: '50' })
+  assert.equal((await linked()).length, 1)
+  // A cancelled-before-issue charge is never linked.
+  const three = await chargeStudent(c.clerk, { studentId: c.studentId, termId: c.termId, label: 'C third', amount: '20' })
+  await cancelStudentCharge(c.clerk, { chargeId: three.id, reason: 'raised by mistake' })
+  await issueInvoices(c.admin, { termId: c.termId })
+  rows = await linked()
+  assert.deepEqual(rows.map((r) => r.charge_id), [one.id, two.id])
+  assert.ok(rows.every((r) => r.invoice_id === first), 'a supplement keeps the invoice')
+
+  // Nothing new to bill: no new rows.
+  await issueInvoices(c.admin, { termId: c.termId })
+  assert.equal((await linked()).length, 2)
+
+  // Void and issue afresh: the new invoice links the charges it billed again.
+  await voidInvoice(c.admin, { studentId: c.studentId, termId: c.termId, reason: 'issued to the wrong cohort' })
+  await issueInvoices(c.admin, { termId: c.termId })
+  const second = await invoiceId()
+  assert.notEqual(second, first)
+  const all = await linked()
+  assert.equal(all.filter((r) => r.invoice_id === second).length, 2)
+  assert.equal(all.filter((r) => r.invoice_id === first).length, 2, 'the voided invoice keeps its record')
 })

@@ -111,5 +111,19 @@ test('RATE_LIMITS is the table in the plan', () => {
     'console.signin.user': { limit: 5, windowSeconds: 900 },
     'console.totp': { limit: 1, windowSeconds: 90 },
     'search.lookup': { limit: 120, windowSeconds: 60 },
+    'assistant.ask': { limit: 6, windowSeconds: 60 },
+    'assistant.output': { limit: 12, windowSeconds: 60 },
+    'dashboard.write': { limit: 20, windowSeconds: 60 },
+    'charts.read': { limit: 30, windowSeconds: 60 },
+    'charts.write': { limit: 20, windowSeconds: 60 },
+    'charts.export': { limit: 10, windowSeconds: 60 },
   })
+})
+
+test('the chart buckets are exactly read 30, write 20 and export 10 per minute (P2-27)', async () => {
+  const { RATE_LIMITS } = await import('./rate-limit')
+  assert.deepEqual(
+    [RATE_LIMITS['charts.read'], RATE_LIMITS['charts.write'], RATE_LIMITS['charts.export']],
+    [{ limit: 30, windowSeconds: 60 }, { limit: 20, windowSeconds: 60 }, { limit: 10, windowSeconds: 60 }],
+  )
 })

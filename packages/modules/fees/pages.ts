@@ -24,6 +24,7 @@ import {
   type UpiPay,
 } from './api'
 import { transferPages } from './transfer-pages'
+import { correctionPages, creditNotesSection } from './correction-pages'
 
 /**
  * The finance desk, declared rather than drawn.
@@ -186,8 +187,13 @@ export const pages: PluginPage[] = [
         listStructure(a),
         cancellableCharges(a),
       ])
+      const admin = a.role === 'institution_admin' || a.role === 'super_admin'
       return {
-        rows: page.rows,
+        rows: page.rows.map((r) => ({
+          ...r,
+          creditText: admin && r.state === 'invoiced' ? 'Issue credit note' : '',
+          creditHref: admin && r.state === 'invoiced' ? `/m/fees/charge-credit?chargeId=${r.id}` : '',
+        })),
         rowsPage: { total: page.total, next: page.next },
         terms: structure.terms.map((t) => ({ value: t.id, label: `${t.code} - ${t.name}${t.isCurrent ? ' (current)' : ''}` })),
         cancellable,
@@ -215,6 +221,7 @@ export const pages: PluginPage[] = [
           { key: 'sourceModule', label: 'Raised by' },
           { key: 'state', label: 'State', kind: 'status' },
           { key: 'cancelReason', label: 'Cancelled because' },
+          { key: 'creditText', label: 'Credit', href: '{creditHref}' },
         ],
       },
       {
@@ -365,6 +372,7 @@ export const pages: PluginPage[] = [
         unreconciled: l.unreconciledPaise,
         refunded: l.refundedPaise,
         invoiced: !!l.invoicedAt,
+        creditNotes: l.creditNotes,
         termId: term.id,
         lines: l.lines.map((line) => ({
           ...line,
@@ -472,6 +480,7 @@ export const pages: PluginPage[] = [
           { key: 'waiverReason', label: 'Reason' },
         ],
       },
+      ...creditNotesSection(data),
       ...(data.upi ? [qrSection(data.upi as UpiPay)] : []),
       {
         kind: 'table',
@@ -665,6 +674,7 @@ export const pages: PluginPage[] = [
         overpaid: l.overpaidPaise,
         notYetInvoiced: l.notYetInvoicedPaise,
         unreconciled: l.unreconciledPaise,
+        creditNotes: l.creditNotes,
         lines: l.lines.map((line) => ({
           ...line,
           payablePaise: line.chargedPaise - line.waivedPaise,
@@ -734,6 +744,7 @@ export const pages: PluginPage[] = [
           { key: 'payablePaise', label: 'Payable', kind: 'money' },
         ],
       },
+      ...creditNotesSection(data),
       {
         kind: 'table',
         title: 'Payments',
@@ -1008,4 +1019,5 @@ export const pages: PluginPage[] = [
   },
 
   ...transferPages,
+  ...correctionPages,
 ]

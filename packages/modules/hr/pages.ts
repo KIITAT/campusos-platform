@@ -34,22 +34,25 @@ const thisMonth = () => new Date().toISOString().slice(0, 7)
 
 /** The HR workspace's headline numbers, each a way into the screen behind it. */
 const figuresOf = (f: Record<string, string | number>) => [
-  { label: 'Employed', value: String(f.employed), hint: 'on the books today' },
-  { label: 'Monthly gross', value: String(f.monthly), hint: 'from each person’s pay' },
+  { id: 'employed', label: 'Employed', value: String(f.employed), hint: 'on the books today' },
+  { id: 'monthly-gross', label: 'Monthly gross', value: String(f.monthly), hint: 'from each person’s pay' },
   {
+    id: 'leave-to-decide',
     label: 'Leave to decide',
     value: String(f.leave),
     tone: Number(f.leave) > 0 ? ('due' as const) : undefined,
     href: '/m/hr/leave',
   },
   {
+    id: 'claims-to-decide',
     label: 'Claims to decide',
     value: String(f.claims),
     tone: Number(f.claims) > 0 ? ('due' as const) : undefined,
     href: '/m/hr/claims',
   },
-  { label: 'Vacancies', value: String(f.vacancies), href: '/m/hr/recruitment' },
+  { id: 'vacancies', label: 'Vacancies', value: String(f.vacancies), href: '/m/hr/recruitment' },
   {
+    id: 'onboarding',
     label: 'Onboarding',
     value: String(f.onboarding),
     hint: 'checklists still open',
@@ -116,6 +119,7 @@ const corePages: PluginPage[] = [
       },
       {
         kind: 'chart',
+        id: 'payroll-by-month',
         title: 'Payroll by month',
         type: 'bar',
         rows: 'payroll',

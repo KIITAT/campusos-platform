@@ -2,10 +2,14 @@ import { validatePlugin, withRouteRoles, withImports, type Plugin } from '@campu
 import { routeRoles } from './route-roles'
 import { withTenantBatch } from '@campusos/db'
 import { manifest } from './manifest'
+import { projectors as aiTools } from './ai-tools'
 import { paths as openapiPaths } from './api/openapi'
 import { routes } from './routes'
 import { pages } from './pages'
 import { imports } from './imports'
+import { jobs } from './jobs'
+import { bedCapacity, canChart } from './chart-data'
+import type { Actor } from './api/operations'
 
 /**
  * The single entry point the host imports after installing this package.
@@ -15,7 +19,11 @@ import { imports } from './imports'
  * apiBasePath that does not match its id -- fails on load rather than on the
  * first request in a corridor.
  */
-export const plugin: Plugin = withRouteRoles(withImports({ manifest, routes, openapiPaths, pages }, imports, withTenantBatch), routeRoles)
+export const plugin: Plugin = withRouteRoles(withImports({
+  manifest, aiTools,
+  chartLoaders: { 'hostel:bed-capacity': { load: (actor) => bedCapacity(actor as Actor), canLoad: (actor) => canChart(actor as Actor) } },
+  routes, openapiPaths, pages, jobs,
+}, imports, withTenantBatch), routeRoles)
 validatePlugin(plugin)
 
 export default plugin

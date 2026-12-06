@@ -24,6 +24,7 @@ import {
   addPin,
   addUnavailable,
   applyRun,
+  buildInput,
   cancelRun,
   checkTerm,
   defaultNeeds,
@@ -40,6 +41,7 @@ import {
   listNeeds,
   listPeriods,
   listRuns,
+  listSections,
   liveGrid,
   livePdf,
   myPdf,
@@ -149,6 +151,35 @@ test('the year of study turns over in the month the institution says', () => {
   assert.equal(yearOfStudy(2025, '2025-08-01', 7), 1)
   assert.equal(yearOfStudy(2024, '2026-03-01', 4), 2)
   assert.equal(yearOfStudy(2030, '2026-03-01', 7), 1)
+})
+
+test('a dated solve counts retained pupils and their overlaps only before promotion', async () => {
+  const k = await college()
+  const { admin, term } = k
+  const school = await createProgram(admin, { departmentId: k.cse.id, code: 'VI', name: 'Class VI', level: 'school', durationTerms: 2 })
+  const old = await createSection(admin, { programId: school.id, label: 'Old', admissionYear: 2025 })
+  const next = await createSection(admin, { programId: school.id, label: 'New', admissionYear: 2026 })
+  for (const section of [old, next]) await addSectionMember(admin, { sectionId: section.id, userId: k.u.asha! })
+  const past = await createTerm(admin, { code: 'PAST', name: 'Before promotion', startsOn: addDays(term.startsOn, -90), endsOn: addDays(term.startsOn, -1) })
+  await generatePeriods(admin, { days: ['1'], startsAt: '09:00', minutes: '50', count: '4' })
+  for (const t of [past, term]) {
+    for (const sectionId of [old.id, next.id, k.S.a1]) {
+      const offering = await createOffering(admin, { termId: t.id, courseId: k.C.intro, sectionId })
+      await setNeed(admin, { offeringId: offering.id, periodsPerWeek: '1' })
+    }
+  }
+  await withTenant(k.id, (tx) => tx.execute(sql`update academic_sections
+    set school_promoted_at = ${term.startsOn}::date::timestamp at time zone 'Asia/Kolkata' where id = ${old.id}`))
+  const inputFor = (termId: string) => withTenant(k.id, (tx) => buildInput(tx, k.id, termId, { keepTeachers: true, keepLive: true }))
+  const before = (await inputFor(past.id)).input
+  const after = (await inputFor(term.id)).input
+  const overlaps = (input: typeof after, a: string, b: string) => input.sectionConflicts?.some((pair) => pair.includes(a) && pair.includes(b))
+  assert.equal(before.offerings.find((o) => o.sectionId === old.id)?.size, 1)
+  assert.ok(overlaps(before, old.id, k.S.a1))
+  assert.equal(after.offerings.find((o) => o.sectionId === old.id)?.size, 0)
+  assert.equal(overlaps(after, old.id, k.S.a1), false)
+  assert.ok(overlaps(after, next.id, k.S.a1))
+  assert.equal((await listSections(admin)).find((s) => s.id === old.id)?.members, 0)
 })
 
 test('a college is set up, drafted, checked against every rule, applied and printed', async () => {

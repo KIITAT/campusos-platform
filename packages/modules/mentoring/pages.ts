@@ -71,9 +71,9 @@ export const pages: PluginPage[] = [
         {
           kind: 'figures',
           figures: [
-            { label: 'Students', value: String(c.all) },
-            { label: 'With a mentor', value: String(c.assigned) },
-            { label: 'Without', value: String(c.all - c.assigned), tone: c.all - c.assigned ? 'due' : 'clear' },
+            { id: 'students', label: 'Students', value: String(c.all) },
+            { id: 'with-a-mentor', label: 'With a mentor', value: String(c.assigned) },
+            { id: 'without-a-mentor', label: 'Without', value: String(c.all - c.assigned), tone: c.all - c.assigned ? 'due' : 'clear' },
           ],
         },
         {

@@ -1,0 +1,52 @@
+{
+  "ceremonies": [
+    "certificates-issued",
+    "cleared-to-graduate",
+    "upcoming"
+  ],
+  "feedback": [
+    "given-in-open-windows",
+    "still-owed",
+    "windows-open"
+  ],
+  "finance": [
+    "cash",
+    "income-expenditure",
+    "owe",
+    "owed",
+    "surplus",
+    "waiting-bank-lines",
+    "waiting-bills-due",
+    "waiting-depreciation",
+    "waiting-draft-invoices",
+    "waiting-overdue-customers",
+    "waiting-recurring",
+    "waiting-reorder",
+    "waiting-store-requests"
+  ],
+  "hr": [
+    "claims-to-decide",
+    "employed",
+    "leave-to-decide",
+    "monthly-gross",
+    "onboarding",
+    "payroll-by-month",
+    "vacancies"
+  ],
+  "mentoring": [
+    "students",
+    "with-a-mentor",
+    "without-a-mentor"
+  ],
+  "quizzes": [
+    "drafts",
+    "open-now",
+    "students-who-took-one"
+  ],
+  "skills": [
+    "average-level",
+    "frameworks",
+    "live-skills",
+    "students-judged"
+  ]
+}

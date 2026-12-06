@@ -231,3 +231,12 @@ test("a student's application page shows only their own (DATA-01)", async () => 
   const staff = await placement.applicationsPage(campusData.admin, placement.applicationPage(new Request('https://x/'), ''))
   assert.equal(staff.total, 2)
 })
+
+test('a faculty member without an appointment gets a notice on the workspace, not a 500 (demo crawler)', async () => {
+  const campusData = await campus()
+  for (const page of pages) {
+    if (!page.roles.includes('faculty')) continue
+    const data = await page.load(campusData.teacher, new Request(`https://campus.test/m/placement${page.path}`))
+    assert.ok(page.sections(data).some((s) => s.kind === 'note' && /placement officer/i.test(s.text)), page.path)
+  }
+})

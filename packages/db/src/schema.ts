@@ -6,6 +6,7 @@ import {
   date,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   primaryKey,
@@ -123,6 +124,30 @@ export const users = pgTable(
 )
 
 /**
+ * One saved dashboard per person (P2-26, core 0022): block refs and sizes only.
+ * Between users of one institution the isolation is the query (user_id).
+ */
+export const dashboardLayouts = pgTable(
+  'dashboard_layouts',
+  {
+    institutionId: uuid('institution_id')
+      .notNull()
+      .references(() => institutions.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    layout: jsonb().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.institutionId, t.userId] }),
+    check('dashboard_layout_object', sql`jsonb_typeof(layout) = 'object'`),
+    check('dashboard_layout_size', sql`pg_column_size(layout) <= 8192`),
+    tenantPolicy('dashboard_layouts'),
+  ],
+)
+
+/**
  * A guardian's, an adult student's or the office's recorded choice, one row per
  * decision. Append-only: the current decision is the latest row for the
  * student and purpose, and the history is the evidence (DPDP Act s.6(10)).
@@ -151,7 +176,7 @@ export const guardianConsents = pgTable(
   (t) => [
     tenantPolicy('guardian_consents'),
     index('guardian_consents_latest').on(t.institutionId, t.studentId, t.purpose, t.recordedAt.desc()),
-    check('guardian_consents_purpose', sql`purpose in ('privacy_notice', 'care_self_checks', 'apaar')`),
+    check('guardian_consents_purpose', sql`purpose in ('privacy_notice', 'care_self_checks', 'apaar', 'hostel_presence')`),
     check('guardian_consents_decision', sql`decision in ('given', 'refused', 'withdrawn')`),
     check('guardian_consents_basis', sql`basis in ('guardian', 'office_record', 'student')`),
     check('guardian_consents_basis_guardian', sql`(basis = 'guardian') = (guardian_id is not null)`),

@@ -173,7 +173,7 @@ export async function buildInput(
   // Cohorts that share students, or are batches of one another. A cohort busy
   // with something outside the run makes its batches busy too.
   const sectionIds = [...new Set([...scope.map((c) => c.sectionId), ...extraSections])]
-  const conflicts = await sectionConflicts(tx, sectionIds)
+  const conflicts = await sectionConflicts(tx, sectionIds, term.startsOn)
   const inScope = new Set(scope.map((c) => c.sectionId))
   const spread: SolverBusy[] = []
   for (const b of busy) {

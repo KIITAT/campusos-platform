@@ -31,7 +31,7 @@ const localDay = async (tx: Tx, at: Date) =>
 const stayOf = (a: { id: string; studentId: string }, route: { name: string; termFeePaise: number }, from: string, until: string | null): Stay => ({
   sourceModule: 'transport', stayId: a.id, studentId: a.studentId, label: `Transport ${route.name}`, termFeePaise: route.termFeePaise, from, until,
 })
-const invoicedNotice = (codes: string[]) => codes.length ? ` Already invoiced for ${codes.join(', ')}: the unused days stay billed, and Fees has no credit for them yet (NEW-102).` : ''
+const invoicedNotice = (codes: string[]) => codes.length ? ` Already invoiced for ${codes.join(', ')}: an administrator can issue a credit note in Fees → Student charges.` : ''
 export const listVehicles = (actor: Actor) => withTenant(tenant(actor, ADMIN), transaction => transaction.select().from(vehicles).orderBy(asc(vehicles.registration)))
 export const listRoutes = (actor: Actor) => withTenant(tenant(actor), transaction => transaction.select({ id: routes.id, name: routes.name, vehicleId: routes.vehicleId, registration: vehicles.registration, capacity: vehicles.capacity, termFeePaise: routes.termFeePaise }).from(routes).innerJoin(vehicles, eq(vehicles.id, routes.vehicleId)).orderBy(asc(routes.name)))
 export const listStops = (actor: Actor) => withTenant(tenant(actor), transaction => transaction.select().from(stops).orderBy(asc(stops.position)))
@@ -113,7 +113,7 @@ export async function release(actor: Actor, input: unknown) {
       const stay = stayOf(row, { name: route!.name, termFeePaise: route!.termFeePaise ?? 0 }, await localDay(transaction, row.createdAt), null)
       invoiced = (await endStayWithin(transaction, institutionId, actor.id, { ...stay, until: await localDay(transaction, row.releasedAt!) })).invoiced
     }
-    return { ...row, invoiced, notice: `Released.${invoicedNotice(invoiced)}` }
+    return { ...row, invoiced, notice: `Released.${invoicedNotice(invoiced)}`, ...(invoiced.length > 0 ? { link: '/m/fees/student-charges' } : {}) }
   })
 }
 

@@ -24,6 +24,7 @@ import care from '@campusos/module-care/plugin'
 import timetable from '@campusos/module-timetable/plugin'
 import admissions from '@campusos/module-admissions/plugin'
 import alumni from '@campusos/module-alumni/plugin'
+import charts from '@campusos/module-charts/plugin'
 import crm from '@campusos/module-crm/plugin'
 import documents from '@campusos/module-documents/plugin'
 import pos from '@campusos/module-pos/plugin'
@@ -61,6 +62,7 @@ const PLUGINS: Plugin[] = [
   timetable,
   admissions,
   alumni,
+  charts,
   crm,
   documents,
   pos,
@@ -171,8 +173,13 @@ test('the whole product still answers the same number of endpoints', () => {
   // P1-02b: +1 (notices: POST /preferences/email, the notification e-mail opt-out)
   // P2-23: +2 (finance: approvals feed; academic: years)
   // P1-03d: +3 (fees: late-fee rules, listed, added, removed)
+  // P2-22a: +22 (library: sessions, desk and presence; hostel: presence, curfew ladder, late-stay and consent)
+  // P2-22b: +6 (hostel: night view, headcount, resident view, room view, record and withdraw discipline)
+  // P1-03f: +4 (fees: credit a charge, list credits, request and decide a receipt repair)
+  // P2-22d, P2-22e: +26 (hostel: mess 16, room requests, condition checklist and damage charge 10)
+  // P2-22c: +14 (hostel: maintenance tickets, photos, categories, lifecycle and escalation)
   // P2-24: +72 (pos: outlet, menu, orders, kitchen, billing, credits, registers, reports, print, guests, posting)
-  assert.equal(total, 957, `expected 957 endpoints across all modules, found ${total}`)
+  assert.equal(total, 1030, `expected 1030 endpoints across all modules, found ${total}`)
 })
 
 test('a longer path is never swallowed by a shorter one', () => {
@@ -219,6 +226,7 @@ test('only the document routes return bytes instead of JSON', () => {
     'finance/tds/quarter',
     'finance/tds/statement',
     'hostel/imports/template',
+    'hostel/tickets/photo',
     'hr/imports/template',
     'hr/payroll/bank-advice',
     'hr/payroll/ecr',

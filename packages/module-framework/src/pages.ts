@@ -243,7 +243,7 @@ export interface PluginProse {
 export interface PluginFigures {
   kind: 'figures'
   title?: string
-  figures: { label: string; value: string; tone?: 'due' | 'clear'; hint?: string; href?: string }[]
+  figures: { id?: string; label: string; value: string; tone?: 'due' | 'clear'; hint?: string; href?: string }[]
 }
 
 export interface PluginLinks {
@@ -279,7 +279,7 @@ export interface PluginKanban {
 export interface PluginShortcuts {
   kind: 'shortcuts'
   title?: string
-  items: { label: string; href: string; description?: string; count?: string; tone?: Tone }[]
+  items: { id?: string; label: string; href: string; description?: string; count?: string; tone?: Tone }[]
 }
 
 /**
@@ -288,6 +288,8 @@ export interface PluginShortcuts {
  */
 export interface PluginChart {
   kind: 'chart'
+  /** A stable block id for the dashboard (P2-26): `^[a-z][a-z0-9-]{0,39}$`, never changed once shipped. */
+  id?: string
   title?: string
   note?: string
   type: 'bar' | 'line' | 'area'
@@ -321,7 +323,21 @@ export interface PluginQr {
 
 export type Tone = 'gray' | 'blue' | 'green' | 'orange' | 'red' | 'violet'
 
+/**
+ * A drawn chart (P2-27): the host builds `data[view]` as a `ChartViewData` from the viewer's own authorized
+ * read. Only the typed values, a passive image and plain text cross; no recipe, owner or source row.
+ */
+export type PluginChartView = { kind: 'chart-view'; title: string; view: string }
+export type ChartViewData = Readonly<{
+  v: 1; title: string; institution: string
+  filters: readonly { label: string; value: string }[]; generatedAt: string
+  columns: readonly { key: string; label: string; unit: 'text' | 'date' | 'month' | 'boolean' | 'count' | 'paise' | 'percent' }[]
+  rows: readonly (readonly (string | number | boolean | null)[])[]; svgDataUrl: string | null
+  summary: string | null; notice: string | null; animate: boolean
+}>
+
 export type PluginSection =
+  | PluginChartView
   | PluginTable
   | PluginForm
   | PluginNote
@@ -398,6 +414,12 @@ export interface PluginPage {
   menu?: string
   load: (actor: PluginActor, req: Request) => Promise<Record<string, unknown>>
   sections: (data: Record<string, unknown>) => PluginSection[]
+  /**
+   * Optional supplemental chart data for this page's landing charts (P2-27a). `blockIds` are the
+   * chart slugs wanted: missing means all, an empty list means none. Returns data keyed `p227_<slug>`;
+   * a chart whose key is absent is left out of `sections`.
+   */
+  loadChartBlocks?: (actor: PluginActor, request: Request, blockIds?: readonly string[]) => Promise<Record<string, unknown>>
   /**
    * Present, and returning a record, makes this a form view: the sections
    * render in the main column beside the record's sidebar. Returning null

@@ -1,4 +1,6 @@
 import type { roleEnum } from '@campusos/db'
+import type { ToolDef } from './ai-tools'
+import type { ChartDataset } from './chart-datasets'
 
 export type PricingModel =
   | 'included_in_base'
@@ -14,6 +16,9 @@ export type PricingModel =
 export type Role = (typeof roleEnum.enumValues)[number]
 
 export interface ModuleManifest {
+  aiTools?: readonly ToolDef[]
+  /** Aggregate sources the Charts module may draw (P2-27 b1). Signed with the manifest. */
+  chartDatasets?: readonly ChartDataset[]
   id: string
   name: string
   description: string

@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { users, withTenant } from '@campusos/db'
+import { rosterDateIST, sectionRosterOn } from '@campusos/module-academic/api'
 import { readUpload, ticked, UploadError } from '@campusos/module-framework'
 import { courses, departments, programs, rooms, sections, terms } from '@campusos/module-academic/schema'
 import { eligibility, periods, roomKinds, sectionPlans, settings, teacherLimits, unavailable } from '../schema'
@@ -303,7 +304,8 @@ export async function listSections(actor: Actor) {
         admissionYear: sections.admissionYear,
         programId: programs.id,
         programCode: programs.code,
-        members: sql<number>`(select count(*)::int from academic_section_members m where m.section_id = academic_sections.id)`,
+        members: sql<number>`(select count(*)::int from academic_section_members m where m.section_id = academic_sections.id
+          and ${sectionRosterOn(sql`m.section_id`, rosterDateIST(sql`now()`))})`,
         expectedSize: sectionPlans.expectedSize,
         parentSectionId: sectionPlans.parentSectionId,
       })

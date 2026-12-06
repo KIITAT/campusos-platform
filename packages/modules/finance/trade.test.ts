@@ -466,3 +466,13 @@ test('stock entries and batches are the stores’ and the office’s, not every 
   assert.equal((await stockEntryDetail(b.keeper, entry.id)).entry.id, entry.id)
   assert.ok((await listStockEntries(b.staff)).length >= 1, 'the accounts office')
 })
+
+test('a stock page refused to a member is a notice, never a thrown 403 (demo crawler: HTTP 500)', async () => {
+  const b = await books()
+  const { pages } = await import('./pages')
+  const page = pages.find((p) => p.path === '/stock-entries')
+  assert.ok(page, 'the stock entries list page')
+  const data = await page.load(b.faculty, new Request('https://x/m/finance/stock-entries'))
+  const sections = page.sections(data)
+  assert.ok(sections.some((s) => s.kind === 'note' && /storekeeper/.test(s.text)), 'a note says who the page is for')
+})

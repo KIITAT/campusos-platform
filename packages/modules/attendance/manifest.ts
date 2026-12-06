@@ -1,4 +1,6 @@
 import type { ModuleManifest } from '@campusos/module-framework'
+import { aiTools } from './ai-tools'
+import { chartDatasets } from './chart-datasets'
 
 /**
  * The wedge feature, and the first module with a real dependency. Priced
@@ -10,7 +12,7 @@ export const manifest: ModuleManifest = {
   name: 'Attendance & QR',
   description:
     'Rotating-QR attendance with GPS geofencing and one-device-per-student binding.',
-  version: '0.22.0',
+  version: '0.29.0',
   alwaysEnabled: false,
   dependsOn: ['academic', 'notices'],
   pricing: { model: 'included_in_base', priceINR: null },
@@ -43,5 +45,7 @@ export const manifest: ModuleManifest = {
   ],
 
   routeRoles: true,
+  aiTools,
+  chartDatasets,
   apiBasePath: '/api/v1/modules/attendance',
 }

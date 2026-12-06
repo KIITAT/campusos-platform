@@ -1,5 +1,7 @@
 export * from './operations'
 export * from './corrections'
+export * from './charge-credits'
+export * from './receipt-repairs'
 export * from './aid'
 export * from './schemas'
 export * from './books'

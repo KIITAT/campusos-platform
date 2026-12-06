@@ -352,6 +352,15 @@ test('only the examination cell waives, and only for its own students and terms'
   assert.equal(after.length, before.length, 'a refusal writes no audit event')
 })
 
+test('retained membership gives no waiver eligibility for a term starting on the promotion day', async () => {
+  const c = await campus({ school: true })
+  const successor = await academic.createSection(c.a, { programId: c.programId, label: 'A', admissionYear: 2027 })
+  await academic.addSectionMember(c.a, { sectionId: successor.id, userId: c.ashaId })
+  await withTenant(c.id, (tx) => tx.execute(sql`update academic_sections
+    set school_promoted_at = ${day(-1)}::date::timestamp at time zone 'Asia/Kolkata' where id = ${c.sectionId}`))
+  await assert.rejects(waive(c, 'attendance', 'grant'), (e) => code(e) === 'no_such_exam_candidate')
+})
+
 // --- 6. isolation, audit, concurrency ---------------------------------------------------------
 
 test('waivers are tenant-private and a repeat changes and audits nothing', async () => {
@@ -523,4 +532,30 @@ test('only the examination cell gets the waiver form', async () => {
   assert.ok(!form.roles!.includes('hod'), 'a head of department does not')
   assert.ok((form.note ?? '').includes('Use an administrative reason. Leave out medical and payment details.'))
   assert.deepEqual(form.fields!.map((f) => f.label).filter(Boolean), ['Student', 'Check', 'Action', 'Reason'])
+})
+
+test('a fees module not yet at 0014 fails the dues check closed, with its own refusal (P1-03f review)', async () => {
+  const { eligibilityWithin, assertEligible } = await import('./api/eligibility')
+  const c = await campus({ fees: true })
+  const stop = new Error('roll back')
+  let seen: unknown
+  try {
+    await authDb.transaction(async (tx) => {
+      await tx.execute(sql`alter table fee_charge_credit_notes rename to fee_charge_credit_notes_probe`)
+      const e = await eligibilityWithin(tx as never, c.id, c.ashaId, c.termId)
+      assert.equal(e.dues, 'unavailable')
+      try {
+        assertEligible(e)
+      } catch (x) {
+        seen = x
+      }
+      throw stop
+    })
+  } catch (x) {
+    if (x !== stop) throw x
+  }
+  assert.equal(code(seen), 'exam_dues_unavailable')
+  assert.equal(status(seen), 409)
+  // With the table back, the same student is judged on the books again.
+  await enrolWith(c)
 })

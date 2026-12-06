@@ -37,6 +37,7 @@ before(async () => {
      values ($1, $2, 'asha@p111.test', 'core', 'test', 'user', $2, 'because', $3)`,
     [inst, userId, JSON.stringify({ after: { name: 'Asha Verma' } })],
   )
+  await client.query(`insert into assistant_events (institution_id, actor_id, turn_id, ordinal, kind, status, commitment) values ($1, $2, gen_random_uuid(), 0, 'question', 'received', repeat('a', 64))`, [inst, userId])
   // An invitation nobody accepted keeps only the invitee's address (review finding 5).
   await client.query(
     `insert into invitations (institution_id, email, role, token_hash, expires_at) values ($1, 'kavya@p111.test', 'student', md5(random()::text), now() + interval '1 day')`,
@@ -80,6 +81,7 @@ test('anonymises inside the transaction', async () => {
     assert.equal(staff.name, `Person ${staffId.slice(0, 8)}`)
     assert.match(staff.email, /@staging.invalid$/)
     const invited = (await client.query('select email from invitations where institution_id = $1', [inst])).rows
+    assert.equal((await client.query('select count(*)::int as n from assistant_events')).rows[0].n, 0)
     assert.equal(invited.length, 1)
     assert.match(invited[0].email, /@staging.invalid$/)
   } finally {

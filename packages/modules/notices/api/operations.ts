@@ -104,7 +104,17 @@ export const NOTIFICATION_CATEGORIES: Record<string, string> = {
   care: 'Student care',
   crm: 'Sales CRM',
   reports: 'Scheduled reports',
+  hostel: 'Hostel',
+  hostel_safety: 'Hostel safety alerts',
+  library: 'Library',
 }
+
+/**
+ * Categories nobody can mute (P2-22a, D1339): a warden who muted curfew alerts
+ * would silently drop the ladder. They are listed as mandatory and delivered
+ * whatever an opt-out row says.
+ */
+export const ALWAYS_DELIVERED: ReadonlySet<string> = new Set(['hostel_safety'])
 
 const unknownCategory = () => new NoticeError(400, 'unknown_category', 'no such notification category')
 
@@ -169,6 +179,7 @@ const literal = (ids: string[]) => `{${ids.join(',')}}`
 
 /** Who of `userIds` has muted the category, unless the institution made it mandatory. */
 async function mutedAmong(tx: Tx, institutionId: string, moduleId: string, userIds: string[]): Promise<Set<string>> {
+  if (ALWAYS_DELIVERED.has(moduleId)) return new Set()
   const rows = (await tx.execute(sql`
     select o.user_id from notification_opt_outs o
      where o.module_id = ${moduleId}
@@ -228,6 +239,33 @@ export async function notify(tx: Tx, institutionId: string, input: NotifyInput):
   return n
 }
 
+/**
+ * One category, a different line for each recipient, written with one insert (P2-22a, the curfew ladder: 5,000
+ * open cases cannot cost one `notify` each). Opt-outs and channels are handled as in `notify`.
+ */
+export async function notifyEach(
+  tx: Tx,
+  institutionId: string,
+  moduleId: string,
+  items: { userId: string; title: string; body: string; link?: string | null }[],
+): Promise<number> {
+  if (!(moduleId in NOTIFICATION_CATEGORIES)) throw unknownCategory()
+  if (items.length === 0) return 0
+  const muted = await mutedAmong(tx, institutionId, moduleId, [...new Set(items.map((i) => i.userId))])
+  const rows = items.filter((i) => !muted.has(i.userId)).map((i) => ({ user_id: i.userId, title: i.title, body: i.body, link: i.link ?? null }))
+  if (rows.length === 0) return 0
+  const inserted = (await tx.execute(sql`
+    insert into notifications (institution_id, user_id, module_id, title, body, link)
+    select ${institutionId}, t.user_id, ${moduleId}, t.title, t.body, t.link
+      from jsonb_to_recordset(${JSON.stringify(rows)}::jsonb) as t(user_id text, title text, body text, link text)
+    returning id, user_id, title, body, link`)).rows as { id: string; user_id: string; title: string; body: string; link: string | null }[]
+  if (channels.size > 0 && inserted.length > 0) {
+    const deliveries: Delivery[] = inserted.map((r) => ({ notificationId: r.id, institutionId, userId: r.user_id, moduleId, title: r.title, body: r.body, link: r.link }))
+    for (const c of channels.values()) await c.deliver(tx, deliveries)
+  }
+  return inserted.length
+}
+
 // --- preferences -----------------------------------------------------------
 
 export async function preferences(actor: Actor) {
@@ -243,7 +281,7 @@ export async function preferences(actor: Actor) {
         moduleId,
         label,
         muted: muted.has(moduleId),
-        mandatory: mandatory.has(moduleId),
+        mandatory: mandatory.has(moduleId) || ALWAYS_DELIVERED.has(moduleId),
       })),
     }
   })
@@ -276,7 +314,7 @@ export async function setPreference(actor: Actor, input: unknown) {
   return withTenant(tenant, async (tx) => {
     if (d.muted) {
       const [m] = await tx.select().from(notificationMandatory).where(eq(notificationMandatory.moduleId, d.moduleId))
-      if (m) throw new NoticeError(409, 'category_mandatory', 'the institution has made this category mandatory')
+      if (m || ALWAYS_DELIVERED.has(d.moduleId)) throw new NoticeError(409, 'category_mandatory', 'the institution has made this category mandatory')
       await tx.insert(notificationOptOuts).values({ institutionId: tenant, userId: actor.id, moduleId: d.moduleId }).onConflictDoNothing()
     } else {
       await tx.delete(notificationOptOuts).where(and(eq(notificationOptOuts.userId, actor.id), eq(notificationOptOuts.moduleId, d.moduleId)))

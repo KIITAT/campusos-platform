@@ -273,6 +273,33 @@ export async function postDropCredit(
   })
 }
 
+/**
+ * A student charge credited after it was invoiced (NEW-102, decision 1125).
+ *
+ *   debit  fee income        the revenue the charge billed and no longer earns
+ *   credit fees receivable   the student owes that much less
+ *
+ * No cash moves. Money already paid is given back by a refund against its receipt.
+ */
+export async function postChargeCredit(
+  tx: Tx,
+  institutionId: string,
+  actorId: string | null,
+  note: { id: string; amountPaise: number },
+  postingDate: string,
+): Promise<void> {
+  await postWithin(tx, institutionId, actorId, {
+    postingDate,
+    memo: 'Student charge credit note',
+    sourceModule: 'fees',
+    sourceRef: `charge-credit:${note.id}`,
+    lines: [
+      { purpose: 'fee_income', debitPaise: note.amountPaise },
+      { purpose: 'fees_receivable', creditPaise: note.amountPaise },
+    ],
+  })
+}
+
 /** A receipt undone: the mirror of its entry, on the day given (D3). */
 export async function reversePayment(
   tx: Tx,

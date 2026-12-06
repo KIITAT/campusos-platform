@@ -1,5 +1,7 @@
 import type { ModuleManifest } from '@campusos/module-framework'
 import { ADMIN, OFFICE, STAFF } from './screens/roles'
+import { aiTools } from './ai-tools'
+import { chartDatasets } from './chart-datasets'
 
 /**
  * The books, as a module rather than as core.
@@ -17,7 +19,7 @@ export const manifest: ModuleManifest = {
   name: 'Finance & Books',
   description:
     'Double-entry books for the whole institution: ledger, receivables and payables, GST and TDS, bank import and reconciliation, stock with batches and serials, purchasing and selling, fixed assets, funds and grants, and statements.',
-  version: '0.24.0',
+  version: '0.28.0',
   alwaysEnabled: false,
   dependsOn: [],
   pricing: { model: 'flat_monthly', priceINR: 2000 },
@@ -38,6 +40,8 @@ export const manifest: ModuleManifest = {
   ],
 
   routeRoles: true,
+  aiTools,
+  chartDatasets,
   apiBasePath: '/api/v1/modules/finance',
 
   // The desktop client (P2-23): the cross-module approvals feed, and the records

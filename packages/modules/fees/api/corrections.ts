@@ -229,7 +229,7 @@ export async function voidInvoice(actor: Actor, input: unknown) {
       throw new FeeError(
         409,
         'invoice_has_credits',
-        'this term has scholarship awards or drop credits; revoke the awards first (a drop credit cannot be undone)',
+        'This invoice cannot be voided while its term has posted credits.',
       )
     }
 

@@ -46,7 +46,7 @@ let n = 0
 const H = 3600_000
 const iso = (ms: number) => new Date(Date.now() + ms).toISOString()
 
-async function campus() {
+async function campus(school = false) {
   const tag = `${SLUG}${++n}`
   const [i] = await authDb
     .insert(institutions)
@@ -67,7 +67,10 @@ async function campus() {
   const admin: Actor = { id: adm, email: `adm@${tag}.test`, role: 'institution_admin', institutionId: id }
   const a = admin as unknown as academic.Actor
   const dept = await academic.createDepartment(a, { code: 'CSE', name: 'Computing' })
-  const prog = await academic.createProgram(a, { departmentId: dept.id, code: 'BTCS', name: 'B.Tech CSE', level: 'undergraduate', durationTerms: 8 })
+  const prog = await academic.createProgram(a, {
+    departmentId: dept.id, code: school ? 'VI' : 'BTCS', name: school ? 'Class VI' : 'B.Tech CSE',
+    level: school ? 'school' : 'undergraduate', durationTerms: school ? 2 : 8,
+  })
   const past = await academic.createTerm(a, { code: `S${n}`, name: 'Spring', startsOn: '2026-01-05', endsOn: '2026-05-30' })
   const term = await academic.createTerm(a, { code: `A${n}`, name: 'Autumn', startsOn: '2026-07-01', endsOn: '2026-11-30' })
   await academic.setCurrentTerm(a, { termId: term.id })
@@ -103,6 +106,7 @@ async function campus() {
   })
   return {
     id,
+    programId: prog.id,
     admin,
     teacher: { id: t, role: 'faculty', institutionId: id } as Actor,
     otherTeacher: { id: t2, role: 'faculty', institutionId: id } as Actor,
@@ -119,6 +123,19 @@ async function campus() {
 }
 
 const code = (e: unknown) => (e as ExamError).code
+
+test('the July exam cycle omits the retained section from its first day', async () => {
+  const c = await campus(true)
+  const successor = await academic.createSection(c.admin, { programId: c.programId, label: 'A', admissionYear: 2026 })
+  for (const pupil of [c.asha, c.bilal]) await academic.addSectionMember(c.admin, { sectionId: successor.id, userId: pupil.id })
+  await withTenant(c.id, (tx) => tx.execute(sql`update academic_sections set school_promoted_at = '2026-06-30T18:30:00Z'
+    where id = (select section_id from academic_offerings where id = ${c.offDs})`))
+  const cycle = await myExamCycle(c.asha, c.termId)
+  assert.ok(cycle)
+  assert.deepEqual(cycle.classes, [])
+  assert.deepEqual(await enrolmentList(c.admin, c.termId), [])
+})
+
 const enable = (institutionId: string, ...ids: string[]) =>
   authDb
     .insert(institutionModules)

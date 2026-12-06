@@ -21,7 +21,7 @@ import {
   unpublishExamSchema,
   type Transcript,
 } from './schemas'
-import { gpaPolicyVersions } from '@campusos/module-academic/api'
+import { gpaPolicyVersions, rosterDateIST, sectionRosterOn } from '@campusos/module-academic/api'
 import type { Attempt } from '@campusos/module-academic/gpa'
 import { DEFAULT_GPA_BANDS, gradingPolicyFor, type Band } from './grading'
 import { assertZone, instant } from './time'
@@ -63,6 +63,16 @@ const num = (v: string | null) => (v === null ? null : Number(v))
 type Tx = Parameters<Parameters<typeof withTenant>[1]>[0]
 /** A tenant transaction, for the review operations that share the offering lock. */
 export type MarkTx = Tx
+
+/** Scheduled exams take the roster for their day. An unscheduled exam takes its term's cohort. */
+function examRoster(tx: Tx, examId: string) {
+  return tx.select({ studentId: sectionMembers.userId }).from(exams)
+    .innerJoin(offerings, eq(offerings.id, exams.offeringId))
+    .innerJoin(terms, eq(terms.id, offerings.termId))
+    .innerJoin(sectionMembers, eq(sectionMembers.sectionId, offerings.sectionId))
+    .where(and(eq(exams.id, examId), sectionRosterOn(sectionMembers.sectionId,
+      sql`coalesce(${rosterDateIST(exams.scheduledAt)}, ${terms.startsOn})`)))
+}
 
 /**
  * A lecturer may only touch their own offering. Checked in one place because
@@ -342,18 +352,7 @@ export async function enterMarks(actor: Actor, input: unknown) {
     }
 
     // Only students in the cohort this offering is taught to.
-    const [off] = await tx
-      .select({ sectionId: offerings.sectionId })
-      .from(offerings)
-      .where(eq(offerings.id, exam.offeringId))
-    const enrolled = new Set(
-      (
-        await tx
-          .select({ id: sectionMembers.userId })
-          .from(sectionMembers)
-          .where(eq(sectionMembers.sectionId, off!.sectionId))
-      ).map((r) => r.id),
-    )
+    const enrolled = new Set((await examRoster(tx, exam.id)).map((r) => r.studentId))
     const stranger = data.marks.find((m) => !enrolled.has(m.studentId))
     if (stranger) {
       throw new ExamError(404, 'not_enrolled', 'a listed student is not in this cohort')
@@ -398,7 +397,9 @@ export async function publishExam(actor: Actor, input: unknown) {
     if (exam.publishedAt) throw new ExamError(409, 'already_published', 'already published')
 
     // Who has a mark to be told about, before the cohort is filled in below.
-    const marked = await tx.selectDistinct({ studentId: examMarks.studentId }).from(examMarks).where(eq(examMarks.examId, examId))
+    const roster = examRoster(tx, examId)
+    const marked = await tx.selectDistinct({ studentId: examMarks.studentId }).from(examMarks)
+      .where(and(eq(examMarks.examId, examId), inArray(examMarks.studentId, roster)))
 
     // First publication gives every student in the cohort a pending row, so a
     // mark entered later is a reviewed revision and never a fresh insert into
@@ -406,10 +407,7 @@ export async function publishExam(actor: Actor, input: unknown) {
     if (!exam.everPublished) {
       await tx.execute(sql`
         insert into exam_marks (institution_id, exam_id, student_id, entered_by)
-        select ${tenant}, ${examId}, sm.user_id, ${actor.id}
-          from academic_section_members sm
-          join academic_offerings o on o.section_id = sm.section_id
-         where o.id = ${exam.offeringId}
+        select ${tenant}, ${examId}, sm.user_id, ${actor.id} from (${roster}) sm(user_id)
         on conflict (exam_id, student_id) do nothing`)
     }
 
@@ -534,14 +532,9 @@ export async function sheet(actor: Actor, examId: string) {
     if (!exam) throw new ExamError(404, 'no_such_exam', 'no such exam')
     await assertOwnsOffering(tx, actor, exam.offeringId)
 
-    const [off] = await tx
-      .select({ sectionId: offerings.sectionId })
-      .from(offerings)
-      .where(eq(offerings.id, exam.offeringId))
-
     const rows = await tx
       .select({
-        studentId: sectionMembers.userId,
+        studentId: users.id,
         name: users.name,
         email: users.email,
         markId: examMarks.id,
@@ -550,13 +543,12 @@ export async function sheet(actor: Actor, examId: string) {
         revision: examMarks.revision,
         needsRecompute: examMarks.needsRecompute,
       })
-      .from(sectionMembers)
-      .innerJoin(users, eq(users.id, sectionMembers.userId))
+      .from(users)
       .leftJoin(
         examMarks,
-        and(eq(examMarks.studentId, sectionMembers.userId), eq(examMarks.examId, examId)),
+        and(eq(examMarks.studentId, users.id), eq(examMarks.examId, examId)),
       )
-      .where(eq(sectionMembers.sectionId, off!.sectionId))
+      .where(inArray(users.id, examRoster(tx, examId)))
       .orderBy(users.email)
 
     return {
@@ -625,7 +617,7 @@ export async function transcript(actor: Actor, studentId: string): Promise<Trans
       .innerJoin(terms, eq(terms.id, offerings.termId))
       .innerJoin(sections, eq(sections.id, offerings.sectionId))
       .innerJoin(programs, eq(programs.id, sections.programId))
-      .where(eq(sectionMembers.userId, studentId))
+      .where(and(eq(sectionMembers.userId, studentId), sectionRosterOn(sectionMembers.sectionId, terms.startsOn)))
       .orderBy(asc(terms.startsOn), asc(courses.code))
 
     // Only published exams appear on a transcript. An unpublished mark is a
