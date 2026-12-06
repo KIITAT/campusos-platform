@@ -22,17 +22,19 @@ test('a tender failure after numbering gives the bill number back', async () => 
 test('two transactions taking a number on one register serialize on the counter', async () => {
   const o = await pos()
   const takeNumber = () => withTenant(o.id, (tx) => nextCounter(tx, o.id, 'bill', o.regA, '2627'))
-  const locked = Promise.withResolvers<void>()
-  const release = Promise.withResolvers<void>()
+  let locked!: () => void
+  let release!: () => void
+  const lockAcquired = new Promise<void>((resolve) => { locked = resolve })
+  const lockReleased = new Promise<void>((resolve) => { release = resolve })
   const first = withTenant(o.id, async (tx) => {
     const number = await nextCounter(tx, o.id, 'bill', o.regA, '2627')
-    locked.resolve()
-    await release.promise
+    locked()
+    await lockReleased
     return number
   })
-  await Promise.race([locked.promise, first])
+  await Promise.race([lockAcquired, first])
   const second = takeNumber()
-  const wait = waitingOn('%insert into pos_series_counters%').finally(release.resolve)
+  const wait = waitingOn('%insert into pos_series_counters%').finally(release)
   const numbers = await Promise.all([first, second, wait])
   assert.deepEqual(numbers.slice(0, 2), [1, 2])
 })
