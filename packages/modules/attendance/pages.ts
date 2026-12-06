@@ -54,6 +54,7 @@ export const pages: PluginPage[] = [
           : null,
       }
     },
+    landingChartIds: ['sessions-by-day'],
     async loadChartBlocks(actor, _req, ids) {
       if (ids && !ids.includes('sessions-by-day')) return {}
       return { [chartDataKey('sessions-by-day')]: await readLandingChart(actor as Actor) }

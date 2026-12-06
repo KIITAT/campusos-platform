@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import { istWindow, safeInt } from '@campusos/module-framework/chart-datasets'
-import { ADMIN, type Actor } from './api/core'
+import { ADMIN, DomainError, type Actor } from './api/core'
 
 const STATES = ['submitted', 'offered', 'accepted', 'rejected', 'withdrawn'] as const
 
@@ -10,7 +10,7 @@ const STATES = ['submitted', 'offered', 'accepted', 'rejected', 'withdrawn'] as 
  * counted by current state, zero buckets included. Counts only: no applicant field is read.
  */
 export async function readLandingChart(actor: Actor, now = new Date()): Promise<readonly { status: string; applications: number }[]> {
-  if (!ADMIN.includes(actor.role) || !actor.institutionId) throw new Error('not permitted')
+  if (!ADMIN.includes(actor.role) || !actor.institutionId) throw new DomainError(403, 'forbidden', 'not permitted')
   const tenant = actor.institutionId
   const to = new Date(now.getTime() + 19_800_000).toISOString().slice(0, 10)
   const from = new Date(Date.parse(`${to}T00:00:00Z`) - 89 * 86_400_000).toISOString().slice(0, 10)

@@ -65,6 +65,7 @@ export const pages: PluginPage[] = [
         late: loans.late,
       }
     },
+    landingChartIds: ['circulation-by-week'],
     async loadChartBlocks(actor, _req, ids) {
       if (ids && !ids.includes('circulation-by-week')) return {}
       return { [chartDataKey('circulation-by-week')]: await readLandingChart(actor as Actor) }

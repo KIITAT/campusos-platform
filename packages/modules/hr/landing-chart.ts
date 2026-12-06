@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import { safeInt } from '@campusos/module-framework/chart-datasets'
 import type { Actor } from './api'
+import { HrError } from './api/guards'
 
 const OFFICE = ['institution_admin', 'super_admin', 'accounts_staff']
 
@@ -10,7 +11,7 @@ const OFFICE = ['institution_admin', 'super_admin', 'accounts_staff']
  * yet left). Counts only: no name, department or pay is read.
  */
 export async function readLandingChart(actor: Actor, now = new Date()): Promise<readonly { employment: string; staff: number }[]> {
-  if (!OFFICE.includes(actor.role) || !actor.institutionId) throw new Error('not permitted')
+  if (!OFFICE.includes(actor.role) || !actor.institutionId) throw new HrError(403, 'forbidden', 'not permitted')
   const tenant = actor.institutionId
   const today = new Date(now.getTime() + 19_800_000).toISOString().slice(0, 10)
   const res = await withTenant(tenant, async (tx) => {

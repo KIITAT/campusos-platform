@@ -114,6 +114,7 @@ const corePages: PluginPage[] = [
         staffId: staffId ?? '',
       }
     },
+    landingChartIds: ['staff-by-employment'],
     async loadChartBlocks(actor, _req, ids) {
       if (ids && !ids.includes('staff-by-employment')) return {}
       return { [chartDataKey('staff-by-employment')]: await readLandingChart(actor as Actor) }

@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import { istWindow, safeInt } from '@campusos/module-framework/chart-datasets'
 import type { Actor } from './api'
+import { LibraryError } from './api/operations'
 
 const DESK = ['library_staff', 'institution_admin', 'super_admin']
 
@@ -12,7 +13,7 @@ const DESK = ['library_staff', 'institution_admin', 'super_admin']
  * borrower or title is read.
  */
 export async function readLandingChart(actor: Actor, now = new Date()): Promise<readonly { week: string; issued: number; returned: number }[]> {
-  if (!DESK.includes(actor.role) || !actor.institutionId) throw new Error('not permitted')
+  if (!DESK.includes(actor.role) || !actor.institutionId) throw new LibraryError(403, 'forbidden', 'not permitted')
   const tenant = actor.institutionId
   const today = new Date(now.getTime() + 19_800_000)
   const monday = Date.parse(`${today.toISOString().slice(0, 10)}T00:00:00Z`) - ((today.getUTCDay() + 6) % 7) * 86_400_000

@@ -86,6 +86,7 @@ export const pages: PluginPage[] = [
         })),
       }
     },
+    landingChartIds: ['posted-by-term'],
     async loadChartBlocks(actor, _req, ids) {
       if (ids && !ids.includes('posted-by-term')) return {}
       return { [chartDataKey('posted-by-term')]: await readLandingChart(actor as Actor) }

@@ -10,6 +10,7 @@ export const pages: PluginPage[] = [
   screen({
     path: '/', title: 'Admissions enquiries', menu: 'Enquiries', roles: ADMIN,
     load: async actor => ({ enquiries: await listEnquiries(actor) }),
+    landingChartIds: ['applications-by-status'],
     async loadChartBlocks(actor, _req, ids) {
       if (ids && !ids.includes('applications-by-status')) return {}
       return { [chartDataKey('applications-by-status')]: await readLandingChart(actor) }

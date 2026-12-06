@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import { daysBetween, istWindow, safeInt } from '@campusos/module-framework/chart-datasets'
 import type { Actor } from './api'
+import { AttendanceError } from './api/operations'
 
 const ADMINS = ['institution_admin', 'super_admin']
 const TEACHING = [...ADMINS, 'faculty', 'hod']
@@ -12,7 +13,7 @@ const TEACHING = [...ADMINS, 'faculty', 'hod']
  * `openSessions` does). No student is read and the daily register contributes nothing.
  */
 export async function readLandingChart(actor: Actor, now = new Date()): Promise<readonly { day: string; sessions: number }[]> {
-  if (!TEACHING.includes(actor.role) || !actor.institutionId) throw new Error('not permitted')
+  if (!TEACHING.includes(actor.role) || !actor.institutionId) throw new AttendanceError(403, 'forbidden', 'not permitted')
   const tenant = actor.institutionId
   const to = new Date(now.getTime() + 19_800_000).toISOString().slice(0, 10)
   const from = new Date(Date.parse(`${to}T00:00:00Z`) - 13 * 86_400_000).toISOString().slice(0, 10)

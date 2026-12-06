@@ -92,6 +92,7 @@ const hostelPages: PluginPage[] = [
         ),
       }
     },
+    landingChartIds: ['beds-by-block'],
     async loadChartBlocks(actor, _req, ids) {
       if (ids && !ids.includes('beds-by-block')) return {}
       return { [chartDataKey('beds-by-block')]: await readLandingChart(actor as Actor) }
