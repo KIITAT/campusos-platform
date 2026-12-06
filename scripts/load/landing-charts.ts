@@ -22,6 +22,14 @@ export const LANDINGS = [
 
 export const evaluateLanding = (measured: Record<string, Run[]>, ids: string[] = LANDINGS.map((l) => l.id)) => evaluateDatasets(ids, measured)
 
+/** A pass must read real rows (section 7): a missing key, an empty list or all-zero measures is a failed run. */
+export function assertDrawn(d: Record<string, unknown>): void {
+  const rows = Object.values(d)[0]
+  if (!Array.isArray(rows) || rows.length === 0) throw new Error('empty')
+  const measured = rows.some((r) => Object.values(r as Record<string, unknown>).some((v) => typeof v === 'number' && v > 0))
+  if (!measured) throw new Error('all zero')
+}
+
 async function adminOf(slug: string) {
   const r = await authDb.$client.query(`select u.id, u.email, u.institution_id from users u join institutions i on i.id = u.institution_id where i.slug = $1 and u.role = 'institution_admin' limit 1`, [slug])
   return r.rows.length ? { id: r.rows[0].id as string, email: r.rows[0].email as string, institutionId: r.rows[0].institution_id as string, role: 'institution_admin' as const } : null
@@ -43,7 +51,7 @@ async function main() {
       const { pages } = (await import(`../../packages/modules/${l.module}/pages.ts`)) as { pages: PluginPage[] }
       const page = pages.find((p) => p.path === '/' && p.menu)!
       const who = l.module === 'fees' ? feesAdmin : admin
-      measured[l.id] = await time(() => page.loadChartBlocks!(who as never, req, [l.slug]).then((d) => { if (!Object.keys(d).length) throw new Error('empty') }))
+      measured[l.id] = await time(() => page.loadChartBlocks!(who as never, req, [l.slug]).then((d) => assertDrawn(d)))
     }
     const { failures, p95 } = evaluateLanding(measured, chosen.map((l) => l.id))
     process.stdout.write(`${JSON.stringify({ tenant: slug, p95, failures })}\n`)
