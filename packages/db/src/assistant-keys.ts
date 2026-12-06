@@ -23,8 +23,8 @@ export function loadAssistantKeys(path: string): AssistantKeys {
   const entries = parsed.keys && typeof parsed.keys === 'object' && !Array.isArray(parsed.keys) ? Object.entries(parsed.keys) : []
   if (entries.length === 0) throw new Error('assistant keyring has no keys')
   // JSON.parse silently keeps the last of two equal names: count the names in the text.
-  const keysText = raw.slice(raw.indexOf('"keys"'))
-  if ((keysText.match(/"[^"]+"\s*:/g) ?? []).length - 1 > entries.length) throw new Error('assistant keyring repeats a version')
+  const body = /"keys"\s*:\s*\{([^}]*)\}/.exec(raw)?.[1] ?? ''
+  if ((body.match(/"[^"]*"\s*:/g) ?? []).length !== entries.length) throw new Error('assistant keyring repeats a version')
   const keys = new Map<number, Buffer>()
   for (const [name, value] of entries) {
     if (!/^[1-9][0-9]{0,4}$/.test(name)) throw new Error('assistant keyring versions are positive integers')

@@ -173,7 +173,7 @@ test('assistant writes active key and verifies older rows after key rotation', (
       ['short key', { active: 1, keys: { 1: key(31) } }],
       ['non-numeric version', { active: 1, keys: { one: key(32) } }],
       ['not json', 'nope'],
-    ] as const) assert.throws(() => loadAssistantKeys(write(body, why + '.json')), undefined, why)
+    ] as const) assert.throws(() => loadAssistantKeys(write(body, why + '.json')), Error, why)
     // fail closed: a configured file that is missing refuses instead of falling back to AUTH_SECRET
     process.env.CAMPUSOS_ASSISTANT_COMMITMENT_KEYS_FILE = join(dir, 'absent.json')
     assert.throws(() => commitment(1, a, turn, 0, 1))
