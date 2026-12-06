@@ -1,7 +1,7 @@
 name: ci
 on:
   push:
-    branches: [main]
+    branches: [main, 'ci/P1-11b']
   pull_request:
     branches: [main]
   workflow_call:
