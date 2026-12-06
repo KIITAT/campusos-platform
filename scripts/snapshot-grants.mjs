@@ -14,7 +14,7 @@ select n.nspname || '.' || c.relname as object, c.relkind::text as kind,
        case when a.grantee = 0 then 'PUBLIC' else r.rolname end as role, a.privilege_type as privilege
   from pg_class c
   join pg_namespace n on n.oid = c.relnamespace and n.nspname = 'public'
-  cross join lateral aclexplode(coalesce(c.relacl, acldefault(case when c.relkind = 'S' then 's' else 'r' end, c.relowner))) a
+  cross join lateral aclexplode(coalesce(c.relacl, acldefault((case when c.relkind = 'S' then 's' else 'r' end)::"char", c.relowner))) a
   left join pg_roles r on r.oid = a.grantee
  where c.relkind in ('r', 'p', 'v', 'm', 'S')
    and (a.grantee = 0 or r.rolname = any($1))
@@ -38,7 +38,7 @@ select n.nspname || '.' || p.proname || '(' || pg_get_function_identity_argument
        case when a.grantee = 0 then 'PUBLIC' else r.rolname end as role
   from pg_proc p
   join pg_namespace n on n.oid = p.pronamespace and n.nspname = 'public'
-  cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+  cross join lateral aclexplode(coalesce(p.proacl, acldefault('f'::"char", p.proowner))) a
   left join pg_roles r on r.oid = a.grantee
  where p.prosecdef and a.privilege_type = 'EXECUTE'
    and (a.grantee = 0 or r.rolname = any($1))
