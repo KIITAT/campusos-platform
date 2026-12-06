@@ -209,10 +209,6 @@ export async function listFeeItems(actor: Actor, termId?: string) {
 
 // --- waivers ---------------------------------------------------------------
 
-/**
- * A scholarship or waiver. Audited with a mandatory reason, exactly as the
- * spec requires and by the same shared utility grade revisions use.
- */
 /** Ask the workflow engine first (P2-01); its refusals become the module's own. */
 export async function askFirst(tx: Parameters<typeof wf.gate>[0], tenant: string, actor: Actor, input: Parameters<typeof wf.gate>[3]) {
   try {
@@ -222,7 +218,10 @@ export async function askFirst(tx: Parameters<typeof wf.gate>[0], tenant: string
   }
 }
 
-export async function grantWaiver(actor: Actor, input: unknown) {
+/** A scholarship or waiver, audited with its mandatory reason. */
+export async function grantWaiver(actor: Actor, input: unknown): Promise<
+  { id: string; requested?: never } | { id?: never; requested: true; requestId: string; notice: string }
+> {
   const tenant = tenantOf(actor)
   if (!canWaive(actor.role)) throw new FeeError(403, 'forbidden', 'not permitted')
   const data = grantWaiverSchema.parse(input)
@@ -268,7 +267,9 @@ export async function grantWaiver(actor: Actor, input: unknown) {
       payload: { studentId: data.studentId, feeItemId: data.feeItemId, amount: data.amount, reason: data.reason },
       title: `Fee waiver on ${item.label}`, link: '/m/fees/waivers',
     })
-    if (!g.go) return { id: `${data.studentId}:${data.feeItemId}`, requested: true as boolean, requestId: g.requestId, notice: 'Waiver requested. It needs approval before it applies.' }
+    if (!g.go) {
+      return { requested: true, requestId: g.requestId, notice: 'Waiver requested. It needs approval before it applies.' }
+    }
 
     const [existing] = await tx
       .select({
