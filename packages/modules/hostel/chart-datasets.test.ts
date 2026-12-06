@@ -83,6 +83,10 @@ test('a floor warden sees only their floor, a block warden their block, another 
   assert.deepEqual((await load(A(ids.wa, 'hostel_staff'))).rows.map((r) => r[1]), ['2', '3'])
 })
 
+test('a failing scope probe throws instead of answering no scope (NEW-676)', async () => {
+  await assert.rejects(entry().canLoad!({ ...A(ids.wf2, 'hostel_staff'), institutionId: 'not-a-uuid' } as never))
+})
+
 test('no scope, a student or losing the scope yields no chart', async () => {
   await assert.rejects(load(A(ids.nos, 'hostel_staff')), /no hostel block|no_scope|assigned/i)
   await assert.rejects(load(A(ids.stu, 'student')), /not permitted/)

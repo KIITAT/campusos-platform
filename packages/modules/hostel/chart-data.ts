@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import { safeInt, type ChartRows } from '@campusos/module-framework/chart-datasets'
-import { requireWarden, type Actor } from './api/operations'
+import { HostelError, requireWarden, type Actor } from './api/operations'
 import { requireScope, scopeSql } from './api/scope'
 
 /**
@@ -40,7 +40,9 @@ export async function canChart(actor: Actor): Promise<boolean> {
     const tenant = requireWarden(actor)
     await withTenant(tenant, (tx) => requireScope(tx, tenant, actor))
     return true
-  } catch {
-    return false
+  } catch (e) {
+    // Only a refusal means "no scope"; a database error must reach the caller, or a stored pin is dropped as revoked (NEW-676).
+    if (e instanceof HostelError && e.status === 403) return false
+    throw e
   }
 }
