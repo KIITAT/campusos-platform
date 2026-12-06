@@ -1,4 +1,5 @@
 import { Pool } from 'pg'
+import { dbTlsOptions } from './db-tls'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { sql } from 'drizzle-orm'
 import { corePool } from './client'
@@ -13,7 +14,7 @@ type Global = { __campusosReportPool?: Pool }
 const g = globalThis as Global
 
 export function publishReportPool(url: string): void {
-  g.__campusosReportPool ??= new Pool({ connectionString: url, max: 3, connectionTimeoutMillis: 5000, statement_timeout: 30000, application_name: 'campusos-reports' })
+  g.__campusosReportPool ??= new Pool({ connectionString: url, ssl: dbTlsOptions(process.env, url), max: 3, connectionTimeoutMillis: 5000, statement_timeout: 30000, application_name: 'campusos-reports' })
 }
 
 /** Whether the host published a report pool; without one, report reads share the primary pool. */
