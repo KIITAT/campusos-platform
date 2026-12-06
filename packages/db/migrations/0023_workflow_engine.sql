@@ -134,6 +134,8 @@ CREATE POLICY workflow_decisions_tenant_isolation ON workflow_decisions AS PERMI
 --> statement-breakpoint
 CREATE POLICY workflow_delegations_tenant_isolation ON workflow_delegations AS PERMISSIVE FOR ALL TO campusos_app USING (institution_id = nullif(current_setting('app.institution_id', true), '')::uuid) WITH CHECK (institution_id = nullif(current_setting('app.institution_id', true), '')::uuid);
 --> statement-breakpoint
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON workflow_doc_types FROM campusos_app;
+--> statement-breakpoint
 GRANT SELECT ON workflow_doc_types TO campusos_app;
 --> statement-breakpoint
 GRANT SELECT, INSERT, UPDATE, DELETE ON workflow_rules, workflow_rule_steps TO campusos_app;
