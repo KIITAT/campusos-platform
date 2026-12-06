@@ -11,7 +11,10 @@
 --     pos_ledger_guard(), pos_ledger_immutable(), pos_order_guard(), pos_order_line_guard();
 DO $$
 BEGIN
-  IF to_regclass('public.pos_outlets') IS NOT NULL OR to_regclass('public.pos_bills') IS NOT NULL THEN
+  IF EXISTS (
+    SELECT 1 FROM pg_class
+    WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p') AND left(relname, 4) = 'pos_'
+  ) THEN
     RAISE EXCEPTION 'the pos tables already exist';
   END IF;
   IF to_regnamespace('dpdp_subject') IS NULL OR to_regnamespace('dpdp_retention') IS NULL OR to_regclass('public.audit_chain') IS NULL THEN
