@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { tenantPolicy } from './rls'
 import {
+  bigint,
   boolean,
   check,
   date,
@@ -8,6 +9,7 @@ import {
   integer,
   jsonb,
   pgEnum,
+  pgPolicy,
   pgTable,
   primaryKey,
   text,
@@ -183,7 +185,7 @@ export const guardianConsents = pgTable(
     check('guardian_consents_office_note', sql`basis <> 'office_record' or note is not null`),
     check('guardian_consents_note', sql`note is null or length(note) between 1 and 300`),
   ],
-).enableRLS()
+)
 
 // ---------------------------------------------------------------------------
 // Auth.js tables. Column names and types are dictated by the adapter; do not
@@ -217,7 +219,41 @@ export const sessions = pgTable('sessions', {
     .notNull()
     .references(() => users.id, { onDelete: 'cascade' }),
   expires: timestamp({ mode: 'date' }).notNull(),
+  /** Creation time (DB clock): browser sessions end 12 hours after it however busy they are (P1-15c.1). */
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  /** Set when a privileged user passes the second factor; NULL until then. */
+  mfaVerifiedAt: timestamp('mfa_verified_at', { withTimezone: true }),
 })
+
+/**
+ * TOTP factor per user (P1-15c.2). The application role has no right on this table
+ * (grant revoked in migration 0024); only the auth role reads and writes it.
+ */
+export const authMfa = pgTable(
+  'auth_mfa',
+  {
+    userId: text('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    institutionId: uuid('institution_id').references(() => institutions.id, { onDelete: 'cascade' }),
+    secretCipher: text('secret_cipher').notNull(),
+    enrollmentExpiresAt: timestamp('enrollment_expires_at', { withTimezone: true }),
+    enabledAt: timestamp('enabled_at', { withTimezone: true }),
+    lastStep: bigint('last_step', { mode: 'bigint' }),
+  },
+  (t) => [
+    check(
+      'auth_mfa_enrollment_state',
+      sql`(${t.enabledAt} IS NULL AND ${t.enrollmentExpiresAt} IS NOT NULL AND ${t.lastStep} IS NULL) OR (${t.enabledAt} IS NOT NULL AND ${t.enrollmentExpiresAt} IS NULL AND ${t.lastStep} >= 0 AND ${t.lastStep} IS NOT NULL)`,
+    ),
+    pgPolicy('auth_mfa_tenant', {
+      for: 'all',
+      to: 'campusos_app',
+      using: sql`institution_id = nullif(current_setting('app.institution_id',true),'')::uuid`,
+      withCheck: sql`institution_id = nullif(current_setting('app.institution_id',true),'')::uuid`,
+    }),
+  ],
+)
 
 export const verificationTokens = pgTable(
   'verificationToken',

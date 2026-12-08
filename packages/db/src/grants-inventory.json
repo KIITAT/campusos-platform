@@ -305,6 +305,14 @@
     "INSERT"
    ]
   },
+  "public.auth_mfa": {
+   "campusos_auth": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
   "public.background_jobs": {
    "campusos_app": [
     "DELETE",
