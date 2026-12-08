@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import {
+  check,
   index,
   pgTable,
   text,
@@ -56,6 +57,10 @@ export const deviceTokens = pgTable(
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    /** 'mobile' or 'desktop'; NULL for every pairing made before the marker existed, which keeps working (P1-15c.3). */
+    client: text('client'),
+    /** When the browser session that started this pairing passed the second factor; NULL for an ordinary person's pairing. */
+    pairingMfaAt: timestamp('pairing_mfa_at', { withTimezone: true }),
   },
   // Deliberately not RLS-scoped, for the same reason as the Auth.js session
   // tables: a bearer token has to be resolved to a user *before* there is any
@@ -63,7 +68,7 @@ export const deviceTokens = pgTable(
   // -- reading every one of them tells an attacker nothing they can present.
   // Even so, only the auth role reads or writes them (SEC-05): the application
   // role, which every request and plugin runs as, has no grant on this table.
-  (t) => [index('device_tokens_user').on(t.userId, t.revokedAt)],
+  (t) => [index('device_tokens_user').on(t.userId, t.revokedAt), check('device_tokens_client_check', sql`${t.client} in ('mobile', 'desktop')`)],
 )
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
@@ -96,10 +101,17 @@ export interface Pairing {
  * Begin pairing. Returns the code to read off the screen; the row holds only
  * its hash, so a database read cannot pair a phone.
  */
+export type DeviceClient = 'mobile' | 'desktop'
+
+/** Asks whether somebody must have passed a second factor right now (the host's privilege rule, decision 1874). */
+export type PrivilegeCheck = (userId: string) => Promise<boolean>
+
+/** The pairing's browser MFA time (`mfaVerifiedAt`) comes from the host's own session row, never from request data. */
 export async function startPairing(
   institutionId: string,
   userId: string,
   deviceName?: string | null,
+  mfaVerifiedAt?: Date | null,
 ): Promise<Pairing> {
   const code = pairingCode()
   const expiresAt = new Date(Date.now() + PAIRING_TTL_MS)
@@ -121,6 +133,7 @@ export async function startPairing(
         pairingHash: sha256(code),
         pairingExpiresAt: expiresAt,
         deviceName: deviceName ?? null,
+        pairingMfaAt: mfaVerifiedAt ?? null,
       })
       .returning({ id: deviceTokens.id })
 
@@ -156,18 +169,33 @@ export interface ClaimedToken {
 export async function claimPairing(
   code: string,
   deviceName?: string | null,
+  client?: DeviceClient | null,
+  privileged?: PrivilegeCheck,
 ): Promise<ClaimedToken | null> {
+  if (client != null && client !== 'mobile' && client !== 'desktop') throw new Error('unknown device client')
   const hash = sha256(code.trim().toUpperCase())
 
+  // The owner of the code is read first, without a lock, so the person is locked before the row (the order
+  // an MFA reset uses too); every condition is read again under both locks.
+  const [candidate] = await authDb.select({ userId: deviceTokens.userId }).from(deviceTokens).where(eq(deviceTokens.pairingHash, hash))
+  if (!candidate) return null
+
   return authDb.transaction(async (tx) => {
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, candidate.userId)).for('share')
     const [row] = await tx
       .select()
       .from(deviceTokens)
       .where(eq(deviceTokens.pairingHash, hash))
       .for('no key update')
-    if (!row) return null
+    if (!row || row.userId !== candidate.userId) return null
 
     if (!row.pairingExpiresAt || row.pairingExpiresAt.getTime() < Date.now()) {
+      await tx.delete(deviceTokens).where(eq(deviceTokens.id, row.id))
+      return null
+    }
+    // Somebody privileged when they claim must have started this code from a verified browser session. An
+    // unverified code is spent: it is not left to be tried again.
+    if (privileged && !row.pairingMfaAt && (await privileged(row.userId))) {
       await tx.delete(deviceTokens).where(eq(deviceTokens.id, row.id))
       return null
     }
@@ -181,14 +209,17 @@ export async function claimPairing(
         pairingHash: null,
         pairingExpiresAt: null,
         deviceName: deviceName ?? row.deviceName,
-        lastUsedAt: new Date(),
+        client: client ?? null,
+        // Lifetimes count from the moment the device holds a bearer, on the database clock.
+        createdAt: sql`now()`,
+        lastUsedAt: sql`now()`,
       })
       .where(eq(deviceTokens.id, row.id))
 
     await audit(tx, {
       institutionId: row.institutionId, actorId: row.userId, moduleId: 'core', action: 'device.paired',
       entity: 'device_tokens', entityId: row.id, reason: 'a phone was paired with a code',
-      detail: { deviceId: row.id },
+      detail: { deviceId: row.id, ...(client ? { client } : {}), mfa: row.pairingMfaAt !== null },
     })
     return { token, userId: row.userId, institutionId: row.institutionId }
   })
