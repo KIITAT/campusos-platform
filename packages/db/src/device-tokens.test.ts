@@ -373,3 +373,75 @@ test('a phone can revoke its own token, once, and is audited (SEC-06)', async ()
   assert.equal(rows[0]!.actor_id, student)
   assert.equal(rows[0]!.reason, 'a phone signed itself out')
 })
+
+// ---- Browser MFA at pairing and the client marker (P1-15c.3) ----
+
+async function adminUser(email: string) {
+  const [u] = await authDb.insert(users).values({ email, institutionId: inst, role: 'institution_admin', name: 'Admin' }).returning({ id: users.id })
+  return u!.id
+}
+
+test('privileged pairing claim records browser MFA and consumes code once (NEW-471)', async () => {
+  const admin = await adminUser(`admin-${randomUUID().slice(0, 8)}@device.test`)
+  const verifiedAt = new Date(Date.now() - 60_000)
+  const { code } = await startPairing(inst, admin, 'desk', verifiedAt)
+  const [pending] = await authDb.select().from(deviceTokens).where(eq(deviceTokens.userId, admin))
+  assert.ok(pending!.pairingMfaAt, 'the browser MFA time travels with the pending code')
+  assert.equal(Math.abs(pending!.pairingMfaAt!.getTime() - verifiedAt.getTime()) < 2000, true)
+
+  const guardian = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL })
+  const watcher = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL })
+  await guardian.connect()
+  await watcher.connect()
+  const since = (await authDb.execute<{ now: string }>(sql`select clock_timestamp()::text as now`)).rows[0]!.now
+  try {
+    await guardian.query('begin')
+    await guardian.query('select id from users where id = $1 for update', [admin])
+    const both = Promise.all([claimPairing(code, 'desk', 'desktop', async () => true), claimPairing(code, 'desk', 'desktop', async () => true)])
+    const deadline = Date.now() + 8000
+    let waiting = 0
+    do {
+      await watcher.query('select pg_stat_clear_snapshot()')
+      waiting = (await watcher.query(`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query ilike '%"users"%for%'`)).rows[0].n
+      if (waiting === 2) break
+      await new Promise((r) => setTimeout(r, 50))
+    } while (Date.now() < deadline)
+    assert.equal(waiting, 2, 'both claims wait on the user lock first')
+    await guardian.query('commit')
+    const results = await both
+    assert.equal(results.filter((r) => r !== null).length, 1, 'one bearer, one neutral denial')
+  } finally {
+    await guardian.query('rollback').catch(() => {})
+    await guardian.end()
+    await watcher.end()
+  }
+  const [row] = await authDb.select().from(deviceTokens).where(eq(deviceTokens.userId, admin))
+  assert.equal(row!.client, 'desktop')
+  assert.ok(row!.pairingMfaAt)
+  const paired = await authDb.execute<{ n: number }>(sql`select count(*)::int as n from audit_log where entity_id = ${row!.id} and action = 'device.paired' and at >= ${since}::timestamptz`)
+  assert.equal(paired.rows[0]!.n, 1, 'one audit row')
+})
+
+test('unmarked mobile remains compatible and a newly privileged pending claim requires MFA (NEW-471)', async () => {
+  // An ordinary person's pairing needs no marker and records none.
+  const { code } = await startPairing(inst, student, 'phone')
+  const claimed = await claimPairing(code, 'phone')
+  assert.ok(claimed)
+  const [legacy] = await authDb.select().from(deviceTokens).where(eq(deviceTokens.userId, student))
+  assert.equal(legacy!.client, null)
+  assert.equal(legacy!.pairingMfaAt, null)
+  assert.equal(await userForToken(claimed!.token), student)
+
+  // A code started without browser MFA cannot be redeemed by somebody who is privileged by the time it is claimed.
+  const admin = await adminUser(`late-${randomUUID().slice(0, 8)}@device.test`)
+  const unverified = await startPairing(inst, admin, 'phone')
+  assert.equal(await claimPairing(unverified.code, 'phone', null, async () => true), null)
+  const left = await authDb.select().from(deviceTokens).where(eq(deviceTokens.userId, admin))
+  assert.equal(left.length, 0, 'a refused code is spent, not left to guess at')
+  // The same code for a person who is not privileged is an ordinary claim.
+  const ordinary = await startPairing(inst, student, 'tablet')
+  assert.ok(await claimPairing(ordinary.code, 'tablet', 'mobile', async () => false))
+  // An unknown client value is never stored.
+  const odd = await startPairing(inst, student, 'odd')
+  await assert.rejects(() => claimPairing(odd.code, 'odd', 'toaster' as never))
+})
