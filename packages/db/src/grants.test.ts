@@ -209,6 +209,7 @@ test('app and auth rights match the recorded inventory', async (t) => {
   const { readFileSync } = await import('node:fs')
   const { resolve } = await import('node:path')
   const { createRequire } = await import('node:module')
+  // @ts-expect-error the script is plain JavaScript
   const { snapshot } = (await import('../../../scripts/snapshot-grants.mjs')) as { snapshot: (c: { query: (t: string, v?: unknown[]) => Promise<{ rows: unknown[] }> }) => Promise<unknown> }
   const require = createRequire(import.meta.url)
   const { Client } = require('pg') as typeof import('pg')
