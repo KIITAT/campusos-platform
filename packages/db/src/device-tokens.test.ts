@@ -459,34 +459,35 @@ const no = async () => false
 test('privileged mobile and desktop share idle and absolute expiry (NEW-471)', async () => {
   // Legacy rows have no client and no pairing time: they are held to the same short budget once privileged,
   // and are never refused for the missing marker alone.
+  const bearer = async (client: 'mobile' | 'desktop' | null) => {
+    const { code } = await startPairing(inst, student, 'p')
+    const claimed = await claimPairing(code, 'p', client, no)
+    assert.ok(claimed)
+    return claimed.token
+  }
   for (const client of [null, 'mobile', 'desktop'] as const) {
-    const { code } = await startPairing(inst, student, 'p', new Date())
-    const token = (await claimPairing(code, 'p', client, no))!.token
-    await authDb.execute(sql`update device_tokens set pairing_mfa_at = null where token_hash = encode(sha256(convert_to(${token}, 'UTF8')), 'hex')`)
     for (const [created, last, expected] of [
       ['11 hours 59 minutes', '14 minutes 59 seconds', true],
       ['11 hours 59 minutes', '15 minutes', false],
       ['12 hours', '1 minute', false],
       ['11 hours 59 minutes', '1 minute', true],
     ] as const) {
-      await aged(token, created, last)
-      assert.equal((await userForToken(token, yes)) === student, expected, `${client} lookup created ${created} idle ${last}`)
-      await aged(token, created, last)
-      const rotated = await rotateDeviceToken(token, yes)
-      assert.equal(rotated !== null, expected, `${client} rotate created ${created} idle ${last}`)
-      if (rotated) {
-        assert.equal(await userForToken(token, yes), null, 'the old bearer is gone')
-        const [row] = await authDb.execute<{ young: boolean }>(sql`
-          select created_at < now() - interval '11 hours' as young from device_tokens where token_hash = encode(sha256(convert_to(${rotated}, 'UTF8')), 'hex')`).then((r) => r.rows)
-        assert.equal(row!.young, true, 'rotation keeps the original creation time')
-        // Carry on with the new bearer.
-        await authDb.execute(sql`delete from device_tokens where token_hash = encode(sha256(convert_to(${rotated}, 'UTF8')), 'hex')`)
-        const again = await startPairing(inst, student, 'p', new Date())
-        void again
-        break
+      const looked = await bearer(client)
+      await aged(looked, created, last)
+      assert.equal((await userForToken(looked, yes)) === student, expected, `${client} lookup created ${created} idle ${last}`)
+      const turned = await bearer(client)
+      await aged(turned, created, last)
+      const next = await rotateDeviceToken(turned, yes)
+      assert.equal(next !== null, expected, `${client} rotate created ${created} idle ${last}`)
+      if (next) {
+        assert.equal(await userForToken(turned, yes), null, 'the old bearer is gone')
+        const row = (await authDb.execute<{ kept: boolean }>(sql`
+          select created_at < now() - interval '11 hours' as kept from device_tokens
+           where token_hash = encode(sha256(convert_to(${next}, 'UTF8')), 'hex')`)).rows[0]
+        assert.equal(row!.kept, true, 'rotation keeps the original creation time')
       }
+      await authDb.delete(deviceTokens).where(eq(deviceTokens.userId, student))
     }
-    await authDb.delete(deviceTokens).where(eq(deviceTokens.userId, student))
   }
   // An ordinary person keeps the 90-day idle rule, whatever the age of the token.
   const token = await pair('ordinary')
