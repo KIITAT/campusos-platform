@@ -1,7 +1,7 @@
 # Approvals
 
 One inbox for every approval. The engine is in core (`@campusos/db/workflow`,
-core migration 0018); this module is the screens, the API and the job over it.
+core migration 0023); this module is the screens, the API and the job over it.
 It has no tables of its own and is always enabled, because acts such as
 reopening a closed fiscal year or paying a held-back payslip need a place where
 the second person decides.

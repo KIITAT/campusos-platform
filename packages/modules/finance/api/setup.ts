@@ -396,7 +396,7 @@ export async function setSeries(actor: Actor, input: unknown) {
 // --- approvals ------------------------------------------------------------------------
 //
 // Since P2-01 these run on the workflow engine (`@campusos/db/workflow`, core
-// 0018), with the same signatures and messages as before. finance_approval_rules
+// 0023), with the same signatures and messages as before. finance_approval_rules
 // and finance_approvals are no longer written: they hold what was decided
 // before the upgrade, and a one-step approval from them still counts.
 
