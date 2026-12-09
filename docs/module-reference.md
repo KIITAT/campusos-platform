@@ -13,7 +13,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Approvals](#approvals) | 0.1.0 | 4 | 8 | notices |
 | [Attendance & QR](#attendance) | 0.30.0 | 8 | 30 | academic, notices |
 | [Student Care](#care) | 0.22.0 | 7 | 24 | academic, notices |
-| [Ceremonies](#ceremonies) | 0.23.0 | 6 | 23 | academic |
+| [Ceremonies](#ceremonies) | 0.24.0 | 6 | 23 | academic |
 | [Charts](#charts) | 0.1.0 | 2 | 0 | None |
 | [Sales CRM](#crm) | 0.20.0 | 4 | 32 | finance, notices |
 | [Documents](#documents) | 0.1.0 | 1 | 8 | None |

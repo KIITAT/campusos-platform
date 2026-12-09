@@ -17,6 +17,7 @@ import type { Actor } from './api'
 import { PAGE, fieldsOf, transferCertificatePdf, wrapLines } from './api/transfer-pdf'
 import type { TransferSnapshot } from './transfer-schema'
 import * as fees from '../fees/api'
+import * as lib from '../library/api'
 import { setSingleOfficer } from '../finance/api'
 import { plugin } from './plugin'
 
@@ -198,6 +199,56 @@ test('a newly posted debit blocks a replacement (MG-05, FUNC-05)', async () => {
   assert.equal(second.serial, `TC-${istToday().slice(0, 4)}-000002`)
   const rows = await headers(c)
   assert.deepEqual(rows.map((h) => h.docstatus), ['cancelled', 'submitted'])
+  assert.equal(rows[1]!.amended_from, first.id)
+})
+
+/** Library on, with a desk, for the open-loan cases (NEW-213). */
+async function enableClearanceLibrary(c: School): Promise<lib.Actor> {
+  await authDb.insert(institutionModules).values({ institutionId: c.id, moduleId: 'library', enabled: true })
+  const [u] = await authDb
+    .insert(users)
+    .values({ email: `clearance-desk+${c.id}@example.test`, institutionId: c.id, role: 'library_staff', name: 'Clearance Desk' })
+    .returning({ id: users.id })
+  return { id: u!.id, email: `clearance-desk+${c.id}@example.test`, role: 'library_staff', institutionId: c.id } as lib.Actor
+}
+async function lendClearanceCopy(desk: lib.Actor, borrowerId: string, replacement = '10.00'): Promise<{ copyId: string; loanId: string }> {
+  const title = await lib.createTitle(desk, { title: 'Clearance test book', author: 'Fixture author' })
+  const [copy] = await lib.addCopies(desk, { titleId: title.id, accessionNos: ['CLEAR-1'], replacement })
+  const loan = await lib.issue(desk, { copyId: copy!.id, borrowerId })
+  assert.equal(loan.returnedAt, null)
+  assert.equal(loan.finePaise, 0)
+  assert.ok(loan.dueOn.getTime() > Date.now())
+  return { copyId: copy!.id, loanId: loan.id }
+}
+
+test('an open loan blocks the original transfer certificate (NEW-213)', async () => {
+  const c = await school()
+  const desk = await enableClearanceLibrary(c)
+  const { copyId } = await lendClearanceCopy(desk, c.pupil.id)
+  await assert.rejects(post(c.admin, '/transfer-certificates/issue', tcBody(c.declarationId)), failsWith(409, 'certificate_dues_outstanding', DUES))
+  assert.deepEqual(await counts(c), { h: 0, p: 0, a: 0 })
+  const other = (await post(c.admin, '/transfer-certificates/issue', tcBody(c.declarationId2))) as { serial: string }
+  assert.equal(other.serial, `TC-${istToday().slice(0, 4)}-000001`)
+  await lib.returnCopy(desk, { copyId })
+  const mine = (await post(c.admin, '/transfer-certificates/issue', tcBody(c.declarationId))) as { serial: string }
+  assert.equal(mine.serial, `TC-${istToday().slice(0, 4)}-000002`)
+  assert.deepEqual(await counts(c), { h: 2, p: 2, a: 2 })
+})
+
+test('an open loan blocks a transfer certificate replacement (NEW-213)', async () => {
+  const c = await school()
+  const desk = await enableClearanceLibrary(c)
+  const first = (await post(c.admin, '/transfer-certificates/issue', tcBody(c.declarationId))) as { id: string }
+  await post(c.admin, '/transfer-certificates/revoke', { certificateId: first.id, reason: 'name spelling to be corrected' })
+  const { copyId } = await lendClearanceCopy(desk, c.pupil.id)
+  const before = await counts(c)
+  await assert.rejects(post(c.admin, '/transfer-certificates/reissue', tcBody(c.declarationId, { certificateId: first.id, studentProgramId: undefined })), failsWith(409, 'certificate_dues_outstanding', DUES))
+  assert.deepEqual(await counts(c), before)
+  assert.deepEqual((await headers(c)).map((h) => h.docstatus), ['cancelled'])
+  await lib.returnCopy(desk, { copyId })
+  const second = (await post(c.admin, '/transfer-certificates/reissue', tcBody(c.declarationId, { certificateId: first.id, studentProgramId: undefined }))) as { serial: string }
+  assert.equal(second.serial, `TC-${istToday().slice(0, 4)}-000002`)
+  const rows = await headers(c)
   assert.equal(rows[1]!.amended_from, first.id)
 })
 
