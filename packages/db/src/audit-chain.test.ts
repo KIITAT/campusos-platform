@@ -678,7 +678,8 @@ test('anchor digest binds export manifest and keeps historical anchors valid', a
   assert.notEqual(bound.digest, legacy.digest, 'the manifest digest is part of what is hashed')
   assert.deepEqual(await corrupt(bound), [])
   assert.equal((await corrupt({ ...bound, trailExportManifestSha256: 'ef'.repeat(32) })).length, 1, 'a changed manifest digest is corruption')
-  const { trailExportManifestSha256: _gone, ...stripped } = bound
+  const stripped = { ...bound } as Record<string, unknown>
+  delete stripped.trailExportManifestSha256
   assert.equal((await corrupt(stripped)).length, 1, 'removing it is corruption too')
   for (const bad of ['ABCD'.repeat(16), 'cd'.repeat(31), 'zz'.repeat(32), '']) {
     assert.throws(() => anchorDocument(legacy.chains, { runId: 'r', server: 's', trailExportManifestSha256: bad }), /trailExportManifestSha256/)
