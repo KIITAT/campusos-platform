@@ -120,7 +120,7 @@ test('a repeated issue with the same Idempotency-Key returns the original bill',
 test('a bill is immutable and its snapshot hash matches', async () => {
   const { o, m } = await ready()
   const b = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea }]))
-  await assert.rejects(withTenant(o.id, (tx) => tx.execute(sql`update pos_bills set total_paise = 1 where id = ${b.billId}`)), (e) => /immutable/.test(String((e as { cause?: { message?: string } }).cause?.message)))
+  await assert.rejects(withTenant(o.id, (tx) => tx.execute(sql`update pos_bills set id = id where id = ${b.billId}`)), (e) => /immutable/.test(String((e as { cause?: { message?: string } }).cause?.message)))
   const h = (await authDb.execute<{ snapshot_hash: string }>(sql`select snapshot_hash from pos_bills where id = ${b.billId}`)).rows[0]!.snapshot_hash
   assert.match(h, /^[0-9a-f]{64}$/)
 })

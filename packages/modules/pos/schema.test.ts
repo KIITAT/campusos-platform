@@ -75,7 +75,9 @@ test('an issued bill cannot be updated or deleted', async () => {
   const id = await bill(b, r, { number: 'XXA-2627-000001', seq: 1 })
   for (const stmt of [sql`update pos_bills set total_paise = 1 where id = ${id}`, sql`delete from pos_bills where id = ${id}`,
     sql`update pos_bill_lines set name = 'x' where bill_id = ${id}`, sql`update pos_bill_taxes set tax_paise = 1 where bill_id = ${id}`]) {
-    await assert.rejects(withTenant(b.id, (tx) => tx.execute(stmt)), (e) => code(e) === '23514' && says(e, /issued documents are immutable/))
+    const immutable = (e: unknown) => code(e) === '23514' && says(e, /issued documents are immutable/)
+    await assert.rejects(authDb.execute(stmt), immutable)
+    await assert.rejects(withTenant(b.id, (tx) => tx.execute(stmt)), (e) => code(e) === '42501' || immutable(e))
   }
 })
 
@@ -235,7 +237,9 @@ test('a counter only moves forward by one and never disappears', async () => {
   await withTenant(b.id, (tx) => tx.execute(sql`insert into pos_series_counters (institution_id, series, counter_key, scope, last_value) values (${b.id}, 'bill', ${r.register}, '2627', 1)`))
   await assert.rejects(withTenant(b.id, (tx) => tx.execute(sql`update pos_series_counters set last_value = last_value + 2 where institution_id = ${b.id}`)), (e) => code(e) === '23514')
   await withTenant(b.id, (tx) => tx.execute(sql`update pos_series_counters set last_value = last_value + 1 where institution_id = ${b.id}`))
-  await assert.rejects(withTenant(b.id, (tx) => tx.execute(sql`delete from pos_series_counters where institution_id = ${b.id}`)), (e) => code(e) === '23514')
+  const remove = sql`delete from pos_series_counters where institution_id = ${b.id}`
+  await assert.rejects(authDb.execute(remove), (e) => code(e) === '23514')
+  await assert.rejects(withTenant(b.id, (tx) => tx.execute(remove)), (e) => code(e) === '42501' || code(e) === '23514')
 })
 
 test('the gap check finds a missing number', async () => {

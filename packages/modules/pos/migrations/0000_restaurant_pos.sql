@@ -8,7 +8,7 @@
 --     pos_menu_history, pos_combo_components, pos_combos, pos_item_groups, pos_modifiers, pos_modifier_groups, pos_variants,
 --     pos_menu_items, pos_stations, pos_tables, pos_floors, pos_staff, pos_registers, pos_outlets;
 --   DROP FUNCTION pos_immutable(), pos_tender_guard(), pos_counter_guard(), pos_bill_balanced(), pos_tender_balanced(), pos_credit_cap(), pos_credit_line_cap(),
---     pos_ledger_guard(), pos_ledger_immutable(), pos_order_guard(), pos_order_line_guard();
+--     pos_ledger_guard(), pos_ledger_immutable(), pos_order_guard(), pos_order_line_guard(), pos_credit_approval_guard(), pos_refund_guard();
 DO $$
 BEGIN
   IF EXISTS (
@@ -504,10 +504,11 @@ CREATE TABLE public.pos_bills (
   UNIQUE (institution_id, id), UNIQUE (institution_id, number), UNIQUE (institution_id, order_id),
   UNIQUE (institution_id, register_id, series_scope, seq),
   CHECK (net_paise + tax_paise + rounding_paise = total_paise),
-  FOREIGN KEY (institution_id, outlet_id) REFERENCES public.pos_outlets(institution_id, id) ON DELETE CASCADE,
-  FOREIGN KEY (institution_id, register_id) REFERENCES public.pos_registers(institution_id, id) ON DELETE CASCADE,
-  FOREIGN KEY (institution_id, session_id) REFERENCES public.pos_sessions(institution_id, id) ON DELETE CASCADE,
-  FOREIGN KEY (institution_id, order_id) REFERENCES public.pos_orders(institution_id, id) ON DELETE CASCADE
+  FOREIGN KEY (institution_id, outlet_id) REFERENCES public.pos_outlets(institution_id, id),
+  FOREIGN KEY (institution_id, register_id) REFERENCES public.pos_registers(institution_id, id),
+  FOREIGN KEY (institution_id, session_id) REFERENCES public.pos_sessions(institution_id, id),
+  FOREIGN KEY (institution_id, order_id) REFERENCES public.pos_orders(institution_id, id),
+  FOREIGN KEY (institution_id, checkout_id) REFERENCES public.pos_checkouts(institution_id, id)
 );
 --> statement-breakpoint
 CREATE INDEX pos_bills_page ON public.pos_bills (institution_id, issued_at DESC, id DESC);
@@ -527,7 +528,7 @@ CREATE TABLE public.pos_bill_lines (
   tax_template_id uuid,
   finance_item_id uuid,
   UNIQUE (institution_id, id), UNIQUE (bill_id, seq),
-  FOREIGN KEY (institution_id, bill_id) REFERENCES public.pos_bills(institution_id, id) ON DELETE CASCADE
+  FOREIGN KEY (institution_id, bill_id) REFERENCES public.pos_bills(institution_id, id)
 );
 --> statement-breakpoint
 CREATE TABLE public.pos_bill_taxes (
@@ -539,7 +540,7 @@ CREATE TABLE public.pos_bill_taxes (
   rate_bp integer NOT NULL,
   taxable_paise bigint NOT NULL,
   tax_paise bigint NOT NULL,
-  FOREIGN KEY (institution_id, bill_id) REFERENCES public.pos_bills(institution_id, id) ON DELETE CASCADE
+  FOREIGN KEY (institution_id, bill_id) REFERENCES public.pos_bills(institution_id, id)
 );
 --> statement-breakpoint
 CREATE TABLE public.pos_tenders (
@@ -563,8 +564,8 @@ CREATE TABLE public.pos_tenders (
   CHECK (change_paise < amount_paise),
   CHECK (method = 'cash' OR reference IS NOT NULL),
   CHECK ((method = 'cash') = (match_state = 'na')),
-  FOREIGN KEY (institution_id, bill_id) REFERENCES public.pos_bills(institution_id, id) ON DELETE CASCADE,
-  FOREIGN KEY (institution_id, session_id) REFERENCES public.pos_sessions(institution_id, id) ON DELETE CASCADE
+  FOREIGN KEY (institution_id, bill_id) REFERENCES public.pos_bills(institution_id, id),
+  FOREIGN KEY (institution_id, session_id) REFERENCES public.pos_sessions(institution_id, id)
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX pos_tenders_reference ON public.pos_tenders (institution_id, outlet_id, method, reference) WHERE reference IS NOT NULL;
@@ -591,9 +592,11 @@ CREATE TABLE public.pos_credit_notes (
   snapshot_hash text NOT NULL CHECK (snapshot_hash ~ '^[0-9a-f]{64}$'),
   UNIQUE (institution_id, id), UNIQUE (institution_id, number), UNIQUE (institution_id, register_id, series_scope, seq),
   CHECK (net_paise + tax_paise + rounding_paise = total_paise),
-  FOREIGN KEY (institution_id, bill_id) REFERENCES public.pos_bills(institution_id, id) ON DELETE CASCADE,
-  FOREIGN KEY (institution_id, register_id) REFERENCES public.pos_registers(institution_id, id) ON DELETE CASCADE,
-  FOREIGN KEY (institution_id, approval_id) REFERENCES public.pos_approvals(institution_id, id) ON DELETE RESTRICT
+  FOREIGN KEY (institution_id, bill_id) REFERENCES public.pos_bills(institution_id, id),
+  FOREIGN KEY (institution_id, register_id) REFERENCES public.pos_registers(institution_id, id),
+  FOREIGN KEY (institution_id, outlet_id) REFERENCES public.pos_outlets(institution_id, id),
+  FOREIGN KEY (institution_id, session_id) REFERENCES public.pos_sessions(institution_id, id),
+  FOREIGN KEY (institution_id, approval_id) REFERENCES public.pos_approvals(institution_id, id)
 );
 --> statement-breakpoint
 CREATE TABLE public.pos_credit_lines (
@@ -603,8 +606,8 @@ CREATE TABLE public.pos_credit_lines (
   bill_line_id uuid NOT NULL,
   qty_milli integer NOT NULL CHECK (qty_milli > 0),
   taxable_paise bigint NOT NULL CHECK (taxable_paise >= 0),
-  FOREIGN KEY (institution_id, credit_id) REFERENCES public.pos_credit_notes(institution_id, id) ON DELETE CASCADE,
-  FOREIGN KEY (institution_id, bill_line_id) REFERENCES public.pos_bill_lines(institution_id, id) ON DELETE CASCADE
+  FOREIGN KEY (institution_id, credit_id) REFERENCES public.pos_credit_notes(institution_id, id),
+  FOREIGN KEY (institution_id, bill_line_id) REFERENCES public.pos_bill_lines(institution_id, id)
 );
 --> statement-breakpoint
 CREATE TABLE public.pos_credit_taxes (
@@ -616,7 +619,7 @@ CREATE TABLE public.pos_credit_taxes (
   rate_bp integer NOT NULL,
   taxable_paise bigint NOT NULL,
   tax_paise bigint NOT NULL,
-  FOREIGN KEY (institution_id, credit_id) REFERENCES public.pos_credit_notes(institution_id, id) ON DELETE CASCADE
+  FOREIGN KEY (institution_id, credit_id) REFERENCES public.pos_credit_notes(institution_id, id)
 );
 --> statement-breakpoint
 CREATE TABLE public.pos_refunds (
@@ -637,7 +640,7 @@ CREATE TABLE public.pos_refunds (
   CHECK (method <> 'cash' OR status = 'paid'),
   CHECK ((status = 'paid') = (paid_at IS NOT NULL)),
   CHECK (method = 'cash' OR status = 'pending_external' OR reference IS NOT NULL),
-  FOREIGN KEY (institution_id, credit_id) REFERENCES public.pos_credit_notes(institution_id, id) ON DELETE CASCADE
+  FOREIGN KEY (institution_id, credit_id) REFERENCES public.pos_credit_notes(institution_id, id)
 );
 --> statement-breakpoint
 CREATE TABLE public.pos_postings (
@@ -744,6 +747,46 @@ BEGIN
 END $$;
 --> statement-breakpoint
 CREATE TRIGGER pos_tenders_guard BEFORE UPDATE OR DELETE ON public.pos_tenders FOR EACH ROW EXECUTE FUNCTION public.pos_tender_guard();
+--> statement-breakpoint
+CREATE FUNCTION public.pos_credit_approval_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+DECLARE approver text;
+BEGIN
+  SELECT decided_by INTO approver FROM pos_approvals
+    WHERE institution_id = NEW.institution_id AND id = NEW.approval_id
+      AND kind = 'credit' AND target_id = NEW.bill_id AND status IN ('approved', 'used');
+  IF approver IS NULL OR approver = NEW.issued_by THEN
+    RAISE EXCEPTION 'credit approval must be for this bill and decided by another person' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+--> statement-breakpoint
+CREATE TRIGGER pos_credit_notes_approval_guard BEFORE INSERT ON public.pos_credit_notes FOR EACH ROW EXECUTE FUNCTION public.pos_credit_approval_guard();
+--> statement-breakpoint
+CREATE FUNCTION public.pos_refund_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+DECLARE approver text;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF pg_trigger_depth() > 1 THEN RETURN OLD; END IF;
+    RAISE EXCEPTION 'issued documents are immutable' USING ERRCODE = '23514';
+  END IF;
+  IF TG_OP = 'UPDATE' AND NOT (
+    OLD.status = 'pending_external' AND NEW.status = 'paid'
+    AND (to_jsonb(OLD) - ARRAY['status','reference','paid_by','paid_at'])
+      = (to_jsonb(NEW) - ARRAY['status','reference','paid_by','paid_at'])
+    AND NEW.reference IS NOT NULL AND NEW.paid_by IS NOT NULL AND NEW.paid_at IS NOT NULL
+  ) THEN
+    RAISE EXCEPTION 'issued documents are immutable' USING ERRCODE = '23514';
+  END IF;
+  SELECT a.decided_by INTO approver
+    FROM pos_credit_notes c JOIN pos_approvals a ON (a.institution_id, a.id) = (c.institution_id, c.approval_id)
+    WHERE (c.institution_id, c.id) = (NEW.institution_id, NEW.credit_id);
+  IF approver IS NULL OR approver IN (NEW.recorded_by, NEW.paid_by) THEN
+    RAISE EXCEPTION 'refund approver cannot record or settle the refund' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+--> statement-breakpoint
+CREATE TRIGGER pos_refunds_guard BEFORE INSERT OR UPDATE OR DELETE ON public.pos_refunds FOR EACH ROW EXECUTE FUNCTION public.pos_refund_guard();
 --> statement-breakpoint
 CREATE FUNCTION public.pos_counter_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
@@ -885,8 +928,13 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.pos_order_lines, public.pos_tende
 --> statement-breakpoint
 GRANT SELECT, INSERT, DELETE ON public.pos_staff, public.pos_item_groups, public.pos_combo_components, public.pos_loyalty_ledger TO campusos_app;
 --> statement-breakpoint
+GRANT UPDATE ON public.pos_staff TO campusos_app;
+--> statement-breakpoint
 GRANT SELECT, INSERT ON public.pos_menu_history, public.pos_kot_lines, public.pos_cash_movements, public.pos_bills, public.pos_bill_lines,
   public.pos_bill_taxes, public.pos_credit_notes, public.pos_credit_lines, public.pos_credit_taxes, public.pos_prints TO campusos_app;
+--> statement-breakpoint
+-- The credit caps lock documents without changing them.
+GRANT UPDATE (id) ON public.pos_bills, public.pos_bill_lines TO campusos_app;
 --> statement-breakpoint
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.pos_refunds TO campusos_app;
 --> statement-breakpoint
