@@ -216,7 +216,8 @@ test('app and auth rights match the recorded inventory', async (t) => {
   const client = new Client({ connectionString: process.env.MIGRATION_DATABASE_URL })
   await client.connect()
   try {
-    const roles = await client.query(`select has_table_privilege('campusos_auth', 'users', 'select') as auth_ready`)
+    // has_table_privilege raises on a role that does not exist (platform CI never creates the auth role): ask for it first (NEW-795).
+    const roles = await client.query(`select case when to_regrole('campusos_auth') is null then false else has_table_privilege('campusos_auth', 'users', 'select') end as auth_ready`)
     if (!roles.rows[0].auth_ready) return t.skip('the auth role has no grants here: run web migrate with AUTH_DATABASE_URL and install --all first')
     const recorded = JSON.parse(readFileSync(resolve(import.meta.dirname, 'grants-inventory.json'), 'utf8'))
     assert.deepEqual(await snapshot(client), recorded, 'rights drifted from packages/db/src/grants-inventory.json')
