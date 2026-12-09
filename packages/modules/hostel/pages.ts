@@ -25,6 +25,8 @@ import {
   visitorPage,
   type Actor,
 } from './api'
+import { chartDataKey } from '@campusos/module-framework/chart-datasets'
+import { readLandingChart } from './landing-chart'
 import { messPages } from './pages-mess'
 
 const WARDEN = ['institution_admin', 'super_admin', 'hostel_staff'] as const
@@ -90,6 +92,11 @@ const hostelPages: PluginPage[] = [
         ),
       }
     },
+    landingChartIds: ['beds-by-block'],
+    async loadChartBlocks(actor, _req, ids) {
+      if (ids && !ids.includes('beds-by-block')) return {}
+      return { [chartDataKey('beds-by-block')]: await readLandingChart(actor as Actor) }
+    },
     sections: (data) => [
       { kind: 'links', title: 'Block', links: data.blocks as never },
       {
@@ -99,6 +106,12 @@ const hostelPages: PluginPage[] = [
           `and a student cannot hold two beds — Postgres enforces both, so two ` +
           `wardens allocating at once cannot both win.`,
       },
+      ...(Array.isArray(data.p227_beds_by_block)
+        ? [{
+            kind: 'chart' as const, id: 'beds-by-block', title: 'Beds by block', type: 'bar' as const, rows: 'p227_beds_by_block', x: 'block',
+            unit: 'number' as const, series: [{ key: 'occupied', label: 'Occupied' }, { key: 'free', label: 'Free' }], empty: 'No data for these filters.',
+          }]
+        : []),
       {
         kind: 'table',
         rows: 'rooms',
