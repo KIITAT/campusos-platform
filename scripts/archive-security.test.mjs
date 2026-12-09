@@ -31,7 +31,7 @@ test('production archive dependency inventory rejects vulnerable zod resolution'
   const dist = join(ROOT, 'dist', 'plugins')
   if (!existsSync(dist)) return
   for (const file of readdirSync(dist).filter((f) => f.endsWith('.tgz'))) {
-    const server = execFileSync('tar', ['-xzOf', join(dist, file), 'server.mjs'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+    const server = execFileSync('tar', ['-xzOf', file, 'server.mjs'], { cwd: dist, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
     for (const m of server.matchAll(/major:\s*4,\s*minor:\s*(\d+),\s*patch:\s*(\d+)/g)) {
       assert.ok(atLeastFixed(`4.${m[1]}.${m[2]}`), `${file} bundles zod 4.${m[1]}.${m[2]}`)
     }
