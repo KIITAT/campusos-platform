@@ -37,3 +37,57 @@ test('production archive dependency inventory rejects vulnerable zod resolution'
     }
   }
 })
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { gate } from './archive-version-gate.mjs'
+import { snapshotDirectory } from './chart-archive-baseline.mjs'
+
+/** An unpacked archive directory: plugin.json (with its version), server.mjs and one migration. */
+function fixture(root, id, version, body) {
+  const dir = join(root, id)
+  mkdirSync(join(dir, 'migrations'), { recursive: true })
+  writeFileSync(join(dir, 'plugin.json'), JSON.stringify({ manifest: { id, version }, files: {} }))
+  writeFileSync(join(dir, 'server.mjs'), body)
+  writeFileSync(join(dir, 'migrations', '0000_init.sql'), 'select 1;\n')
+}
+const tmp = () => mkdtempSync(join(tmpdir(), 'archive-gate-'))
+
+test('archive gate fails any changed body released under the same version', () => {
+  const base = tmp(); const cand = tmp()
+  try {
+    fixture(base, 'alpha', '1.0.0', 'export const a = 1\n'); fixture(cand, 'alpha', '1.0.0', 'export const a = 2\n')
+    fixture(base, 'beta', '2.0.0', 'export {}\n'); fixture(cand, 'beta', '2.0.0', 'export {}\n')
+    const result = gate(snapshotDirectory(base), snapshotDirectory(cand))
+    assert.deepEqual(result.failures, ['alpha: server.mjs changed but version 1.0.0 was not raised'])
+    assert.deepEqual(result.unchanged, ['beta'])
+  } finally { rmSync(base, { recursive: true, force: true }); rmSync(cand, { recursive: true, force: true }) }
+})
+
+test('changed archive <id> must advance its immutable version', () => {
+  const base = tmp(); const cand = tmp()
+  try {
+    fixture(base, 'gamma', '1.4.0', 'export const g = 1\n')
+    // Previous version with changed bytes fails; a higher patch passes; an older version fails.
+    for (const [version, ok] of [['1.4.0', false], ['1.4.1', true], ['1.3.9', false]]) {
+      rmSync(join(cand, 'gamma'), { recursive: true, force: true })
+      fixture(cand, 'gamma', version, 'export const g = 2\n')
+      const { failures } = gate(snapshotDirectory(base), snapshotDirectory(cand))
+      assert.equal(failures.length === 0, ok, `${version}: ${failures.join('; ')}`)
+    }
+    // A removed module and a scope that names an unknown module are refused.
+    assert.ok(gate(snapshotDirectory(base), {}).failures[0].startsWith('gamma: '))
+    assert.throws(() => gate(snapshotDirectory(base), snapshotDirectory(cand), { scope: ['nope'] }), /unknown module nope/)
+    // The scope limits the comparison to the modules named.
+    fixture(base, 'delta', '1.0.0', 'x\n'); fixture(cand, 'delta', '1.0.0', 'y\n')
+    assert.deepEqual(gate(snapshotDirectory(base), snapshotDirectory(cand), { scope: ['gamma'] }).failures, [])
+  } finally { rmSync(base, { recursive: true, force: true }); rmSync(cand, { recursive: true, force: true }) }
+})
+
+// Real pair: the baseline archives of the last shipped state against the candidate just packed.
+const baselineDir = process.env.CAMPUSOS_ARCHIVE_BASELINE
+test('every changed packed archive advances its version against the baseline', { skip: baselineDir ? false : 'set CAMPUSOS_ARCHIVE_BASELINE to the baseline dist/plugins' }, () => {
+  const scope = (process.env.CAMPUSOS_ARCHIVE_SCOPE ?? '').split(',').map((s) => s.trim()).filter(Boolean)
+  const { failures } = gate(snapshotDirectory(baselineDir), snapshotDirectory(join(ROOT, 'dist', 'plugins')), scope.length ? { scope } : {})
+  assert.deepEqual(failures, [])
+})
