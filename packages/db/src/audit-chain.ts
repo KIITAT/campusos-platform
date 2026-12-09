@@ -65,6 +65,8 @@ export interface AnchorDocument {
   at: string
   server: string
   chains: ChainHead[]
+  /** Hex sha256 of the trail export manifest this run covers (P1-15f.1); absent on earlier anchors. */
+  trailExportManifestSha256?: string
   /** Hex sha256 over everything above, so a damaged or edited anchor shows. */
   digest: string
 }
@@ -220,16 +222,17 @@ function anchorDigest(doc: Omit<AnchorDocument, 'digest'>): string {
     .sort((a, b) => (a.chain < b.chain ? -1 : a.chain > b.chain ? 1 : 0))
     .map((c) => [c.chain, c.slug ?? null, c.seq, c.hash])
   return createHash('sha256')
-    .update(JSON.stringify([doc.format, doc.runId, doc.at, doc.server, chains]), 'utf8')
+    .update(JSON.stringify([doc.format, doc.runId, doc.at, doc.server, chains, ...(doc.trailExportManifestSha256 ? [doc.trailExportManifestSha256] : [])]), 'utf8')
     .digest('hex')
 }
 
 /** The document the anchor run sends off the server. */
-export function anchorDocument(heads: ChainHead[], opts: { runId: string; server: string; at?: string }): AnchorDocument {
+export function anchorDocument(heads: ChainHead[], opts: { runId: string; server: string; at?: string; trailExportManifestSha256?: string }): AnchorDocument {
+  if (opts.trailExportManifestSha256 !== undefined && !/^[0-9a-f]{64}$/.test(opts.trailExportManifestSha256)) throw new Error('trailExportManifestSha256 must be 64 lowercase hex characters')
   const chains = [...heads]
     .map((h) => ({ chain: h.chain, ...(h.slug !== undefined ? { slug: h.slug } : {}), seq: h.seq, hash: h.hash }))
     .sort((a, b) => (a.chain < b.chain ? -1 : a.chain > b.chain ? 1 : 0))
-  const doc = { format: ANCHOR_FORMAT, runId: opts.runId, at: opts.at ?? new Date().toISOString(), server: opts.server, chains }
+  const doc = { format: ANCHOR_FORMAT, runId: opts.runId, at: opts.at ?? new Date().toISOString(), server: opts.server, chains, ...(opts.trailExportManifestSha256 ? { trailExportManifestSha256: opts.trailExportManifestSha256 } : {}) }
   return { ...doc, digest: anchorDigest(doc) }
 }
 
