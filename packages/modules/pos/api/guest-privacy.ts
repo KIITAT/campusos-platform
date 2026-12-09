@@ -30,9 +30,19 @@ export async function exportGuest(actor: Actor, input: unknown) {
 
 /** Inactivity expiry (D1548): a guest idle for the outlet's number of days with a balance loses it in one row. */
 export async function expirePoints(tx: Tx, tenant: string): Promise<number> {
+  // A redemption holds the guest row. Lock candidates in order, then read
+  // their balances and activity again after any concurrent write commits.
+  const expired = sql`
+    select l.guest_id, sum(l.points) as balance
+    from pos_loyalty_ledger l cross join pos_outlets o
+    where l.institution_id = ${tenant} and o.institution_id = ${tenant} and o.points_expiry_days is not null
+    group by l.guest_id, o.points_expiry_days
+    having sum(l.points) > 0 and max(l.created_at) < now() - make_interval(days => o.points_expiry_days)`
+  const candidates = await rows<{ id: string }>(tx, sql`select g.id from pos_guests g join (${expired}) e on e.guest_id = g.id
+    where g.institution_id = ${tenant} order by g.id for update of g`)
+  if (candidates.length === 0) return 0
   const r = await tx.execute(sql`insert into pos_loyalty_ledger (institution_id, guest_id, kind, points)
-    select ${tenant}, x.guest_id, 'expire', -x.balance from (
-      select l.guest_id, sum(l.points) as balance, max(l.created_at) as last_at from pos_loyalty_ledger l group by l.guest_id
-    ) x, pos_outlets o where o.points_expiry_days is not null and x.balance > 0 and x.last_at < now() - make_interval(days => o.points_expiry_days) returning 1`)
+    select ${tenant}, e.guest_id, 'expire', -e.balance from (${expired}) e
+    where e.guest_id = any(${`{${candidates.map(({ id }) => id).join(',')}}`}::uuid[]) returning 1`)
   return r.rows.length
 }

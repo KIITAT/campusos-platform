@@ -28,6 +28,11 @@ export function looksLikeCard(reference: string): boolean {
   return false
 }
 
+export function validateTenderReference(reference: string) {
+  if (!REFERENCE.test(reference)) fail('bad_tender')
+  if (looksLikeCard(reference)) fail('reference_looks_like_card')
+}
+
 export async function beginCheckout(actor: Actor, input: unknown) {
   return run(actor, beginSchema, input, async (tx, d, tenant) => {
     const { outlet } = await need(tx, actor, 'cashier')
@@ -104,7 +109,11 @@ async function issueWithin(tx: Tx, tenant: string, actor: Actor, outlet: Awaited
   if (draft.totalPaise !== Number(c!.total)) fail('stale_order')
 
   // Discounts: a manual one above the threshold arrived with its approval; points are consumed under the guest's row lock.
-  if (o.discountKind === 'manual' && !o.discountApprovalId && (outlet.approvalThresholdPaise === 0 || draft.discountPaise > outlet.approvalThresholdPaise)) fail('approval_needed')
+  if (o.discountKind === 'manual' && (outlet.approvalThresholdPaise === 0 || draft.discountPaise > outlet.approvalThresholdPaise)) {
+    const approved = await one(tx, sql`select id from pos_approvals where id = ${o.discountApprovalId}
+      and kind = 'discount' and target_id = ${d.orderId} and status = 'used' and amount_paise >= ${draft.discountPaise}`)
+    if (!approved) fail('approval_needed')
+  }
   let consumed = 0
   let earned = 0
   if (o.discountKind === 'loyalty' && o.guestId) {
@@ -120,8 +129,8 @@ async function issueWithin(tx: Tx, tenant: string, actor: Actor, outlet: Awaited
   ts.forEach((t, i) => {
     if (t.changePaise > 0 && (t.method !== 'cash' || i !== ts.length - 1 || t.changePaise >= t.amountPaise)) fail('bad_tender')
     if (t.method !== 'cash') {
-      if (!t.reference || !REFERENCE.test(t.reference)) fail('bad_tender')
-      if (looksLikeCard(t.reference!)) fail('reference_looks_like_card')
+      if (!t.reference) fail('bad_tender')
+      validateTenderReference(t.reference!)
     } else if (t.reference) fail('bad_tender')
   })
   if (ts.reduce((n, t) => n + t.amountPaise - t.changePaise, 0) !== draft.totalPaise) fail('tender_mismatch')

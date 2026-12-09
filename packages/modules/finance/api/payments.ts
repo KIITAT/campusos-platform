@@ -275,7 +275,7 @@ export function approvalViewOfPayment(p: typeof payments.$inferSelect, allocs: {
   }
 }
 
-export async function submitPaymentWithin(tx: Tx, actor: Actor, paymentId: string) {
+export async function submitPaymentWithin(tx: Tx, actor: Actor, paymentId: string, opts: { posRefundCreditId?: string } = {}) {
   const tenant = actor.institutionId!
   const [p] = await tx.select().from(payments).where(eq(payments.id, paymentId)).for('update')
   if (!p) throw new FinanceError(404, 'no_such_payment', 'no such payment')
@@ -334,7 +334,11 @@ export async function submitPaymentWithin(tx: Tx, actor: Actor, paymentId: strin
     const partyAccount = await partyAccountOf(tx, tenant, party.id, side)
     // Money in settles a receivable and refunds a payable; money out the reverse.
     const settling = (p.kind === 'receive') === (side === 'receivable')
-    if (allocs.length && !settling) {
+    const posRefund = opts.posRefundCreditId !== undefined
+    if (posRefund && (side !== 'receivable' || p.kind !== 'pay' || allocs.length !== 1 || allocs[0]!.invoiceId !== opts.posRefundCreditId)) {
+      throw new FinanceError(400, 'bad_allocation', 'a POS refund settles its sales credit note')
+    }
+    if (allocs.length && !settling && !posRefund) {
       throw new FinanceError(400, 'refund_allocated', 'a refund settles no invoice; it stands to the party’s account')
     }
     memo = `${number} ${party.name}`.slice(0, 200)
@@ -344,19 +348,21 @@ export async function submitPaymentWithin(tx: Tx, actor: Actor, paymentId: strin
     let allocatedFc = 0
     const ledgerRows: { againstId: string | null; amountFc: number; amountPaise: number; dueDate: string | null }[] = []
     if (allocs.length) {
-      const invs = await tx.select().from(invoices).where(inArray(invoices.id, allocs.map((a) => a.invoiceId)))
+      const targets = tx.select().from(invoices).where(inArray(invoices.id, allocs.map((a) => a.invoiceId)))
+      const invs = await (posRefund ? targets.for('update') : targets)
       const byId = new Map(invs.map((i) => [i.id, i]))
       for (const a of allocs) {
         const inv = byId.get(a.invoiceId)
-        if (!inv || inv.docstatus !== 'submitted' || inv.isReturn) {
-          throw new FinanceError(400, 'bad_allocation', 'a payment settles submitted invoices only')
+        if (!inv || inv.docstatus !== 'submitted' || inv.isReturn !== posRefund || (posRefund && inv.sourceModule !== 'pos')) {
+          throw new FinanceError(400, 'bad_allocation', posRefund ? 'a POS refund settles a submitted POS credit note' : 'a payment settles submitted invoices only')
         }
         if (inv.partyId !== party.id) throw new FinanceError(400, 'bad_allocation', `${inv.number} is another party’s`)
         if (inv.kind !== (side === 'receivable' ? 'sales' : 'purchase')) {
           throw new FinanceError(400, 'bad_allocation', `${inv.number} is on the other side of the books`)
         }
         if (inv.currency !== p.currency) throw new FinanceError(400, 'bad_allocation', `${inv.number} is in ${inv.currency}`)
-        const open = await outstandingOf(tx, inv.id)
+        const signedOpen = await outstandingOf(tx, inv.id)
+        const open = posRefund ? { fc: -signedOpen.fc, paise: -signedOpen.paise } : signedOpen
         if (a.amountFc > open.fc) {
           throw new FinanceError(409, 'over_allocated', `only ${open.fc / 10 ** fcMinor} is open on ${inv.number}`)
         }

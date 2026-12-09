@@ -12,13 +12,15 @@ export const emailSchema = z.object({
 export async function queueReceiptEmail(actor: Actor, input: unknown) {
   return run(actor, emailSchema, input, async (tx, d, tenant) => {
     const { cap } = await need(tx, actor, 'cashier')
-    const b = await one<{ sessionId: string }>(tx, sql`select session_id as "sessionId" from pos_bills where id = ${d.billId}`)
+    const b = await one<{ sessionId: string; registerId: string }>(tx, sql`select session_id as "sessionId", register_id as "registerId" from pos_bills where id = ${d.billId}`)
     if (!b) return fail('no_such_record')
     if (!isManager(cap) && (await sessionIdOf(tx, actor))?.id !== b.sessionId) fail('forbidden')
     const r = await one<{ id: string }>(tx, sql`insert into pos_receipt_emails (institution_id, bill_id, address, requested_by) values (${tenant}, ${d.billId}, ${d.address}, ${actor.id})
-      on conflict (institution_id, bill_id) do update set address = excluded.address, status = 'pending', last_error = null, requested_by = excluded.requested_by, created_at = now() returning id`)
+      on conflict (institution_id, bill_id) do update set address = excluded.address, status = 'pending', last_error = null, requested_by = excluded.requested_by, created_at = now()
+      where pos_receipt_emails.status = 'failed' returning id`)
+    if (!r) return fail('receipt_email_already_requested')
     await writeAudit(tx, actor, 'pos.receipt_emailed', 'pos_bills', d.billId, null, { queued: true })
-    return { id: r!.id, requestId: r!.id }
+    return { id: r.id, requestId: r.id, registerId: b.registerId }
   })
 }
 
@@ -42,7 +44,7 @@ export async function receiptEmailBody(tx: Tx, tenant: string, requestId: string
 
 export async function markReceiptEmail(tx: Tx, tenant: string, requestId: string, ok: boolean, error?: string) {
   void tenant
-  await tx.execute(sql`update pos_receipt_emails set status = ${ok ? 'sent' : 'failed'}, attempts = attempts + 1, sent_at = ${ok ? sql`now()` : null}, last_error = ${ok ? null : (error ?? 'failed').slice(0, 200)} where id = ${requestId}`)
+  await tx.execute(sql`update pos_receipt_emails set status = ${ok ? 'sent' : 'failed'}, attempts = attempts + 1, sent_at = ${ok ? sql`now()` : null}, last_error = ${ok ? null : (error ?? 'failed').slice(0, 200)} where id = ${requestId} and status = 'pending'`)
 }
 
 export const receiptMailer = Object.freeze({ queue: queueReceiptEmail, body: receiptEmailBody, mark: markReceiptEmail })

@@ -3,12 +3,12 @@ import * as z from 'zod'
 import { computeInvoice, fiscalShort, localToday } from '@campusos/module-finance/api'
 import { fail, idem, lineList, isManager, need, one, rows, run, sha256, writeAudit, type Actor, type Outlet, type Tx } from './core'
 import { consumeApproval } from './approvals'
+import { validateTenderReference } from './billing'
 import { nextCounter, seriesNumber } from './counters'
 import { financeLines } from './snapshot'
 import { sessionIdOf } from './sessions'
 import { postNow } from './posting'
 
-const REFERENCE = /^[A-Za-z0-9/_-]{4,40}$/
 export const creditSchema = z.object({
   billId: z.uuid(),
   lines: z.preprocess(lineList, z.array(z.object({ billLineId: z.uuid(), qtyMilli: z.coerce.number().int().min(1).max(99_000) })).min(1).max(100)),
@@ -38,6 +38,7 @@ export async function createCredit(actor: Actor, input: unknown) {
 }
 
 async function creditWithin(tx: Tx, tenant: string, actor: Actor, outlet: Outlet, d: z.infer<typeof creditSchema>): Promise<Out> {
+  if (d.reference !== undefined) validateTenderReference(d.reference)
   const bill = await one<{ id: string; registerId: string; netPaise: number; orderId: string; earned: number; redeemed: number; discountBp: number }>(tx,
     sql`select id, register_id as "registerId", net_paise::float8 as "netPaise", order_id as "orderId", loyalty_points_earned as earned, loyalty_points_redeemed as redeemed, discount_bp as "discountBp" from pos_bills where id = ${d.billId} for update`)
   if (!bill) return fail('no_such_record')
@@ -115,10 +116,13 @@ async function creditWithin(tx: Tx, tenant: string, actor: Actor, outlet: Outlet
 export async function settleRefund(actor: Actor, input: unknown) {
   const out = await run(actor, settleSchema, input, async (tx, d, tenant) => {
     const { outlet } = await need(tx, actor, 'manager')
-    if (!REFERENCE.test(d.reference)) fail('bad_tender')
-    const r = await one<{ status: string }>(tx, sql`select status from pos_refunds where id = ${d.refundId} for update`)
+    validateTenderReference(d.reference)
+    const r = await one<{ status: string; approver: string }>(tx, sql`select r.status, a.decided_by as approver
+      from pos_refunds r join pos_credit_notes c on c.id = r.credit_id join pos_approvals a on a.id = c.approval_id
+      where r.id = ${d.refundId} for update of r`)
     if (!r) fail('no_such_record')
     if (r!.status !== 'pending_external') fail('bad_state')
+    if (r!.approver === actor.id) fail('same_person')
     await tx.execute(sql`update pos_refunds set status = 'paid', reference = ${d.reference}, paid_by = ${actor.id}, paid_at = now() where id = ${d.refundId}`)
     const p = (await one<{ id: string }>(tx, sql`insert into pos_postings (institution_id, outlet_id, source_kind, source_id) values (${tenant}, ${outlet.id}, 'refund', ${d.refundId}) returning id`))!
     await writeAudit(tx, actor, 'pos.refund_settled', 'pos_refunds', d.refundId, null)

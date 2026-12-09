@@ -100,7 +100,9 @@ export async function seriesReport(actor: Actor, input: unknown = {}) {
 }
 
 export const loyaltyReport = (actor: Actor, input: unknown) => report(actor, input, async (tx, d) => {
-  const sums = await rows<{ kind: string; points: number }>(tx, sql`select kind, sum(points)::int as points from pos_loyalty_ledger where created_at::date between ${d.from}::date and ${d.to}::date group by 1`)
+  const sums = await rows<{ kind: string; points: number }>(tx, sql`select kind, sum(points)::int as points from pos_loyalty_ledger
+    where (created_at at time zone coalesce((select time_zone from finance_settings limit 1), 'Asia/Kolkata'))::date
+      between ${d.from}::date and ${d.to}::date group by 1`)
   const by = (k: string) => Number(sums.find((s) => s.kind === k)?.points ?? 0)
   const tot = (await rows<{ outstanding: number; guests: number }>(tx, sql`select coalesce(sum(b), 0)::int as outstanding, count(*) filter (where b > 0)::int as guests from (select sum(points) as b from pos_loyalty_ledger group by guest_id) x`))[0]!
   return { earned: by('earn'), redeemed: -by('redeem'), expired: -by('expire'), reversed: -by('reverse_earn'), restored: by('restore_redeem'), outstandingPoints: Number(tot.outstanding), guestsWithBalance: Number(tot.guests) }

@@ -49,7 +49,11 @@ export async function attachGuest(actor: Actor, input: unknown) {
     if (email && (!/^[^@\s]+@[^@\s]+$/.test(email) || email.length < 3)) fail('bad_state')
     let g = await one<{ id: string }>(tx, sql`select id from pos_guests where phone_norm = ${phone}`)
     if (!g) g = await one<{ id: string }>(tx, sql`insert into pos_guests (institution_id, phone_norm, name, email) values (${tenant}, ${phone}, ${d.name ?? null}, ${email}) returning id`)
-    await tx.execute(sql`update pos_orders set guest_id = ${g!.id} where id = ${d.orderId}`)
+    if (g!.id !== o.guestId && o.discountKind === 'loyalty') {
+      await tx.execute(sql`update pos_orders set guest_id = ${g!.id}, discount_kind = null, discount_bp = 0, loyalty_points = 0 where id = ${d.orderId}`)
+    } else {
+      await tx.execute(sql`update pos_orders set guest_id = ${g!.id} where id = ${d.orderId}`)
+    }
     return { id: d.orderId, guestId: g!.id, version: await bump(tx, d.orderId) }
   })
 }

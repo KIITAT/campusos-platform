@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { withTenant } from '@campusos/db'
 import { bump, fail, lockOrder, need, one, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
-import { consumeApproval } from './approvals'
+import { consumeApproval, discountAmount } from './approvals'
 import { nextCounter } from './counters'
 import { expandCombo, priceLine, type GroupRule, type Picked } from './pricing'
 import { sessionIdOf } from './sessions'
@@ -225,12 +225,11 @@ export async function applyDiscount(actor: Actor, input: unknown) {
       await tx.execute(sql`update pos_orders set discount_bp = 0, discount_kind = null, loyalty_points = 0, discount_approval_id = null where id = ${d.orderId}`)
     } else {
       if (d.discountBp > outlet.maxDiscountBp) fail('bad_state')
-      const g = Number((await one<{ g: number }>(tx, sql`select coalesce(sum(qty * unit_rate_paise), 0)::float8 as g from pos_order_lines where order_id = ${d.orderId} and status = 'active'`))!.g)
-      const amount = Math.round((g * d.discountBp) / 10000)
+      const amount = await discountAmount(tx, d.orderId, d.discountBp)
       const needed = outlet.approvalThresholdPaise === 0 || amount > outlet.approvalThresholdPaise
       if (needed) {
         if (!d.approvalId) fail('approval_needed')
-        await consumeApproval(tx, actor, d.approvalId!, { kind: 'discount', targetId: d.orderId, discountBp: d.discountBp })
+        await consumeApproval(tx, actor, d.approvalId!, { kind: 'discount', targetId: d.orderId, discountBp: d.discountBp }, amount)
       }
       await tx.execute(sql`update pos_orders set discount_bp = ${d.discountBp}, discount_kind = 'manual', loyalty_points = 0, discount_approval_id = ${needed ? d.approvalId : null} where id = ${d.orderId}`)
     }

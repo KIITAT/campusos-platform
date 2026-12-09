@@ -40,10 +40,10 @@ test('GSTR-1 B2CS and Table 12 carry the issued bill amounts', async () => {
   const r = await gstr1(o.admin, { from: day, to: day })
   const [line] = await q<{ hsn: string; taxable: number }>(o.id, sql`select hsn_sac as hsn, taxable_paise::int as taxable from pos_bill_lines where bill_id = ${b.billId}`)
   const taxes = await q<{ component: string; amount: number }>(o.id, sql`select component, tax_paise::int as amount from pos_bill_taxes where bill_id = ${b.billId}`)
-  const tax = Object.fromEntries(taxes.map(({ component, amount }) => [component, amount]))
-  assert.deepEqual(r.b2cs, [{ placeOfSupply: '29', ratePercent: 5, taxablePaise: line!.taxable, cgstPaise: tax.CGST, sgstPaise: tax.SGST, igstPaise: 0, cessPaise: 0 }])
+  const tax = Object.fromEntries(taxes.map(({ component, amount }) => [component.toLowerCase(), amount]))
+  assert.deepEqual(r.b2cs, [{ placeOfSupply: '29', ratePercent: 5, taxablePaise: line!.taxable, cgstPaise: tax.cgst, sgstPaise: tax.sgst, igstPaise: 0, cessPaise: 0 }])
   assert.deepEqual(r.hsn.map(({ hsnSac, taxablePaise, cgstPaise, sgstPaise }) => ({ hsnSac, taxablePaise, cgstPaise, sgstPaise })),
-    [{ hsnSac: line!.hsn, taxablePaise: line!.taxable, cgstPaise: tax.CGST, sgstPaise: tax.SGST }])
+    [{ hsnSac: line!.hsn, taxablePaise: line!.taxable, cgstPaise: tax.cgst, sgstPaise: tax.sgst }])
 })
 
 test('concurrent retries of a failed posting make one invoice and receipt', async () => {

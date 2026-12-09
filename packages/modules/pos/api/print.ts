@@ -33,7 +33,7 @@ export async function printReceipt(actor: Actor, input: unknown) {
     if (!b) return fail('no_such_record')
     if (!isManager(cap) && (await sessionIdOf(tx, actor))?.id !== b.sessionId) fail('forbidden')
     const copyNo = await nextCopy(tx, tenant, 'receipt', d.billId, actor)
-    const lines = await rows(tx, sql`select name, detail, qty_milli as "qtyMilli", rate_paise::float8 as "ratePaise", taxable_paise::float8 as "amountPaise" from pos_bill_lines where bill_id = ${d.billId} order by seq`)
+    const lines = await rows(tx, sql`select name, detail, hsn_sac as "hsnSac", qty_milli as "qtyMilli", rate_paise::float8 as "ratePaise", taxable_paise::float8 as "amountPaise" from pos_bill_lines where bill_id = ${d.billId} order by seq`)
     const taxes = await rows(tx, sql`select component, rate_bp as "rateBp", tax_paise::float8 as "taxPaise" from pos_bill_taxes where bill_id = ${d.billId} order by component`)
     const tenders = await rows<{ method: string; amountPaise: number; changePaise: number; reference: string | null }>(tx, sql`select method, amount_paise::float8 as "amountPaise", change_paise::float8 as "changePaise", reference from pos_tenders where bill_id = ${d.billId} order by created_at, id`)
     const tz = (await one<{ z: string }>(tx, sql`select coalesce((select time_zone from finance_settings limit 1), 'Asia/Kolkata') as z`))!.z
@@ -43,7 +43,7 @@ export async function printReceipt(actor: Actor, input: unknown) {
       outlet: { name: outlet.name, address: outlet.address },
       issuer: { name: b.issuerName, gstin: b.gstin, fssai: b.fssai, stateCode: b.stateCode },
       address: b.address, number: b.number, issuedAt: new Date(b.issuedAt as string).toISOString(), timeZone: tz, channel: b.channel, tableCode: b.tableCode, orderNo: b.orderNo,
-      lines: lines.map((l) => ({ name: l.name, detail: l.detail, qty: Number(l.qtyMilli) / 1000, ratePaise: l.ratePaise, amountPaise: l.amountPaise })),
+      lines: lines.map((l) => ({ name: l.name, detail: l.detail, hsnSac: l.hsnSac, qty: Number(l.qtyMilli) / 1000, ratePaise: l.ratePaise, amountPaise: l.amountPaise })),
       taxes, discountPaise: b.discountPaise, roundingPaise: b.roundingPaise, totalPaise: b.totalPaise,
       tenders: tenders.map((t) => ({ method: t.method, amountPaise: t.amountPaise, changePaise: t.changePaise, referenceLast4: last4(t.reference) })),
       footer: b.footer,
@@ -66,14 +66,16 @@ export async function printKot(actor: Actor, input: unknown) {
 export async function printEstimate(actor: Actor, input: unknown) {
   return run(actor, orderIdSchema, input, async (tx, d, tenant) => {
     const { cap, outlet } = await need(tx, actor, 'cashier')
-    const o = await one<{ id: string; orderNo: number; channel: string; tableCode: string | null; discountBp: number; sessionId: string | null }>(tx, sql`select o.id, o.order_no as "orderNo", o.channel, t.code as "tableCode", o.discount_bp as "discountBp", o.opened_session_id as "sessionId"
+    const o = await one<{ id: string; orderNo: number; channel: string; tableCode: string | null; discountBp: number; sessionId: string | null; businessDate: string }>(tx, sql`select o.id, o.order_no as "orderNo", o.channel, t.code as "tableCode", o.discount_bp as "discountBp", o.opened_session_id as "sessionId", o.business_date::text as "businessDate"
       from pos_orders o left join pos_tables t on t.id = o.table_id where o.id = ${d.orderId}`)
     if (!o) return fail('no_such_record')
-    if (!isManager(cap) && (await sessionIdOf(tx, actor))?.id !== o.sessionId) fail('forbidden')
+    const session = await sessionIdOf(tx, actor)
+    if (!isManager(cap) && session?.id !== o.sessionId) fail('forbidden')
+    const businessDate = session?.businessDate ?? o.businessDate
     const copyNo = await nextCopy(tx, tenant, 'estimate', d.orderId, actor)
     const frozen = await frozenLines(tx, d.orderId, o.discountBp)
     const preview = await (async () => {
-      try { return frozen.length ? (await buildBill(tx, tenant, outlet, frozen, (await one<{ d: string }>(tx, sql`select current_date::text as d`))!.d)).totalPaise : null } catch { return null }
+      try { return frozen.length ? (await buildBill(tx, tenant, outlet, frozen, businessDate)).totalPaise : null } catch { return null }
     })()
     return {
       kind: 'estimate', notATaxInvoice: true, label: 'ESTIMATE - NOT A TAX INVOICE', copyNo, duplicate: copyNo > 1, outlet: { name: outlet.name }, orderNo: o.orderNo, channel: o.channel, tableCode: o.tableCode,

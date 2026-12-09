@@ -155,6 +155,12 @@ test('POS 0000 rolls back completely and can be reapplied on a fresh database', 
       await c.query('alter default privileges in schema public revoke all on tables from campusos_app')
       await c.query(migration)
       assert.deepEqual(await posTables(), installed)
+      const { rows: [grants] } = await c.query(`
+        select has_table_privilege('campusos_app', 'pos_bills', 'UPDATE') as table_update,
+               has_column_privilege('campusos_app', 'pos_bills', 'id', 'UPDATE') as id_update,
+               has_table_privilege('campusos_app', 'pos_sessions', 'DELETE') as session_delete
+      `)
+      assert.deepEqual(grants, { table_update: false, id_update: true, session_delete: false })
     })
 
     await t.test('POS operates with its migration grants', () => {

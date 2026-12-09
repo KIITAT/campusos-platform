@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { sql } from 'drizzle-orm'
 import { authDb, withTenant } from '@campusos/db'
+import { addCurrency, setRate } from '@campusos/module-finance/api'
 import * as api from './api'
 import { receiptMailer } from './api/receipt-email'
 import { menu, order, pos, sell, since, actions, till } from './test-support.test'
@@ -36,12 +37,16 @@ test('the estimate never carries a number and says it is not a tax invoice', asy
   const { o, m } = await ready()
   const businessDate = '2026-01-31'
   await authDb.execute(sql`update pos_sessions set business_date = ${businessDate} where institution_id = ${o.id}`)
+  await addCurrency(o.admin, { code: 'USD', name: 'US dollar' })
+  await setRate(o.admin, { currency: 'USD', on: businessDate, rate: '2' })
+  await setRate(o.admin, { currency: 'USD', on: '2026-02-01', rate: '3' })
+  await authDb.execute(sql`update finance_parties set currency = 'USD' where id = (select walkin_party_id from pos_outlets where id = ${o.outletId})`)
   const ord = await order(o, o.cashierA, [{ itemId: m.tea }])
   const e = (await api.printEstimate(o.cashierA, { orderId: ord.id })) as unknown as Record<string, unknown>
   assert.equal(e.notATaxInvoice, true)
   assert.ok(!('number' in e))
   assert.match(String(e.label), /NOT A TAX INVOICE/)
-  assert.equal(e.businessDate, businessDate)
+  assert.equal(e.previewTotalPaise, 21000)
 })
 
 test('a UPI reference prints as its last four characters', async () => {
@@ -65,6 +70,8 @@ test('the e-mail request stores the address once per bill and the body has the t
   const b = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea }]))
   const from = await since()
   const r1 = (await api.queueReceiptEmail(o.cashierA, { billId: b.billId, address: 'Guest@Example.com' })) as { requestId: string }
+  await assert.rejects(api.queueReceiptEmail(o.cashierA, { billId: b.billId, address: 'another@example.com' }), (e) => code(e) === 'receipt_email_already_requested')
+  await withTenant(o.id, (tx) => receiptMailer.mark(tx, o.id, r1.requestId, false))
   const r2 = (await api.queueReceiptEmail(o.cashierA, { billId: b.billId, address: 'other@example.com' })) as { requestId: string }
   assert.equal(r1.requestId, r2.requestId)
   const body = await withTenant(o.id, (tx) => receiptMailer.body(tx, o.id, r1.requestId))
@@ -73,7 +80,7 @@ test('the e-mail request stores the address once per bill and the body has the t
   assert.match(body.text, /Rs 105\.00/)
   assert.ok(body.text.includes(b.number))
   await withTenant(o.id, (tx) => receiptMailer.mark(tx, o.id, r1.requestId, true))
-  await assert.rejects(api.queueReceiptEmail(o.cashierA, { billId: b.billId, address: 'another@example.com' }), (e) => code(e) === 'bad_state')
+  await assert.rejects(api.queueReceiptEmail(o.cashierA, { billId: b.billId, address: 'another@example.com' }), (e) => code(e) === 'receipt_email_already_requested')
   assert.equal(Number(((await authDb.execute(sql`select count(*)::int as c from pos_receipt_emails where bill_id = ${b.billId} and status = 'sent'`)).rows[0] as { c: number }).c), 1)
   const trail = await authDb.execute<{ detail: unknown; reason: string }>(sql`select detail, reason from audit_log where institution_id = ${o.id} and module_id = 'pos' and action = 'pos.receipt_emailed'`)
   assert.ok(!JSON.stringify(trail.rows).includes('example.com'))

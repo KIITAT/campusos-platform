@@ -21,6 +21,13 @@ export function bindingOf(b: Binding) {
 }
 export const bindingHash = (b: Binding) => sha256(JSON.stringify(bindingOf(b)))
 
+/** Match Finance's rounding of the discount on each line. */
+export async function discountAmount(tx: Tx, orderId: string, discountBp: number) {
+  const amount = await one<{ paise: number }>(tx, sql`select coalesce(sum(round(qty * unit_rate_paise * ${discountBp} / 10000.0)), 0)::float8 as paise
+    from pos_order_lines where order_id = ${orderId} and status = 'active'`)
+  return amount!.paise
+}
+
 export async function requestApproval(actor: Actor, input: unknown) {
   return run(actor, requestSchema, input, async (tx, d, tenant) => {
     const { outlet } = await need(tx, actor, 'cashier')
@@ -28,8 +35,7 @@ export async function requestApproval(actor: Actor, input: unknown) {
     if (d.kind === 'discount') {
       if (!d.discountBp || d.discountBp > outlet.maxDiscountBp) fail('bad_state')
       if (!(await one(tx, sql`select 1 as x from pos_orders where id = ${d.targetId}`))) fail('no_such_record')
-      const o = await one<{ g: number }>(tx, sql`select coalesce(sum(l.qty * l.unit_rate_paise), 0)::float8 as g from pos_order_lines l where l.order_id = ${d.targetId} and l.status = 'active'`)
-      amount = Math.round((Number(o!.g) * d.discountBp!) / 10000)
+      amount = await discountAmount(tx, d.targetId, d.discountBp!)
       if (outlet.approvalThresholdPaise > 0 && amount <= outlet.approvalThresholdPaise) return { approvalId: null, needed: false }
     } else if (d.kind === 'credit') {
       if (!d.lines?.length) fail('bad_state')
@@ -62,12 +68,13 @@ export async function decideApproval(actor: Actor, input: unknown) {
 }
 
 /** Single use, 24 hours, bound to what it was asked for, decided by someone who is still a manager (D1517). */
-export async function consumeApproval(tx: Tx, actor: Actor, approvalId: string, expected: Binding) {
-  const a = await one<{ status: string; kind: string; targetId: string; hash: string; decidedBy: string | null; fresh: boolean }>(tx,
-    sql`select status, kind, target_id as "targetId", binding_hash as hash, decided_by as "decidedBy", (requested_at > now() - interval '24 hours') as fresh
+export async function consumeApproval(tx: Tx, actor: Actor, approvalId: string, expected: Binding, discountPaise?: number) {
+  const a = await one<{ status: string; kind: string; targetId: string; hash: string; decidedBy: string | null; fresh: boolean; amount: number }>(tx,
+    sql`select status, kind, target_id as "targetId", binding_hash as hash, decided_by as "decidedBy", (requested_at > now() - interval '24 hours') as fresh, amount_paise::float8 as amount
       from pos_approvals where id = ${approvalId} for update`)
   if (!a) return fail('approval_expired')
   if (a.status !== 'approved' || !a.fresh || a.kind !== expected.kind || a.targetId !== expected.targetId || a.hash !== bindingHash(expected)) return fail('approval_expired')
+  if (discountPaise !== undefined && discountPaise > a.amount) return fail('approval_expired')
   const by = await one<{ role: string; capability: string | null }>(tx, sql`select u.role, (select capability from pos_staff s where s.user_id = u.id) as capability from users u where u.id = ${a.decidedBy}`)
   if (!by || !(hasAdmin(by.role) || by.capability === 'manager')) return fail('approval_expired')
   if (expected.kind === 'credit' && a.decidedBy === actor.id) return fail('same_person')

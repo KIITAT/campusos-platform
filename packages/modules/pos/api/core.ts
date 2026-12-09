@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
-import { audit, withTenant } from '@campusos/db'
+import { audit, withIdempotencyKey, withTenant } from '@campusos/db'
 import { ADMIN, STAFF, hasRole, type PluginActor } from '@campusos/module-framework'
 import { localToday } from '@campusos/module-finance/api'
+import { posIdempotencyKeys } from '../schema'
 
 export type Actor = PluginActor
 export type Tx = Parameters<Parameters<typeof withTenant>[1]>[0]
@@ -27,6 +28,7 @@ export const MESSAGES = {
   checkout_pending: [409, 'a payment is waiting on this register'],
   table_busy: [409, 'that table already has an order'],
   bad_state: [409, "that cannot be done in the order's current state"],
+  receipt_email_already_requested: [409, 'this receipt is already being sent or has been sent'],
   stale_order: [409, 'the order changed; reload it'],
   need_variant: [400, 'choose a variant'],
   modifier_rules: [400, "the modifier choice breaks the item's rules"],
@@ -170,8 +172,6 @@ export const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 
 /** Run a money-moving act once per Idempotency-Key (D1534); a replay reads back what the first call made. */
 export async function idem<T extends { id: string }>(tx: Tx, actor: Actor, operation: string, request: unknown, runFn: () => Promise<T>, replay: (id: string) => Promise<T | undefined>) {
-  const { withIdempotencyKey } = await import('@campusos/db')
-  const { posIdempotencyKeys } = await import('../schema')
   const r = await withIdempotencyKey(tx, posIdempotencyKeys, { institutionId: actor.institutionId!, actorId: actor.id, operation, key: actor.idempotencyKey, request }, runFn, replay)
   return r.replayed ? { ...r.value, replayed: true } : r.value
 }

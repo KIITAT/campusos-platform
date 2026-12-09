@@ -180,6 +180,8 @@ export interface DraftLine {
   itcEligible?: boolean
   /** Used only when the line has no finance item; an item's own code wins. */
   hsnSac?: string | null
+  /** A POS service's SAC takes precedence over the HSN of its stock item. */
+  hsnSacOverride?: string
 }
 
 export interface DraftInvoice {
@@ -380,7 +382,7 @@ export async function computeInvoice(
       seq: i + 1,
       itemId: item?.id ?? null,
       description,
-      hsnSac: item?.hsnSac ?? l.hsnSac ?? null,
+      hsnSac: l.hsnSacOverride ?? item?.hsnSac ?? l.hsnSac ?? null,
       qtyMilli: l.qtyMilli,
       uom: item?.uom ?? null,
       rateFc: l.rateFc,
@@ -717,6 +719,7 @@ export async function submitWithin(tx: Tx, actor: Actor, invoiceId: string, over
         receiptLineId: l.receiptLineId,
         itcEligible: l.itcEligible,
         hsnSac: l.hsnSac,
+        hsnSacOverride: draftRow.sourceModule === 'pos' ? l.hsnSac ?? undefined : undefined,
       })),
     },
     invoiceId,
@@ -926,8 +929,8 @@ export async function submitWithin(tx: Tx, actor: Actor, invoiceId: string, over
   })
 
   // The party ledger: what is owed on this invoice, or what a return takes
-  // off the invoice it returns -- up to what is still open on it; the rest
-  // stands to the party's credit.
+  // off the invoice it returns, up to what is still open on it. POS keeps
+  // the remaining credit on its return so its refund can settle that credit.
   const side = inv!.kind === 'sales' ? 'receivable' : 'payable'
   const partyAccount = await partyAccountOf(tx, tenant, party.id, side)
   const owedFc = inv!.totalFc - inv!.tdsPaise
@@ -953,7 +956,10 @@ export async function submitWithin(tx: Tx, actor: Actor, invoiceId: string, over
     const applied = Math.max(Math.min(owedFc, open.fc), 0)
     const appliedPaise = applied === owedFc ? owedPaise : mulDiv(owedPaise, applied, owedFc)
     if (applied > 0) await tx.insert(partyLedger).values(row(inv!.returnAgainst!, -applied, -appliedPaise))
-    if (owedFc - applied > 0) await tx.insert(partyLedger).values(row(null, -(owedFc - applied), -(owedPaise - appliedPaise)))
+    if (owedFc - applied > 0) {
+      const against = inv!.sourceModule === 'pos' ? invoiceId : null
+      await tx.insert(partyLedger).values(row(against, -(owedFc - applied), -(owedPaise - appliedPaise)))
+    }
   }
 
   // Fixed assets bought: a draft asset for each unit (or for the line, when
@@ -1239,6 +1245,7 @@ export async function makeReturnWithin(
       receiptLineId: l.receiptLineId,
       itcEligible: l.itcEligible,
       hsnSac: l.hsnSac,
+      hsnSacOverride: opts.sourceModule === 'pos' && inv.sourceModule === 'pos' ? l.hsnSac ?? undefined : undefined,
     })
   }
   if (lines.length === 0) throw new FinanceError(409, 'nothing_to_return', 'nothing is left to return on it')

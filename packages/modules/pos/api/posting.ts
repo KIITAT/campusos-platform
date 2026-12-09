@@ -76,17 +76,17 @@ async function postCreditWithin(sp: Tx, tenant: string, outlet: Outlet, p: Posti
 async function postRefundWithin(sp: Tx, tenant: string, outlet: Outlet, p: Posting, date: string) {
   const r = (await one<{ id: string; creditId: string; method: string; amountPaise: number; recordedBy: string; number: string; billId: string }>(sp,
     sql`select r.id, r.credit_id as "creditId", r.method, r.amount_paise::float8 as "amountPaise", r.recorded_by as "recordedBy", c.number, c.bill_id as "billId" from pos_refunds r join pos_credit_notes c on c.id = r.credit_id where r.id = ${p.sourceId}`))!
-  const credit = await one<{ status: string }>(sp, sql`select status from pos_postings where source_kind = 'credit' and source_id = ${r.creditId}`)
-  if (!credit || credit.status !== 'posted') throw new Stop('credit_not_posted', 'the credit note has not reached the books yet')
+  const credit = await one<{ status: string; invoiceId: string | null }>(sp, sql`select status, finance_invoice_id as "invoiceId" from pos_postings where source_kind = 'credit' and source_id = ${r.creditId}`)
+  if (!credit || credit.status !== 'posted' || !credit.invoiceId) throw new Stop('credit_not_posted', 'the credit note has not reached the books yet')
   const approver = await one<{ decidedBy: string }>(sp, sql`select a.decided_by as "decidedBy" from pos_credit_notes c join pos_approvals a on a.id = c.approval_id where c.id = ${r.creditId}`)
   const creator = await userOf(sp, r.recordedBy)
   const submitter = await userOf(sp, approver?.decidedBy ?? null)
   if (!creator || !submitter) throw new Stop('actor_missing', 'the cashier or the approving manager cannot be read')
   const made = (await savePaymentWithin(sp, actorOf(tenant, creator), paymentSchema.parse({
     kind: 'pay', side: 'receivable', partyId: outlet.walkinPartyId, accountId: await tenderAccount(sp, outlet, tenant, r.method), amount: money(Number(r.amountPaise)), mode: r.method,
-    reference: `POS ${r.number}`, postingDate: date, allocations: [], submit: false,
+    reference: `POS ${r.number}`, postingDate: date, allocations: [{ invoiceId: credit.invoiceId, amount: money(Number(r.amountPaise)) }], submit: false,
   }))) as { id: string }
-  await submitPaymentWithin(sp, actorOf(tenant, submitter), made.id)
+  await submitPaymentWithin(sp, actorOf(tenant, submitter), made.id, { posRefundCreditId: credit.invoiceId })
   return { invoiceId: null as string | null, payments: [made.id] }
 }
 
@@ -100,14 +100,13 @@ export async function postBill(tx: Tx, tenant: string, postingId: string, opts: 
   const businessDate = (await one<{ d: string }>(tx, sql`select (case ${p.sourceKind}
       when 'bill' then (select business_date from pos_bills where id = ${p.sourceId}) when 'credit' then (select business_date from pos_credit_notes where id = ${p.sourceId})
       else (select c.business_date from pos_refunds r join pos_credit_notes c on c.id = r.credit_id where r.id = ${p.sourceId}) end)::text as d`))!.d
+  if (opts.onDate && opts.onDate < businessDate) return fail('bad_state')
   const date = opts.onDate ?? p.override ?? businessDate
   try {
-    const done = await tx.transaction(async (sp) => {
+    await tx.transaction(async (sp) => {
       const r = p.sourceKind === 'bill' ? await postBillWithin(sp, tenant, outlet, p, date) : p.sourceKind === 'credit' ? await postCreditWithin(sp, tenant, outlet, p, date) : await postRefundWithin(sp, tenant, outlet, p, date)
       await sp.execute(sql`update pos_postings set status = 'posted', finance_invoice_id = ${r.invoiceId}, finance_payment_ids = ${`{${r.payments.join(',')}}`}::uuid[], posted_at = now(), updated_at = now(), exception_code = null, exception_message = null where id = ${postingId}`)
-      return r
     })
-    void done
     return 'posted'
   } catch (e) {
     const failure = e instanceof Error ? refusal(e) : e

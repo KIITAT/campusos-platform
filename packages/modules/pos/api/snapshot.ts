@@ -19,7 +19,7 @@ export const financeLines = (lines: FrozenLine[], outlet: Pick<Outlet, 'taxTempl
   lines.map((l) => ({
     itemId: l.financeItemId,
     description: `${l.name}${l.detail ? ` (${l.detail})` : ''} #${l.seq}`.slice(0, 500),
-    hsnSac: l.hsnSac,
+    hsnSacOverride: l.hsnSac,
     qtyMilli: l.qtyMilli,
     rateFc: l.ratePaise,
     discountBp: l.discountBp,
