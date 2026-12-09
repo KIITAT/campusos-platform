@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { sql } from 'drizzle-orm'
 import { authDb, withTenant } from '@campusos/db'
 import * as api from './api'
-import { menu, order, pos, till } from './test-support.test'
+import { menu, order, pos, sell, till } from './test-support.test'
 
 const code = (e: unknown) => (e as { code?: string }).code
 
@@ -52,6 +52,26 @@ test('an approval for 10 percent cannot be used for 20 percent', async () => {
   const req = (await api.requestApproval(o.cashierA, { kind: 'discount', targetId: ord.id, reason: 'regular guest', discountBp: 1000 })) as { approvalId: string }
   await approve(o, req.approvalId)
   await assert.rejects(api.applyDiscount(o.cashierA, { orderId: ord.id, expectedVersion: ord.version, discountBp: 2000, approvalId: req.approvalId }), (e) => code(e) === 'approval_expired')
+})
+
+test('a discount approval caps the amount at application and at issue', async () => {
+  const { o, m, ord } = await ready({ approvalThresholdPaise: 500 })
+  const request = async () => {
+    const { approvalId } = await api.requestApproval(o.cashierA, {
+      kind: 'discount', targetId: ord.id, reason: 'regular guest', discountBp: 1000,
+    }) as { approvalId: string }
+    await approve(o, approvalId)
+    return approvalId
+  }
+  const oldApproval = await request()
+  const larger = await api.addLine(o.cashierA, { orderId: ord.id, expectedVersion: ord.version, itemId: m.tea, qty: 1 }) as { version: number }
+  const apply = (approvalId: string) => api.applyDiscount(o.cashierA, {
+    orderId: ord.id, expectedVersion: larger.version, discountBp: 1000, approvalId,
+  }) as Promise<{ version: number }>
+  await assert.rejects(apply(oldApproval), (e) => code(e) === 'approval_expired')
+  const applied = await apply(await request())
+  const largerAgain = await api.addLine(o.cashierA, { orderId: ord.id, expectedVersion: applied.version, itemId: m.tea, qty: 1 }) as { version: number }
+  await assert.rejects(sell(o, o.cashierA, { id: ord.id, version: largerAgain.version }), (e) => code(e) === 'approval_needed')
 })
 
 test('an approval older than 24 hours is refused', async () => {

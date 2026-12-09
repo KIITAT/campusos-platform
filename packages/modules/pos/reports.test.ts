@@ -98,3 +98,15 @@ test('the loyalty report outstanding equals the sum of ledger rows', async () =>
   assert.equal(r.redeemed, 10)
   assert.equal(r.guestsWithBalance, 1)
 })
+
+test('loyalty movements are reported on the institution local date', async () => {
+  const o = await pos({ loyaltyEnabled: true })
+  const guest = (await authDb.execute<{ id: string }>(sql`insert into pos_guests (institution_id, phone_norm)
+    values (${o.id}, '9876500001') returning id`)).rows[0]!.id
+  await authDb.execute(sql`insert into pos_loyalty_ledger (institution_id, guest_id, kind, points, created_at)
+    values (${o.id}, ${guest}, 'earn', 30, '2026-08-01 19:00:00+00')`)
+  const previous = await api.loyaltyReport(o.managerA, { from: '2026-08-01', to: '2026-08-01' })
+  const local = await api.loyaltyReport(o.managerA, { from: '2026-08-02', to: '2026-08-02' })
+  assert.equal(previous.earned, 0)
+  assert.equal(local.earned, 30)
+})

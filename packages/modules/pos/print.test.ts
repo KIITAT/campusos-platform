@@ -34,11 +34,14 @@ test('a cashier cannot print another session bill but a manager can', async () =
 
 test('the estimate never carries a number and says it is not a tax invoice', async () => {
   const { o, m } = await ready()
+  const businessDate = '2026-01-31'
+  await authDb.execute(sql`update pos_sessions set business_date = ${businessDate} where institution_id = ${o.id}`)
   const ord = await order(o, o.cashierA, [{ itemId: m.tea }])
   const e = (await api.printEstimate(o.cashierA, { orderId: ord.id })) as unknown as Record<string, unknown>
   assert.equal(e.notATaxInvoice, true)
   assert.ok(!('number' in e))
   assert.match(String(e.label), /NOT A TAX INVOICE/)
+  assert.equal(e.businessDate, businessDate)
 })
 
 test('a UPI reference prints as its last four characters', async () => {
@@ -70,6 +73,7 @@ test('the e-mail request stores the address once per bill and the body has the t
   assert.match(body.text, /Rs 105\.00/)
   assert.ok(body.text.includes(b.number))
   await withTenant(o.id, (tx) => receiptMailer.mark(tx, o.id, r1.requestId, true))
+  await assert.rejects(api.queueReceiptEmail(o.cashierA, { billId: b.billId, address: 'another@example.com' }), (e) => code(e) === 'bad_state')
   assert.equal(Number(((await authDb.execute(sql`select count(*)::int as c from pos_receipt_emails where bill_id = ${b.billId} and status = 'sent'`)).rows[0] as { c: number }).c), 1)
   const trail = await authDb.execute<{ detail: unknown; reason: string }>(sql`select detail, reason from audit_log where institution_id = ${o.id} and module_id = 'pos' and action = 'pos.receipt_emailed'`)
   assert.ok(!JSON.stringify(trail.rows).includes('example.com'))

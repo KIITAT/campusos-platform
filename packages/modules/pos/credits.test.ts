@@ -36,6 +36,13 @@ test('a full credit returns tax, income and the receipt and the books balance', 
   assert.equal(c.totalPaise, b.totalPaise)
   const inv = (await q<{ id: string }>(o.id, sql`select id from finance_invoices where number = ${b.number}`))[0]!
   assert.equal((await withTenant(o.id, (tx) => outstandingOf(tx, inv.id))).paise, 0)
+  const [allocation] = await q<{ invoiceId: string; amount: number }>(o.id, sql`
+    select a.invoice_id as "invoiceId", a.amount_fc::int as amount from finance_payment_allocations a
+    join finance_invoices i on i.id = a.invoice_id join finance_payments p on p.id = a.payment_id
+    where i.number = ${c.number} and p.kind = 'pay' and p.docstatus = 'submitted'`)
+  assert.ok(allocation)
+  assert.equal(allocation.amount, c.totalPaise)
+  assert.equal((await withTenant(o.id, (tx) => outstandingOf(tx, allocation.invoiceId))).paise, 0)
   const tb = await trialBalance(o.admin, {})
   assert.equal(tb.debitPaise, tb.creditPaise)
   const out = (await q<{ s: number }>(o.id, sql`select coalesce(sum(l.credit_paise - l.debit_paise), 0)::int as s from finance_journal_lines l join finance_accounts a on a.id = l.account_id where a.purpose = 'gst_output'`))[0]!.s
@@ -101,6 +108,33 @@ test('a digital refund is pending until settled and then posts', async () => {
   await api.settleRefund(o.managerB, { refundId: c.refundId, reference: 'RFND-1234' })
   const p = await q<{ status: string }>(o.id, sql`select status from pos_postings where source_kind = 'refund'`)
   assert.deepEqual(p.map((x) => x.status), ['posted'])
+})
+
+test('digital refund references reject card-like values on issue and settlement', async () => {
+  const { o, m } = await ready()
+  const b = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea }]), [{ method: 'upi', reference: 'SALE-1234' }])
+  const lines = (await billLines(o, b.billId)).map((l) => ({ billLineId: l.id, qtyMilli: Number(l.qtyMilli) }))
+  const approvalId = await approved(o, b.billId, lines)
+  await assert.rejects(credit(o, o.cashierA, b.billId, lines, approvalId, 'upi', { reference: '4111111111111111' }),
+    (e) => code(e) === 'reference_looks_like_card')
+  const c = await credit(o, o.cashierA, b.billId, lines, approvalId, 'upi')
+  await assert.rejects(api.settleRefund(o.managerB, { refundId: c.refundId, reference: '5500000000000004' }),
+    (e) => code(e) === 'reference_looks_like_card')
+  await assert.rejects(api.settleRefund(o.managerA, { refundId: c.refundId, reference: 'RFND-1234' }),
+    (e) => code(e) === 'same_person')
+  await api.settleRefund(o.managerB, { refundId: c.refundId, reference: 'RFND-1234' })
+})
+
+test('a credit issued at another till stays in the bill register series', async () => {
+  const { o, m } = await ready()
+  await till(o, o.cashierB, o.regB)
+  const b = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea }]))
+  const lines = (await billLines(o, b.billId)).map((l) => ({ billLineId: l.id, qtyMilli: Number(l.qtyMilli) }))
+  const c = await credit(o, o.cashierB, b.billId, lines, await approved(o, b.billId, lines))
+  assert.match(c.number, /^PSAC-\d{4}-000001$/)
+  const [row] = await q(o.id, sql`select c.register_id as "seriesRegister", s.register_id as "issuingRegister"
+    from pos_credit_notes c join pos_sessions s on s.id = c.session_id where c.id = ${c.creditId}`)
+  assert.deepEqual(row, { seriesRegister: o.regA, issuingRegister: o.regB })
 })
 
 test('a cash refund lowers expected cash', async () => {
