@@ -1,13 +1,25 @@
 {
+  "admissions": [
+    "applications-by-status"
+  ],
+  "attendance": [
+    "sessions-by-day"
+  ],
   "ceremonies": [
     "certificates-issued",
     "cleared-to-graduate",
     "upcoming"
   ],
+  "examinations": [
+    "exams-by-kind"
+  ],
   "feedback": [
     "given-in-open-windows",
     "still-owed",
     "windows-open"
+  ],
+  "fees": [
+    "posted-by-term"
   ],
   "finance": [
     "cash",
@@ -24,6 +36,9 @@
     "waiting-reorder",
     "waiting-store-requests"
   ],
+  "hostel": [
+    "beds-by-block"
+  ],
   "hr": [
     "claims-to-decide",
     "employed",
@@ -31,7 +46,11 @@
     "monthly-gross",
     "onboarding",
     "payroll-by-month",
+    "staff-by-employment",
     "vacancies"
+  ],
+  "library": [
+    "circulation-by-week"
   ],
   "mentoring": [
     "students",

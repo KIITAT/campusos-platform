@@ -16,8 +16,13 @@ type Tx = Parameters<Parameters<typeof withTenant>[1]>[0]
  * a scholarship; includeChargeNotes: false leaves the notes out, for the one
  * reader that dates them per instalment (the late-fee run).
  */
-export function postedSql(filter: { termId?: string | null; studentId?: string | null; includeChargeNotes?: boolean } = {}): SQL {
-  const t = (col: SQL) => (filter.termId ? sql` and ${col} = ${filter.termId}::uuid` : sql``)
+export function postedSql(filter: { termId?: string | null; termIds?: readonly string[]; studentId?: string | null; includeChargeNotes?: boolean } = {}): SQL {
+  // A bounded set of terms (the landing chart, P2-27a): 1 to 4 distinct UUIDs, never combined with termId.
+  const ids = filter.termIds
+  if (ids && (filter.termId || ids.length < 1 || ids.length > 4 || new Set(ids).size !== ids.length ||
+      !ids.every((i) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(i)))) throw new Error('postedSql: term set must be 1 to 4 distinct term ids')
+  const set = ids ? sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `) : null
+  const t = (col: SQL) => (set ? sql` and ${col} in (${set})` : filter.termId ? sql` and ${col} = ${filter.termId}::uuid` : sql``)
   const s = (col: SQL) => (filter.studentId ? sql` and ${col} = ${filter.studentId}` : sql``)
   return sql`
     select student_id, term_id,

@@ -1,5 +1,7 @@
 import { formatPaise } from '@campusos/money'
 import { param, type PluginPage } from '@campusos/module-framework'
+import { chartDataKey } from '@campusos/module-framework/chart-datasets'
+import { readLandingChart } from './landing-chart'
 import {
   borrowerStatus,
   catalogue,
@@ -63,6 +65,11 @@ export const pages: PluginPage[] = [
         late: loans.late,
       }
     },
+    landingChartIds: ['circulation-by-week'],
+    async loadChartBlocks(actor, _req, ids) {
+      if (ids && !ids.includes('circulation-by-week')) return {}
+      return { [chartDataKey('circulation-by-week')]: await readLandingChart(actor as Actor) }
+    },
     sections: (data) => [
       {
         kind: 'note',
@@ -72,6 +79,12 @@ export const pages: PluginPage[] = [
           `copy is worth, whatever the rate — uncapped, losing a book becomes the ` +
           `cheaper option.`,
       },
+      ...(Array.isArray(data.p227_circulation_by_week)
+        ? [{
+            kind: 'chart' as const, id: 'circulation-by-week', title: 'Loans and returns by week', type: 'line' as const, rows: 'p227_circulation_by_week',
+            x: 'week', unit: 'number' as const, series: [{ key: 'issued', label: 'Issued' }, { key: 'returned', label: 'Returned' }], empty: 'No data for these filters.',
+          }]
+        : []),
       {
         kind: 'form',
         title: 'Issue',

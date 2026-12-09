@@ -420,6 +420,8 @@ export interface PluginPage {
    * a chart whose key is absent is left out of `sections`.
    */
   loadChartBlocks?: (actor: PluginActor, request: Request, blockIds?: readonly string[]) => Promise<Record<string, unknown>>
+  /** Stable slugs supplied by loadChartBlocks, including charts whose data cannot be read right now. */
+  landingChartIds?: readonly string[]
   /**
    * Present, and returning a record, makes this a form view: the sections
    * render in the main column beside the record's sidebar. Returning null
