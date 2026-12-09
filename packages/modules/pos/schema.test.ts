@@ -79,6 +79,21 @@ test('an issued bill cannot be updated or deleted', async () => {
   }
 })
 
+test('an issued bill survives a parent delete under the hub grants', async () => {
+  const b = await base()
+  const r = await rawOutlet(b.id, b.admin.id)
+  const id = await bill(b, r, { number: 'XXA-2627-000001', seq: 1 })
+  await assert.rejects(authDb.transaction(async (tx) => {
+    await tx.execute(sql`grant delete on pos_sessions to campusos_app`)
+    await tx.execute(sql`set local role campusos_app`)
+    await tx.execute(sql`select set_config('app.institution_id', ${b.id}, true)`)
+    await tx.execute(sql`delete from pos_sessions where id = ${r.session}`)
+    // Roll back even if the assertion fails.
+    assert.fail('deleting the bill session succeeded')
+  }), (e) => code(e) === '23503')
+  assert.equal((await withTenant(b.id, (tx) => tx.execute(sql`select id from pos_bills where id = ${id}`))).rows.length, 1)
+})
+
 test('a bill whose tenders do not add up cannot commit', async () => {
   const b = await base()
   const r = await rawOutlet(b.id, b.admin.id)
@@ -140,13 +155,49 @@ async function creditable(b: Awaited<ReturnType<typeof base>>, r: Awaited<Return
   return { id, line, approval }
 }
 let creditSeq = 0
-const credit = (tx: { execute: typeof authDb.execute }, b: Awaited<ReturnType<typeof base>>, r: Awaited<ReturnType<typeof rawOutlet>>, c: Awaited<ReturnType<typeof creditable>>, qty: number, net: number) => {
+const credit = (tx: { execute: typeof authDb.execute }, b: Awaited<ReturnType<typeof base>>, r: Awaited<ReturnType<typeof rawOutlet>>, c: Awaited<ReturnType<typeof creditable>>, qty: number, net: number, issuer = b.admin.id) => {
   const creditId = crypto.randomUUID()
   creditSeq += 1
   return tx.execute(sql`with n as (insert into pos_credit_notes (id, institution_id, outlet_id, bill_id, register_id, number, series_scope, seq, business_date, issued_by, approval_id, reason, net_paise, tax_paise, rounding_paise, total_paise, snapshot_hash)
-      values (${creditId}, ${b.id}, ${r.outlet}, ${c.id}, ${r.register}, ${'XXAC' + String(creditSeq).padStart(6, '0')}, '2627', ${creditSeq + Math.floor(Math.random() * 1e6)}, current_date, ${b.admin.id}, ${c.approval}, 'a spill on the table', ${net}, 0, 0, ${net}, ${'d'.repeat(64)}) returning id)
-    insert into pos_credit_lines (institution_id, credit_id, bill_line_id, qty_milli, taxable_paise) select ${b.id}, id, ${c.line}, ${qty}, ${net} from n`)
+      values (${creditId}, ${b.id}, ${r.outlet}, ${c.id}, ${r.register}, ${'XXAC' + String(creditSeq).padStart(6, '0')}, '2627', ${creditSeq + Math.floor(Math.random() * 1e6)}, current_date, ${issuer}, ${c.approval}, 'a spill on the table', ${net}, 0, 0, ${net}, ${'d'.repeat(64)}) returning id)
+    insert into pos_credit_lines (institution_id, credit_id, bill_line_id, qty_milli, taxable_paise) select ${b.id}, id, ${c.line}, ${qty}, ${net} from n returning credit_id`)
 }
+
+test('the app role cannot record a credit as its approver', async () => {
+  const b = await base()
+  const r = await rawOutlet(b.id, b.admin.id)
+  const c = await creditable(b, r)
+  await assert.rejects(withTenant(b.id, (tx) => credit(tx, b, r, c, 1000, 3000, b.managerA.id)),
+    (e) => code(e) === '23514' && says(e, /credit approval/))
+  await assert.rejects(withTenant(b.id, (tx) => credit(tx, b, r, { ...c, approval: crypto.randomUUID() }, 1000, 3000)),
+    (e) => code(e) === '23514' && says(e, /credit approval/))
+})
+
+test('the app role cannot record or settle a refund as the credit approver', async () => {
+  const b = await base()
+  const r = await rawOutlet(b.id, b.admin.id)
+  const c = await creditable(b, r)
+  const note = (await withTenant(b.id, (tx) => credit(tx, b, r, c, 1000, 3000))).rows[0] as { credit_id: string }
+  const record = (recorder: string) => withTenant(b.id, (tx) => tx.execute(sql`insert into pos_refunds (institution_id, outlet_id, credit_id, method, amount_paise, status, recorded_by)
+    values (${b.id}, ${r.outlet}, ${note.credit_id}, 'upi', 3000, 'pending_external', ${recorder})`))
+  const samePerson = (e: unknown) => code(e) === '23514' && says(e, /refund approver/)
+  await assert.rejects(record(b.managerA.id), samePerson)
+  await record(b.cashierA.id)
+  await assert.rejects(withTenant(b.id, (tx) => tx.execute(sql`update pos_refunds set status = 'paid', paid_at = now(), reference = 'REF-1234',
+    paid_by = ${b.managerA.id} where credit_id = ${note.credit_id}`)), samePerson)
+})
+
+test('a paid refund cannot be changed or deleted', async () => {
+  const b = await base()
+  const r = await rawOutlet(b.id, b.admin.id)
+  const c = await creditable(b, r)
+  const note = (await withTenant(b.id, (tx) => credit(tx, b, r, c, 1000, 3000))).rows[0] as { credit_id: string }
+  await withTenant(b.id, (tx) => tx.execute(sql`insert into pos_refunds (institution_id, outlet_id, credit_id, method, amount_paise, status, recorded_by, paid_by, paid_at)
+    values (${b.id}, ${r.outlet}, ${note.credit_id}, 'cash', 3000, 'paid', ${b.cashierA.id}, ${b.cashierA.id}, now())`))
+  for (const statement of [sql`update pos_refunds set amount_paise = 1 where credit_id = ${note.credit_id}`, sql`delete from pos_refunds where credit_id = ${note.credit_id}`]) {
+    await assert.rejects(withTenant(b.id, (tx) => tx.execute(statement)), (e) => code(e) === '23514' && says(e, /issued documents are immutable/))
+  }
+})
 
 test('the credit caps hold', async () => {
   const b = await base()

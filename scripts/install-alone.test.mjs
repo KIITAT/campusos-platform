@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
@@ -113,6 +114,7 @@ test('POS 0000 rolls back completely and can be reapplied on a fresh database', 
       for (const file of readdirSync(finance).filter((f) => f.endsWith('.sql')).sort()) {
         await c.query(readFileSync(join(finance, file), 'utf8'))
       }
+      await c.query('grant select, insert, update, delete on all tables in schema public to campusos_app')
       const migration = readFileSync(join(MODULES, 'pos', 'migrations', '0000_restaurant_pos.sql'), 'utf8')
       const rollback = migration.match(/^-- Rollback[^\n]*\n((?:-- {2,}[^\n]*\n)+)/m)?.[1]
       assert.ok(rollback, 'the migration documents its rollback SQL')
@@ -148,8 +150,25 @@ test('POS 0000 rolls back completely and can be reapplied on a fresh database', 
       await c.query(rollback.replace(/^--\s{2,}/gm, ''))
       assert.deepEqual(await catalog(), before, 'rollback removes POS tables and functions and preserves core and finance objects')
 
+      // The host grants broad default access. Leave those grants on core and
+      // Finance, but let the reinstalled POS tables use only their own grants.
+      await c.query('alter default privileges in schema public revoke all on tables from campusos_app')
       await c.query(migration)
       assert.deepEqual(await posTables(), installed)
+    })
+
+    await t.test('POS operates with its migration grants', () => {
+      const app = new URL(process.env.DATABASE_URL)
+      app.pathname = `/${name}`
+      const cwd = join(MODULES, 'pos')
+      const env = { ...process.env, DATABASE_URL: app.toString(), MIGRATION_DATABASE_URL: at(name) }
+      delete env.AUTH_DATABASE_URL
+      const files = readdirSync(cwd).filter((file) => file.endsWith('.test.ts'))
+      const run = spawnSync(process.execPath, ['--import', 'tsx', '--test', '--test-concurrency=1', ...files], {
+        cwd, env, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024,
+      })
+      assert.ifError(run.error)
+      assert.equal(run.status, 0, run.stdout + run.stderr)
     })
   } finally {
     await admin((c) => c.query(`drop database "${name}"`))
