@@ -607,3 +607,56 @@ test('an edited read is reported altered (AUD-07)', async () => {
   const problems = (await verifyChains({ institutionId: t })).problems.filter((p) => p.chain === `reads:${t}`)
   assert.deepEqual(problems.map((p) => p.kind), ['altered'])
 })
+
+/** The verified, bounded trail export (P1-15f.1, NEW-464). */
+async function exportAll(since: Date, hook?: () => Promise<void>) {
+  const { appendTrailExport } = await import('./trail-export')
+  const lines: string[] = []
+  let first = true
+  const manifest = await appendTrailExport(since, async (line) => {
+    lines.push(line)
+    if (first && hook) { first = false; await hook() }
+  })
+  return { manifest, lines }
+}
+
+test('trail export captures consistent heads and rejects modified rows', async () => {
+  const t = await tenant('texp')
+  for (const n of [1, 2, 3]) await trail(t, `texp.${n}`, n)
+  // A row committed by a second connection after the snapshot began is not in the export.
+  const { manifest, lines } = await exportAll(new Date(0), async () => { await trail(t, 'texp.late', 9) })
+  const mine = lines.filter((l) => l.includes(t))
+  assert.equal(mine.filter((l) => l.includes('texp.late')).length, 0, 'the late row is outside the snapshot')
+  assert.deepEqual(mine.map((l) => JSON.parse(l).action).filter(Boolean), ['texp.1', 'texp.2', 'texp.3'])
+  assert.equal(manifest.chains.find((c) => c.scope === `tenant:${t}`)!.to, 3)
+  assert.ok(lines.every((l) => l.endsWith('\n') && !l.slice(0, -1).includes('\n')), 'one JSON object per line')
+
+  // A modified row refuses the whole export and writes nothing misleading.
+  await asOwner(
+    'alter table audit_log disable trigger audit_log_append_only',
+    `update audit_log set detail = '{"after": 999}' where institution_id = '${t}' and action = 'texp.2'`,
+    'alter table audit_log enable trigger audit_log_append_only',
+  )
+  await assert.rejects(exportAll(new Date(0)), /trail export refused/)
+  await authDb.delete(institutions).where(like(institutions.slug, `${PREFIX}-texp`))
+})
+
+test('export manifest covers each chain range and exact bytes', async () => {
+  const t = await tenant('tman')
+  for (const n of [1, 2, 3]) await trail(t, `tman.${n}`, n)
+  const head = (await chain(t)).at(-1)!.hash.toString('hex')
+  const all = await exportAll(new Date(0))
+  const entry = all.manifest.chains.find((c) => c.scope === `tenant:${t}`)!
+  assert.deepEqual(entry, { scope: `tenant:${t}`, from: 1, to: 3, head })
+  assert.equal(all.manifest.sha256, createHash('sha256').update(all.lines.join(''), 'utf8').digest('hex'))
+  assert.equal(all.manifest.schema, 'campusos-trail-export/1')
+  assert.equal(all.manifest.since, '1970-01-01T00:00:00.000Z')
+  assert.match(all.manifest.asOf, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/)
+  // Chains are in a stable order, and a range with nothing after `since` is from = to + 1.
+  const scopes = all.manifest.chains.map((c) => c.scope)
+  assert.deepEqual(scopes, [...scopes].sort())
+  const later = await exportAll(new Date(Date.now() + 3600_000))
+  assert.deepEqual(later.manifest.chains.find((c) => c.scope === `tenant:${t}`), { scope: `tenant:${t}`, from: 4, to: 3, head })
+  assert.deepEqual(later.lines, [])
+  assert.equal(later.manifest.sha256, createHash('sha256').update('').digest('hex'))
+})
