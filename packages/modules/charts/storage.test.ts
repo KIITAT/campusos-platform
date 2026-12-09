@@ -14,7 +14,12 @@ const owner = new Pool({ connectionString: process.env.MIGRATION_DATABASE_URL })
 const file = new URL('./migrations/0000_chart_definitions.sql', import.meta.url)
 const ROLLBACK = `DROP FUNCTION IF EXISTS dpdp_retention.purge_charts(uuid), dpdp_subject.erase_charts(text);
 DROP TABLE IF EXISTS public.charts_settings, public.charts_definitions;
-DELETE FROM public.plugin_migrations WHERE module_id = 'charts';`
+DO $$ BEGIN
+  -- The host creates plugin_migrations; platform CI applies module SQL without it.
+  IF to_regclass('public.plugin_migrations') IS NOT NULL THEN
+    DELETE FROM public.plugin_migrations WHERE module_id = 'charts';
+  END IF;
+END $$;`
 
 let a = ''
 let b = ''
