@@ -79,6 +79,7 @@ test('changed archive <id> must advance its immutable version', () => {
     assert.ok(gate(snapshotDirectory(base), {}).failures[0].startsWith('gamma: '))
     assert.throws(() => gate(snapshotDirectory(base), snapshotDirectory(cand), { scope: ['nope'] }), /unknown module nope/)
     // The scope limits the comparison to the modules named.
+    rmSync(join(cand, 'gamma'), { recursive: true, force: true }); fixture(cand, 'gamma', '1.4.1', 'export const g = 2'+String.fromCharCode(10))
     fixture(base, 'delta', '1.0.0', 'x\n'); fixture(cand, 'delta', '1.0.0', 'y\n')
     assert.deepEqual(gate(snapshotDirectory(base), snapshotDirectory(cand), { scope: ['gamma'] }).failures, [])
   } finally { rmSync(base, { recursive: true, force: true }); rmSync(cand, { recursive: true, force: true }) }
