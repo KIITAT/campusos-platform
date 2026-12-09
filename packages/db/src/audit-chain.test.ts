@@ -662,3 +662,25 @@ test('export manifest covers each chain range and exact bytes', async () => {
   assert.deepEqual(later.lines, [])
   assert.equal(later.manifest.sha256, createHash('sha256').update('').digest('hex'))
 })
+
+test('anchor digest binds export manifest and keeps historical anchors valid', async () => {
+  const { anchorDocument, verifyChains } = await import('./audit-chain')
+  // A historical anchor, written before the export digest existed, keeps its exact digest and still verifies.
+  const legacy = { format: 'campusos-audit-anchor/1', runId: 'legacy-run', at: '2026-01-01T00:00:00.000Z', server: 's',
+    chains: [{ chain: 'platform', seq: 1, hash: 'ab'.repeat(32) }], digest: '667201166719f0df55d79035279d14045a34e2f46c77f4108edba79d01ee5f38' }
+  assert.deepEqual(anchorDocument(legacy.chains, { runId: 'legacy-run', server: 's', at: legacy.at }), legacy)
+  const corrupt = (doc: object) => verifyChains({ platform: true, anchors: [doc as never] }).then((r) => r.problems.filter((p) => p.kind === 'anchor_corrupt'))
+  assert.deepEqual(await corrupt(legacy), [])
+
+  const sha = 'cd'.repeat(32)
+  const bound = anchorDocument(legacy.chains, { runId: 'legacy-run', server: 's', at: legacy.at, trailExportManifestSha256: sha })
+  assert.equal(bound.trailExportManifestSha256, sha)
+  assert.notEqual(bound.digest, legacy.digest, 'the manifest digest is part of what is hashed')
+  assert.deepEqual(await corrupt(bound), [])
+  assert.equal((await corrupt({ ...bound, trailExportManifestSha256: 'ef'.repeat(32) })).length, 1, 'a changed manifest digest is corruption')
+  const { trailExportManifestSha256: _gone, ...stripped } = bound
+  assert.equal((await corrupt(stripped)).length, 1, 'removing it is corruption too')
+  for (const bad of ['ABCD'.repeat(16), 'cd'.repeat(31), 'zz'.repeat(32), '']) {
+    assert.throws(() => anchorDocument(legacy.chains, { runId: 'r', server: 's', trailExportManifestSha256: bad }), /trailExportManifestSha256/)
+  }
+})
