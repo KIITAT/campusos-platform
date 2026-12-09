@@ -23,7 +23,7 @@ import { authDb } from './client'
 
 export const ANCHOR_FORMAT = 'campusos-audit-anchor/1'
 const HASH_FORMAT = 'campusos-audit-v1'
-const BATCH = 5000
+export const BATCH = 5000
 
 export type ChainProblemKind =
   /** A recomputed hash differs from the sealed one: the row was edited. */
@@ -127,8 +127,11 @@ const COLUMNS = sql.raw(`
   a.actor_email, a.reason, a.detail::text as detail, a.salt`)
 
 /** A tenant chain's links with their audit rows, in seq order, one batch after `after`. */
-export const tenantBatch = (institutionId: string, after: number) =>
-  authDb.execute<ChainRow>(sql`
+/** Anything that can run a query: `authDb`, or a transaction of it (a snapshot read, P1-15f.1). */
+export type Exec = Pick<typeof authDb, 'execute'>
+
+export const tenantBatch = (institutionId: string, after: number, ex: Exec = authDb) =>
+  ex.execute<ChainRow>(sql`
     select c.seq::text as seq, c.prev_hash, c.hash, ${COLUMNS}
       from audit_chain c left join audit_log a on a.id = c.audit_id
      where c.institution_id = ${institutionId} and c.seq > ${after}
@@ -141,8 +144,8 @@ export const tenantBatch = (institutionId: string, after: number) =>
  * must checkpoint them before it purges them, or this verifier reports
  * `missing`.
  */
-export const readsBatch = (institutionId: string, after: number) =>
-  authDb.execute<ChainRow>(sql`
+export const readsBatch = (institutionId: string, after: number, ex: Exec = authDb) =>
+  ex.execute<ChainRow>(sql`
     select r.seq::text as seq, r.prev_hash, r.hash, r.id::text as id,
            to_char(r.at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as at_text,
            r.institution_id::text as institution_id, r.reader_id as actor_id, r.module_id, r.kind as action,
@@ -151,8 +154,8 @@ export const readsBatch = (institutionId: string, after: number) =>
      where r.institution_id = ${institutionId} and r.seq > ${after}
      order by r.seq limit ${BATCH}`)
 
-const platformBatch = (after: number) =>
-  authDb.execute<ChainRow>(sql`
+export const platformBatch = (after: number, ex: Exec = authDb) =>
+  ex.execute<ChainRow>(sql`
     select a.seq::text as seq, a.prev_hash, a.hash, ${COLUMNS}
       from platform_audit_log a
      where a.seq > ${after}

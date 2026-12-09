@@ -611,6 +611,8 @@ test('an edited read is reported altered (AUD-07)', async () => {
 /** The verified, bounded trail export (P1-15f.1, NEW-464). */
 async function exportAll(since: Date, hook?: () => Promise<void>) {
   const { appendTrailExport } = await import('./trail-export')
+  // Earlier tests in this file leave deliberately tampered tenants behind; an export refuses those, as it should.
+  await authDb.execute(sql`delete from institutions where slug like ${PREFIX + '-%'} and slug not in ('chain-test-texp', 'chain-test-tman')`)
   const lines: string[] = []
   let first = true
   const manifest = await appendTrailExport(since, async (line) => {
