@@ -25,7 +25,8 @@ class ClearanceUnavailableError extends Error {
  *
  * Dues are: a positive posted balance in any term (a credit in one term does
  * not pay a debit in another); a live charge raised for the student and not
- * on a live invoice; and a Library fine assessed and not yet settled. Fees and
+ * on a live invoice; a Library loan not yet returned (due or not, fined or not);
+ * and a Library fine assessed and not yet settled. Fees and
  * Library are soft dependencies: the tenant's tables are read even when the
  * entitlement is off, so switching a module off clears no debt. A provider that
  * is on but has no tables, or has a schema missing what the predicates read, fails closed. One statement reads the money, so a
@@ -46,7 +47,7 @@ export async function checkCertificateClearanceWithin(tx: Tx, institutionId: str
     finance_journal_entries: ['institution_id', 'source_module', 'source_ref', 'created_at'],
   }
   const LIBRARY: Record<string, string[]> = {
-    library_loans: ['institution_id', 'borrower_id', 'fine_paid_at', 'fine_paise', 'fine_waived_paise'],
+    library_loans: ['institution_id', 'borrower_id', 'returned_at', 'fine_paid_at', 'fine_paise', 'fine_waived_paise'],
   }
   const have = (cols: Record<string, string[]>) =>
     sql.raw(
@@ -55,6 +56,9 @@ export async function checkCertificateClearanceWithin(tx: Tx, institutionId: str
         .join(' and '),
     )
   const any = (cols: Record<string, string[]>) => sql.raw(Object.keys(cols).filter((t) => !t.startsWith('finance_')).map((t) => `to_regclass('public.${t}') is not null`).join(' or '))
+  // Take turns with a Library checkout for this borrower, as Library's own issue does (NEW-215): a loan committed
+  // before this point is seen below, and one that starts after waits for this transaction's document to commit.
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'library.borrower:' + studentId}, 0))`)
   const probe = (
     await tx.execute(sql`
       select current_setting('app.institution_id', true) = ${institutionId} as same_tenant,
@@ -91,7 +95,8 @@ export async function checkCertificateClearanceWithin(tx: Tx, institutionId: str
   const owesLibrary: SQL = probe.library_any
     ? sql`exists (select 1 from library_loans l
                    where l.institution_id = ${institutionId}::uuid and l.borrower_id = ${studentId}
-                     and l.fine_paid_at is null and l.fine_paise > l.fine_waived_paise)`
+                     and (l.returned_at is null
+                          or (l.fine_paid_at is null and l.fine_paise > l.fine_waived_paise)))`
     : none
   const row = (await tx.execute(sql`select not (${owesFees} or ${owesLibrary}) as clear`)).rows[0] as { clear: boolean }
   return { clear: row.clear === true }

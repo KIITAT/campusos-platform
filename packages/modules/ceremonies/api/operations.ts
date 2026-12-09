@@ -16,6 +16,7 @@ import { degreeAudit, degreeAuditWithin, type DegreeAudit } from '@campusos/modu
 import { programs, studentPrograms } from '@campusos/module-academic/schema'
 import { candidates, ceremonies, certificates, holds, type Candidate } from '../schema'
 import { certificatePdf } from './certificate-pdf'
+import { certificateVerificationUrl } from './verification-link'
 import { assertCertificateClearanceWithin } from './clearance'
 import {
   ceremonyRefSchema,
@@ -472,7 +473,8 @@ export async function checkIn(actor: Actor, input: unknown) {
 
 // --- certificates ------------------------------------------------------------
 
-const code = () => randomBytes(9).toString('base64url')
+// 16 random bytes: 22 characters, 128 bits (P1-09d). Older 12-character codes stay valid on paper already issued.
+const code = () => randomBytes(16).toString('base64url')
 
 async function nextSerial(tx: Tx, tenant: string, year: string) {
   // One number at a time per institution, so two clerks issuing at once do
@@ -738,9 +740,11 @@ export async function certificateDocument(actor: Actor, certificateId: string) {
   }
   const tenant = tenantOf(actor)
   const [inst] = await withTenant(tenant, (tx) =>
-    tx.select({ name: institutions.name }).from(institutions).where(eq(institutions.id, tenant)),
+    tx.select({ name: institutions.name, slug: institutions.slug, customDomain: institutions.customDomain }).from(institutions).where(eq(institutions.id, tenant)),
   )
-  const bytes = await certificatePdf(c, inst?.name ?? '')
+  // From configuration and the saved tenant, never from the request that asked for the PDF (P1-09d, decision 1028).
+  const verificationUrl = inst ? certificateVerificationUrl(inst, c.verificationCode, process.env.NEXT_PUBLIC_ROOT_DOMAIN, process.env.NODE_ENV === 'production') : null
+  const bytes = await certificatePdf(c, inst?.name ?? '', verificationUrl)
   return { bytes, serial: c.serial }
 }
 
