@@ -1,7 +1,9 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { eq, like, sql } from 'drizzle-orm'
+import { and, eq, like, sql } from 'drizzle-orm'
 import { createRequire } from 'node:module'
+import QRCode from 'qrcode'
+import { PDFDocument, PDFName, PDFRawStream, decodePDFRawStream } from 'pdf-lib'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { authDb, corePool, institutionModules, institutions, users, withTenant } from '@campusos/db'
 import { printedText } from '@campusos/module-framework/pdf'
@@ -52,6 +54,7 @@ import { candidates, certificates } from './schema'
  */
 
 const SLUG = 'cer-test-'
+const CANONICAL_CODE = /^[A-Za-z0-9_-]{21}[AQgw]$/
 let n = 0
 
 interface Campus {
@@ -323,6 +326,7 @@ test('revoke needs a reason; a revoked certificate is reissued under a new seria
   assert.equal(re.amended_from, cert!.id)
   assert.equal(re.serial, 'CERT-2026-0002')
   assert.notEqual(re.verification_code, cert!.verificationCode)
+  for (const v of [cert!.verificationCode, String(re.verification_code)]) assert.match(v, CANONICAL_CODE, 'a new code is 16 random bytes in base64url (P1-09d)')
 
   const view = await certificateView(c.admin, cert!.id)
   assert.equal(view.replacedBy?.serial, 'CERT-2026-0002')
@@ -416,6 +420,56 @@ test('another institution sees none of it', async () => {
   const seen = await withTenant(d.id, (tx) => tx.select().from(certificates))
   assert.equal(seen.length, 0)
   await assert.rejects(runEligibility(d.admin, { ceremonyId: e.id }), (x) => code(x) === 'no_such_ceremony')
+})
+
+/** The RGB pixels of the single image on the page, and its size. */
+async function qrImage(bytes: Uint8Array) {
+  const doc = await PDFDocument.load(bytes)
+  const images = doc.context
+    .enumerateIndirectObjects()
+    .map(([, o]) => o)
+    .filter((o): o is PDFRawStream => o instanceof PDFRawStream && o.dict.get(PDFName.of('Subtype')) === PDFName.of('Image'))
+  return images.map((o) => ({ w: Number(o.dict.get(PDFName.of('Width'))), h: Number(o.dict.get(PDFName.of('Height'))), rgb: decodePDFRawStream(o).decode() }))
+}
+
+test('a standing certificate prints a QR for the tenant verification page, whatever host asked (UX-06)', async () => {
+  const c = await campus()
+  const e = await ceremonyFor(c)
+  await eligibility(c, e)
+  await issueCertificates(c.admin, { ceremonyId: e.id })
+  const [cert] = await withTenant(c.id, (tx) => tx.select().from(certificates))
+  assert.match(cert!.verificationCode, CANONICAL_CODE)
+  const [inst] = await authDb.select({ slug: institutions.slug }).from(institutions).where(eq(institutions.id, c.id))
+  const root = process.env.NEXT_PUBLIC_ROOT_DOMAIN
+  const run = async (domain: string | undefined, host: Record<string, string> = {}) => {
+    if (domain === undefined) delete process.env.NEXT_PUBLIC_ROOT_DOMAIN
+    else process.env.NEXT_PUBLIC_ROOT_DOMAIN = domain
+    const r = plugin.routes.find((x) => x.method === 'GET' && x.path === '/certificate.pdf')!
+    const res = (await r.handler(c.admin as never, new Request(`http://evil.example/api/certificate.pdf?certificateId=${cert!.id}`, { headers: host }))) as Response
+    return new Uint8Array(await res.arrayBuffer())
+  }
+  try {
+    const expected = `https://${inst!.slug}.campusos.example/verify/certificate#${cert!.verificationCode}`
+    const bytes = await run('campusos.example', { host: 'evil.example', 'x-forwarded-host': 'evil.example' })
+    const [img] = await qrImage(bytes)
+    assert.equal((await qrImage(bytes)).length, 1, 'one image on the page')
+    const qr = QRCode.create(expected, { errorCorrectionLevel: 'M' }).modules
+    assert.equal(img!.w, (qr.size + 8) * 5)
+    assert.equal(img!.h, img!.w)
+    const dark = (px: number, py: number) => img!.rgb[(py * img!.w + px) * 3] === 0
+    for (let i = 0; i < img!.w; i++) for (const j of [0, 19, img!.w - 1]) assert.equal(dark(i, j), false, 'quiet zone')
+    for (let r = 0; r < qr.size; r++) for (let k = 0; k < qr.size; k++) assert.equal(dark((k + 4) * 5 + 2, (r + 4) * 5 + 2), qr.get(r, k) === 1, `module ${r},${k}`)
+    const text = await printedText(bytes)
+    assert.ok(text.includes(`Serial ${cert!.serial}`) && text.includes(`Verification code ${cert!.verificationCode}`))
+
+    assert.equal((await qrImage(await run('localhost:3000'))).length, 1, 'a non-production localhost port is allowed')
+    const bare = await run(undefined)
+    assert.equal((await qrImage(bare)).length, 0, 'no usable host: the code stays printed, with no image')
+    assert.ok((await printedText(bare)).includes(`Verification code ${cert!.verificationCode}`))
+  } finally {
+    if (root === undefined) delete process.env.NEXT_PUBLIC_ROOT_DOMAIN
+    else process.env.NEXT_PUBLIC_ROOT_DOMAIN = root
+  }
 })
 
 test('a certificate prints an Odia name (UX-01)', async () => {
@@ -659,7 +713,118 @@ test('a desk fine, or a fine moved to Fees, stops issuance until settled or waiv
   await overdue(d, false)
   const ed = await ceremonyFor(d)
   await eligibility(d, ed)
-  assert.equal((await tryIssue(d, ed)).issued, 1, 'an estimate on an open loan is not a fine')
+  refusal(await tryIssue(d, ed))
+  assert.equal(await certCount(d), 0)
+  assert.equal(await issuedAudits(d), 0, 'an open loan, even overdue with no assessed fine, blocks (NEW-213)')
+})
+
+/** Lend one priced copy to a borrower, due in the future with no fine (NEW-213). */
+async function lendClearanceCopy(desk: lib.Actor, borrowerId: string, replacement = '10.00'): Promise<{ copyId: string; loanId: string }> {
+  const title = await lib.createTitle(desk, { title: 'Clearance test book', author: 'Fixture author' })
+  const [copy] = await lib.addCopies(desk, { titleId: title.id, accessionNos: ['CLEAR-1'], replacement })
+  const loan = await lib.issue(desk, { copyId: copy!.id, borrowerId })
+  assert.equal(loan.returnedAt, null)
+  assert.equal(loan.finePaise, 0)
+  assert.ok(loan.dueOn.getTime() > Date.now())
+  return { copyId: copy!.id, loanId: loan.id }
+}
+const auditCount = (c: Campus) =>
+  withTenant(c.id, async (tx) => Number(((await tx.execute(sql`select count(*)::int as n from audit_log`)).rows[0] as { n: number }).n))
+const dues409 = (x: unknown) => {
+  const e = x as { status?: number; code?: string; message?: string }
+  return e.status === 409 && e.code === 'certificate_dues_outstanding' && e.message === DUES
+}
+
+test('an open loan blocks the first degree certificate until returned (NEW-213)', async () => {
+  const c = await moneyCampus('fees', 'finance', 'library')
+  const e = await ceremonyFor(c)
+  await eligibility(c, e)
+  const { copyId } = await lendClearanceCopy(asLib(c.desk), c.done.id)
+  refusal(await tryIssue(c, e))
+  assert.equal(await certCount(c), 0)
+  assert.equal(await issuedAudits(c), 0)
+  // Switching Library off clears nothing.
+  await authDb.update(institutionModules).set({ enabled: false }).where(and(eq(institutionModules.institutionId, c.id), eq(institutionModules.moduleId, 'library')))
+  refusal(await tryIssue(c, e))
+  assert.equal(await certCount(c), 0)
+  await authDb.update(institutionModules).set({ enabled: true }).where(and(eq(institutionModules.institutionId, c.id), eq(institutionModules.moduleId, 'library')))
+  const back = await lib.returnCopy(asLib(c.desk), { copyId })
+  assert.equal(back.finePaise, 0)
+  assert.equal((await tryIssue(c, e)).issued, 1)
+  const [cert] = await withTenant(c.id, (tx) => tx.select().from(certificates))
+  assert.equal(cert!.serial, 'CERT-2026-0001')
+  assert.equal(await issuedAudits(c), 1)
+})
+
+test('a lost open loan blocks degree reissue through settlement (NEW-213)', async () => {
+  const c = await moneyCampus('fees', 'finance', 'library')
+  const e = await ceremonyFor(c)
+  await eligibility(c, e)
+  assert.equal((await tryIssue(c, e)).issued, 1)
+  const [first] = await withTenant(c.id, (tx) => tx.select().from(certificates))
+  await revokeCertificate(c.admin, { certificateId: first!.id, reason: 'name to be corrected' })
+  const { copyId, loanId } = await lendClearanceCopy(asLib(c.desk), c.done.id)
+  const refused = async () => {
+    const before = await auditCount(c)
+    await assert.rejects(reissueCertificate(c.admin, { certificateId: first!.id }), dues409)
+    assert.deepEqual((await withTenant(c.id, (tx) => tx.select().from(certificates))).map((r) => r.docstatus), ['cancelled'])
+    assert.equal(await auditCount(c), before)
+  }
+  await refused()
+  const lost = await lib.returnCopy(asLib(c.desk), { copyId, markLost: true })
+  assert.ok(lost.loan.returnedAt)
+  assert.equal(lost.replacementPaise, 1000)
+  assert.equal(lost.finePaise, 1000)
+  await refused()
+  await lib.settleFine(asLib(c.desk), { loanId, method: 'cash' })
+  await reissueCertificate(c.admin, { certificateId: first!.id })
+  const rows = await withTenant(c.id, (tx) => tx.select().from(certificates))
+  const second = rows.find((r) => r.docstatus === 'submitted')!
+  assert.equal(second.serial, 'CERT-2026-0002')
+  assert.equal(second.amendedFrom, first!.id)
+})
+
+test('a borrower checkout committing while the issue waits for the borrower lock blocks it (NEW-215)', async () => {
+  const c = await moneyCampus('fees', 'finance', 'library')
+  const e = await ceremonyFor(c)
+  await eligibility(c, e)
+  // Lend and return, so an uncommitted reopening below stands for a checkout in flight at another desk.
+  const { loanId } = await lendClearanceCopy(asLib(c.desk), c.done.id)
+  const [loan0] = await withTenant(c.id, (tx) => tx.execute(sql`select copy_id from library_loans where id = ${loanId}`).then((r) => r.rows as { copy_id: string }[]))
+  await lib.returnCopy(asLib(c.desk), { copyId: loan0!.copy_id })
+  let release!: () => void
+  const gate = new Promise<void>((ok) => (release = ok))
+  let pid = 0
+  let ready!: () => void
+  const held = new Promise<void>((ok) => (ready = ok))
+  const holder = withTenant(c.id, async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'library.borrower:' + c.done.id}, 0))`)
+    await tx.execute(sql`select set_config('app.audit_reason', 'test checkout in flight', true)`)
+    await tx.execute(sql`update library_loans set returned_at = null, returned_by = null, fine_paid_at = null where id = ${loanId}`)
+    pid = Number(((await tx.execute(sql`select pg_backend_pid() as p`)).rows[0] as { p: number }).p)
+    ready()
+    await gate
+  })
+  holder.catch(() => undefined)
+  await held
+  let run: Promise<unknown> | undefined
+  try {
+    run = tryIssue(c, e)
+    run.catch(() => undefined)
+    const until = Date.now() + 10_000
+    for (;;) {
+      const r = await authDb.execute(sql`select count(*)::int as n from pg_stat_activity where ${pid} = any(pg_blocking_pids(pid))`)
+      if ((r.rows[0] as { n: number }).n >= 1) break
+      if (Date.now() > until) throw new Error('the issue never waited for the borrower lock')
+      await new Promise((ok) => setTimeout(ok, 50))
+    }
+  } finally {
+    release()
+    await holder
+  }
+  refusal((await run) as { issued: number; skipped: { name: string; reason: string }[] })
+  assert.equal(await certCount(c), 0)
+  assert.equal(await issuedAudits(c), 0)
 })
 
 test('boundaries: disabled modules keep debt, tenants stay apart, and only the office issues (FUNC-05)', async () => {
@@ -808,6 +973,38 @@ test('an incomplete Fees schema fails closed, entitlement on or off (FUNC-05, re
       await client.query(`insert into institution_modules (institution_id, module_id, enabled) values ($1, 'fees', $2)
                           on conflict (institution_id, module_id) do update set enabled = $2`, [c.id, on])
       for (const b of breaks) await assert.rejects(run(b), unavailable, b)
+    }
+    throw stop
+  } catch (x) {
+    if (x !== stop) throw x
+  } finally {
+    await client.query('rollback')
+    await client.end()
+  }
+})
+
+test('a Library schema missing returned_at fails closed, entitlement on or off (NEW-213)', async () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const clearance = ((await import('./api')) as Record<string, any>).checkCertificateClearanceWithin
+  const c = await campus()
+  const { Client } = createRequire(new URL('../../db/package.json', import.meta.url))('pg') as { Client: new (o: { connectionString?: string }) => { connect(): Promise<void>; query(q: string, v?: unknown[]): Promise<unknown>; end(): Promise<void> } }
+  const client = new Client({ connectionString: process.env.MIGRATION_DATABASE_URL })
+  await client.connect()
+  const stop = new Error('roll back')
+  const unavailable = (x: unknown) => (x as { status?: number }).status === 503 && (x as { code?: string }).code === 'certificate_clearance_unavailable'
+  try {
+    await client.query('begin')
+    await client.query(`select set_config('app.institution_id', $1, true)`, [c.id])
+    for (const on of [false, true]) {
+      await client.query(`insert into institution_modules (institution_id, module_id, enabled) values ($1, 'library', $2)
+                          on conflict (institution_id, module_id) do update set enabled = $2`, [c.id, on])
+      await client.query('savepoint s')
+      try {
+        await client.query('alter table public.library_loans rename column returned_at to returned_at_clearance_test')
+        await assert.rejects(clearance(drizzle(client as never) as never, c.id, c.done.id), unavailable)
+      } finally {
+        await client.query('rollback to savepoint s')
+      }
     }
     throw stop
   } catch (x) {

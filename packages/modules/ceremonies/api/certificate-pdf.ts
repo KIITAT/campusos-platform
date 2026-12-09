@@ -1,3 +1,4 @@
+import QRCode from 'qrcode'
 import { PDFDocument, rgb } from 'pdf-lib'
 import { pdfText, type Weight } from '@campusos/module-framework/pdf'
 import type { Certificate } from '../schema'
@@ -17,9 +18,15 @@ import type { Certificate } from '../schema'
 
 const A4 = { w: 841.89, h: 595.28 }
 
+/** The verification link as a PNG QR: four-module quiet zone, five pixels a module, error correction M. */
+export async function verificationQrPng(url: string): Promise<Uint8Array> {
+  return QRCode.toBuffer(url, { type: 'png', errorCorrectionLevel: 'M', margin: 4, scale: 5 })
+}
+
 export async function certificatePdf(
   c: Pick<Certificate, 'serial' | 'verificationCode' | 'studentName' | 'programName' | 'conferredOn' | 'cgpa'>,
   institution: string,
+  verificationUrl: string | null = null,
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.create()
   doc.setTitle(`Certificate ${c.serial}`)
@@ -63,7 +70,13 @@ export async function certificatePdf(
 
   t.draw(page, `Serial ${c.serial}`, { x: 56, y: 60, size: 9, color: faint })
   const v = `Verification code ${c.verificationCode}`
-  t.draw(page, v, { x: A4.w - 56 - t.width(v, 9), y: 60, size: 9, color: faint })
+  if (verificationUrl) {
+    // Bottom right, inside the rule and clear of the centred lines; the code stays printed beneath for anyone who cannot scan.
+    page.drawImage(await doc.embedPng(await verificationQrPng(verificationUrl)), { x: 677, y: 65, width: 104, height: 104 })
+    t.draw(page, v, { x: A4.w - 56 - t.width(v, 9), y: 49, size: 9, color: faint })
+  } else {
+    t.draw(page, v, { x: A4.w - 56 - t.width(v, 9), y: 60, size: 9, color: faint })
+  }
 
   return doc.save()
 }

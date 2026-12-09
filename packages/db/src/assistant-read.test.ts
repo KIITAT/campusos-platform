@@ -114,7 +114,7 @@ test('both assistant counter buckets are defined', () => {
 test('a second bundled copy of the package joins the host read-only batch (NEW-660)', async t => {
   const a = await actor(t)
   useSharedPool(corePool)
-  // The query makes this a distinct module at runtime. Type it from the original module.
+  // A variable specifier keeps the query string out of the typechecker (NEW-700); TSX still loads a distinct instance.
   const secondCopy = './client?second-copy'
   const copy = (await import(secondCopy)) as typeof import('./client')
   assert.notEqual(copy.withTenant, withTenant, 'the test needs a distinct module instance')

@@ -45,6 +45,15 @@ jobs:
       # The same file the local Docker entrypoint runs, so the app role and its
       # grants cannot drift between a developer machine and CI.
       - run: psql "$MIGRATION_DATABASE_URL" -f docker/init.sql
+      # migration-upgrade.test.mjs asks about the web host's restricted auth role, which the web's
+      # migrate script creates on a real host. Platform CI has no web, so it is created here, without a login.
+      - name: the host's auth role exists
+        run: |
+          psql "$MIGRATION_DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          do $$ begin
+            if not exists (select 1 from pg_roles where rolname = 'campusos_auth') then create role campusos_auth nologin; end if;
+          end $$;
+          SQL
 
       # Core only -- institutions, users, the Auth.js tables, the audit log and
       # device tokens. Every module carries its own SQL in its package.
