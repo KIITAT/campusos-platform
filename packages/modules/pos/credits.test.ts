@@ -43,6 +43,12 @@ test('a full credit returns tax, income and the receipt and the books balance', 
   assert.ok(allocation)
   assert.equal(allocation.amount, c.totalPaise)
   assert.equal((await withTenant(o.id, (tx) => outstandingOf(tx, allocation.invoiceId))).paise, 0)
+  await assert.rejects(withTenant(o.id, (tx) => tx.execute(sql`
+    insert into finance_party_ledger (institution_id, party_id, side, account_id, voucher_type, voucher_id, against_id,
+      posting_date, currency, amount_fc, amount_paise)
+    select institution_id, party_id, side, account_id, voucher_type, voucher_id, against_id, posting_date, currency, 1, 1
+    from finance_party_ledger where voucher_id = ${allocation.invoiceId} and against_id = ${allocation.invoiceId}`)),
+  (e) => (e as { constraint?: string }).constraint === 'finance_party_ledger_oversettled')
   const tb = await trialBalance(o.admin, {})
   assert.equal(tb.debitPaise, tb.creditPaise)
   const out = (await q<{ s: number }>(o.id, sql`select coalesce(sum(l.credit_paise - l.debit_paise), 0)::int as s from finance_journal_lines l join finance_accounts a on a.id = l.account_id where a.purpose = 'gst_output'`))[0]!.s
