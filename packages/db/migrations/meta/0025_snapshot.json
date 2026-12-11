@@ -492,7 +492,7 @@
           "value": "note is null or length(note) between 1 and 300"
         }
       },
-      "isRLSEnabled": false
+      "isRLSEnabled": true
     },
     "public.institution_modules": {
       "name": "institution_modules",

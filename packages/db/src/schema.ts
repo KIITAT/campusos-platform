@@ -185,7 +185,7 @@ export const guardianConsents = pgTable(
     check('guardian_consents_office_note', sql`basis <> 'office_record' or note is not null`),
     check('guardian_consents_note', sql`note is null or length(note) between 1 and 300`),
   ],
-)
+).enableRLS()
 
 // ---------------------------------------------------------------------------
 // Auth.js tables. Column names and types are dictated by the adapter; do not
