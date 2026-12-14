@@ -123,3 +123,15 @@ test("a teacher's student choices list only students they teach", async () => {
     await assert.rejects(studentChoices(s.P, req('Asha Rao')), (e) => code(e) === 'forbidden')
   } finally { await s.owner.end() }
 })
+
+test('staff without a student get the staff directory, parents do not', async () => {
+  const { contacts } = await api()
+  const s = await school()
+  try {
+    const dir = (await contacts(s.F, {})) as { id: string }[]
+    assert.ok(dir.some((p) => p.id === s.G.id))
+    assert.ok(!dir.some((p) => p.id === s.F.id), 'not yourself')
+    assert.ok(!dir.some((p) => p.id === s.P.id), 'staff only')
+    assert.deepEqual(await contacts(s.P, {}), [])
+  } finally { await s.owner.end() }
+})
