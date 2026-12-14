@@ -1,5 +1,7 @@
-import { createHmac, hkdfSync } from 'node:crypto'
+import { createHmac } from 'node:crypto'
+import { statSync } from 'node:fs'
 import { sql } from 'drizzle-orm'
+import { legacyAssistantKey, loadAssistantKeys, type AssistantKeys } from './assistant-keys'
 import { readOnlyBatch, withTenant } from './client'
 
 /**
@@ -33,7 +35,11 @@ export type AssistantEvent = {
 }
 export type EventActor = { institutionId: string; id: string }
 
-/** The key version written to new rows. Rotating AUTH_SECRET keeps old rows verifiable only while their version's key can be derived. */
+/**
+ * The key version written to new rows when no keyring is mounted (tests, local demo): the historic v1 derived
+ * from AUTH_SECRET. A deployed hub mounts CAMPUSOS_ASSISTANT_COMMITMENT_KEYS_FILE (P1-15 b.3), whose active
+ * version is written and whose other versions stay available to verify older rows.
+ */
 export const KEY_VERSION = 1
 
 const KINDS = ['question', 'tool', 'answer']
@@ -48,10 +54,34 @@ export function canonicalBytes(value: unknown): string {
       : v) ?? 'null'
 }
 
+const keyringCache = new Map<string, { mtimeMs: number; keyring: AssistantKeys }>()
+/** The mounted keyring, or null when none is configured. A configured file that cannot be read fails closed. */
+function keyring(): AssistantKeys | null {
+  const path = process.env.CAMPUSOS_ASSISTANT_COMMITMENT_KEYS_FILE
+  if (!path) return null
+  const { mtimeMs } = statSync(path)
+  const hit = keyringCache.get(path)
+  if (hit && hit.mtimeMs === mtimeMs) return hit.keyring
+  const loaded = { mtimeMs, keyring: loadAssistantKeys(path) }
+  keyringCache.set(path, loaded)
+  return loaded.keyring
+}
+
+/** The version new rows are written under. */
+export function activeKeyVersion(): number {
+  return keyring()?.active ?? KEY_VERSION
+}
+
 function key(version: number): Buffer {
+  const ring = keyring()
+  if (ring) {
+    const found = ring.keys.get(version)
+    if (!found) throw new Error(`assistant commitment key v${version} is missing from the keyring`)
+    return found
+  }
   const secret = process.env.AUTH_SECRET
   if (!secret) throw new Error('AUTH_SECRET is required to commit an assistant event')
-  return Buffer.from(hkdfSync('sha256', secret, 'campusos', `campusos-assistant-event/v${version}`, 32))
+  return legacyAssistantKey(secret, version)
 }
 
 /** HMAC-SHA256 over the domain, tenant, actor, turn, ordinal and canonical content, under the key of `version` (R13). */
@@ -75,7 +105,8 @@ export async function appendEvent(actor: EventActor, turnId: string, ordinal: nu
     (e.source == null || /^\/[a-z0-9/-]{1,63}$/.test(e.source)) &&
     (e.rowCount == null || (Number.isInteger(e.rowCount) && e.rowCount >= 0 && e.rowCount <= 2000))
   if (!valid) throw new Error('invalid assistant event')
-  const mac = commitment(KEY_VERSION, actor, turnId, ordinal, e.content)
+  const version = activeKeyVersion()
+  const mac = commitment(version, actor, turnId, ordinal, e.content)
   await withTenant(actor.institutionId, async tx => {
     const live = await tx.execute(sql`select 1 from users where id = ${actor.id} and institution_id = ${actor.institutionId}
       and erased_at is null for share`)
@@ -83,7 +114,7 @@ export async function appendEvent(actor: EventActor, turnId: string, ordinal: nu
     const done = await tx.execute(sql`insert into assistant_events
       (institution_id, actor_id, turn_id, ordinal, kind, status, tool, source, row_count, key_version, commitment)
       values (${actor.institutionId}, ${actor.id}, ${turnId}, ${ordinal}, ${e.kind}, ${e.status}, ${e.tool ?? null},
-              ${e.source ?? null}, ${e.rowCount ?? null}, ${KEY_VERSION}, ${mac})
+              ${e.source ?? null}, ${e.rowCount ?? null}, ${version}, ${mac})
       on conflict (institution_id, turn_id, ordinal) do nothing`)
     if (done.rowCount === 1) return
     const stored = await tx.execute<{ commitment: string }>(sql`select commitment from assistant_events
