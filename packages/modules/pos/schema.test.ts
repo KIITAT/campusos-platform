@@ -96,6 +96,30 @@ test('an issued bill survives a parent delete under the hub grants', async () =>
   assert.equal((await withTenant(b.id, (tx) => tx.execute(sql`select id from pos_bills where id = ${id}`))).rows.length, 1)
 })
 
+test('recorded cash movements are immutable and keep their session', async () => {
+  const b = await base()
+  const r = await rawOutlet(b.id, b.admin.id)
+  const movement = (await withTenant(b.id, (tx) => tx.execute<{ id: string }>(sql`
+    insert into pos_cash_movements (institution_id, session_id, kind, amount_paise, reason, by_user)
+    values (${b.id}, ${r.session}, 'pay_in', 1000, 'drawer float', ${b.admin.id}) returning id`))).rows[0]!.id
+  // Use the host's broader permissions even when the rest of the suite uses narrow migration grants.
+  const appWrite = (statement: ReturnType<typeof sql>) => authDb.transaction(async (tx) => {
+    await tx.execute(sql`grant update, delete on pos_cash_movements to campusos_app`)
+    await tx.execute(sql`grant delete on pos_sessions to campusos_app`)
+    await tx.execute(sql`set local role campusos_app`)
+    await tx.execute(sql`select set_config('app.institution_id', ${b.id}, true)`)
+    await tx.execute(statement)
+    assert.fail('the cash record write succeeded')
+  })
+  await assert.rejects(appWrite(sql`delete from pos_sessions where id = ${r.session}`), (e) => code(e) === '23503')
+  for (const statement of [sql`update pos_cash_movements set amount_paise = 1 where id = ${movement}`, sql`delete from pos_cash_movements where id = ${movement}`]) {
+    await assert.rejects(appWrite(statement), (e) => code(e) === '23514' && says(e, /issued documents are immutable/))
+  }
+  assert.equal((await withTenant(b.id, (tx) => tx.execute(sql`select id from pos_cash_movements where id = ${movement}`))).rows.length, 1)
+  await authDb.execute(sql`delete from institutions where id = ${b.id}`)
+  assert.equal((await authDb.execute(sql`select id from pos_cash_movements where id = ${movement}`)).rows.length, 0)
+})
+
 test('a bill whose tenders do not add up cannot commit', async () => {
   const b = await base()
   const r = await rawOutlet(b.id, b.admin.id)
