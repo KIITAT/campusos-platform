@@ -85,6 +85,10 @@ test('NEW-44: the administrator who ran the month cannot release alone', async (
   await decide(c, c.admin2, asked.requestId!)
   const released = (await releasePayslip(c.admin, input(c.held))) as { releasedAt: Date | null }
   assert.ok(released.releasedAt)
+  const logged = await authDb.execute<{ request_id: string }>(sql`
+    select detail ->> 'requestId' as request_id from audit_log
+     where institution_id = ${c.id} and action = 'hr.payslip_released' and entity_id = ${c.held.id}`)
+  assert.deepEqual(logged.rows.map((r) => r.request_id), [asked.requestId])
   const posted = (await entriesFor(c, c.held.id)).rows
   assert.equal(posted.length, 1)
   assert.equal(posted[0]!.debit, posted[0]!.credit)

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { decide, delegate, delegations, inbox, removeRule, revokeDelegation, rules, setRule } from './api'
+import { decide, delegate, delegations, inbox, removeRule, revokeDelegation, rules, setRule, staffChoices } from './api'
 import { draftJournal, institution } from './test-support.test'
 
 /**
@@ -21,6 +21,14 @@ const oneStep = (docType: string, approver: string, extra: Record<string, string
   docType, minAmount: '0', step1Kind: 'role', step1Approver: approver, ...extra,
 })
 const day = (d: number) => new Date(Date.now() + d * 86400000 + 5.5 * 3600000).toISOString().slice(0, 10)
+
+test('staff choices require an admin and other staff can delegate by work email', async () => {
+  const c = await institution()
+  await refused(staffChoices(c.hod), 403, 'forbidden')
+  assert.ok((await staffChoices(c.admin)).some((s) => s.id === c.teacher.id))
+  await delegate(c.hod, { delegateId: c.teacher.email!, startsOn: day(0), endsOn: day(1), reason: 'away at a conference' })
+  assert.equal((await delegations(c.hod))[0]?.delegateId, c.teacher.id)
+})
 
 test('the inbox and a decision through the module', async () => {
   const c = await institution()

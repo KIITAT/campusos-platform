@@ -84,6 +84,10 @@ test('with a rule a waiver waits for approval, then applies once', async () => {
   await approve(asked.requestId!)
   const done = (await grantWaiver(adm(), input)) as { id?: string; requested?: boolean }
   assert.ok(done.id && !done.requested)
+  const waiverAudit = await authDb.execute<{ request_id: string }>(sql`
+    select detail ->> 'requestId' as request_id from audit_log
+     where institution_id = ${inst} and action = 'fee.waiver_granted' and entity_id = ${done.id}`)
+  assert.deepEqual(waiverAudit.rows.map((r) => r.request_id), [asked.requestId])
   assert.equal((await waiverRows(ids.s[1]!)).rows.length, 1)
   const entries = await waiverEntries()
   assert.equal(entries.length - before, 1)
@@ -113,4 +117,8 @@ test('charge cancellation waits when a rule says so', async () => {
   await approve(asked.requestId!)
   await cancelStudentCharge(clerk(), input)
   assert.equal((await listStudentCharges(clerk(), termId)).rows.find((c) => c.id === ch.id)?.state, 'cancelled')
+  const cancellationAudit = await authDb.execute<{ request_id: string }>(sql`
+    select detail ->> 'requestId' as request_id from audit_log
+     where institution_id = ${inst} and action = 'cancel' and entity_id = ${ch.id}`)
+  assert.deepEqual(cancellationAudit.rows.map((r) => r.request_id), [asked.requestId])
 })

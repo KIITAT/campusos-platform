@@ -75,6 +75,7 @@ test('reopening a year needs a second administrator', async () => {
   assert.equal(await statusOf(b), 'open')
   const logged = await withTenant(b.id, (tx) => tx.select().from(auditLog).where(and(eq(auditLog.institutionId, b.id), eq(auditLog.action, 'year.reopened'))))
   assert.equal(logged.length, 1)
+  assert.deepEqual(logged[0]!.detail, { requestId: first.requestId })
   assert.deepEqual((await requests(b)).rows.map((r) => r.status), ['done'])
 })
 

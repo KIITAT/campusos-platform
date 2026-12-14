@@ -11,6 +11,7 @@ import {
   createParty,
   decideApproval,
   deleteOrder,
+  grantJob,
   listApprovalRules,
   loadIndiaPreset,
   pendingApprovals,
@@ -97,6 +98,15 @@ test('finance’s rules are engine rules', async () => {
   assert.equal(rules[0]!.approver, 'approver')
   assert.equal(rules[0]!.steps, 1)
   assert.equal(rules[0]!.docType, 'journal')
+})
+
+test('an old finance capability does not carry over to a non-staff role', async () => {
+  const b = await books()
+  await grantJob(b.admin, { userId: b.clerk.id, capability: 'approver' })
+  const step: wf.StepDef = { seq: 1, kind: 'set', approver: 'finance_approver', slaHours: null, escalateToRole: null }
+  assert.equal(await withTenant(b.id, (tx) => wf.matches(tx, b.clerk.id, b.clerk.role, step)), true)
+  await authDb.update(users).set({ role: 'student' }).where(eq(users.id, b.clerk.id))
+  assert.equal(await withTenant(b.id, (tx) => wf.matches(tx, b.clerk.id, 'student', step)), false)
 })
 
 test('a two-step journal needs two approvals, in order', async () => {

@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { sql } from 'drizzle-orm'
 import { authDb, withTenant } from '@campusos/db'
+import { submitJournal } from '@campusos/module-finance/api'
 import { setPreference } from '@campusos/module-notices/api'
 import { decide, inbox, setRule, tick } from './api'
 import { draftJournal, institution } from './test-support.test'
@@ -80,4 +81,16 @@ test('a person who opted out of the category is left alone; the others are not',
   await run(c)
   assert.equal((await mailOf(c, c.hod)).length, 0)
   assert.equal((await mailOf(c, c.admin)).length, 1)
+})
+
+test('the creator hears about an approval spent before the first tick', async () => {
+  const c = await institution()
+  await rule(c)
+  const j = await draftJournal(c, c.clerk)
+  const waiting = (await inbox(c.hod))[0]!
+  await decide(c.hod, { requestId: waiting.requestId, step: 1, decision: 'approved' })
+  await submitJournal(c.admin, { journalId: j.id })
+  assert.equal((await run(c)).closed, 1)
+  assert.deepEqual((await mailOf(c, c.clerk)).map((m) => m.title), ['Approved'])
+  assert.equal((await run(c)).closed, 0)
 })
