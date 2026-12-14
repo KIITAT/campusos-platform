@@ -201,3 +201,18 @@ test('erasure still deletes an erased person\'s unsafeguarded file as the applic
     await s.owner.end()
   }
 })
+
+test('documents enabled but its chat migration not applied: 409 files_unavailable, not a 500 (NEW-1015)', async () => {
+  const { sendMessage } = await api()
+  const s = await school()
+  const scope = `check (scope in ('office','student_academic','signer','chat'))`
+  try {
+    // a hub that took chat 0.2.0 but left documents at 0.1.0: the old scope list
+    await s.owner.query(`alter table documents_files drop constraint documents_files_scope, add constraint documents_files_scope check (scope in ('office','student_academic','signer')) not valid`)
+    await assert.rejects(() => sendMessage(s.F, { conversationId: s.dm, body: 'file', files: [file(pdf())] }), (e) => code(e) === 'files_unavailable' && status(e) === 409)
+    assert.ok((await sendMessage(s.F, { conversationId: s.dm, body: 'text still works' })).id)
+  } finally {
+    await s.owner.query(`alter table documents_files drop constraint documents_files_scope, add constraint documents_files_scope ${scope}`)
+    await s.owner.end()
+  }
+})
