@@ -117,6 +117,17 @@ test('a decision by the creator is refused by the database', async () => {
   await withTenant(A, (tx) => tx.execute(sql`insert into workflow_decisions (institution_id, request_id, step, decision, decided_by, self_ok) values (${A}, ${req}, 1, 'approved', ${a1}, true)`))
 })
 
+test('a rule referenced by a step or request belongs to the same institution', async () => {
+  const { rows: [rule] } = await authDb.execute<{ id: string }>(sql`
+    insert into workflow_rules (institution_id, doc_type, min_amount_paise) values (${B}, 'test_doc', 1234) returning id`)
+  await assert.rejects(withTenant(A, (tx) => tx.execute(sql`
+    insert into workflow_rule_steps (institution_id, rule_id, seq, approver_kind, approver)
+    values (${A}, ${rule!.id}, 1, 'role', 'hod')`)), refusedBy('workflow_rule_steps_tenant_rule'))
+  const req = await request(A, a1, 'doc-other-tenant-rule')
+  await assert.rejects(withTenant(A, (tx) => tx.execute(sql`
+    update workflow_requests set rule_id = ${rule!.id} where id = ${req}`)), refusedBy('workflow_requests_tenant_rule'))
+})
+
 test('one person approves one step', async () => {
   const [a3] = (await authDb.insert(users).values({ email: `a3@${PREFIX}x.test`, institutionId: A, role: 'institution_admin', name: 'a3' }).returning({ id: users.id }))
   const req = await request(A, a3!.id, 'doc-twice')

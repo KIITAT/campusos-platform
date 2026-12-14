@@ -368,6 +368,39 @@ test('gate: the mandatory default goes at once in single-officer mode, on the tr
   })
 })
 
+test('concurrent first calls to gate return the same approval request', async () => {
+  const f = await fixture()
+  await rule(f, [step('role', 'hod')])
+  const input = { docType: 'test_doc', docId: 'first-gate', amountPaise: 100, payload: { amount: 100 }, title: 'A gated act', link: '/m/fees' }
+  const opened = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const first = inst(f, async (tx) => {
+    const result = await wf.gate(tx, f.id, f.clerk, input)
+    opened.resolve()
+    await release.promise
+    return result
+  })
+  await Promise.race([opened.promise, first])
+  const both = Promise.allSettled([first, inst(f, (tx) => wf.gate(tx, f.id, f.hod, input))])
+  try {
+    let blocked = false
+    for (let i = 0; i < 150 && !blocked; i++) {
+      const waiting = await authDb.execute<{ blocked: boolean }>(sql`
+        select exists (select from pg_stat_activity
+         where datname = current_database() and wait_event_type = 'Lock'
+           and (query like '%insert into workflow_requests%' or query like '%pg_advisory_xact_lock%')) as blocked`)
+      blocked = waiting.rows[0]!.blocked
+      if (!blocked) await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    assert.ok(blocked, 'the second caller must wait for the first transaction')
+  } finally {
+    release.resolve()
+  }
+  const result = await first
+  assert.equal(result.go, false)
+  assert.deepEqual(await both, [{ status: 'fulfilled', value: result }, { status: 'fulfilled', value: result }])
+})
+
 test('two approvers at once give one approval', async () => {
   const f = await fixture()
   await rule(f, [step('role', 'institution_admin')])
@@ -431,6 +464,51 @@ test('the inbox shows what this person may decide now', async () => {
     [row.docType, row.label, row.title, row.step, row.steps, row.href, row.overdue, row.dueAt],
     ['test_must', 'Mandatory test document', 'A test document', 2, 2, '/m/finance/test', false, null],
   )
+})
+
+test('the inbox queries once and applies its cap to the viewer’s own rows', async () => {
+  const f = await fixture()
+  const excluded = await rule(f, [step('role', 'hod')])
+  const visible = await rule(f, [step('role', 'accounts_staff')], 'test_must')
+  await authDb.execute(sql`
+    insert into workflow_requests (institution_id, doc_type, doc_id, fingerprint, amount_paise, steps, creator_id, title, link, step_since)
+    select ${f.id}, r.doc_type, r.doc_type || n, 'fp', 100,
+           jsonb_build_array(jsonb_build_object('seq', 1, 'kind', s.approver_kind, 'approver', s.approver)),
+           ${f.teacher.id}, 'Inbox backlog', '/m/fees',
+           case when r.id = ${excluded.id} then '2026-01-01'::timestamptz else '2026-01-02'::timestamptz end
+      from workflow_rules r join workflow_rule_steps s on s.rule_id = r.id cross join generate_series(1, 501) n
+     where r.id in (${excluded.id}, ${visible.id})`)
+  const list = await inst(f, async (tx) => {
+    let queries = 0
+    const executor = new Proxy(tx, { get: (target, key) => key === 'execute'
+      ? (...args: Parameters<typeof tx.execute>) => { queries++; return target.execute(...args) }
+      : Reflect.get(target, key) })
+    const inbox = await wf.inbox(executor, f.id, f.clerk)
+    return { queries, inbox }
+  })
+  assert.equal(list.inbox.length, 500)
+  assert.ok(list.inbox.every((r) => r.docType === 'test_must'))
+  assert.equal(list.queries, 1)
+})
+
+test('a self-approved request returns to the queue when the mode is off and can be spent when it is back on', async () => {
+  const f = await fixture()
+  await rule(f, [step('role', 'hod')])
+  const ask = await gate(f, f.admin)
+  await inst(f, (tx) => wf.markNotified(tx, ask.requestId!, 'notified_step', 1))
+  await withSelfCheck('test_doc', true, async () => {
+    assert.equal((await decide(f, f.admin, ask.requestId!, 'approved')).status, 'approved')
+  })
+  await withSelfCheck('test_doc', false, async () => {
+    assert.deepEqual((await inboxOf(f, f.hod)).map((r) => r.requestId), [ask.requestId])
+    assert.deepEqual((await inst(f, wf.dueForNotice)).map((r) => r.id), [ask.requestId])
+    assert.deepEqual(await inst(f, wf.closedUnnoticed), [])
+  })
+  await withSelfCheck('test_doc', true, async () => {
+    const go = await gate(f, f.admin)
+    assert.deepEqual(go, { go: true, requestId: ask.requestId })
+    await inst(f, (tx) => wf.markDone(tx, go.requestId!))
+  })
 })
 
 test('eligible people', async () => {
