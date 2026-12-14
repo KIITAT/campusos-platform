@@ -269,6 +269,19 @@ test('a delegate decides on behalf, within the dates only', async () => {
   await assert.rejects(decide(f, f.teacher, next.id, 'approved'), codeIs('forbidden', 403))
 })
 
+test('a delegate who approves as the HOD cannot approve the next step as an accounts clerk', async () => {
+  const f = await fixture()
+  const today = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10)
+  await rule(f, [step('role', 'hod'), step('role', 'accounts_staff')])
+  await inst(f, (tx) => wf.delegate(tx, f.id, f.hod, {
+    delegateId: f.clerk.id, startsOn: today, endsOn: today, reason: 'HOD away today',
+  }))
+  const req = (await open(f, f.teacher))!
+  assert.deepEqual(await decide(f, f.clerk, req.id, 'approved', undefined, 1), { status: 'pending', step: 2 })
+  await assert.rejects(decide(f, f.clerk, req.id, 'approved', undefined, 2), codeIs('workflow_same_person', 403))
+  assert.equal((await decide(f, f.admin, req.id, 'approved', undefined, 2)).status, 'approved')
+})
+
 test('an escalated step can be decided by the escalation role', async () => {
   const f = await fixture()
   await rule(f, [step('role', 'hod', { slaHours: 1, escalateToRole: 'accounts_staff' })])

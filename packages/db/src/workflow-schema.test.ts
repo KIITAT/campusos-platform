@@ -127,6 +127,23 @@ test('one person approves one step', async () => {
   )
 })
 
+test('the database counts the delegate and delegator across approval steps', async () => {
+  const f = await institution('delegate', ['creator', 'delegate', 'delegator', 'other'])
+  const [creator, delegate, delegator, other] = f.people
+  const req = await request(f.id, creator!)
+  const approve = (step: number, by: string, behalf: string | null, self = false) => withTenant(f.id, (tx) => tx.execute(sql`
+    insert into workflow_decisions (institution_id, request_id, step, decision, decided_by, on_behalf_of, self_ok)
+    values (${f.id}, ${req}, ${step}, 'approved', ${by}, ${behalf}, ${self})`))
+  await approve(1, delegate!, delegator!)
+  await assert.rejects(approve(2, delegate!, null), refusedBy('workflow_same_person'))
+  await assert.rejects(approve(2, delegate!, other!), refusedBy('workflow_same_person'))
+  await assert.rejects(approve(2, delegator!, null), refusedBy('workflow_same_person'))
+  await assert.rejects(approve(2, other!, delegate!), refusedBy('workflow_same_person'))
+  await assert.rejects(approve(2, other!, delegator!), refusedBy('workflow_same_person'))
+  await assert.rejects(approve(2, delegate!, null, true), refusedBy('workflow_same_person'))
+  await approve(2, other!, null)
+})
+
 test('decisions are kept', async () => {
   const gone = await institution('gone', ['g1', 'g2'])
   const req = await request(gone.id, gone.people[0]!, 'doc-kept')
