@@ -1,4 +1,5 @@
 -- P2-28b: chat attachments, and erasure and purge that reach them (decisions 1957, 1961).
+-- campusos:contract the only TRUNCATE here is REVOKE TRUNCATE on a new table
 -- Rollback (owner, dump first; the files themselves are rows of documents_files with scope 'chat', delete them first):
 --   DELETE FROM documents_files WHERE scope = 'chat' (with documents 0001 applied);
 --   DROP TABLE public.chat_attachments;
