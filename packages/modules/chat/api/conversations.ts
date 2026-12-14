@@ -31,6 +31,7 @@ export async function listConversations(actor: Actor): Promise<ConversationSumma
                                 where mm.conversation_id = c.id order by mm.joined_at limit 6) t), '[]'::json) as members
         from chat_members m join chat_conversations c on (c.institution_id, c.id) = (m.institution_id, m.conversation_id)
        where m.user_id = ${actor.id} and (${isStaff(role)} or c.archived_at is null or c.kind <> 'meeting')
+         and (${isStaff(role)} or c.kind in ('guardian', 'meeting'))
        order by (select x.created_at from chat_messages x where x.conversation_id = c.id and x.seq = c.last_seq) desc nulls last, c.created_at desc
        limit 200`)).rows
     return rows as unknown as ConversationSummary[]
@@ -154,6 +155,7 @@ export async function addMembers(actor: Actor, input: unknown) {
     const ids = [...new Set(d.userIds)]
     if (!(await activeStaff(tx, ids))) throw badMembers()
     if (c.kind === 'group') {
+      await tx.execute(sql`select 1 from chat_conversations where id = ${c.id} for update`) // two owners cannot both pass the cap (NEW-1005)
       const have = (await tx.execute(sql`select count(*)::int as n from chat_members where conversation_id = ${c.id}`)).rows[0] as { n: number }
       if (have.n + ids.length > 20) throw badMembers()
     }
@@ -247,7 +249,8 @@ export async function contacts(actor: Actor, input: unknown = {}) {
     if (!d.studentId) {
       // The staff directory for the direct and group tabs: names and roles of active staff, never students or parents.
       return (await tx.execute(sql`select u.id, coalesce(nullif(btrim(u.name), ''), 'Staff') as name, u.role from users u
-        where u.institution_id = ${inst} and u.role::text = any(${`{${STAFF.join(",")}}`}::text[]) and u.erased_at is null and u.id <> ${actor.id} order by name limit 500`)).rows
+        where u.institution_id = ${inst} and u.role::text = any(${`{${STAFF.join(",")}}`}::text[]) and u.erased_at is null and u.id <> ${actor.id}
+          and (${d.q ?? null}::text is null or u.name ilike ${`%${(d.q ?? '').replace(/[\\%_]/g, '\\$&')}%`}) order by name limit 500`)).rows
     }
     if (!isAdmin(role) && !(await teachesStudent(tx, actor.id, d.studentId))) throw notYourStudent()
     return (await tx.execute(sql`select u.id, coalesce(nullif(btrim(u.name), ''), 'Parent') as name, l.relation from parent_links l join users u on u.id = l.parent_id
@@ -265,7 +268,8 @@ export async function ensureMeetingConversation(tx: Tx, institutionId: string, m
   return row.id
 }
 export async function addMeetingMember(tx: Tx, institutionId: string, conversationId: string, userId: string, role: 'owner' | 'member' = 'member') {
-  await tx.execute(sql`insert into chat_members (institution_id, conversation_id, user_id, role) values (${institutionId}, ${conversationId}, ${userId}, ${role}) on conflict do nothing`)
+  await tx.execute(sql`insert into chat_members (institution_id, conversation_id, user_id, role)
+    select ${institutionId}, c.id, ${userId}, ${role} from chat_conversations c where c.id = ${conversationId} and c.institution_id = ${institutionId} and c.kind = 'meeting' on conflict do nothing`)
 }
 export async function setMeetingConversationSafeguarded(tx: Tx, conversationId: string) {
   await tx.execute(sql`update chat_conversations set safeguarded = true where id = ${conversationId} and kind = 'meeting'`)
@@ -286,9 +290,21 @@ export async function studentChoices(actor: Actor, req: Request): Promise<Lookup
   return withTenant(inst, async (tx) => {
     const role = await currentRole(tx, actor)
     await lookupTimeout(tx)
-    const hits = await findStudentChoicesWithin(tx, inst, query, false)
-    const out: LookupResult['hits'] = []
-    for (const h of hits) if (isAdmin(role) || (await teachesStudent(tx, actor.id, h.id))) out.push({ ...h, href: null })
-    return { hits: out }
+    if (isAdmin(role)) return { hits: (await findStudentChoicesWithin(tx, inst, query, false)).map((h) => ({ ...h, href: null })) }
+    // The teaching relation is part of the query, so the cap of 12 counts only students the caller may open (NEW-997).
+    const key = sql`lower(${query.q})`
+    const rows = (await tx.execute(sql`
+      with mine as (
+        select m.user_id from academic_section_members m join academic_sections s on s.id = m.section_id
+         where s.class_teacher_id = ${actor.id} and ${sectionRosterOn(sql`m.section_id`, today)}
+        union
+        select m.user_id from academic_section_members m join academic_offerings o on o.section_id = m.section_id join academic_terms t on t.id = o.term_id
+         where o.faculty_user_id = ${actor.id} and ${sectionRosterOn(sql`m.section_id`, today)} and ${today} between t.starts_on and t.ends_on)
+      select u.id, u.name, p.roll_no, p.registration_no
+        from mine join users u on u.id = mine.user_id and u.institution_id = ${inst} and u.role = 'student' and u.erased_at is null
+        left join academic_student_profiles p on p.student_id = u.id and p.institution_id = ${inst}
+       where p.roll_key = ${key} or p.registration_key = ${key} or u.name_key = ${key}${query.like ? sql` or u.name_key like lower(${query.like}) escape '!'` : sql``}
+       order by (p.roll_key = ${key} or p.registration_key = ${key}) desc, u.name_key, u.id limit 12`)).rows as { id: string; name: string | null; roll_no: string | null; registration_no: string | null }[]
+    return { hits: rows.map((r) => ({ id: r.id, title: r.name?.trim() || 'Student', detail: r.roll_no ? `Roll ${r.roll_no}` : r.registration_no ? `Registration ${r.registration_no}` : null, href: null })) }
   })
 }

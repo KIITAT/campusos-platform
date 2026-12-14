@@ -92,9 +92,7 @@ test('a lapsed parent link stops sending', async () => {
     await owner.query('update academic_offerings set faculty_user_id = null where institution_id = $1', [c.id])
     await assert.rejects(sendMessage(c.actor(1), { conversationId: conv.id, body: 'no longer mine' }), (e) => code(e) === 'relation_ended')
     // an administrator passes the staff side
-    const { addMeetingMember } = await api()
-    const { withTenant } = await import('@campusos/db')
-    await withTenant(c.id, (tx) => addMeetingMember(tx, c.id, conv.id, c.actor(0).id))
+    await owner.query('insert into chat_members (institution_id, conversation_id, user_id) values ($1, $2, $3)', [c.id, conv.id, c.actor(0).id])
     assert.equal((await sendMessage(c.actor(0), { conversationId: conv.id, body: 'admin step in' })).seq, 2)
   } finally { await owner.end() }
 })

@@ -18,7 +18,7 @@ export const membersSchema = z.strictObject({ conversationId: z.uuid(), userIds:
 export const memberSchema = z.strictObject({ conversationId: z.uuid(), userId: id })
 export const updateSchema = z.strictObject({ conversationId: z.uuid(), name: optional(name), topic: optional(z.string().trim().max(250)), archived: z.boolean().optional() })
 export const browseSchema = z.strictObject({ q: optional(z.string().trim().max(80)) })
-export const contactsSchema = z.strictObject({ studentId: optional(id) })
+export const contactsSchema = z.strictObject({ studentId: optional(id), q: optional(z.string().trim().max(80)) })
 
 const blankBody = z.string().max(20_000)
 export const sendSchema = z.strictObject({ conversationId: z.uuid(), body: blankBody, threadRootId: optional(z.uuid()) })

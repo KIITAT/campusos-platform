@@ -7,15 +7,18 @@ import {
 } from './core'
 import { editSchema, listMessagesSchema, messageIdSchema, readSchema, searchSchema, sendSchema } from './schemas'
 import type { Role } from '@campusos/module-framework'
+import { STAFF_AND_PARENTS } from '../route-roles'
 
 const EDIT_HOURS = 24
 const NOTIFY_MINUTES = 15
 
 interface Conv { id: string; kind: string; archived: boolean; safeguarded: boolean; dmKey: string | null; studentId: string | null; memberRole: string | null; lastReadSeq: number }
-async function loadConversation(tx: Tx, actor: Actor, id: string): Promise<Conv> {
+async function loadConversation(tx: Tx, actor: Actor, id: string, role: Role): Promise<Conv> {
   const row = (await tx.execute(sql`select c.id, c.kind, c.archived_at is not null as archived, c.safeguarded, c.dm_key as "dmKey", c.student_id as "studentId", m.role as "memberRole", coalesce(m.last_read_seq, 0)::int as "lastReadSeq"
     from chat_conversations c left join chat_members m on (m.institution_id, m.conversation_id, m.user_id) = (c.institution_id, c.id, ${actor.id}) where c.id = ${id}`)).rows[0] as Conv | undefined
   if (!row || row.memberRole === null) throw notAMember()
+  // A member whose role has since left staff (a parent, say) is out of every staff conversation (NEW-1004).
+  if (['channel', 'private_channel', 'dm', 'group'].includes(row.kind) && !isStaff(role)) throw forbidden()
   return row
 }
 
@@ -56,7 +59,7 @@ export async function sendMessage(actor: Actor, input: unknown): Promise<{ id: s
   const body = cleanBody(d.body)
   return withTenant(inst, async (tx) => {
     const role = await currentRole(tx, actor)
-    const c = await loadConversation(tx, actor, d.conversationId)
+    const c = await loadConversation(tx, actor, d.conversationId, role)
     if (c.archived) throw conversationArchived()
     if (c.kind === 'meeting') { if (!isStaff(role)) throw meetingChatReadOnly() } else assertNotStudent(role)
     if (c.kind === 'guardian') await recheckGuardian(tx, c, role)
@@ -85,7 +88,7 @@ export async function listMessages(actor: Actor, input: unknown): Promise<{ mess
   const limit = d.limit ?? 50
   return withTenant(inst, async (tx) => {
     const role = await currentRole(tx, actor)
-    const c = await loadConversation(tx, actor, d.conversationId)
+    const c = await loadConversation(tx, actor, d.conversationId, role)
     if (c.kind === 'meeting' && c.archived && !isStaff(role)) throw conversationArchived()
     const iso = (col: string) => sql.raw(`to_char(${col} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`)
     const scope = d.threadRootId ? sql`m.thread_root_id = ${d.threadRootId}` : sql`m.thread_root_id is null`
@@ -118,12 +121,13 @@ export async function editMessage(actor: Actor, input: unknown) {
   return withTenant(inst, async (tx) => {
     const role = await currentRole(tx, actor)
     const m = await loadMessage(tx, d.messageId)
-    const c = await loadConversation(tx, actor, m.conversationId)
+    const c = await loadConversation(tx, actor, m.conversationId, role)
     if (c.archived) throw conversationArchived()
     if (c.kind !== 'meeting') assertNotStudent(role)
     if (m.authorId !== actor.id) throw forbidden()
     if (m.deleted) throw notFound()
     if (!m.createdOk) throw editWindowClosed()
+    if (c.kind === 'guardian') await recheckGuardian(tx, c, role)
     await tx.execute(sql`update chat_messages set body = ${body} where id = ${m.id}`)
     return { ok: true }
   })
@@ -135,7 +139,7 @@ export async function deleteMessage(actor: Actor, input: unknown) {
   return withTenant(inst, async (tx) => {
     const role = await currentRole(tx, actor)
     const m = await loadMessage(tx, d.messageId)
-    const c = await loadConversation(tx, actor, m.conversationId)
+    const c = await loadConversation(tx, actor, m.conversationId, role)
     if (c.kind !== 'meeting') assertNotStudent(role)
     const owner = c.memberRole === 'owner' && ['channel', 'private_channel', 'group'].includes(c.kind)
     if (m.authorId !== actor.id && !owner) throw forbidden()
@@ -148,8 +152,8 @@ export async function markRead(actor: Actor, input: unknown) {
   const inst = tenant(actor)
   const d = readSchema.parse(input)
   return withTenant(inst, async (tx) => {
-    await currentRole(tx, actor)
-    await loadConversation(tx, actor, d.conversationId)
+    const role = await currentRole(tx, actor)
+    await loadConversation(tx, actor, d.conversationId, role)
     await tx.execute(sql`update chat_members set last_read_seq = greatest(last_read_seq, least(${d.seq}::bigint, (select last_seq from chat_conversations where id = ${d.conversationId})))
       where conversation_id = ${d.conversationId} and user_id = ${actor.id}`)
     return { ok: true }
@@ -158,7 +162,7 @@ export async function markRead(actor: Actor, input: unknown) {
 
 /** Full text over the conversations the caller is in (1958). */
 export async function searchMessages(actor: Actor, input: unknown) {
-  const inst = tenant(actor, [...['institution_admin', 'super_admin', 'hod', 'faculty', 'accounts_staff', 'library_staff', 'hostel_staff', 'parent'] as Role[]])
+  const inst = tenant(actor, STAFF_AND_PARENTS)
   const d = searchSchema.parse(input)
   return withTenant(inst, async (tx) => {
     const role = await currentRole(tx, actor)
@@ -169,6 +173,7 @@ export async function searchMessages(actor: Actor, input: unknown) {
       join chat_conversations c on (c.institution_id, c.id) = (m.institution_id, m.conversation_id)
      where m.deleted_at is null and to_tsvector('simple', m.body) @@ websearch_to_tsquery('simple', ${d.q})
        and (${isStaff(role)} or c.archived_at is null or c.kind <> 'meeting')
+       and (${isStaff(role)} or c.kind in ('guardian', 'meeting'))
      order by m.created_at desc limit 50`)).rows as { conversationId: string; messageId: string; seq: number; snippet: string; createdAt: string }[]
   })
 }

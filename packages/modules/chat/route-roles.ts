@@ -1,6 +1,6 @@
 import { MEMBERS, STAFF, type Role } from '@campusos/module-framework'
 
-const STAFF_AND_PARENTS: readonly Role[] = [...STAFF, 'parent']
+export const STAFF_AND_PARENTS: readonly Role[] = [...STAFF, 'parent']
 
 /**
  * Who may call each route (decision 192). The host refuses every other role
