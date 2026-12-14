@@ -5,7 +5,7 @@ import { eq, like, sql } from 'drizzle-orm'
 import { authDb, withTenant } from './client'
 import { genesis, rowHash, type ChainRow } from './audit-chain'
 import { institutions, users } from './schema'
-import { logSensitiveRead, privacyOfficerOf, readSensitiveLog } from './sensitive-reads'
+import { KIND_LABELS, logSensitiveRead, privacyOfficerOf, readSensitiveLog } from './sensitive-reads'
 
 /**
  * The log of who opened a sensitive record (AUD-07, P1-08c).
@@ -198,4 +198,10 @@ test('readSensitiveLog filters by subject and dates (AUD-07)', async () => {
   assert.equal(mine[0]!.readerName, 'Reader')
   const tomorrow = new Date(Date.now() + 86_400_000 + 5.5 * 3_600_000).toISOString().slice(0, 10)
   assert.equal((await withTenant(c.id, (tx) => readSensitiveLog(tx, c.id, { from: tomorrow }))).length, 0)
+})
+
+test('the chat and meeting kinds have plain labels (P2-28b)', () => {
+  assert.equal(KIND_LABELS['chat.conversation' as keyof typeof KIND_LABELS], 'A parent or student conversation, opened for safeguarding review')
+  assert.equal(KIND_LABELS['meetings.recording' as keyof typeof KIND_LABELS], 'A recording of a meeting with students, parents or guests')
+  for (const [kind, label] of Object.entries(KIND_LABELS)) assert.ok(/^[a-z]+\.[a-z_]+$/.test(kind) && label.length > 10, kind)
 })
