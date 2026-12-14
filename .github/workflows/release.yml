@@ -130,6 +130,15 @@ jobs:
       # Node is not publishable, whatever the tests said about the workspace.
       - run: node scripts/verify-archives.mjs
 
+      # Immutable module versions (P1-15g.1): a module whose packed bytes differ from the latest shipped tag must carry a
+      # higher version. The baseline SHA is printed so the run records what it compared against.
+      - name: archive version gate
+        run: |
+          tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
+          if [ -z "$tag" ]; then echo "no shipped tag yet; nothing to compare"; exit 0; fi
+          node scripts/archive-version-gate.mjs --baseline-ref "$tag"
+      - run: node --test scripts/archive-security.test.mjs
+
       - name: sign the index
         env:
           CAMPUSOS_REGISTRY_SIGNING_KEY: ${{ secrets.CAMPUSOS_REGISTRY_SIGNING_KEY }}

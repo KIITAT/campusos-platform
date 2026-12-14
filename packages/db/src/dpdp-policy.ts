@@ -67,6 +67,8 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   // core: credentials and the job queue
   accounts: 'exclude',
   sessions: 'exclude',
+  // The encrypted TOTP secret and the recovery state of the second factor (P1-15c.1): a credential, never handed over.
+  auth_mfa: 'exclude',
   // No foreign key (it is keyed by address), so discovery never reaches it;
   // listed so that a later one cannot quietly export it.
   verificationToken: 'exclude',

@@ -1,6 +1,7 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import {
+  check,
   index,
   pgTable,
   text,
@@ -56,6 +57,10 @@ export const deviceTokens = pgTable(
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    /** 'mobile' or 'desktop'; NULL for every pairing made before the marker existed, which keeps working (P1-15c.3). */
+    client: text('client'),
+    /** When the browser session that started this pairing passed the second factor; NULL for an ordinary person's pairing. */
+    pairingMfaAt: timestamp('pairing_mfa_at', { withTimezone: true }),
   },
   // Deliberately not RLS-scoped, for the same reason as the Auth.js session
   // tables: a bearer token has to be resolved to a user *before* there is any
@@ -63,7 +68,7 @@ export const deviceTokens = pgTable(
   // -- reading every one of them tells an attacker nothing they can present.
   // Even so, only the auth role reads or writes them (SEC-05): the application
   // role, which every request and plugin runs as, has no grant on this table.
-  (t) => [index('device_tokens_user').on(t.userId, t.revokedAt)],
+  (t) => [index('device_tokens_user').on(t.userId, t.revokedAt), check('device_tokens_client_check', sql`${t.client} in ('mobile', 'desktop')`)],
 )
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
@@ -83,8 +88,20 @@ export const PAIRING_TTL_MS = 10 * 60 * 1000
 /** A device token unused this long stops working (SEC-06, decision 200). */
 export const DEVICE_TOKEN_IDLE_DAYS = 90
 
-/** Not revoked, and used within the idle limit. Never-used rows count from their creation. */
-const live = sql`${deviceTokens.revokedAt} is null and coalesce(${deviceTokens.lastUsedAt}, ${deviceTokens.createdAt}) > now() - make_interval(days => ${DEVICE_TOKEN_IDLE_DAYS})`
+/** A privileged person's bearer (decision 1858): 12 hours from pairing, 15 minutes unused, whichever comes first. */
+export const PRIVILEGED_DEVICE_ABSOLUTE_HOURS = 12
+export const PRIVILEGED_DEVICE_IDLE_MINUTES = 15
+
+const idleSince = sql`coalesce(${deviceTokens.lastUsedAt}, ${deviceTokens.createdAt})`
+
+/**
+ * Not revoked, and within the lifetime the person's privilege allows, on the database clock. Never-used rows
+ * count from their creation. The marker columns are never consulted: a bearer with none is held to the same
+ * budget once its owner is privileged, and is otherwise untouched.
+ */
+const lifetime = (privileged: boolean) => privileged
+  ? sql`${deviceTokens.revokedAt} is null and ${deviceTokens.createdAt} > now() - make_interval(hours => ${PRIVILEGED_DEVICE_ABSOLUTE_HOURS}) and ${idleSince} > now() - make_interval(mins => ${PRIVILEGED_DEVICE_IDLE_MINUTES})`
+  : sql`${deviceTokens.revokedAt} is null and ${idleSince} > now() - make_interval(days => ${DEVICE_TOKEN_IDLE_DAYS})`
 
 export interface Pairing {
   /** Shown once, on the screen the person is already looking at. */
@@ -96,10 +113,17 @@ export interface Pairing {
  * Begin pairing. Returns the code to read off the screen; the row holds only
  * its hash, so a database read cannot pair a phone.
  */
+export type DeviceClient = 'mobile' | 'desktop'
+
+/** Asks whether somebody must have passed a second factor right now (the host's privilege rule, decision 1874). */
+export type PrivilegeCheck = (userId: string) => Promise<boolean>
+
+/** The pairing's browser MFA time (`mfaVerifiedAt`) comes from the host's own session row, never from request data. */
 export async function startPairing(
   institutionId: string,
   userId: string,
   deviceName?: string | null,
+  mfaVerifiedAt?: Date | null,
 ): Promise<Pairing> {
   const code = pairingCode()
   const expiresAt = new Date(Date.now() + PAIRING_TTL_MS)
@@ -121,6 +145,7 @@ export async function startPairing(
         pairingHash: sha256(code),
         pairingExpiresAt: expiresAt,
         deviceName: deviceName ?? null,
+        pairingMfaAt: mfaVerifiedAt ?? null,
       })
       .returning({ id: deviceTokens.id })
 
@@ -156,18 +181,33 @@ export interface ClaimedToken {
 export async function claimPairing(
   code: string,
   deviceName?: string | null,
+  client?: DeviceClient | null,
+  privileged?: PrivilegeCheck,
 ): Promise<ClaimedToken | null> {
+  if (client != null && client !== 'mobile' && client !== 'desktop') throw new Error('unknown device client')
   const hash = sha256(code.trim().toUpperCase())
 
+  // The owner of the code is read first, without a lock, so the person is locked before the row (the order
+  // an MFA reset uses too); every condition is read again under both locks.
+  const [candidate] = await authDb.select({ userId: deviceTokens.userId }).from(deviceTokens).where(eq(deviceTokens.pairingHash, hash))
+  if (!candidate) return null
+
   return authDb.transaction(async (tx) => {
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, candidate.userId)).for('share')
     const [row] = await tx
       .select()
       .from(deviceTokens)
       .where(eq(deviceTokens.pairingHash, hash))
       .for('no key update')
-    if (!row) return null
+    if (!row || row.userId !== candidate.userId) return null
 
     if (!row.pairingExpiresAt || row.pairingExpiresAt.getTime() < Date.now()) {
+      await tx.delete(deviceTokens).where(eq(deviceTokens.id, row.id))
+      return null
+    }
+    // Somebody privileged when they claim must have started this code from a verified browser session. An
+    // unverified code is spent: it is not left to be tried again.
+    if (privileged && !row.pairingMfaAt && (await privileged(row.userId))) {
       await tx.delete(deviceTokens).where(eq(deviceTokens.id, row.id))
       return null
     }
@@ -181,14 +221,17 @@ export async function claimPairing(
         pairingHash: null,
         pairingExpiresAt: null,
         deviceName: deviceName ?? row.deviceName,
-        lastUsedAt: new Date(),
+        client: client ?? null,
+        // Lifetimes count from the moment the device holds a bearer, on the database clock.
+        createdAt: sql`now()`,
+        lastUsedAt: sql`now()`,
       })
       .where(eq(deviceTokens.id, row.id))
 
     await audit(tx, {
       institutionId: row.institutionId, actorId: row.userId, moduleId: 'core', action: 'device.paired',
       entity: 'device_tokens', entityId: row.id, reason: 'a phone was paired with a code',
-      detail: { deviceId: row.id },
+      detail: { deviceId: row.id, ...(client ? { client } : {}), mfa: row.pairingMfaAt !== null },
     })
     return { token, userId: row.userId, institutionId: row.institutionId }
   })
@@ -202,36 +245,27 @@ export async function claimPairing(
  * braces: the lookup already leaked nothing, because the hash is what was
  * indexed.
  */
-export async function userForToken(token: string): Promise<string | null> {
+export async function userForToken(token: string, privileged?: PrivilegeCheck): Promise<string | null> {
   if (!token || token.length < 20) return null
   const hash = sha256(token)
 
+  const [candidate] = await authDb.select({ userId: deviceTokens.userId }).from(deviceTokens).where(eq(deviceTokens.tokenHash, hash))
+  if (!candidate) return null
+  // The privilege rule is asked now, every time; a failure to decide refuses the request (it rejects).
+  const isPrivileged = privileged ? await privileged(candidate.userId) : false
+
+  // One conditional write is the whole acceptance: hash, not revoked, and the lifetime for this person's privilege,
+  // all on the database clock, and the use is recorded by the same statement.
   const [row] = await authDb
-    .select({
-      id: deviceTokens.id,
-      userId: deviceTokens.userId,
-      tokenHash: deviceTokens.tokenHash,
-      revokedAt: deviceTokens.revokedAt,
-    })
-    .from(deviceTokens)
-    .where(and(eq(deviceTokens.tokenHash, hash), live))
-  if (!row || row.revokedAt) return null
-
-  const a = Buffer.from(row.tokenHash)
-  const b = Buffer.from(hash)
-  if (a.length !== b.length || !timingSafeEqual(a, b)) return null
-
-  // Best-effort: a failed touch must not fail the request it is describing.
-  void authDb
     .update(deviceTokens)
-    .set({ lastUsedAt: new Date() })
-    .where(eq(deviceTokens.id, row.id))
-    .catch(() => {})
-
-  return row.userId
+    .set({ lastUsedAt: sql`now()` })
+    .where(and(eq(deviceTokens.tokenHash, hash), lifetime(isPrivileged)))
+    .returning({ userId: deviceTokens.userId })
+  return row?.userId ?? null
 }
 
-export async function listDevices(userId: string) {
+/** `privileged`: the person's current privilege, so the list marks the same budget the bearers are held to. */
+export async function listDevices(userId: string, privileged = false) {
   return authDb
     .select({
       id: deviceTokens.id,
@@ -240,7 +274,7 @@ export async function listDevices(userId: string) {
       revokedAt: deviceTokens.revokedAt,
       createdAt: deviceTokens.createdAt,
       pending: sql<boolean>`${deviceTokens.pairingHash} is not null`,
-      expired: sql<boolean>`${deviceTokens.revokedAt} is null and ${deviceTokens.pairingHash} is null and coalesce(${deviceTokens.lastUsedAt}, ${deviceTokens.createdAt}) <= now() - make_interval(days => ${DEVICE_TOKEN_IDLE_DAYS})`,
+      expired: sql<boolean>`${deviceTokens.revokedAt} is null and ${deviceTokens.pairingHash} is null and not (${lifetime(privileged)})`,
     })
     .from(deviceTokens)
     .where(eq(deviceTokens.userId, userId))
@@ -269,17 +303,24 @@ export async function revokeDevice(userId: string, id: string): Promise<boolean>
  * Replace a live token with a new one (SEC-06, decision 200). The old token
  * stops working when this commits; a lost answer means pairing again.
  */
-export async function rotateDeviceToken(token: string): Promise<string | null> {
+export async function rotateDeviceToken(token: string, privileged?: PrivilegeCheck): Promise<string | null> {
   if (!token || token.length < 20) return null
+  const hash = sha256(token)
+  const [candidate] = await authDb.select({ userId: deviceTokens.userId }).from(deviceTokens).where(eq(deviceTokens.tokenHash, hash))
+  if (!candidate) return null
+  const isPrivileged = privileged ? await privileged(candidate.userId) : false
   return authDb.transaction(async (tx) => {
+    // The person first, then the bearer: the order an MFA reset uses. The policy is read again under the lock.
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, candidate.userId)).for('share')
     const [row] = await tx
       .select({ id: deviceTokens.id, userId: deviceTokens.userId, institutionId: deviceTokens.institutionId })
       .from(deviceTokens)
-      .where(and(eq(deviceTokens.tokenHash, sha256(token)), live))
+      .where(and(eq(deviceTokens.tokenHash, hash), lifetime(isPrivileged)))
       .for('update')
-    if (!row) return null
+    if (!row || row.userId !== candidate.userId) return null
     const next = randomBytes(32).toString('base64url')
-    await tx.update(deviceTokens).set({ tokenHash: sha256(next), lastUsedAt: new Date() }).where(eq(deviceTokens.id, row.id))
+    // created_at stays: a rotated bearer keeps the lifetime it started with.
+    await tx.update(deviceTokens).set({ tokenHash: sha256(next), lastUsedAt: sql`now()` }).where(eq(deviceTokens.id, row.id))
     await audit(tx, {
       institutionId: row.institutionId, actorId: row.userId, moduleId: 'core', action: 'device.rotated',
       entity: 'device_tokens', entityId: row.id, reason: 'a phone replaced its token',

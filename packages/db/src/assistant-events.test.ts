@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { test, type TestContext } from 'node:test'
 import { eq, sql } from 'drizzle-orm'
+import { activeKeyVersion, commitment } from './assistant'
+import { legacyAssistantKey, loadAssistantKeys } from './assistant-keys'
 import { authDb, db, withTenant } from './client'
 import { eraseSubject, exportSubject } from './dpdp'
 import { purgeExpired, RETENTION_SCHEDULE, trailExport } from './retention'
@@ -122,4 +126,59 @@ test('the offboarding export lists each event with its actor and no commitment',
   assert.equal(lines.length, 1)
   assert.equal(lines[0]!.actor_id, a.id)
   assert.equal('commitment' in lines[0]!, false)
+})
+
+// P1-15 b.3: commitment keys no longer derive from the live AUTH_SECRET.
+test('assistant commitments survive AUTH_SECRET rotation with escrowed v1', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'assistant-keys-'))
+  const saved = { secret: process.env.AUTH_SECRET, file: process.env.CAMPUSOS_ASSISTANT_COMMITMENT_KEYS_FILE }
+  try {
+    process.env.AUTH_SECRET = 'the-old-auth-secret'
+    delete process.env.CAMPUSOS_ASSISTANT_COMMITMENT_KEYS_FILE
+    const a = { institutionId: randomUUID(), id: randomUUID() }, turn = randomUUID()
+    const before = commitment(1, a, turn, 0, { q: 'x' })
+    const file = join(dir, 'keys.json')
+    writeFileSync(file, JSON.stringify({ active: 2, keys: { 1: legacyAssistantKey('the-old-auth-secret').toString('base64'), 2: randomBytes(32).toString('base64') } }))
+    process.env.AUTH_SECRET = 'a-completely-new-auth-secret'
+    process.env.CAMPUSOS_ASSISTANT_COMMITMENT_KEYS_FILE = file
+    assert.equal(commitment(1, a, turn, 0, { q: 'x' }), before)
+  } finally {
+    for (const [name, value] of [['AUTH_SECRET', saved.secret], ['CAMPUSOS_ASSISTANT_COMMITMENT_KEYS_FILE', saved.file]] as const) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value
+    }
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('assistant writes active key and verifies older rows after key rotation', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'assistant-keys-'))
+  const saved = process.env.CAMPUSOS_ASSISTANT_COMMITMENT_KEYS_FILE
+  try {
+    const key = (n: number) => randomBytes(n).toString('base64')
+    const write = (body: unknown, name = 'k.json') => { const f = join(dir, name); writeFileSync(f, typeof body === 'string' ? body : JSON.stringify(body)); return f }
+    const good = write({ active: 2, keys: { 1: key(32), 2: key(32) } })
+    const keys = loadAssistantKeys(good)
+    assert.equal(keys.active, 2)
+    assert.deepEqual([...keys.keys.keys()], [1, 2])
+    process.env.CAMPUSOS_ASSISTANT_COMMITMENT_KEYS_FILE = good
+    assert.equal(activeKeyVersion(), 2)
+    const a = { institutionId: randomUUID(), id: randomUUID() }, turn = randomUUID()
+    assert.notEqual(commitment(1, a, turn, 0, 1), commitment(2, a, turn, 0, 1))
+    assert.throws(() => commitment(3, a, turn, 0, 1), /key v3/)
+    delete process.env.CAMPUSOS_ASSISTANT_COMMITMENT_KEYS_FILE
+    assert.equal(activeKeyVersion(), 1)
+    for (const [why, body] of [
+      ['duplicate version', '{"active":1,"keys":{"1":"' + key(32) + '","1":"' + key(32) + '"}}'],
+      ['missing active', { active: 3, keys: { 1: key(32) } }],
+      ['short key', { active: 1, keys: { 1: key(31) } }],
+      ['non-numeric version', { active: 1, keys: { one: key(32) } }],
+      ['not json', 'nope'],
+    ] as const) assert.throws(() => loadAssistantKeys(write(body, why + '.json')), Error, why)
+    // fail closed: a configured file that is missing refuses instead of falling back to AUTH_SECRET
+    process.env.CAMPUSOS_ASSISTANT_COMMITMENT_KEYS_FILE = join(dir, 'absent.json')
+    assert.throws(() => commitment(1, a, turn, 0, 1))
+  } finally {
+    if (saved === undefined) delete process.env.CAMPUSOS_ASSISTANT_COMMITMENT_KEYS_FILE; else process.env.CAMPUSOS_ASSISTANT_COMMITMENT_KEYS_FILE = saved
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

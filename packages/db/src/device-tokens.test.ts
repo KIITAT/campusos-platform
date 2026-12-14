@@ -373,3 +373,175 @@ test('a phone can revoke its own token, once, and is audited (SEC-06)', async ()
   assert.equal(rows[0]!.actor_id, student)
   assert.equal(rows[0]!.reason, 'a phone signed itself out')
 })
+
+// ---- Browser MFA at pairing and the client marker (P1-15c.3) ----
+
+async function adminUser(email: string) {
+  const [u] = await authDb.insert(users).values({ email, institutionId: inst, role: 'institution_admin', name: 'Admin' }).returning({ id: users.id })
+  return u!.id
+}
+
+test('privileged pairing claim records browser MFA and consumes code once (NEW-471)', async () => {
+  const admin = await adminUser(`admin-${randomUUID().slice(0, 8)}@device.test`)
+  const verifiedAt = new Date(Date.now() - 60_000)
+  const { code } = await startPairing(inst, admin, 'desk', verifiedAt)
+  const [pending] = await authDb.select().from(deviceTokens).where(eq(deviceTokens.userId, admin))
+  assert.ok(pending!.pairingMfaAt, 'the browser MFA time travels with the pending code')
+  assert.equal(Math.abs(pending!.pairingMfaAt!.getTime() - verifiedAt.getTime()) < 2000, true)
+
+  const guardian = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL })
+  const watcher = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL })
+  await guardian.connect()
+  await watcher.connect()
+  const since = (await authDb.execute<{ now: string }>(sql`select clock_timestamp()::text as now`)).rows[0]!.now
+  try {
+    await guardian.query('begin')
+    await guardian.query('select id from users where id = $1 for update', [admin])
+    const both = Promise.all([claimPairing(code, 'desk', 'desktop', async () => true), claimPairing(code, 'desk', 'desktop', async () => true)])
+    const deadline = Date.now() + 8000
+    let waiting = 0
+    do {
+      await watcher.query('select pg_stat_clear_snapshot()')
+      waiting = (await watcher.query(`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query ilike '%"users"%for%'`)).rows[0].n
+      if (waiting === 2) break
+      await new Promise((r) => setTimeout(r, 50))
+    } while (Date.now() < deadline)
+    assert.equal(waiting, 2, 'both claims wait on the user lock first')
+    await guardian.query('commit')
+    const results = await both
+    assert.equal(results.filter((r) => r !== null).length, 1, 'one bearer, one neutral denial')
+  } finally {
+    await guardian.query('rollback').catch(() => {})
+    await guardian.end()
+    await watcher.end()
+  }
+  const [row] = await authDb.select().from(deviceTokens).where(eq(deviceTokens.userId, admin))
+  assert.equal(row!.client, 'desktop')
+  assert.ok(row!.pairingMfaAt)
+  const paired = await authDb.execute<{ n: number }>(sql`select count(*)::int as n from audit_log where entity_id = ${row!.id} and action = 'device.paired' and at >= ${since}::timestamptz`)
+  assert.equal(paired.rows[0]!.n, 1, 'one audit row')
+})
+
+test('unmarked mobile remains compatible and a newly privileged pending claim requires MFA (NEW-471)', async () => {
+  // An ordinary person's pairing needs no marker and records none.
+  const { code } = await startPairing(inst, student, 'phone')
+  const claimed = await claimPairing(code, 'phone')
+  assert.ok(claimed)
+  const [legacy] = await authDb.select().from(deviceTokens).where(eq(deviceTokens.userId, student))
+  assert.equal(legacy!.client, null)
+  assert.equal(legacy!.pairingMfaAt, null)
+  assert.equal(await userForToken(claimed!.token), student)
+
+  // A code started without browser MFA cannot be redeemed by somebody who is privileged by the time it is claimed.
+  const admin = await adminUser(`late-${randomUUID().slice(0, 8)}@device.test`)
+  const unverified = await startPairing(inst, admin, 'phone')
+  assert.equal(await claimPairing(unverified.code, 'phone', null, async () => true), null)
+  const left = await authDb.select().from(deviceTokens).where(eq(deviceTokens.userId, admin))
+  assert.equal(left.length, 0, 'a refused code is spent, not left to guess at')
+  // The same code for a person who is not privileged is an ordinary claim.
+  const ordinary = await startPairing(inst, student, 'tablet')
+  assert.ok(await claimPairing(ordinary.code, 'tablet', 'mobile', async () => false))
+  // An unknown client value is never stored.
+  const odd = await startPairing(inst, student, 'odd')
+  await assert.rejects(() => claimPairing(odd.code, 'odd', 'toaster' as never))
+})
+
+// ---- Privileged bearer lifetimes (P1-15c.3) ----
+
+/** Place a token's creation and last use at an offset before the database's now, as SQL interval text. */
+const aged = (token: string, created: string, lastUsed: string | null) =>
+  authDb.execute(sql`
+    update device_tokens set created_at = now() - ${created}::interval, last_used_at = ${lastUsed === null ? null : sql`now() - ${lastUsed}::interval`}
+     where token_hash = encode(sha256(convert_to(${token}, 'UTF8')), 'hex')`)
+const yes = async () => true
+const no = async () => false
+
+test('privileged mobile and desktop share idle and absolute expiry (NEW-471)', async () => {
+  // Legacy rows have no client and no pairing time: they are held to the same short budget once privileged,
+  // and are never refused for the missing marker alone.
+  const bearer = async (client: 'mobile' | 'desktop' | null) => {
+    const { code } = await startPairing(inst, student, 'p')
+    const claimed = await claimPairing(code, 'p', client, no)
+    assert.ok(claimed)
+    return claimed.token
+  }
+  for (const client of [null, 'mobile', 'desktop'] as const) {
+    for (const [created, last, expected] of [
+      ['11 hours 59 minutes', '14 minutes 59 seconds', true],
+      ['11 hours 59 minutes', '15 minutes', false],
+      ['12 hours', '1 minute', false],
+      ['11 hours 59 minutes', '1 minute', true],
+    ] as const) {
+      const looked = await bearer(client)
+      await aged(looked, created, last)
+      assert.equal((await userForToken(looked, yes)) === student, expected, `${client} lookup created ${created} idle ${last}`)
+      const turned = await bearer(client)
+      await aged(turned, created, last)
+      const next = await rotateDeviceToken(turned, yes)
+      assert.equal(next !== null, expected, `${client} rotate created ${created} idle ${last}`)
+      if (next) {
+        assert.equal(await userForToken(turned, yes), null, 'the old bearer is gone')
+        const row = (await authDb.execute<{ kept: boolean }>(sql`
+          select created_at < now() - interval '11 hours' as kept from device_tokens
+           where token_hash = encode(sha256(convert_to(${next}, 'UTF8')), 'hex')`)).rows[0]
+        assert.equal(row!.kept, true, 'rotation keeps the original creation time')
+      }
+      await authDb.delete(deviceTokens).where(eq(deviceTokens.userId, student))
+    }
+  }
+  // An ordinary person keeps the 90-day idle rule, whatever the age of the token.
+  const token = await pair('ordinary')
+  await aged(token, '200 days', '89 days')
+  assert.equal(await userForToken(token, no), student)
+  await aged(token, '200 days', '91 days')
+  assert.equal(await userForToken(token, no), null)
+  // Becoming privileged shortens a legacy token at once; the privilege is read on every use.
+  await aged(token, '5 days', '1 hour')
+  assert.equal(await userForToken(token, yes), null)
+  assert.equal(await userForToken(token, no), student)
+  // A failed privilege decision fails closed.
+  await assert.rejects(() => userForToken(token, async () => { throw new Error('policy unavailable') }))
+  // The listing marks the same budget when told the person is privileged.
+  const listed = await listDevices(student, true)
+  assert.equal(listed.find((r) => r.deviceName === 'ordinary')!.expired, true)
+})
+
+test('rotation and revoke serialize on the same bearer (NEW-471)', async () => {
+  const token = await pair('serial')
+  const hash = (await authDb.execute<{ h: string }>(sql`select encode(sha256(convert_to(${token}, 'UTF8')), 'hex') as h`)).rows[0]!.h
+  const holder = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL })
+  const watcher = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL })
+  await holder.connect()
+  await watcher.connect()
+  try {
+    // The revoke opens first and holds the row.
+    await holder.query('begin')
+    await holder.query('update device_tokens set revoked_at = now() where token_hash = $1', [hash])
+    const rotation = rotateDeviceToken(token, no)
+    rotation.catch(() => {})
+    let waiting = 0
+    for (let i = 0; i < 100 && waiting < 1; i++) {
+      await new Promise((r) => setTimeout(r, 50))
+      await watcher.query('select pg_stat_clear_snapshot()')
+      waiting = (await watcher.query(`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query ilike '%device_tokens%'`)).rows[0].n
+    }
+    assert.ok(waiting >= 1, 'the rotation waits for the revoke')
+    await holder.query('commit')
+    assert.equal(await rotation, null, 'only the revoke took effect')
+    assert.equal(await userForToken(token, no), null)
+    const left = await authDb.execute<{ n: number }>(sql`select count(*)::int as n from device_tokens where user_id = ${student} and revoked_at is null and token_hash not like 'unclaimed:%'`)
+    assert.equal(left.rows[0]!.n, 0, 'no usable bearer remains')
+  } finally {
+    await holder.query('rollback').catch(() => {})
+    await holder.end()
+    await watcher.end()
+  }
+})
+
+test('sign-out revokes an expired privileged bearer without granting access (NEW-471)', async () => {
+  const token = await pair('expired')
+  await aged(token, '13 hours', '20 minutes')
+  assert.equal(await userForToken(token, yes), null)
+  assert.equal(await revokeDeviceToken(token), true)
+  assert.equal(await revokeDeviceToken(token), false)
+})

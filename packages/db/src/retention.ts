@@ -94,6 +94,8 @@ export async function purgeExpired(opts: { dryRun?: boolean; institutionId?: str
   return report
 }
 
+export { appendTrailExport, type TrailExportManifest } from './trail-export'
+
 const BATCH = 5000
 const hex = (v: unknown) => (Buffer.isBuffer(v) ? v.toString('hex') : v)
 const plain = (row: object) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, hex(v)]))

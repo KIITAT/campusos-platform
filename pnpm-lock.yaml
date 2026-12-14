@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  zod: 4.6.7
+
 importers:
 
   .:
@@ -39,11 +42,11 @@ importers:
         specifier: workspace:*
         version: link:../module-framework
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
       zod-openapi:
         specifier: ^6.0.1
-        version: 6.0.2(zod@4.6.5)
+        version: 6.0.2(zod@4.6.7)
     devDependencies:
       '@campusos/module-academic':
         specifier: workspace:*
@@ -201,8 +204,8 @@ importers:
         specifier: ^19.2.8
         version: 19.3.0
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -232,8 +235,8 @@ importers:
         specifier: ^0.45.2
         version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -254,8 +257,8 @@ importers:
         specifier: ^0.45.2
         version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -282,8 +285,8 @@ importers:
         specifier: ^0.45.2
         version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@campusos/module-finance':
         specifier: workspace:*
@@ -316,8 +319,8 @@ importers:
         specifier: ^19.2.8
         version: 19.3.0
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -347,8 +350,8 @@ importers:
         specifier: ^0.45.2
         version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -381,8 +384,8 @@ importers:
         specifier: 1.5.4
         version: 1.5.4
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -406,8 +409,8 @@ importers:
         specifier: ^0.45.2
         version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -434,8 +437,8 @@ importers:
         specifier: ^0.45.2
         version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -459,8 +462,8 @@ importers:
         specifier: ^1.17.1
         version: 1.17.1
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -487,8 +490,8 @@ importers:
         specifier: ^19.2.8
         version: 19.3.0
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -536,8 +539,8 @@ importers:
         specifier: ^19.2.8
         version: 19.3.0
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -564,8 +567,8 @@ importers:
         specifier: ^0.45.2
         version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -607,8 +610,8 @@ importers:
         specifier: ^19.2.8
         version: 19.3.0
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -638,8 +641,8 @@ importers:
         specifier: ^1.17.1
         version: 1.17.1
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -660,8 +663,8 @@ importers:
         specifier: ^0.45.2
         version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -706,8 +709,8 @@ importers:
         specifier: ^19.2.8
         version: 19.3.0
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -746,8 +749,8 @@ importers:
         specifier: ^19.2.8
         version: 19.3.0
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -792,8 +795,8 @@ importers:
         specifier: ^19.2.8
         version: 19.3.0
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -838,8 +841,8 @@ importers:
         specifier: ^0.45.2
         version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -866,8 +869,8 @@ importers:
         specifier: ^19.2.8
         version: 19.3.0
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -915,8 +918,8 @@ importers:
         specifier: ^19.2.8
         version: 19.3.0
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -946,8 +949,8 @@ importers:
         specifier: ^0.45.2
         version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -971,8 +974,8 @@ importers:
         specifier: ^0.45.2
         version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -996,8 +999,8 @@ importers:
         specifier: ^0.45.2
         version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -1024,8 +1027,8 @@ importers:
         specifier: 0.16.13
         version: 0.16.13
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -1049,8 +1052,8 @@ importers:
         specifier: ^0.45.2
         version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -1077,8 +1080,8 @@ importers:
         specifier: ^1.17.1
         version: 1.17.1
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -1108,8 +1111,8 @@ importers:
         specifier: ^0.45.2
         version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1
@@ -2576,10 +2579,10 @@ packages:
     resolution: {integrity: sha512-SwC5Ppi2ov8WimzNWP/XK95VqPyLDzxPYj10HgNPzhZH9gO7zx0sxdYL9eq7wOADHx1JddOApjhYDmMWQvnVnw==}
     engines: {node: '>=22.14.0'}
     peerDependencies:
-      zod: ^4.0.0
+      zod: 4.6.7
 
-  zod@4.6.5:
-    resolution: {integrity: sha512-v5l/aFXZQeai4awLbOpSoHecE9UiMrnfx75tEXLjNonXVARxQ5mOeipTjROUchszUNCqnE+hqAMujRsRHsut2Q==}
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
 snapshots:
 
@@ -3729,8 +3732,8 @@ snapshots:
 
   yocto-queue@0.1.0: {}
 
-  zod-openapi@6.0.2(zod@4.6.5):
+  zod-openapi@6.0.2(zod@4.6.7):
     dependencies:
-      zod: 4.6.5
+      zod: 4.6.7
 
-  zod@4.6.5: {}
+  zod@4.6.7: {}
