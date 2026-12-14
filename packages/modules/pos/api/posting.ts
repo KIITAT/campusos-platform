@@ -1,0 +1,175 @@
+import { sql } from 'drizzle-orm'
+import * as z from 'zod'
+import { withTenant } from '@campusos/db'
+import {
+  FinanceError, accountFor, makeReturnWithin, refusal, returnSchema, saveDraftWithin, savePaymentWithin, submitPaymentWithin, submitWithin, paymentSchema,
+} from '@campusos/module-finance/api'
+import { fail, need, one, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
+import { financeLines } from './snapshot'
+
+/** A test can fail the posting after the invoice is written, to prove nothing is left behind (D1522). */
+export const __testHooks: { afterInvoice: () => Promise<void> | void } = { afterInvoice: () => {} }
+
+const money = (paise: number) => `${Math.trunc(paise / 100)}.${String(paise % 100).padStart(2, '0')}`
+const clean = (s: string) => s.replace(/\d{9,}/g, '').slice(0, 300)
+
+type Posting = { id: string; sourceKind: 'bill' | 'credit' | 'refund'; sourceId: string; status: string; attempts: number; override: string | null; invoiceId: string | null }
+type Who = { id: string; email: string | null; role: string }
+
+async function userOf(tx: Tx, id: string | null): Promise<Who | null> {
+  if (!id) return null
+  return (await one<Who>(tx, sql`select id, email, role from users where id = ${id}`)) ?? null
+}
+const actorOf = (tenant: string, u: Who) => ({ id: u.id, email: u.email, role: u.role as never, institutionId: tenant })
+
+async function tenderAccount(tx: Tx, outlet: Outlet, tenant: string, method: string) {
+  const own = method === 'cash' ? outlet.cashAccountId : method === 'upi' ? outlet.upiAccountId : outlet.cardAccountId
+  return own ?? (await accountFor(tx, tenant, method === 'cash' ? 'cash' : 'bank'))
+}
+
+class Stop extends Error { constructor(readonly code: string, message: string) { super(message) } }
+
+async function postBillWithin(sp: Tx, tenant: string, outlet: Outlet, p: Posting, date: string) {
+  const bill = (await one<{ id: string; number: string; businessDate: string; placeOfSupply: string; totalPaise: number; taxPaise: number; issuedBy: string }>(sp,
+    sql`select id, number, business_date::text as "businessDate", place_of_supply as "placeOfSupply", total_paise::float8 as "totalPaise", tax_paise::float8 as "taxPaise", issued_by as "issuedBy" from pos_bills where id = ${p.sourceId}`))!
+  const issuer = await userOf(sp, bill.issuedBy)
+  if (!issuer) throw new Stop('actor_missing', 'the user who issued the bill cannot be read')
+  const lines = await rows<{ seq: number; name: string; detail: string | null; hsnSac: string; qtyMilli: number; ratePaise: number; discountBp: number; taxTemplateId: string | null; financeItemId: string | null }>(sp,
+    sql`select seq, name, detail, hsn_sac as "hsnSac", qty_milli as "qtyMilli", rate_paise::float8 as "ratePaise", discount_bp as "discountBp", tax_template_id as "taxTemplateId", finance_item_id as "financeItemId" from pos_bill_lines where bill_id = ${bill.id} order by seq`)
+  const tenders = await rows<{ method: string; amountPaise: number; changePaise: number; reference: string | null }>(sp, sql`select method, amount_paise::float8 as "amountPaise", change_paise::float8 as "changePaise", reference from pos_tenders where bill_id = ${bill.id} order by created_at, id`)
+  const actor = actorOf(tenant, issuer)
+  const invoiceId = await saveDraftWithin(sp, tenant, issuer.id, {
+    kind: 'sales', partyId: outlet.walkinPartyId!, postingDate: date, placeOfSupply: bill.placeOfSupply, updateStock: outlet.warehouseId !== null, warehouseId: outlet.warehouseId,
+    memo: `POS ${bill.number}`, sourceModule: 'pos', sourceRef: `bill:${bill.id}`,
+    lines: financeLines(lines.map((l) => ({ ...l, ratePaise: Number(l.ratePaise) })), outlet),
+  })
+  await submitWithin(sp, actor, invoiceId, false, { number: bill.number, expect: { totalPaise: Number(bill.totalPaise), taxPaise: Number(bill.taxPaise) } })
+  await __testHooks.afterInvoice()
+  const payments: string[] = []
+  for (const t of tenders) {
+    const r = (await savePaymentWithin(sp, actor, paymentSchema.parse({
+      kind: 'receive', partyId: outlet.walkinPartyId, accountId: await tenderAccount(sp, outlet, tenant, t.method), amount: money(Number(t.amountPaise) - Number(t.changePaise)), mode: t.method,
+      reference: `POS ${bill.number}${t.reference ? ` ${t.reference}` : ''}`, postingDate: date, allocations: [{ invoiceId, amount: money(Number(t.amountPaise) - Number(t.changePaise)) }], submit: true,
+    }))) as { id: string }
+    payments.push(r.id)
+  }
+  return { invoiceId, payments }
+}
+
+async function postCreditWithin(sp: Tx, tenant: string, outlet: Outlet, p: Posting, date: string) {
+  const credit = (await one<{ id: string; number: string; billId: string; totalPaise: number; taxPaise: number; issuedBy: string; reason: string }>(sp,
+    sql`select id, number, bill_id as "billId", total_paise::float8 as "totalPaise", tax_paise::float8 as "taxPaise", issued_by as "issuedBy", reason from pos_credit_notes where id = ${p.sourceId}`))!
+  const billPosting = await one<{ status: string; invoiceId: string | null }>(sp, sql`select status, finance_invoice_id as "invoiceId" from pos_postings where source_kind = 'bill' and source_id = ${credit.billId}`)
+  if (!billPosting || billPosting.status !== 'posted' || !billPosting.invoiceId) throw new Stop('credit_not_posted', 'the bill has not reached the books yet')
+  const issuer = await userOf(sp, credit.issuedBy)
+  if (!issuer) throw new Stop('actor_missing', 'the user who issued the credit note cannot be read')
+  const picked = await rows<{ seq: number; qtyMilli: number }>(sp, sql`select bl.seq, cl.qty_milli as "qtyMilli" from pos_credit_lines cl join pos_bill_lines bl on bl.id = cl.bill_line_id where cl.credit_id = ${credit.id} order by bl.seq`)
+  const fin = await rows<{ id: string; seq: number }>(sp, sql`select id, seq from finance_invoice_lines where invoice_id = ${billPosting.invoiceId}`)
+  const data = returnSchema.parse({
+    invoiceId: billPosting.invoiceId, postingDate: date, submit: true, memo: `POS credit ${credit.number}`,
+    lines: picked.map((l) => ({ lineId: fin.find((f) => Number(f.seq) === Number(l.seq))!.id, qty: String(Number(l.qtyMilli) / 1000) })),
+  })
+  const out = (await makeReturnWithin(sp, actorOf(tenant, issuer), data, { number: credit.number, expect: { totalPaise: Number(credit.totalPaise), taxPaise: Number(credit.taxPaise) }, sourceModule: 'pos', sourceRef: `credit:${credit.id}` })) as { id: string }
+  return { invoiceId: out.id, payments: [] as string[] }
+}
+
+async function postRefundWithin(sp: Tx, tenant: string, outlet: Outlet, p: Posting, date: string) {
+  const r = (await one<{ id: string; creditId: string; method: string; amountPaise: number; recordedBy: string; number: string; billId: string }>(sp,
+    sql`select r.id, r.credit_id as "creditId", r.method, r.amount_paise::float8 as "amountPaise", r.recorded_by as "recordedBy", c.number, c.bill_id as "billId" from pos_refunds r join pos_credit_notes c on c.id = r.credit_id where r.id = ${p.sourceId}`))!
+  const credit = await one<{ status: string; invoiceId: string | null }>(sp, sql`select status, finance_invoice_id as "invoiceId" from pos_postings where source_kind = 'credit' and source_id = ${r.creditId}`)
+  if (!credit || credit.status !== 'posted' || !credit.invoiceId) throw new Stop('credit_not_posted', 'the credit note has not reached the books yet')
+  const approver = await one<{ decidedBy: string }>(sp, sql`select a.decided_by as "decidedBy" from pos_credit_notes c join pos_approvals a on a.id = c.approval_id where c.id = ${r.creditId}`)
+  const creator = await userOf(sp, r.recordedBy)
+  const submitter = await userOf(sp, approver?.decidedBy ?? null)
+  if (!creator || !submitter) throw new Stop('actor_missing', 'the cashier or the approving manager cannot be read')
+  const made = (await savePaymentWithin(sp, actorOf(tenant, creator), paymentSchema.parse({
+    kind: 'pay', side: 'receivable', partyId: outlet.walkinPartyId, accountId: await tenderAccount(sp, outlet, tenant, r.method), amount: money(Number(r.amountPaise)), mode: r.method,
+    reference: `POS ${r.number}`, postingDate: date, allocations: [{ invoiceId: credit.invoiceId, amount: money(Number(r.amountPaise)) }], submit: false,
+  }))) as { id: string }
+  await submitPaymentWithin(sp, actorOf(tenant, submitter), made.id, { posRefundCreditId: credit.invoiceId })
+  return { invoiceId: null as string | null, payments: [made.id] }
+}
+
+/** One posting, once: the row lock makes a second caller wait and then see `posted` (D1522). */
+export async function postBill(tx: Tx, tenant: string, postingId: string, opts: { onDate?: string } = {}): Promise<string> {
+  const p = await one<Posting & { override: string | null }>(tx, sql`select id, source_kind as "sourceKind", source_id as "sourceId", status, attempts, post_date_override::text as override, finance_invoice_id as "invoiceId" from pos_postings where id = ${postingId} for update`)
+  if (!p) return fail('no_such_record')
+  if (p.status === 'posted') return 'posted'
+  const outlet = (await one<Outlet>(tx, sql`select id, code, name, address, fssai_no as "fssaiNo", series_prefix as "seriesPrefix", tax_profile as "taxProfile", tax_template_id as "taxTemplateId", walkin_party_id as "walkinPartyId", warehouse_id as "warehouseId",
+      cost_center as "costCenter", cash_account_id as "cashAccountId", upi_account_id as "upiAccountId", card_account_id as "cardAccountId" from pos_outlets limit 1`))!
+  const businessDate = (await one<{ d: string }>(tx, sql`select (case ${p.sourceKind}
+      when 'bill' then (select business_date from pos_bills where id = ${p.sourceId}) when 'credit' then (select business_date from pos_credit_notes where id = ${p.sourceId})
+      else (select c.business_date from pos_refunds r join pos_credit_notes c on c.id = r.credit_id where r.id = ${p.sourceId}) end)::text as d`))!.d
+  if (opts.onDate && opts.onDate < businessDate) return fail('bad_state')
+  const date = opts.onDate ?? p.override ?? businessDate
+  try {
+    await tx.transaction(async (sp) => {
+      const r = p.sourceKind === 'bill' ? await postBillWithin(sp, tenant, outlet, p, date) : p.sourceKind === 'credit' ? await postCreditWithin(sp, tenant, outlet, p, date) : await postRefundWithin(sp, tenant, outlet, p, date)
+      await sp.execute(sql`update pos_postings set status = 'posted', finance_invoice_id = ${r.invoiceId}, finance_payment_ids = ${`{${r.payments.join(',')}}`}::uuid[], posted_at = now(), updated_at = now(), exception_code = null, exception_message = null where id = ${postingId}`)
+    })
+    return 'posted'
+  } catch (e) {
+    const failure = e instanceof Error ? refusal(e) : e
+    const code = failure instanceof Stop ? failure.code : failure instanceof FinanceError ? (failure.code === 'needs_approval' ? 'finance_approval_required' : failure.code) : 'unknown'
+    const message = clean(failure instanceof Error ? failure.message : String(failure))
+    await tx.execute(sql`update pos_postings set status = 'exception', exception_code = ${code}, exception_message = ${message}, attempts = attempts + 1,
+      next_try_at = now() + make_interval(mins => least(power(2, attempts)::int, 60)), updated_at = now() where id = ${postingId}`)
+    return 'exception'
+  }
+}
+
+/** After the bill commits: its own transaction, so a failure here never undoes the sale. */
+export async function postNow(actor: Actor, postingId: string): Promise<string> {
+  const tenant = tenantOf(actor)
+  return withTenant(tenant, async (tx) => {
+    const state = await postBill(tx, tenant, postingId)
+    await writeAudit(tx, actor, state === 'posted' ? 'pos.posting_posted' : 'pos.posting_exception', 'pos_postings', postingId, null)
+    return state
+  })
+}
+
+/** Due rows in the order they were created, so a bill posts before its credit and a credit before its refund. */
+export async function postPending(tx: Tx, tenant: string, limit = 20): Promise<number> {
+  const due = await rows<{ id: string }>(tx, sql`select id from pos_postings where status = 'pending' or (status = 'exception' and next_try_at <= now()) order by created_at, id limit ${limit} for update skip locked`)
+  let n = 0
+  for (const d of due) if ((await postBill(tx, tenant, d.id)) === 'posted') n++
+  return n
+}
+
+export const retrySchema = z.object({ postingId: z.uuid() }).meta({ id: 'PosPostingRetry' })
+export const redateSchema = z.object({ postingId: z.uuid(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reason: z.string().trim().min(10).max(300) }).meta({ id: 'PosPostingRedate' })
+
+export async function retryPosting(actor: Actor, input: unknown) {
+  return run(actor, retrySchema, input, async (tx, d, tenant) => {
+    await need(tx, actor, 'read')
+    const state = await postBill(tx, tenant, d.postingId)
+    await writeAudit(tx, actor, 'pos.posting_retried', 'pos_postings', d.postingId, null, { state })
+    return { id: d.postingId, state, notice: state === 'posted' ? 'Posted.' : 'Still waiting; see the exception.' }
+  })
+}
+
+export async function retryOnDate(actor: Actor, input: unknown) {
+  return run(actor, redateSchema, input, async (tx, d, tenant) => {
+    await need(tx, actor, 'admin')
+    rejectCardNumber(d.reason)
+    const today = (await one<{ d: string }>(tx, sql`select (now() at time zone coalesce((select time_zone from finance_settings limit 1), 'Asia/Kolkata'))::date::text as d`))!.d
+    if (d.date > today) fail('bad_state')
+    await tx.execute(sql`update pos_postings set post_date_override = ${d.date}, override_by = ${actor.id}, override_reason = ${d.reason} where id = ${d.postingId} and status <> 'posted'`)
+    const state = await postBill(tx, tenant, d.postingId, { onDate: d.date })
+    await writeAudit(tx, actor, 'pos.posting_redated', 'pos_postings', d.postingId, d.reason, { state })
+    return { id: d.postingId, state, notice: state === 'posted' ? 'Posted on that date.' : 'Still waiting; see the exception.' }
+  })
+}
+
+export const listPostingsSchema = z.object({ status: z.enum(['pending', 'exception']).optional() })
+export async function listPostings(actor: Actor, input: unknown = {}) {
+  return run(actor, listPostingsSchema, input ?? {}, async (tx, d) => {
+    await need(tx, actor, 'read')
+    return rows(tx, sql`select p.id, p.source_kind as "sourceKind", p.status, p.exception_code as "exceptionCode", p.exception_message as "exceptionMessage", p.attempts, p.next_try_at as "nextTryAt",
+        extract(epoch from now() - p.created_at)::int as "ageSeconds",
+        coalesce(b.number, c.number, rc.number) as number
+      from pos_postings p left join pos_bills b on p.source_kind = 'bill' and b.id = p.source_id left join pos_credit_notes c on p.source_kind = 'credit' and c.id = p.source_id
+        left join pos_refunds r on p.source_kind = 'refund' and r.id = p.source_id left join pos_credit_notes rc on rc.id = r.credit_id
+      where p.status <> 'posted' and (${d.status ?? null}::text is null or p.status = ${d.status ?? null}) order by p.created_at, p.id limit 200`)
+  })
+}

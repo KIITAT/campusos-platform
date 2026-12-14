@@ -1,0 +1,206 @@
+import { createHash } from 'node:crypto'
+import { sql } from 'drizzle-orm'
+import * as z from 'zod'
+import { audit, withIdempotencyKey, withTenant } from '@campusos/db'
+import { ADMIN, STAFF, hasRole, type PluginActor } from '@campusos/module-framework'
+import { localToday } from '@campusos/module-finance/api'
+import { posIdempotencyKeys } from '../schema'
+
+export type Actor = PluginActor
+export type Tx = Parameters<Parameters<typeof withTenant>[1]>[0]
+export { ADMIN, STAFF }
+
+type Code = 400 | 403 | 404 | 409
+
+/** The fixed codes and texts of the module (plan 1.4). */
+export const MESSAGES = {
+  forbidden: [403, 'not permitted'],
+  not_appointed: [403, 'you are not appointed to this outlet'],
+  not_manager: [403, 'only a manager or administrator can do that'],
+  no_outlet: [409, 'set up the outlet first'],
+  outlet_exists: [409, 'this release supports one outlet'],
+  outlet_not_ready: [409, 'the outlet needs a tax template, a GSTIN in Finance settings and a 14-digit FSSAI number before billing'],
+  tax_profile_blocked: [409, 'this tax setup cannot issue tax invoices from the till'],
+  limit_reached: [409, 'that is the limit for this release'],
+  no_such_record: [404, 'no such record'],
+  no_session: [409, 'open the register first'],
+  session_open: [409, 'the register is already open'],
+  checkout_pending: [409, 'a payment is waiting on this register'],
+  table_busy: [409, 'that table already has an order'],
+  bad_state: [409, "that cannot be done in the order's current state"],
+  receipt_email_already_requested: [409, 'this receipt is already being sent or has been sent'],
+  stale_order: [409, 'the order changed; reload it'],
+  need_variant: [400, 'choose a variant'],
+  modifier_rules: [400, "the modifier choice breaks the item's rules"],
+  combo_allocation: [400, "the combo's component shares must add up to its price"],
+  empty_order: [400, 'add an item first'],
+  kot_sent: [409, 'that line is already with the kitchen; cancel it instead'],
+  approval_needed: [409, 'a manager has to approve this first'],
+  approval_expired: [409, 'the approval has expired or was already used'],
+  same_person: [403, 'a different person must approve'],
+  tender_mismatch: [400, 'the payments must add up to the bill total'],
+  bad_tender: [400, 'check the payment lines'],
+  duplicate_reference: [409, 'that payment reference was already used'],
+  reference_looks_like_card: [400, 'that looks like a card number; enter the slip or UPI reference instead'],
+  bill_too_large: [400, 'the bill is over the limit for the till'],
+  credit_exceeds: [409, 'that is more than was billed'],
+  bill_not_posted: [409, 'the bill has not reached the books yet'],
+  refund_method: [400, 'refund by one of the ways the bill was paid'],
+  count_first: [409, 'count the cash first'],
+  variance_needs_other: [403, 'a different manager must close a session with a difference'],
+  snapshot_mismatch: [409, 'the books would show different tax from the bill'],
+  period_closed: [409, 'that accounting period is closed'],
+  insufficient_points: [409, 'not enough points'],
+  bad_phone: [400, 'enter a 10-digit mobile number'],
+} as const satisfies Record<string, readonly [Code, string]>
+
+export type PosCode = keyof typeof MESSAGES
+
+export class PosError extends Error {
+  constructor(readonly status: Code, readonly code: string, message: string) { super(message) }
+}
+
+export const fail = (code: PosCode): never => {
+  const [status, message] = MESSAGES[code]
+  throw new PosError(status, code, message)
+}
+
+/** Check for Luhn-valid card numbers, including numbers written in groups (D1513). */
+export function looksLikeCard(text: string): boolean {
+  for (const run of text.replace(/[-/_ ]/g, '').match(/\d{13,19}/g) ?? []) {
+    let sum = 0
+    for (let i = 0; i < run.length; i++) {
+      let d = Number(run[run.length - 1 - i])
+      if (i % 2 === 1) { d *= 2; if (d > 9) d -= 9 }
+      sum += d
+    }
+    if (sum % 10 === 0) return true
+  }
+  return false
+}
+
+export function rejectCardNumber(text: string | undefined) {
+  if (text && looksLikeCard(text)) fail('reference_looks_like_card')
+}
+
+export type Cap = 'admin' | 'manager' | 'cashier' | 'office'
+export type Outlet = {
+  id: string; code: string; name: string; address: string | null; fssaiNo: string | null; seriesPrefix: string; taxProfile: string
+  taxTemplateId: string | null; walkinPartyId: string | null; warehouseId: string | null; costCenter: string | null
+  cashAccountId: string | null; upiAccountId: string | null; cardAccountId: string | null
+  approvalThresholdPaise: number; maxDiscountBp: number; billFooter: string | null
+  loyaltyEnabled: boolean; earnPointsPer100Rupees: number; redeemValuePaise: number; minRedeemPoints: number; maxRedeemBp: number; pointsExpiryDays: number | null
+}
+
+const OUTLET_COLUMNS = sql`id, code, name, address, fssai_no as "fssaiNo", series_prefix as "seriesPrefix", tax_profile as "taxProfile",
+  tax_template_id as "taxTemplateId", walkin_party_id as "walkinPartyId", warehouse_id as "warehouseId", cost_center as "costCenter",
+  cash_account_id as "cashAccountId", upi_account_id as "upiAccountId", card_account_id as "cardAccountId",
+  approval_threshold_paise::float8 as "approvalThresholdPaise", max_discount_bp as "maxDiscountBp", bill_footer as "billFooter",
+  loyalty_enabled as "loyaltyEnabled", earn_points_per_100_rupees as "earnPointsPer100Rupees", redeem_value_paise as "redeemValuePaise",
+  min_redeem_points as "minRedeemPoints", max_redeem_bp as "maxRedeemBp", points_expiry_days as "pointsExpiryDays"`
+
+/** Rows of a raw query, typed by the caller. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const rows = async <T = Record<string, any>>(tx: Tx, query: ReturnType<typeof sql>) => (await tx.execute(query)).rows as unknown as T[]
+export const one = async <T>(tx: Tx, query: ReturnType<typeof sql>) => (await rows<T>(tx, query))[0]
+
+export const tenantOf = (actor: Actor): string => {
+  if (!actor.institutionId) fail('forbidden')
+  return actor.institutionId!
+}
+
+/** Validate, then run in the actor's tenant transaction. A malformed id or body is a 400 from zod, never a database error. */
+export async function run<S extends z.ZodType, R>(actor: Actor, schema: S, input: unknown, fn: (tx: Tx, data: z.infer<S>, tenant: string) => Promise<R>): Promise<R> {
+  const tenant = tenantOf(actor)
+  if (!hasRole(actor.role, STAFF)) fail('forbidden')
+  return withTenant(tenant, async (tx) => {
+    // Who you are comes before what you sent: a stranger learns nothing from a validation message.
+    if (!(await capOf(tx, actor))) fail('not_appointed')
+    return fn(tx, schema.parse(input), tenant)
+  })
+}
+
+export async function outletOf(tx: Tx): Promise<Outlet | null> {
+  return (await one<Outlet>(tx, sql`select ${OUTLET_COLUMNS} from pos_outlets where active limit 1`)) ?? null
+}
+
+/** What the actor is at this outlet: an administrator, an appointed manager or cashier, or the accounts office (read only). */
+export async function capOf(tx: Tx, actor: Actor): Promise<Cap | null> {
+  if (hasRole(actor.role, ADMIN)) return 'admin'
+  if (!hasRole(actor.role, STAFF)) return null
+  const s = await one<{ capability: 'manager' | 'cashier' }>(tx, sql`select capability from pos_staff where user_id = ${actor.id}`)
+  if (s) return s.capability
+  return actor.role === 'accounts_staff' ? 'office' : null
+}
+
+export type Need = 'cashier' | 'manager' | 'admin' | 'read' | 'any'
+const OK: Record<Need, Cap[]> = { cashier: ['cashier', 'manager', 'admin'], manager: ['manager', 'admin'], admin: ['admin'], read: ['manager', 'admin', 'office'], any: ['cashier', 'manager', 'admin', 'office'] }
+
+export async function need(tx: Tx, actor: Actor, min: Need): Promise<{ tenant: string; cap: Cap; outlet: Outlet }> {
+  const tenant = tenantOf(actor)
+  const cap = await capOf(tx, actor)
+  if (!cap) return fail(hasRole(actor.role, STAFF) ? 'not_appointed' : 'forbidden')
+  if (!OK[min].includes(cap)) {
+    if (cap === 'office' || min === 'admin') return fail('forbidden')
+    if (min === 'manager') return fail('not_manager')
+    return fail('forbidden')
+  }
+  const outlet = await outletOf(tx)
+  if (!outlet) return fail('no_outlet')
+  return { tenant, cap, outlet }
+}
+
+export const isManager = (cap: Cap) => cap === 'manager' || cap === 'admin'
+
+/** The trading day of the institution's clock. */
+export const businessDate = (tx: Tx, tenant: string) => localToday(tx, tenant)
+
+export async function lockOrder(tx: Tx, orderId: string, expectedVersion?: number) {
+  const o = await one<{ id: string; status: string; version: number; channel: string; tableId: string | null; outletId: string; businessDate: string; guestId: string | null; discountBp: number; discountKind: string | null; loyaltyPoints: number; discountApprovalId: string | null; orderNo: number; openedSessionId: string | null }>(
+    tx,
+    sql`select id, status, version, channel, table_id as "tableId", outlet_id as "outletId", business_date::text as "businessDate", guest_id as "guestId",
+      discount_bp as "discountBp", discount_kind as "discountKind", loyalty_points as "loyaltyPoints", discount_approval_id as "discountApprovalId",
+      order_no as "orderNo", opened_session_id as "openedSessionId" from pos_orders where id = ${orderId} for update`,
+  )
+  if (!o) return fail('no_such_record')
+  if (expectedVersion !== undefined && o.version !== expectedVersion) return fail('stale_order')
+  return o
+}
+
+export async function bump(tx: Tx, orderId: string) {
+  await tx.execute(sql`update pos_orders set version = version + 1, updated_at = now() where id = ${orderId}`)
+  return (await one<{ version: number }>(tx, sql`select version from pos_orders where id = ${orderId}`))!.version
+}
+
+export const writeAudit = (tx: Tx, actor: Actor, action: string, entity: string, entityId: string, reason: string | null, detail?: Record<string, unknown>) =>
+  audit(tx, { institutionId: actor.institutionId!, actorId: actor.id, actorEmail: null, moduleId: 'pos', action, entity, entityId, reason: reason ?? '', detail })
+
+/** Revision history for a menu row (D1506): called with the row after it was saved. */
+export async function history(tx: Tx, actor: Actor, outletId: string, entity: 'item' | 'variant' | 'group' | 'modifier' | 'combo', row: { id: string; rev: number } & Record<string, unknown>) {
+  await tx.execute(sql`insert into pos_menu_history (institution_id, outlet_id, entity, entity_id, rev, snapshot, changed_by)
+    values (${actor.institutionId}, ${outletId}, ${entity}, ${row.id}, ${row.rev}, ${JSON.stringify(row)}::jsonb, ${actor.id})`)
+}
+
+/** A uuid in a query string or body is checked before it reaches the database. */
+export const uuid = z.uuid()
+export const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
+
+/** The date a request names, `yyyy-mm-dd`. */
+export const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+
+/** Run a money-moving act once per Idempotency-Key (D1534); a replay reads back what the first call made. */
+export async function idem<T extends { id: string }>(tx: Tx, actor: Actor, operation: string, request: unknown, runFn: () => Promise<T>, replay: (id: string) => Promise<T | undefined>) {
+  const r = await withIdempotencyKey(tx, posIdempotencyKeys, { institutionId: actor.institutionId!, actorId: actor.id, operation, key: actor.idempotencyKey, request }, runFn, replay)
+  return r.replayed ? { ...r.value, replayed: true } : r.value
+}
+
+export const hasAdmin = (role: string) => hasRole(role as never, ADMIN)
+
+/** A form posts lines as text, one `billLineId:thousandths` per line; JSON clients send the array itself. */
+export const lineList = (v: unknown) =>
+  typeof v === 'string'
+    ? v.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean).map((s) => ({ billLineId: s.split(':')[0], qtyMilli: Number(s.split(':')[1]) }))
+    : v
+/** A form posts ids as text, one per line. */
+export const idList = (v: unknown) => (typeof v === 'string' ? v.split(/[\s,;]+/).filter(Boolean) : v)
+

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
@@ -102,4 +103,90 @@ test('every module installs on core plus only its declared dependencies (DATA-03
     }
   }
   assert.deepEqual(failures, [])
+})
+
+test('POS 0000 rolls back completely and can be reapplied on a fresh database', { skip: !url && 'MIGRATION_DATABASE_URL is not set' }, async (t) => {
+  const name = `${base}_pos_rollback`
+  await admin((c) => c.query(`create database "${name}" template "${CORE}"`))
+  try {
+    await withClient(at(name), async (c) => {
+      const finance = join(MODULES, 'finance', 'migrations')
+      for (const file of readdirSync(finance).filter((f) => f.endsWith('.sql')).sort()) {
+        await c.query(readFileSync(join(finance, file), 'utf8'))
+      }
+      await c.query(`
+        grant select, insert, update, delete on all tables in schema public to campusos_app;
+        grant usage, select on all sequences in schema public to campusos_app;
+      `)
+      const migration = readFileSync(join(MODULES, 'pos', 'migrations', '0000_restaurant_pos.sql'), 'utf8')
+      const rollback = migration.match(/^-- Rollback[^\n]*\n((?:-- {2,}[^\n]*\n)+)/m)?.[1]
+      assert.ok(rollback, 'the migration documents its rollback SQL')
+
+      await t.test('pre-flight refuses a database with only one existing POS table', async () => {
+        await c.query('create table public.pos_tables (id uuid primary key)')
+        try {
+          await assert.rejects(c.query(migration), /the pos tables already exist/)
+        } finally {
+          await c.query('drop table public.pos_tables')
+        }
+      })
+
+      const catalog = async () => (await c.query(`
+        select 'relation' as kind, nspname, relname as name, c.oid
+          from pg_class c join pg_namespace n on n.oid = c.relnamespace
+         where nspname = 'public'
+        union all
+        select 'function', nspname, proname, p.oid
+          from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where nspname in ('public', 'dpdp_subject', 'dpdp_retention')
+        order by kind, nspname, name, oid`)).rows
+      const posTables = async () => (await c.query(`
+        select relname from pg_class
+         where relnamespace = 'public'::regnamespace and relkind = 'r' and left(relname, 4) = 'pos_'
+         order by relname`)).rows
+      const before = await catalog()
+
+      await c.query(migration)
+      const installed = await posTables()
+      assert.equal(installed.length, 37)
+
+      await c.query(rollback.replace(/^--\s{2,}/gm, ''))
+      assert.deepEqual(await catalog(), before, 'rollback removes POS tables and functions and preserves core and finance objects')
+
+      // The host grants broad default access. Leave those grants on core and
+      // Finance, but let the reinstalled POS tables use only their own grants.
+      await c.query('alter default privileges in schema public revoke all on tables from campusos_app')
+      await c.query(migration)
+      assert.deepEqual(await posTables(), installed)
+      const { rows: [grants] } = await c.query(`
+        select has_table_privilege('campusos_app', 'pos_bills', 'UPDATE') as table_update,
+               has_column_privilege('campusos_app', 'pos_bills', 'id', 'UPDATE') as id_update,
+               has_table_privilege('campusos_app', 'pos_sessions', 'DELETE') as session_delete
+      `)
+      assert.deepEqual(grants, { table_update: false, id_update: true, session_delete: false })
+    })
+
+    await t.test('POS operates with its migration grants', (testContext) => {
+      const app = new URL(process.env.DATABASE_URL)
+      app.pathname = `/${name}`
+      const cwd = join(MODULES, 'pos')
+      const env = { ...process.env, DATABASE_URL: app.toString(), MIGRATION_DATABASE_URL: at(name) }
+      delete env.AUTH_DATABASE_URL
+      // Start a new test runner. Node skips isolated tests inside a test worker.
+      delete env.NODE_TEST_CONTEXT
+      const files = readdirSync(cwd).filter((file) => file.endsWith('.test.ts'))
+      const run = spawnSync(process.execPath, [
+        '--import', 'tsx', '--test', '--test-concurrency=1', '--test-reporter=tap', ...files,
+      ], {
+        cwd, env, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024,
+      })
+      assert.ifError(run.error)
+      assert.equal(run.status, 0, run.stdout + run.stderr)
+      const passed = run.stdout.match(/^# pass ([1-9]\d*)$/m)
+      assert.ok(passed, `the POS suite must run at least one test\n${run.stdout}${run.stderr}`)
+      testContext.diagnostic(`${passed[1]} POS tests passed with the migration grants`)
+    })
+  } finally {
+    await admin((c) => c.query(`drop database "${name}"`))
+  }
 })

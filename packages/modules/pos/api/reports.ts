@@ -1,0 +1,109 @@
+import { sql } from 'drizzle-orm'
+import * as z from 'zod'
+import { fail, need, rows, run, type Actor } from './core'
+
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+export const rangeSchema = z.object({ from: date, to: date, registerId: z.preprocess((v) => (v === '' ? undefined : v), z.uuid().optional()) }).meta({ id: 'PosReportRange' })
+const seriesSchema = z.object({ registerId: z.preprocess((v) => (v === '' ? undefined : v), z.uuid().optional()) })
+
+const checkRange = (d: { from: string; to: string }) => {
+  const days = (Date.parse(d.to) - Date.parse(d.from)) / 86_400_000
+  if (!(days >= 0) || days > 365) fail('bad_state')
+}
+
+async function report<T>(actor: Actor, input: unknown, fn: (tx: Parameters<typeof need>[0], d: z.infer<typeof rangeSchema>) => Promise<T>) {
+  return run(actor, rangeSchema, input, async (tx, d) => {
+    await need(tx, actor, 'read')
+    checkRange(d)
+    return fn(tx, d)
+  })
+}
+
+export const salesReport = (actor: Actor, input: unknown) => report(actor, input, async (tx, d) => {
+  const reg = d.registerId ?? null
+  const bills = await rows<{ date: string; channel: string; register: string; bills: number; netPaise: number; taxPaise: number; totalPaise: number; discountPaise: number }>(tx, sql`
+    select b.business_date::text as date, b.channel, r.code as register, count(*)::int as bills, sum(b.net_paise)::float8 as "netPaise", sum(b.tax_paise)::float8 as "taxPaise",
+      sum(b.total_paise)::float8 as "totalPaise", sum(b.discount_paise)::float8 as "discountPaise"
+    from pos_bills b join pos_registers r on r.id = b.register_id
+    where b.business_date between ${d.from}::date and ${d.to}::date and (${reg}::uuid is null or b.register_id = ${reg}::uuid) group by 1, 2, 3`)
+  const credits = await rows<{ date: string; channel: string; register: string; creditPaise: number }>(tx, sql`
+    select c.business_date::text as date, b.channel, r.code as register, sum(c.total_paise)::float8 as "creditPaise"
+    from pos_credit_notes c join pos_bills b on b.id = c.bill_id join pos_registers r on r.id = c.register_id
+    where c.business_date between ${d.from}::date and ${d.to}::date and (${reg}::uuid is null or c.register_id = ${reg}::uuid) group by 1, 2, 3`)
+  const key = (x: { date: string; channel: string; register: string }) => `${x.date}|${x.channel}|${x.register}`
+  const map = new Map<string, Record<string, unknown>>()
+  for (const b of bills) map.set(key(b), { ...b, creditPaise: 0 })
+  for (const c of credits) {
+    const cur = map.get(key(c)) ?? { date: c.date, channel: c.channel, register: c.register, bills: 0, netPaise: 0, taxPaise: 0, totalPaise: 0, discountPaise: 0 }
+    map.set(key(c), { ...cur, creditPaise: c.creditPaise })
+  }
+  const out = [...map.values()].map((r) => ({ ...r, netOfCreditsPaise: Number(r.totalPaise) - Number(r.creditPaise) }))
+  return out.sort((a, b) => key(a as never).localeCompare(key(b as never)))
+})
+
+export const itemsReport = (actor: Actor, input: unknown) => report(actor, input, async (tx, d) => rows(tx, sql`
+  select l.name, (sum(l.qty_milli) - coalesce(sum(cr.q), 0))::float8 as "qtyMilli", (sum(l.taxable_paise) - coalesce(sum(cr.t), 0))::float8 as "netPaise"
+  from pos_bill_lines l join pos_bills b on b.id = l.bill_id
+  left join (select bill_line_id, sum(qty_milli) as q, sum(taxable_paise) as t from pos_credit_lines group by 1) cr on cr.bill_line_id = l.id
+  where b.business_date between ${d.from}::date and ${d.to}::date and (${d.registerId ?? null}::uuid is null or b.register_id = ${d.registerId ?? null}::uuid)
+  group by l.name order by l.name`))
+
+export const tendersReport = (actor: Actor, input: unknown) => report(actor, input, async (tx, d) => {
+  const reg = d.registerId ?? null
+  const methods = await rows(tx, sql`select s.id as "sessionId", r.code as register, s.business_date::text as date, t.method, count(*)::int as count, sum(t.amount_paise)::float8 as "amountPaise",
+      sum(t.change_paise)::float8 as "changePaise", count(*) filter (where t.match_state = 'unmatched')::int as unmatched
+    from pos_tenders t join pos_sessions s on s.id = t.session_id join pos_registers r on r.id = s.register_id
+    where s.business_date between ${d.from}::date and ${d.to}::date and (${reg}::uuid is null or s.register_id = ${reg}::uuid) group by 1, 2, 3, 4 order by 3, 2, 4`)
+  const sessions = await rows(tx, sql`select s.id as "sessionId", r.code as register, s.business_date::text as date, s.status, s.expected_cash_paise::float8 as expected, s.counted_cash_paise::float8 as counted, s.variance_paise::float8 as variance
+    from pos_sessions s join pos_registers r on r.id = s.register_id where s.business_date between ${d.from}::date and ${d.to}::date and (${reg}::uuid is null or s.register_id = ${reg}::uuid) and s.status = 'closed' order by 3, 2`)
+  return { methods, sessions }
+})
+
+export const taxReport = (actor: Actor, input: unknown) => report(actor, input, async (tx, d) => rows(tx, sql`
+  select x.rate_bp as "rateBp", x.component, sum(x.taxable)::float8 as "taxablePaise", sum(x.tax)::float8 as "taxPaise" from (
+    select t.rate_bp, t.component, t.taxable_paise as taxable, t.tax_paise as tax from pos_bill_taxes t join pos_bills b on b.id = t.bill_id
+      where b.business_date between ${d.from}::date and ${d.to}::date and (${d.registerId ?? null}::uuid is null or b.register_id = ${d.registerId ?? null}::uuid)
+    union all
+    select t.rate_bp, t.component, -t.taxable_paise, -t.tax_paise from pos_credit_taxes t join pos_credit_notes c on c.id = t.credit_id
+      where c.business_date between ${d.from}::date and ${d.to}::date and (${d.registerId ?? null}::uuid is null or c.register_id = ${d.registerId ?? null}::uuid)
+  ) x group by 1, 2 order by 1, 2`))
+
+export const discountsReport = (actor: Actor, input: unknown) => report(actor, input, async (tx, d) => {
+  const reg = d.registerId ?? null
+  const discounts = await rows(tx, sql`select coalesce(o.discount_kind, 'none') as kind, count(*)::int as bills, sum(b.discount_paise)::float8 as "discountPaise"
+    from pos_bills b join pos_orders o on o.id = b.order_id where b.discount_paise > 0 and b.business_date between ${d.from}::date and ${d.to}::date and (${reg}::uuid is null or b.register_id = ${reg}::uuid) group by 1 order by 1`)
+  const refunds = await rows(tx, sql`select r.method, count(*)::int as count, sum(r.amount_paise)::float8 as "amountPaise" from pos_refunds r join pos_credit_notes c on c.id = r.credit_id
+    where c.business_date between ${d.from}::date and ${d.to}::date and (${reg}::uuid is null or c.register_id = ${reg}::uuid) group by 1 order by 1`)
+  return { discounts, refunds }
+})
+
+export async function pendingPostingReport(actor: Actor) {
+  return run(actor, z.object({}), {}, async (tx) => {
+    await need(tx, actor, 'read')
+    return rows(tx, sql`select id, source_kind as "sourceKind", status, exception_code as "exceptionCode", attempts, extract(epoch from now() - created_at)::int as "ageSeconds" from pos_postings where status <> 'posted' order by created_at, id`)
+  })
+}
+
+export async function seriesReport(actor: Actor, input: unknown = {}) {
+  return run(actor, seriesSchema, input ?? {}, async (tx, d) => {
+    const { outlet } = await need(tx, actor, 'read')
+    const counters = await rows<{ registerId: string; register: string; series: string; scope: string; last: number }>(tx, sql`
+      select c.counter_key as "registerId", r.code as register, c.series, c.scope, c.last_value as last from pos_series_counters c join pos_registers r on r.id = c.counter_key
+      where c.series in ('bill', 'credit') and (${d.registerId ?? null}::uuid is null or c.counter_key = ${d.registerId ?? null}::uuid) order by r.code, c.series, c.scope`)
+    const out = []
+    for (const c of counters) {
+      const gaps = await rows<{ g: number }>(tx, sql`select pos_series_gaps as g from pos_series_gaps(${outlet.id}::uuid, ${c.series}, ${c.scope}, ${c.registerId}::uuid)`)
+      out.push({ ...c, gaps: gaps.map((g) => Number(g.g)) })
+    }
+    return out
+  })
+}
+
+export const loyaltyReport = (actor: Actor, input: unknown) => report(actor, input, async (tx, d) => {
+  const sums = await rows<{ kind: string; points: number }>(tx, sql`select kind, sum(points)::int as points from pos_loyalty_ledger
+    where (created_at at time zone coalesce((select time_zone from finance_settings limit 1), 'Asia/Kolkata'))::date
+      between ${d.from}::date and ${d.to}::date group by 1`)
+  const by = (k: string) => Number(sums.find((s) => s.kind === k)?.points ?? 0)
+  const tot = (await rows<{ outstanding: number; guests: number }>(tx, sql`select coalesce(sum(b), 0)::int as outstanding, count(*) filter (where b > 0)::int as guests from (select sum(points) as b from pos_loyalty_ledger group by guest_id) x`))[0]!
+  return { earned: by('earn'), redeemed: -by('redeem'), expired: -by('expire'), reversed: -by('reverse_earn'), restored: by('restore_redeem'), outstandingPoints: Number(tot.outstanding), guestsWithBalance: Number(tot.guests) }
+})

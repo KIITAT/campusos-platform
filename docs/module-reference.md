@@ -16,27 +16,28 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Ceremonies](#ceremonies) | 0.25.0 | 6 | 23 | academic |
 | [Charts](#charts) | 0.1.0 | 2 | 0 | None |
 | [Chat](#chat) | 0.1.0 | 1 | 16 | notices |
-| [Sales CRM](#crm) | 0.20.0 | 4 | 32 | finance, notices |
+| [Sales CRM](#crm) | 0.21.0 | 4 | 32 | finance, notices |
 | [Documents](#documents) | 0.1.0 | 1 | 8 | None |
 | [Enrollment](#enrollment) | 0.16.0 | 3 | 9 | academic |
-| [Examinations & Grading](#examinations) | 0.48.0 | 11 | 44 | academic, notices |
+| [Examinations & Grading](#examinations) | 0.49.0 | 11 | 44 | academic, notices |
 | [Feedback](#feedback) | 0.18.0 | 8 | 19 | academic |
-| [Fees & Finance](#fees) | 0.45.0 | 14 | 56 | academic, finance, notices |
-| [Finance & Books](#finance) | 0.28.0 | 92 | 209 | None |
+| [Fees & Finance](#fees) | 0.46.0 | 14 | 56 | academic, finance, notices |
+| [Finance & Books](#finance) | 0.29.0 | 92 | 209 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.5.0 | 2 | 7 | None |
-| [Hostel](#hostel) | 0.33.0 | 16 | 81 | academic, notices |
-| [HR & Payroll](#hr) | 0.39.0 | 18 | 134 | finance, notices |
-| [Library](#library) | 0.33.0 | 7 | 26 | academic, notices |
-| [Mentoring](#mentoring) | 0.50.0 | 6 | 19 | academic, notices |
+| [Hostel](#hostel) | 0.34.0 | 16 | 81 | academic, notices |
+| [HR & Payroll](#hr) | 0.40.0 | 18 | 134 | finance, notices |
+| [Library](#library) | 0.34.0 | 7 | 26 | academic, notices |
+| [Mentoring](#mentoring) | 0.51.0 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.25.0 | 4 | 14 | academic |
-| [Parent Portal](#parents) | 0.50.0 | 4 | 13 | academic |
+| [Parent Portal](#parents) | 0.51.0 | 4 | 13 | academic |
 | [Placement](#placement) | 0.22.0 | 8 | 15 | academic, notices |
-| [Projects and timesheets](#projects) | 0.9.0 | 6 | 27 | finance |
+| [Restaurant POS](#pos) | 0.1.0 | 10 | 72 | finance |
+| [Projects and timesheets](#projects) | 0.10.0 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.18.0 | 7 | 22 | academic |
 | [Reports](#reports) | 0.13.0 | 5 | 10 | notices |
 | [Skills](#skills) | 0.6.0 | 5 | 12 | None |
 | [Timetable](#timetable) | 0.22.0 | 12 | 42 | academic |
-| [Transport](#transport) | 0.19.0 | 4 | 14 | None |
+| [Transport](#transport) | 0.20.0 | 4 | 14 | None |
 
 <a id="academic"></a>
 ## Academic Core
@@ -1601,6 +1602,111 @@ Source: `campusos-platform/packages/modules/placement/`.
 | `GET /api/v1/modules/placement/imports` | What this module can import from CSV, with each file’s columns | See runtime OpenAPI schema |
 | `GET /api/v1/modules/placement/imports/template` | A CSV template: the header and one example row (binary response) | `id` (query) |
 | `POST /api/v1/modules/placement/imports/run` | Check a CSV file, or with apply import it: all rows or none | `importId`, `file`, `csv`, `apply` |
+
+<a id="pos"></a>
+## Restaurant POS
+
+A restaurant till: menu with variants, modifiers and fixed combos, dine-in, takeaway and manual delivery orders, kitchen tickets, several registers with their own bill series, two-person approvals, cash count and close, guest loyalty, and tax invoices posted once to the books.
+
+Module roles: `institution_admin`, `super_admin`, `hod`, `faculty`, `accounts_staff`, `library_staff`, `hostel_staff`.
+Source: `campusos-platform/packages/modules/pos/`.
+
+### Screens
+
+| Path | Page | Roles |
+|---|---|---|
+| `/m/pos` | Today | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
+| `/m/pos/till` | Till | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
+| `/m/pos/setup` | POS setup | institution_admin, super_admin |
+| `/m/pos/menu` | Menu | institution_admin, super_admin |
+| `/m/pos/orders` | Orders and kitchen | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
+| `/m/pos/bills` | Bills | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
+| `/m/pos/session` | Register | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
+| `/m/pos/approvals` | Approvals | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
+| `/m/pos/postings` | Posting queue | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
+| `/m/pos/reports` | POS reports | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
+
+### Operations
+
+| Method and path | Operation | Body fields / query parameters |
+|---|---|---|
+| `GET /api/v1/modules/pos/outlet` | The outlet, its registers and what the caller may do | See runtime OpenAPI schema |
+| `GET /api/v1/modules/pos/layout` | Floors, tables with occupancy, and kitchen stations | See runtime OpenAPI schema |
+| `GET /api/v1/modules/pos/menu` | The active menu with variants, modifier groups and combos | See runtime OpenAPI schema |
+| `GET /api/v1/modules/pos/menu/history` | Revision history of menu rows | `entity` (query), `id` (query) |
+| `GET /api/v1/modules/pos/staff` | Staff appointed at the outlet | See runtime OpenAPI schema |
+| `GET /api/v1/modules/pos/orders` | Open, held and paying orders | `status` (query), `registerId` (query) |
+| `GET /api/v1/modules/pos/order` | One order with its frozen lines | `id` (query) |
+| `GET /api/v1/modules/pos/kots` | Kitchen tickets | `status` (query), `sinceMinutes` (query) |
+| `GET /api/v1/modules/pos/bills` | Issued bills, newest first | `q` (query), `from` (query), `to` (query), `registerId` (query), `channel` (query), `before` (query) |
+| `GET /api/v1/modules/pos/bill` | One bill with lines, taxes, tenders and credit notes | `id` (query) |
+| `GET /api/v1/modules/pos/approvals` | Approval requests | `status` (query) |
+| `GET /api/v1/modules/pos/credits` | Credit notes and their refunds | `billId` (query) |
+| `GET /api/v1/modules/pos/session` | The caller's register session, with cash expectations hidden until the count | `registerId` (query) |
+| `GET /api/v1/modules/pos/session/summary` | A register session summary | `sessionId` (query) |
+| `GET /api/v1/modules/pos/rollup` | The outlet day across registers | `date` (query) |
+| `GET /api/v1/modules/pos/postings` | Postings to the books that are not done | `status` (query) |
+| `GET /api/v1/modules/pos/reports/sales` | Sales by day, channel and register, net of credits | `from` (query), `to` (query), `registerId` (query) |
+| `GET /api/v1/modules/pos/reports/items` | Net quantity and value by item | `from` (query), `to` (query), `registerId` (query) |
+| `GET /api/v1/modules/pos/reports/tenders` | Tenders by session and method, with cash variance | `from` (query), `to` (query), `registerId` (query) |
+| `GET /api/v1/modules/pos/reports/tax` | Tax by rate and component, net of credits | `from` (query), `to` (query), `registerId` (query) |
+| `GET /api/v1/modules/pos/reports/discounts` | Discounts and refunds | `from` (query), `to` (query), `registerId` (query) |
+| `GET /api/v1/modules/pos/reports/pending-posting` | Postings not yet in the books | See runtime OpenAPI schema |
+| `GET /api/v1/modules/pos/reports/series` | Number series and any gaps | `registerId` (query) |
+| `GET /api/v1/modules/pos/reports/loyalty` | Points earned, redeemed, expired and outstanding | `from` (query), `to` (query) |
+| `GET /api/v1/modules/pos/print/kot` | Print data for a kitchen ticket | `kotId` (query) |
+| `GET /api/v1/modules/pos/print/receipt` | Print data for a receipt, marked DUPLICATE after the first | `billId` (query) |
+| `GET /api/v1/modules/pos/print/estimate` | Print data for an order estimate (not a tax invoice) | `orderId` (query) |
+| `GET /api/v1/modules/pos/guest/lookup` | Find a guest by phone | `phone` (query) |
+| `GET /api/v1/modules/pos/guest/export` | Export one guest's data | `id` (query) |
+| `POST /api/v1/modules/pos/outlet/save` | Create or update the outlet | `id`, `name`, `code`, `address`, `fsaiNo`, `seriesPrefix`, `taxTemplateId`, `warehouseId`, `costCenter`, `cashAccountId`, `upiAccountId`, `cardAccountId`, `approvalThresholdPaise`, `maxDiscountBp`, `billFooter`, `taxProfile`, `loyaltyEnabled`, `earnPointsPer100Rupees`, `redeemValuePaise`, `minRedeemPoints`, `maxRedeemBp`, `pointsExpiryDays` |
+| `POST /api/v1/modules/pos/register/save` | Create or update a register | `registerId`, `code`, `name`, `seriesCode`, `active` |
+| `POST /api/v1/modules/pos/staff/appoint` | Appoint a cashier or manager | `userId`, `capability` |
+| `POST /api/v1/modules/pos/staff/remove` | Remove an appointment | `userId` |
+| `POST /api/v1/modules/pos/floor/save` | Create or update a floor | `id`, `name`, `position`, `active` |
+| `POST /api/v1/modules/pos/table/save` | Create or update a table | `id`, `floorId`, `code`, `seats`, `active` |
+| `POST /api/v1/modules/pos/station/save` | Create or update a kitchen station | `id`, `code`, `name`, `active` |
+| `POST /api/v1/modules/pos/item/save` | Create or update a menu item | `id`, `code`, `name`, `category`, `pricePaise`, `stationId`, `taxTemplateId`, `hsnSac`, `financeItemId`, `active`, `position` |
+| `POST /api/v1/modules/pos/variant/save` | Create or update an item variant | `id`, `itemId`, `name`, `pricePaise`, `financeItemId`, `active` |
+| `POST /api/v1/modules/pos/group/save` | Create or update a modifier group | `id`, `name`, `minSelect`, `maxSelect`, `active` |
+| `POST /api/v1/modules/pos/modifier/save` | Create or update a modifier | `id`, `groupId`, `name`, `deltaPaise`, `active` |
+| `POST /api/v1/modules/pos/item/groups` | Link modifier groups to an item | `itemId`, `groupIds` |
+| `POST /api/v1/modules/pos/combo/save` | Create or update a fixed combo | `id`, `code`, `name`, `pricePaise`, `active`, `components` |
+| `POST /api/v1/modules/pos/order/open` | Open an order | `channel`, `tableId`, `covers`, `guestName`, `guestPhone`, `guestAddress`, `promisedAt` |
+| `POST /api/v1/modules/pos/order/line/add` | Add an item or combo to an order | `orderId`, `expectedVersion`, `itemId`, `variantId`, `comboId`, `qty`, `modifierIds`, `note` |
+| `POST /api/v1/modules/pos/order/line/update` | Change an unsent line | `orderId`, `expectedVersion`, `lineId`, `qty`, `note` |
+| `POST /api/v1/modules/pos/order/line/remove` | Remove or cancel a line | `orderId`, `expectedVersion`, `lineId` |
+| `POST /api/v1/modules/pos/order/hold` | Hold an order | `orderId`, `expectedVersion` |
+| `POST /api/v1/modules/pos/order/reopen` | Reopen a held order | `orderId`, `expectedVersion` |
+| `POST /api/v1/modules/pos/order/transfer` | Move an order to a free table | `orderId`, `expectedVersion`, `tableId` |
+| `POST /api/v1/modules/pos/order/cancel` | Cancel an order | `orderId`, `expectedVersion`, `reason`, `approvalId` |
+| `POST /api/v1/modules/pos/order/discount` | Apply or clear the order discount | `orderId`, `expectedVersion`, `discountBp`, `approvalId` |
+| `POST /api/v1/modules/pos/order/delivery` | Set the delivery state or promised time | `orderId`, `expectedVersion`, `state`, `promisedAt` |
+| `POST /api/v1/modules/pos/order/guest` | Attach a guest by phone | `orderId`, `expectedVersion`, `phone`, `name`, `email` |
+| `POST /api/v1/modules/pos/order/loyalty` | Redeem points as a discount | `orderId`, `expectedVersion`, `points` |
+| `POST /api/v1/modules/pos/guest/consent` | Record or withdraw a consent | `guestId`, `purpose`, `granted` |
+| `POST /api/v1/modules/pos/guest/erase` | Erase a guest profile | `guestId`, `reason` |
+| `POST /api/v1/modules/pos/kot/send` | Send new and cancelled lines to the stations | `orderId`, `expectedVersion` |
+| `POST /api/v1/modules/pos/kot/status` | Move a kitchen ticket forward | `kotId`, `status` |
+| `POST /api/v1/modules/pos/checkout/begin` | Start taking payment for an order | `orderId`, `expectedVersion` |
+| `POST /api/v1/modules/pos/checkout/abandon` | Abandon a payment that was not taken | `checkoutId`, `reason` |
+| `POST /api/v1/modules/pos/bill/issue` | Issue the bill with its tenders | `orderId`, `expectedVersion`, `checkoutId`, `tenders` |
+| `POST /api/v1/modules/pos/approval/request` | Ask a manager to approve | `kind`, `targetId`, `reason`, `discountBp`, `lines` |
+| `POST /api/v1/modules/pos/approval/decide` | Approve or reject a request | `approvalId`, `decision`, `note` |
+| `POST /api/v1/modules/pos/credit/create` | Issue a credit note with its refund | `billId`, `lines`, `reason`, `approvalId`, `refundMethod`, `reference` |
+| `POST /api/v1/modules/pos/refund/settle` | Record the reference of a digital refund | `refundId`, `reference` |
+| `POST /api/v1/modules/pos/session/open` | Open a register | `registerId`, `openingFloatPaise` |
+| `POST /api/v1/modules/pos/session/cash` | Record cash in, out or a deposit | `sessionId`, `kind`, `amountPaise`, `reason` |
+| `POST /api/v1/modules/pos/session/count` | Count the drawer | `sessionId`, `countedCashPaise` |
+| `POST /api/v1/modules/pos/session/close` | Close a counted register | `sessionId`, `varianceReason` |
+| `POST /api/v1/modules/pos/tender/match` | Mark a digital tender matched or an exception | `tenderId`, `state`, `note` |
+| `POST /api/v1/modules/pos/posting/retry` | Try a posting to the books again | `postingId` |
+| `POST /api/v1/modules/pos/posting/retry-on-date` | Post on a chosen open date, with a reason | `postingId`, `date`, `reason` |
+
+### Background jobs
+
+- `pos.post-pending`: explicitly queued; roles institution_admin, super_admin.
+- `pos.expire-points`: daily scheduled; roles institution_admin, super_admin.
 
 <a id="projects"></a>
 ## Projects and timesheets

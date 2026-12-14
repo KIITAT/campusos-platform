@@ -225,6 +225,25 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   // The institution's own chart palette; names no person.
   charts_settings: 'exclude',
   documents_signatures: { only: ['id', 'document_id', 'signed_at', 'method', 'intent_version', 'sha256'] },
+  pos_staff: 'export',
+  pos_guests: 'export',
+  pos_loyalty_ledger: { only: ['id', 'kind', 'points', 'created_at'] },
+  pos_orders: { only: ['id', 'channel', 'status', 'business_date', 'created_at'] },
+  pos_bills: { only: ['id', 'number', 'business_date', 'issued_at', 'total_paise'] },
+  pos_credit_notes: { only: ['id', 'number', 'business_date', 'total_paise'] },
+  pos_sessions: { only: ['id', 'opened_at', 'closed_at', 'status'] },
+  pos_cash_movements: { only: ['id', 'kind', 'amount_paise', 'at'] },
+  pos_approvals: { only: ['id', 'kind', 'status', 'requested_at', 'decided_at'] },
+  pos_tenders: 'exclude',
+  pos_refunds: 'exclude',
+  pos_kots: 'exclude',
+  pos_order_lines: 'exclude',
+  pos_checkouts: 'exclude',
+  pos_menu_history: 'exclude',
+  pos_prints: 'exclude',
+  pos_receipt_emails: 'exclude',
+  pos_idempotency_keys: 'exclude',
+  pos_postings: 'exclude',
 
   // chat (P2-28a): message text is disclosed only through the chat routes and the safeguarding export
   chat_settings: 'exclude',
@@ -399,6 +418,7 @@ export function retentionBasis(table: string): string {
   if (table.startsWith('hr_')) {
     return 'an employment and payroll record, kept for the period labour and tax law requires'
   }
+  if (table.startsWith('pos_')) return 'a sales and cash record, kept for the period tax and accounting law requires'
   if (table.startsWith('documents_')) {
     return 'signed file evidence retained to its documented purpose or legal-obligation deadline'
   }

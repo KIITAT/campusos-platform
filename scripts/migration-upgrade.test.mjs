@@ -81,6 +81,7 @@ const NEW_FILES = new Set([
   'projects/0000_projects.sql',
   'reports/0000_reports.sql',
   'finance/0018_reporting.sql',
+  'finance/0021_pos_credit_settlement.sql',
   'fees/0008_reporting.sql',
   'fees/0009_void_bounce_receipts.sql',
   'fees/0010_upi_cheques_statement.sql',
@@ -111,6 +112,7 @@ const NEW_FILES = new Set([
   'finance/0020_workflow.sql',
   'hr/0020_workflow.sql',
   'chat/0000_chat.sql',
+  'pos/0000_restaurant_pos.sql',
 ])
 const NEW_CORE_FROM = 5
 
