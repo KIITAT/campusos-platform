@@ -34,7 +34,8 @@
     "waiting-overdue-customers",
     "waiting-recurring",
     "waiting-reorder",
-    "waiting-store-requests"
+    "waiting-store-requests",
+    "work-queues"
   ],
   "hostel": [
     "beds-by-block"

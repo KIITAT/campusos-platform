@@ -2,8 +2,11 @@ import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { like, sql } from 'drizzle-orm'
-import { authDb, institutions, users } from '@campusos/db'
-import { incomeAndExpenditure, postEntry, reverseEntry, trialBalanceReport, type Actor } from './api'
+import { authDb, institutions, users, withTenant, withTenantBatch } from '@campusos/db'
+import {
+  closePeriod, createFund, dashboard, fiscalBounds, incomeAndExpenditure, localToday, postEntry, reverseEntry,
+  trialBalanceReport, updateSettings, type Actor,
+} from './api'
 
 /**
  * The daily balances the journal keeps (P1-10b, REL-03).
@@ -242,4 +245,128 @@ test('the trial balance is the journal\'s (REL-03)', async () => {
   const sumOf = (type: string, side: 'pd' | 'pc') => inc.filter((o) => o.type === type).reduce((s, o) => s + Number(o[side]), 0)
   assert.equal(ie.incomePaise, sumOf('income', 'pc') - sumOf('income', 'pd'))
   assert.equal(ie.expensePaise, sumOf('expense', 'pd') - sumOf('expense', 'pc'))
+})
+
+test('finance dashboard matches the journal across funds, reversals and a locked period (NEW-678)', async () => {
+  const b = await books()
+  const other = await books()
+  const on = await withTenant(b.id, (tx) => localToday(tx, b.id))
+  const fiscalYearStartMonth = (Number(on.slice(5, 7)) + 9) % 12 + 1
+  await updateSettings(b.admin, { fiscalYearStartMonth })
+  const start = fiscalBounds(fiscalYearStartMonth, on).startsOn
+  const shiftDay = (date: string, days: number) => {
+    const shifted = new Date(`${date}T00:00:00Z`)
+    shifted.setUTCDate(shifted.getUTCDate() + days)
+    return shifted.toISOString().slice(0, 10)
+  }
+  const previous = shiftDay(start, -1)
+  const tomorrow = shiftDay(on, 1)
+  const middleDate = new Date(`${start}T00:00:00Z`)
+  middleDate.setUTCMonth(middleDate.getUTCMonth() + 1)
+  const middle = middleDate.toISOString().slice(0, 10)
+  const fundA = await createFund(b.admin, { code: 'DASH-A', name: 'Dashboard A', kind: 'unrestricted' })
+  const fundB = await createFund(b.admin, { code: 'DASH-B', name: 'Dashboard B', kind: 'unrestricted' })
+  const north = { fundId: fundA.id, costCenter: 'North' }
+  const south = { fundId: fundB.id, costCenter: 'South' }
+  const post = (
+    postingDate: string, debit: string, credit: string, paise: number,
+    dimensions?: { fundId: string; costCenter: string }, sourceRef?: string,
+  ) => entry(b, {
+    postingDate,
+    ...(sourceRef ? { sourceRef } : {}),
+    lines: [
+      { purpose: debit, debitPaise: paise, ...dimensions },
+      { purpose: credit, creditPaise: paise, ...dimensions },
+    ],
+  })
+
+  await post(previous, 'cash', 'fee_income', 10_000)
+  await post(start, 'cash', 'fee_income', 1_200, north)
+  await post(start, 'bank', 'fee_income', 800, south)
+  const receipt = await post(start, 'bank', 'fee_income', 310)
+  const closing = await post(middle, 'fee_income', 'retained_surplus', 500, undefined, 'year-close:dash678')
+  await post(on, 'purchase_expense', 'bank', 250, south)
+  await post(on, 'bank', 'fee_income', 600)
+  await post(tomorrow, 'cash', 'fee_income', 900)
+
+  const [year, month] = start.split('-').map(Number)
+  assert.equal((await closePeriod(b.admin, { year, month })).status, 'closed')
+  await assert.rejects(post(start, 'cash', 'fee_income', 100), { status: 409, code: 'period_closed' })
+  for (const { id: entryId } of [receipt, closing]) {
+    await reverseEntry(b.admin, { entryId, reason: 'dashboard test reversal' })
+  }
+  await entry(other, {
+    postingDate: on,
+    lines: [{ purpose: 'cash', debitPaise: 77 }, { purpose: 'fee_income', creditPaise: 77 }],
+  })
+
+  // The pre-change aggregates, run as the same tenant-scoped application role.
+  const notClosing = sql`e.source_ref not like 'year-close:%'
+    and not exists (select 1 from finance_journal_entries c where c.id = e.reversal_of and c.source_ref like 'year-close:%')`
+  const oracle = await withTenant(b.id, async (tx) => {
+    const res = await tx.execute<{ cash: string; income: string; expense: string }>(sql`
+      select
+        coalesce(sum(l.debit_paise - l.credit_paise) filter (where a.subtype in ('cash', 'bank') or a.purpose in ('cash', 'bank')), 0)::bigint as cash,
+        coalesce(sum(l.credit_paise - l.debit_paise) filter (where a.type = 'income' and e.posting_date >= ${start}::date and ${notClosing}), 0)::bigint as income,
+        coalesce(sum(l.debit_paise - l.credit_paise) filter (where a.type = 'expense' and e.posting_date >= ${start}::date and ${notClosing}), 0)::bigint as expense
+        from finance_journal_lines l
+        join finance_journal_entries e on e.id = l.entry_id
+        join finance_accounts a on a.id = l.account_id
+       where e.posting_date <= ${on}::date`)
+    const months = await tx.execute<{ month: string; income: string; expense: string }>(sql`
+      select to_char(date_trunc('month', e.posting_date), 'YYYY-MM') as month,
+             coalesce(sum(l.credit_paise - l.debit_paise) filter (where a.type = 'income'), 0)::bigint as income,
+             coalesce(sum(l.debit_paise - l.credit_paise) filter (where a.type = 'expense'), 0)::bigint as expense
+        from finance_journal_lines l
+        join finance_journal_entries e on e.id = l.entry_id
+        join finance_accounts a on a.id = l.account_id
+       where e.posting_date between ${start}::date and ${on}::date and a.type in ('income', 'expense') and ${notClosing}
+       group by 1 order by 1`)
+    const { cash, income, expense } = res.rows[0]!
+    return {
+      totals: [Number(cash), Number(income), Number(expense), Number(income) - Number(expense)],
+      months: months.rows.map((m) => ({ month: m.month, incomePaise: Number(m.income), expensePaise: Number(m.expense) })),
+    }
+  })
+
+  const actual = await dashboard(b.staff)
+  assert.equal(actual.on, on, 'rerun if the fixture crossed tenant-local midnight')
+  const totals = [actual.cashPaise, actual.incomePaise, actual.expensePaise, actual.surplusPaise]
+  assert.deepEqual(totals, oracle.totals)
+  assert.deepEqual(actual.months, oracle.months)
+  assert.deepEqual(totals, [12_350, 2_600, 250, 2_350])
+  assert.deepEqual(actual.months, [
+    { month: start.slice(0, 7), incomePaise: 2_310, expensePaise: 0 },
+    { month: on.slice(0, 7), incomePaise: 290, expensePaise: 250 },
+  ])
+  assert.equal((await dashboard(other.staff)).cashPaise, 77)
+  assert.deepEqual(await drift(b.id), [])
+  await assert.rejects(dashboard({ ...b.staff, role: 'faculty' }), {
+    status: 403, code: 'forbidden', message: 'not permitted',
+  })
+})
+
+test('finance dashboard needs neither journal table and an empty tenant returns zero (NEW-678)', async () => {
+  const b = await books()
+  const owner = await authDb.$client.connect()
+  try {
+    await owner.query('BEGIN')
+    await owner.query('LOCK TABLE finance_journal_lines, finance_journal_entries IN ACCESS EXCLUSIVE MODE')
+    const data = await withTenantBatch(b.id, () => withTenant(b.id, async (tx) => {
+      await tx.execute(sql`SET LOCAL lock_timeout = '500ms'`)
+      return dashboard(b.staff)
+    }))
+    assert.deepEqual([data.cashPaise, data.incomePaise, data.expensePaise, data.surplusPaise], [0, 0, 0, 0])
+    assert.deepEqual(data.months, [])
+    assert.deepEqual(data.counts, {
+      draft_invoices: 0, overdue_sales: 0, bills_due: 0, unmatched: 0, requests: 0, depreciation_due: 0,
+      reorder: 0, recurring_due: 0,
+    })
+  } finally {
+    try {
+      await owner.query('ROLLBACK')
+    } finally {
+      owner.release()
+    }
+  }
 })

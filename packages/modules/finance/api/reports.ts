@@ -711,13 +711,15 @@ export async function dashboard(actor: Actor) {
     const fy = await fyOf(tx, tenant, on)
     const res = await tx.execute(sql`
       select
-        coalesce(sum(l.debit_paise - l.credit_paise) filter (where a.subtype in ('cash', 'bank') or a.purpose in ('cash', 'bank')), 0)::bigint as cash,
-        coalesce(sum(l.credit_paise - l.debit_paise) filter (where a.type = 'income' and e.posting_date >= ${fy.startsOn}::date and ${NOT_CLOSING}), 0)::bigint as income,
-        coalesce(sum(l.debit_paise - l.credit_paise) filter (where a.type = 'expense' and e.posting_date >= ${fy.startsOn}::date and ${NOT_CLOSING}), 0)::bigint as expense
-        from finance_journal_lines l
-        join finance_journal_entries e on e.id = l.entry_id
-        join finance_accounts a on a.id = l.account_id
-       where e.posting_date <= ${on}::date`)
+        coalesce(sum(b.debit_paise - b.credit_paise) filter
+          (where a.subtype in ('cash', 'bank') or a.purpose in ('cash', 'bank')), 0)::bigint as cash,
+        coalesce(sum(b.credit_paise - b.debit_paise) filter
+          (where a.type = 'income' and b.posting_date >= ${fy.startsOn}::date and not b.closing), 0)::bigint as income,
+        coalesce(sum(b.debit_paise - b.credit_paise) filter
+          (where a.type = 'expense' and b.posting_date >= ${fy.startsOn}::date and not b.closing), 0)::bigint as expense
+        from finance_daily_balances b
+        join finance_accounts a on a.id = b.account_id and a.institution_id = b.institution_id
+       where b.institution_id = ${tenant}::uuid and b.posting_date <= ${on}::date`)
     const owed = await tx.execute(sql`
       select coalesce(sum(amount_paise) filter (where side = 'receivable'), 0)::bigint as receivable,
              coalesce(sum(amount_paise) filter (where side = 'payable'), 0)::bigint as payable
@@ -740,13 +742,13 @@ export async function dashboard(actor: Actor) {
             group by i.id having coalesce(sum(b.qty_milli), 0) <= max(i.reorder_level_milli)) x)::int as reorder,
         (select count(*) from finance_recurring where stopped_at is null and next_on <= ${on}::date)::int as recurring_due`)
     const months = await tx.execute(sql`
-      select to_char(date_trunc('month', e.posting_date), 'YYYY-MM') as month,
-             coalesce(sum(l.credit_paise - l.debit_paise) filter (where a.type = 'income'), 0)::bigint as income,
-             coalesce(sum(l.debit_paise - l.credit_paise) filter (where a.type = 'expense'), 0)::bigint as expense
-        from finance_journal_lines l
-        join finance_journal_entries e on e.id = l.entry_id
-        join finance_accounts a on a.id = l.account_id
-       where e.posting_date between ${fy.startsOn}::date and ${on}::date and a.type in ('income', 'expense') and ${NOT_CLOSING}
+      select to_char(date_trunc('month', b.posting_date), 'YYYY-MM') as month,
+             coalesce(sum(b.credit_paise - b.debit_paise) filter (where a.type = 'income'), 0)::bigint as income,
+             coalesce(sum(b.debit_paise - b.credit_paise) filter (where a.type = 'expense'), 0)::bigint as expense
+        from finance_daily_balances b
+        join finance_accounts a on a.id = b.account_id and a.institution_id = b.institution_id
+       where b.institution_id = ${tenant}::uuid and b.posting_date between ${fy.startsOn}::date and ${on}::date
+         and a.type in ('income', 'expense') and not b.closing
        group by 1 order by 1`)
     const r = res.rows[0] as { cash: number; income: number; expense: number }
     const o = owed.rows[0] as { receivable: number; payable: number }

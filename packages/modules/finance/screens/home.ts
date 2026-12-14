@@ -3,6 +3,19 @@ import { formatPaise } from '@campusos/money'
 import { dashboard, sodStatus } from '../api'
 import { as, OFFICE, STAFF } from './kit'
 
+const QUEUES = [
+  ['draft_invoices', 'Draft invoices'],
+  ['overdue_sales', 'Overdue customers'],
+  ['bills_due', 'Bills due'],
+  ['unmatched', 'Bank lines'],
+  ['requests', 'Store requests'],
+  ['depreciation_due', 'Depreciation due'],
+] as const
+
+function workQueues(counts: Record<string, number>): { queue: string; count: number }[] {
+  return QUEUES.map(([key, queue]) => ({ queue, count: Number(counts[key] ?? 0) }))
+}
+
 /**
  * The way into the books: where the money is, what is owed each way, the
  * year so far, and the work waiting -- each a link to the place it is done.
@@ -15,7 +28,12 @@ export const homePages: PluginPage[] = [
     roles: [...OFFICE],
     async load(actor) {
       const d = await dashboard(as(actor))
-      return { ...d, ...Object.fromEntries(Object.entries(d.counts).map(([k, v]) => [k, String(v)])), singleOfficer: String((await sodStatus(as(actor))).enabled) }
+      return {
+        ...d,
+        p227_work_queues: workQueues(d.counts),
+        ...Object.fromEntries(Object.entries(d.counts).map(([k, v]) => [k, String(v)])),
+        singleOfficer: String((await sodStatus(as(actor))).enabled),
+      }
     },
     sections: (data) => {
       const n = (k: string) => Number(data[k] ?? 0)
@@ -54,6 +72,12 @@ export const homePages: PluginPage[] = [
             { id: 'waiting-recurring', label: 'Recurring invoices due', href: '/m/finance/recurring', count: String(n('recurring_due')), tone: tone('recurring_due') },
           ],
         },
+        ...(Array.isArray(data.p227_work_queues)
+          ? [{
+              kind: 'chart' as const, id: 'work-queues', title: 'Work waiting', type: 'bar' as const, rows: 'p227_work_queues',
+              x: 'queue', unit: 'number' as const, series: [{ key: 'count', label: 'Waiting' }], empty: 'No data for these filters.',
+            }]
+          : []),
         {
           kind: 'chart',
           id: 'income-expenditure',

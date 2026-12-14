@@ -22,14 +22,14 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Examinations & Grading](#examinations) | 0.49.0 | 11 | 44 | academic, notices |
 | [Feedback](#feedback) | 0.18.0 | 8 | 19 | academic |
 | [Fees & Finance](#fees) | 0.46.0 | 14 | 56 | academic, finance, notices |
-| [Finance & Books](#finance) | 0.29.0 | 92 | 209 | None |
+| [Finance & Books](#finance) | 0.30.0 | 92 | 209 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.5.0 | 2 | 7 | None |
-| [Hostel](#hostel) | 0.34.0 | 16 | 81 | academic, notices |
+| [Hostel](#hostel) | 0.35.0 | 16 | 81 | academic, notices |
 | [HR & Payroll](#hr) | 0.40.0 | 18 | 134 | finance, notices |
-| [Library](#library) | 0.34.0 | 7 | 26 | academic, notices |
-| [Mentoring](#mentoring) | 0.51.0 | 6 | 19 | academic, notices |
+| [Library](#library) | 0.35.0 | 7 | 26 | academic, notices |
+| [Mentoring](#mentoring) | 0.52.0 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.25.0 | 4 | 14 | academic |
-| [Parent Portal](#parents) | 0.51.0 | 4 | 13 | academic |
+| [Parent Portal](#parents) | 0.52.0 | 4 | 13 | academic |
 | [Placement](#placement) | 0.22.0 | 8 | 15 | academic, notices |
 | [Restaurant POS](#pos) | 0.1.0 | 10 | 72 | finance |
 | [Projects and timesheets](#projects) | 0.10.0 | 6 | 27 | finance |
@@ -37,7 +37,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Reports](#reports) | 0.13.0 | 5 | 10 | notices |
 | [Skills](#skills) | 0.6.0 | 5 | 12 | None |
 | [Timetable](#timetable) | 0.22.0 | 12 | 42 | academic |
-| [Transport](#transport) | 0.20.0 | 4 | 14 | None |
+| [Transport](#transport) | 0.21.0 | 4 | 14 | None |
 
 <a id="academic"></a>
 ## Academic Core
