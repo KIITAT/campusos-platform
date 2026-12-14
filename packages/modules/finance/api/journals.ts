@@ -18,7 +18,8 @@ import { parseDecimal, toBase } from './numbers'
 import { accountFor, postWithin, reverseWithin } from './operations'
 import { unapplyAdvances } from './parties'
 import { approvalsFor, assertApproved, minorUnitsOf, nextNumber } from './setup'
-import { syncApproval, withdrawApproval } from './approvals'
+import { withdrawRequest } from '@campusos/db/workflow'
+import { syncApproval } from './approvals'
 import { checkOtherPerson } from './sod'
 import { refuseControlAccounts } from './subledgers'
 import { localToday, settingsWithin } from './years'
@@ -344,7 +345,7 @@ export async function deleteJournal(actor: Actor, input: unknown) {
   return withTenant(tenant, (tx) =>
     named(async () => {
       await tx.delete(journals).where(eq(journals.id, journalId))
-      await withdrawApproval(tx, 'journal', journalId)
+      await withdrawRequest(tx, 'journal', journalId)
       return { notice: 'Draft deleted.', next: '/m/finance/vouchers' }
     }),
   )

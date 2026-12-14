@@ -419,6 +419,7 @@ export async function reopenFiscalYear(actor: Actor, input: unknown) {
         entity: 'finance_fiscal_years',
         entityId: fy.id,
         reason,
+        detail: g.requestId ? { requestId: g.requestId } : undefined,
       })
       if (g.requestId) await wf.markDone(tx, g.requestId)
       return { id: fy.id, notice: `${fy.label} is open again.` }

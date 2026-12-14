@@ -294,10 +294,10 @@ test('only a super admin can set up an audited delegation for someone else', asy
   assert.deepEqual((await auditRows(f, 'workflow.delegated')).rows.map((r) => r.entity_id), [id])
 
   const own = (await open(f, superAdmin!, { docType: 'test_must' }))!
-  assert.ok(!(await inst(f, (tx) => wf.eligiblePeople(tx, f.id, own, 1))).includes(f.teacher.id))
+  assert.ok(!(await inst(f, (tx) => wf.eligiblePeople(tx, own, 1))).includes(f.teacher.id))
   await assert.rejects(decide(f, f.teacher, own.id, 'approved'), codeIs('forbidden', 403))
   const unrelated = (await open(f, f.clerk, { docType: 'test_must' }))!
-  assert.ok((await inst(f, (tx) => wf.eligiblePeople(tx, f.id, unrelated, 1))).includes(f.teacher.id))
+  assert.ok((await inst(f, (tx) => wf.eligiblePeople(tx, unrelated, 1))).includes(f.teacher.id))
   assert.equal((await decide(f, f.teacher, unrelated.id, 'approved')).status, 'approved')
 })
 
@@ -309,7 +309,7 @@ test('a delegate only inherits step matches and cannot decide for the requester'
   }))
   await rule(f, [step('role', 'hod')])
   const hodStep = (await open(f, f.clerk))!
-  assert.ok(!(await inst(f, (tx) => wf.eligiblePeople(tx, f.id, hodStep, 1))).includes(f.teacher.id))
+  assert.ok(!(await inst(f, (tx) => wf.eligiblePeople(tx, hodStep, 1))).includes(f.teacher.id))
   await assert.rejects(decide(f, f.teacher, hodStep.id, 'approved'), codeIs('forbidden', 403))
   const own = (await open(f, f.admin, { docType: 'test_must' }))!
   await withSelfCheck('test_must', true, async () => {
@@ -372,15 +372,17 @@ test('concurrent first calls to gate return the same approval request', async ()
   const f = await fixture()
   await rule(f, [step('role', 'hod')])
   const input = { docType: 'test_doc', docId: 'first-gate', amountPaise: 100, payload: { amount: 100 }, title: 'A gated act', link: '/m/fees' }
-  const opened = Promise.withResolvers<void>()
-  const release = Promise.withResolvers<void>()
+  let markOpened!: () => void
+  const opened = new Promise<void>((resolve) => { markOpened = resolve })
+  let release!: () => void
+  const held = new Promise<void>((resolve) => { release = resolve })
   const first = inst(f, async (tx) => {
     const result = await wf.gate(tx, f.id, f.clerk, input)
-    opened.resolve()
-    await release.promise
+    markOpened()
+    await held
     return result
   })
-  await Promise.race([opened.promise, first])
+  await Promise.race([opened, first])
   const both = Promise.allSettled([first, inst(f, (tx) => wf.gate(tx, f.id, f.hod, input))])
   try {
     let blocked = false
@@ -394,7 +396,7 @@ test('concurrent first calls to gate return the same approval request', async ()
     }
     assert.ok(blocked, 'the second caller must wait for the first transaction')
   } finally {
-    release.resolve()
+    release()
   }
   const result = await first
   assert.equal(result.go, false)
@@ -489,6 +491,11 @@ test('the inbox queries once and applies its cap to the viewer’s own rows', as
   assert.equal(list.inbox.length, 500)
   assert.ok(list.inbox.every((r) => r.docType === 'test_must'))
   assert.equal(list.queries, 1)
+  const { rows: [afterCap] } = await authDb.execute<{ id: string }>(sql`
+    select id from workflow_requests where institution_id = ${f.id} and doc_type = 'test_must'
+     order by step_since, id offset 500 limit 1`)
+  assert.equal((await inst(f, (tx) => wf.inbox(tx, f.id, f.clerk, afterCap!.id)))[0]?.requestId, afterCap!.id)
+  assert.deepEqual(await inst(f, (tx) => wf.inbox(tx, f.id, f.hod, afterCap!.id)), [])
 })
 
 test('a self-approved request returns to the queue when the mode is off and can be spent when it is back on', async () => {
@@ -516,12 +523,12 @@ test('eligible people', async () => {
   await rule(f, [step('role', 'hod')])
   const r1 = (await open(f, f.clerk))!
   const who = (xs: Who[]) => sorted(xs.map((x) => x.id))
-  assert.deepEqual(await inst(f, (tx) => wf.eligiblePeople(tx, f.id, r1, 1)), who([f.admin, f.admin2, f.hod]))
+  assert.deepEqual(await inst(f, (tx) => wf.eligiblePeople(tx, r1, 1)), who([f.admin, f.admin2, f.hod]))
   const day = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10)
   await inst(f, (tx) => wf.delegate(tx, f.id, f.hod, { delegateId: f.teacher.id, startsOn: day, endsOn: day, reason: 'away for the day today' }))
-  assert.deepEqual(await inst(f, (tx) => wf.eligiblePeople(tx, f.id, r1, 1)), who([f.admin, f.admin2, f.hod, f.teacher]))
+  assert.deepEqual(await inst(f, (tx) => wf.eligiblePeople(tx, r1, 1)), who([f.admin, f.admin2, f.hod, f.teacher]))
   await authDb.execute(sql`update users set erased_at = now() where id = ${f.admin2.id}`)
-  assert.deepEqual(await inst(f, (tx) => wf.eligiblePeople(tx, f.id, r1, 1)), who([f.admin, f.hod, f.teacher]))
+  assert.deepEqual(await inst(f, (tx) => wf.eligiblePeople(tx, r1, 1)), who([f.admin, f.hod, f.teacher]))
 })
 
 test('due queries', async () => {

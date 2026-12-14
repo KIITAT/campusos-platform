@@ -62,7 +62,10 @@ export async function decide(actor: Actor, input: unknown) {
 
 /** One request this person may decide, for its page. */
 export async function inboxRow(actor: Actor, requestId: string) {
-  return (await inbox(actor)).find((r) => r.requestId === requestId) ?? null
+  const t = tenant(actor)
+  if (!z.uuid().safeParse(requestId).success) return null
+  const [row] = await withTenant(t, (tx) => wf.inbox(tx, t, actor, requestId))
+  return row ?? null
 }
 
 export async function rules(actor: Actor) {
@@ -129,7 +132,10 @@ export async function delegate(actor: Actor, input: unknown) {
   const t = tenant(actor)
   const data = delegateSchema.parse(input)
   return withTenant(t, async (tx) => {
-    const made = await wf.delegate(tx, t, actor, data)
+    const [user] = (await tx.execute<{ id: string }>(sql`
+      select id from users where id = ${data.delegateId} or lower(email) = lower(${data.delegateId})
+       order by (id = ${data.delegateId}) desc, id limit 1`)).rows
+    const made = await wf.delegate(tx, t, actor, { ...data, delegateId: user?.id ?? data.delegateId })
     return { id: made.id, notice: 'Delegated.' }
   })
 }
@@ -145,7 +151,7 @@ export async function revokeDelegation(actor: Actor, input: unknown) {
 
 /** Staff to choose from, for the forms: name and role only. */
 export async function staffChoices(actor: Actor) {
-  const t = tenant(actor)
+  const t = tenant(actor, ADMIN)
   const roles = sql.join(wf.STAFF_ROLES.map((r) => sql`${r}`), sql`, `)
   return withTenant(t, async (tx) =>
     (await tx.execute<{ id: string; name: string | null; role: string }>(sql`

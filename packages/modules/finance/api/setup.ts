@@ -17,6 +17,7 @@ import {
   FinanceError,
   hasCapability,
   named,
+  refusal,
   requireConfigure,
   requireOperate,
   requireRead,
@@ -583,13 +584,10 @@ export async function decide(
   try {
     await wf.decide(tx, institutionId, actor, { requestId: req!.id, decision, note })
   } catch (e) {
-    if (e instanceof wf.WorkflowError) {
-      if (e.code === 'separation_of_duties') {
-        throw new FinanceError(403, 'separation_of_duties', 'you made this document, so someone else must approve it')
-      }
-      throw new FinanceError(e.status, e.code, e.message)
+    if (e instanceof wf.WorkflowError && e.code === 'separation_of_duties') {
+      throw new FinanceError(403, 'separation_of_duties', 'you made this document, so someone else must approve it')
     }
-    throw e
+    throw refusal(e)
   }
 }
 

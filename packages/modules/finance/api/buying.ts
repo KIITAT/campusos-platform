@@ -31,7 +31,8 @@ import {
 } from './core'
 import { formatDecimal, formatQty, parseDecimal, parseQty } from './numbers'
 import { approvalsFor, assertApproved, minorUnitsOf, nextNumber } from './setup'
-import { syncApproval, withdrawApproval } from './approvals'
+import { withdrawRequest } from '@campusos/db/workflow'
+import { syncApproval } from './approvals'
 import { createStockEntry } from './stock'
 import { saveOrderWithin } from './trade'
 import { localToday, settingsWithin } from './years'
@@ -169,7 +170,7 @@ export async function cancelMaterialRequest(actor: Actor, input: unknown) {
       const [r] = await tx.select().from(materialRequests).where(eq(materialRequests.id, data.requestId))
       if (!r) throw new FinanceError(404, 'no_such_request', 'no such request')
       if (r.requestedBy !== actor.id && !canOperate(actor.role)) throw new FinanceError(403, 'forbidden', 'that request is somebody else’s')
-      await withdrawApproval(tx, 'material_request', r.id)
+      await withdrawRequest(tx, 'material_request', r.id)
       await cancelDocument(tx, materialRequests, r.id, { institutionId: tenant, actorId: actor.id, actorEmail: actor.email, moduleId: MODULE, reason: data.reason })
       return { notice: `${r.number} withdrawn.` }
     }),

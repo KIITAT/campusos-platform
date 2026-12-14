@@ -23,7 +23,7 @@ export async function tick(tx: Tx): Promise<{ notified: number; escalated: numbe
   let closed = 0
 
   for (const req of await wf.dueForNotice(tx)) {
-    const people = await wf.eligiblePeople(tx, inst, req, req.step)
+    const people = await wf.eligiblePeople(tx, req, req.step)
     const of = req.amountPaise > 0 ? ` of ${formatPaise(req.amountPaise)}` : ''
     if (people.length > 0) {
       await notify(tx, inst, {
@@ -51,10 +51,11 @@ export async function tick(tx: Tx): Promise<{ notified: number; escalated: numbe
 
   for (const req of await wf.closedUnnoticed(tx)) {
     const label = await labelOf(req.docType)
+    const refused = req.status === 'rejected'
     await notify(tx, inst, {
       userIds: [req.creatorId], moduleId: 'approvals', link: req.link,
-      title: req.status === 'approved' ? 'Approved' : 'Refused',
-      body: req.status === 'approved' ? `${label} was approved.` : `${label} was refused. Open it to see why.`,
+      title: refused ? 'Refused' : 'Approved',
+      body: refused ? `${label} was refused. Open it to see why.` : `${label} was approved.`,
     })
     await wf.markClosedNotified(tx, req.id)
     closed++

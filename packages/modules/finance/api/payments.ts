@@ -28,7 +28,8 @@ import { parseDecimal, toBase } from './numbers'
 import { accountFor, postWithin, reverseWithin } from './operations'
 import { partyWithin, unapplyAdvances } from './parties'
 import { approvalsFor, assertApproved, minorUnitsOf, nextNumber, rateOn } from './setup'
-import { syncApproval, withdrawApproval } from './approvals'
+import { withdrawRequest } from '@campusos/db/workflow'
+import { syncApproval } from './approvals'
 import { inChallan } from './tds-returns'
 import { checkOtherPerson } from './sod'
 import { fiscalYearOf, localToday, settingsWithin } from './years'
@@ -510,7 +511,7 @@ export async function deletePayment(actor: Actor, input: unknown) {
   return withTenant(tenant, (tx) =>
     named(async () => {
       await tx.delete(payments).where(eq(payments.id, paymentId))
-      await withdrawApproval(tx, 'payment_pay', paymentId)
+      await withdrawRequest(tx, 'payment_pay', paymentId)
       return { notice: 'Draft deleted.', next: '/m/finance/payments' }
     }),
   )

@@ -568,9 +568,7 @@ export async function releasePayslip(actor: Actor, input: unknown) {
         payload: { payslipId: d.payslipId, paidOn: d.paidOn, paidFrom: d.paidFrom, reason: d.reason },
         title: `Held-back payslip ${slip.period.slice(0, 7)}`, link: '/m/hr/payroll/withheld',
       })
-      .catch((e: unknown) => {
-        throw e instanceof wf.WorkflowError ? new HrError(e.status, e.code, e.message) : e
-      })
+      .catch(workflowRefusal)
     if (!g.go) {
       return { id: slip.id, requested: true, requestId: g.requestId, notice: 'Release requested. It needs approval before it is paid.' }
     }
@@ -584,7 +582,7 @@ export async function releasePayslip(actor: Actor, input: unknown) {
       entity: 'hr_payslips',
       entityId: slip.id,
       reason: d.reason,
-      detail: { period: slip.period, netPaise: slip.netPaise },
+      detail: { period: slip.period, netPaise: slip.netPaise, ...(g.requestId ? { requestId: g.requestId } : {}) },
     })
     const [updated] = await tx
       .update(payslips)
@@ -603,9 +601,13 @@ export async function releasePayslip(actor: Actor, input: unknown) {
         ],
       })
     }
-    if (g.requestId) await wf.markDone(tx, g.requestId)
+    if (g.requestId) await wf.markDone(tx, g.requestId).catch(workflowRefusal)
     return updated!
   })
+}
+
+function workflowRefusal(e: unknown): never {
+  throw e instanceof wf.WorkflowError ? new HrError(e.status, e.code, e.message) : e
 }
 
 export async function listWithheld(actor: Actor) {

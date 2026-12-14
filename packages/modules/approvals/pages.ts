@@ -100,12 +100,14 @@ export const pages: PluginPage[] = [
   screen({
     path: '/delegations', title: 'Delegations', menu: 'Delegations', roles: [...STAFF],
     load: async (actor) => {
-      const [list, staff] = await Promise.all([delegations(actor), staffChoices(actor)])
+      const isAdmin = ADMIN.includes(actor.role)
+      const [list, staff] = await Promise.all([delegations(actor), isAdmin ? staffChoices(actor) : []])
       return {
         list: list.map((d) => ({ ...d, who: `${d.delegatorName ?? d.delegatorId} → ${d.delegateName ?? d.delegateId}`, state: d.active ? 'active' : d.revokedAt ? 'revoked' : 'not now' })),
         revocable: list.filter((d) => !d.revokedAt).map((d) => ({ value: d.id, label: `${d.delegatorName ?? d.delegatorId} → ${d.delegateName ?? d.delegateId} (${d.startsOn} to ${d.endsOn})` })),
         staff: staff.map((s) => ({ value: s.id, label: `${s.name ?? s.id} · ${s.role.replaceAll('_', ' ')}` })),
-        isAdmin: ADMIN.includes(actor.role),
+        isAdmin,
+        canDelegateForOthers: actor.role === 'super_admin',
       }
     },
     sections: (data) => [
@@ -119,8 +121,8 @@ export const pages: PluginPage[] = [
       ], 'No delegations.'),
       form('Revoke a delegation', '/delegations/revoke', [pick('id', 'Delegation', 'revocable')], STAFF),
       form('Delegate', '/delegations', [
-        ...(data.isAdmin ? [pick('delegatorId', 'On behalf of (leave empty for yourself)', 'staff', true)] : []),
-        pick('delegateId', 'Hand my approvals to', 'staff'),
+        ...(data.canDelegateForOthers ? [pick('delegatorId', 'On behalf of (leave empty for yourself)', 'staff', true)] : []),
+        data.isAdmin ? pick('delegateId', 'Hand my approvals to', 'staff') : field('delegateId', 'Colleague’s work email or staff ID', 'text'),
         field('startsOn', 'From', 'date'),
         field('endsOn', 'To', 'date'),
         field('reason', 'Why', 'text'),

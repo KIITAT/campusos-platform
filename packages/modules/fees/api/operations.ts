@@ -209,13 +209,8 @@ export async function listFeeItems(actor: Actor, termId?: string) {
 
 // --- waivers ---------------------------------------------------------------
 
-/** Ask the workflow engine first (P2-01); its refusals become the module's own. */
-export async function askFirst(tx: Parameters<typeof wf.gate>[0], tenant: string, actor: Actor, input: Parameters<typeof wf.gate>[3]) {
-  try {
-    return await wf.gate(tx, tenant, actor, input)
-  } catch (e) {
-    throw e instanceof wf.WorkflowError ? new FeeError(e.status, e.code, e.message) : e
-  }
+export function workflowRefusal(e: unknown): never {
+  throw e instanceof wf.WorkflowError ? new FeeError(e.status, e.code, e.message) : e
 }
 
 /** A scholarship or waiver, audited with its mandatory reason. */
@@ -262,11 +257,11 @@ export async function grantWaiver(actor: Actor, input: unknown): Promise<
     }
 
     // A rule can ask for another person's approval first (P2-01, decision 546).
-    const g = await askFirst(tx, tenant, actor, {
+    const g = await wf.gate(tx, tenant, actor, {
       docType: 'fee_waiver', docId: `${data.studentId}:${data.feeItemId}`, amountPaise: data.amount,
       payload: { studentId: data.studentId, feeItemId: data.feeItemId, amount: data.amount, reason: data.reason },
       title: `Fee waiver on ${item.label}`, link: '/m/fees/waivers',
-    })
+    }).catch(workflowRefusal)
     if (!g.go) {
       return { requested: true, requestId: g.requestId, notice: 'Waiver requested. It needs approval before it applies.' }
     }
@@ -313,6 +308,7 @@ export async function grantWaiver(actor: Actor, input: unknown): Promise<
         label: item.label,
         fromPaise: existing?.amountPaise ?? 0,
         toPaise: data.amount,
+        ...(g.requestId ? { requestId: g.requestId } : {}),
       },
     })
 
@@ -337,7 +333,7 @@ export async function grantWaiver(actor: Actor, input: unknown): Promise<
       await noteWaiver(tx, data.studentId, data.feeItemId, data.amount - (existing?.postedPaise ?? 0))
     }
 
-    if (g.requestId) await wf.markDone(tx, g.requestId)
+    if (g.requestId) await wf.markDone(tx, g.requestId).catch(workflowRefusal)
     return row!
   })
 }

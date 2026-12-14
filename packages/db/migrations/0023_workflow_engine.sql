@@ -7,7 +7,8 @@
 --   DROP TABLE workflow_decisions, workflow_requests, workflow_delegations,
 --              workflow_rule_steps, workflow_rules, workflow_doc_types;
 --   DROP FUNCTION campusos_workflow_in_set(text, text), campusos_workflow_sets(),
---                 campusos_workflow_kept(), campusos_workflow_decision_guard();
+--                 campusos_workflow_kept(), campusos_workflow_decision_guard(),
+--                 campusos_workflow_self_ok(uuid, text);
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'campusos_app') THEN
     RAISE EXCEPTION 'role campusos_app does not exist. Run docker/init.sql, or the web host''s migrate, first.';
@@ -29,11 +30,12 @@ CREATE TABLE workflow_rules (
   min_amount_paise bigint NOT NULL CONSTRAINT workflow_rule_amount CHECK (min_amount_paise >= 0),
   created_by text REFERENCES users(id),
   created_at timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT workflow_rules_step UNIQUE (institution_id, doc_type, min_amount_paise)
+  CONSTRAINT workflow_rules_step UNIQUE (institution_id, doc_type, min_amount_paise),
+  CONSTRAINT workflow_rules_tenant_id UNIQUE (institution_id, id)
 );
 --> statement-breakpoint
 CREATE TABLE workflow_rule_steps (
-  rule_id uuid NOT NULL REFERENCES workflow_rules(id) ON DELETE CASCADE,
+  rule_id uuid NOT NULL,
   institution_id uuid NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
   seq integer NOT NULL CONSTRAINT workflow_step_seq CHECK (seq BETWEEN 1 AND 5),
   approver_kind text NOT NULL CONSTRAINT workflow_step_kind CHECK (approver_kind IN ('role', 'user', 'set')),
@@ -41,6 +43,8 @@ CREATE TABLE workflow_rule_steps (
   sla_hours integer CONSTRAINT workflow_step_sla CHECK (sla_hours IS NULL OR sla_hours BETWEEN 1 AND 720),
   escalate_to_role text,
   PRIMARY KEY (rule_id, seq),
+  CONSTRAINT workflow_rule_steps_tenant_rule FOREIGN KEY (institution_id, rule_id)
+    REFERENCES workflow_rules (institution_id, id) ON DELETE CASCADE,
   CONSTRAINT workflow_step_role CHECK (approver_kind <> 'role' OR approver IN
     ('super_admin', 'institution_admin', 'hod', 'faculty', 'accounts_staff', 'library_staff', 'hostel_staff')),
   CONSTRAINT workflow_step_escalate CHECK (escalate_to_role IS NULL OR escalate_to_role IN
@@ -54,7 +58,7 @@ CREATE TABLE workflow_requests (
   doc_id text NOT NULL CONSTRAINT workflow_request_doc CHECK (length(doc_id) BETWEEN 1 AND 100),
   fingerprint text NOT NULL,
   amount_paise bigint NOT NULL CONSTRAINT workflow_request_amount CHECK (amount_paise >= 0),
-  rule_id uuid REFERENCES workflow_rules(id) ON DELETE SET NULL,
+  rule_id uuid,
   steps jsonb NOT NULL CONSTRAINT workflow_request_steps CHECK (jsonb_typeof(steps) = 'array' AND jsonb_array_length(steps) BETWEEN 1 AND 5),
   creator_id text NOT NULL REFERENCES users(id),
   title text NOT NULL CONSTRAINT workflow_request_title CHECK (length(title) BETWEEN 3 AND 200),
@@ -69,7 +73,9 @@ CREATE TABLE workflow_requests (
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   closed_at timestamptz,
   CONSTRAINT workflow_request_closed CHECK ((status IN ('pending', 'approved')) = (closed_at IS NULL)),
-  CONSTRAINT workflow_requests_tenant_id UNIQUE (institution_id, id)
+  CONSTRAINT workflow_requests_tenant_id UNIQUE (institution_id, id),
+  CONSTRAINT workflow_requests_tenant_rule FOREIGN KEY (institution_id, rule_id)
+    REFERENCES workflow_rules (institution_id, id) ON DELETE SET NULL (rule_id)
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX workflow_requests_live ON workflow_requests (institution_id, doc_type, doc_id) WHERE status IN ('pending', 'approved');
@@ -211,3 +217,18 @@ REVOKE ALL ON FUNCTION public.campusos_workflow_in_set(text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.campusos_workflow_sets() FROM PUBLIC;
 --> statement-breakpoint
 GRANT EXECUTE ON FUNCTION public.campusos_workflow_in_set(text, text), public.campusos_workflow_sets() TO campusos_app;
+--> statement-breakpoint
+CREATE FUNCTION public.campusos_workflow_self_ok(tenant uuid, check_name text)
+RETURNS boolean LANGUAGE plpgsql STABLE STRICT SECURITY INVOKER SET search_path = pg_catalog AS $$
+DECLARE allowed boolean;
+BEGIN
+  IF check_name !~ '^[a-z_]{3,60}$' OR to_regprocedure(format('public.%I(uuid)', check_name)) IS NULL THEN
+    RETURN false;
+  END IF;
+  EXECUTE format('SELECT public.%I($1)', check_name) INTO allowed USING tenant;
+  RETURN coalesce(allowed, false);
+END $$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION public.campusos_workflow_self_ok(uuid, text) FROM PUBLIC;
+--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION public.campusos_workflow_self_ok(uuid, text) TO campusos_app;

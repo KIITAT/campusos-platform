@@ -135,11 +135,6 @@ export async function syncApproval(tx: Tx, institutionId: string, docType: Appro
   })
 }
 
-/** A draft is deleted or cancelled: its request goes with it. */
-export async function withdrawApproval(tx: Tx, docType: Approvable, docId: string): Promise<void> {
-  await wf.withdrawRequest(tx, docType, docId)
-}
-
 /** Whether a draft needs an approval, and from whom. */
 export async function approvalNeeded(tx: Tx, docType: Approvable, docId: string) {
   const { amountPaise } = await viewOf(tx, docType, docId)

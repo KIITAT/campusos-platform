@@ -16,7 +16,9 @@ the second person decides.
   `workflow_approver_sets`). A step can have a deadline (hours) and a role to
   ask when it is overdue.
 - **Delegation.** Hand your approvals to a colleague for up to 90 days. They
-  decide in your name; the decision records both.
+  can act in your name for steps that name your role, account or approver
+  group. The decision records both people. An audited delegation on another
+  person's behalf requires a super admin.
 - **Job `approvals.tick`** (every five minutes). Tells approvers a request
   waits, escalates overdue steps, tells the requester the outcome.
 
@@ -43,3 +45,4 @@ Then, in the operation, inside its own transaction:
 - `mandatory: true` means that with no rule configured one `institution_admin` step applies.
 - `self_check` names a SQL function `(uuid) → boolean` (finance's single-officer mode). When
   it is true the creator may decide, and every use is audited as `sod.single_officer_used`.
+  Each step still requires a distinct decision maker, including anyone represented by a delegate.

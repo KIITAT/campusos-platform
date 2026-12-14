@@ -15,7 +15,7 @@ import {
 import { terms } from '@campusos/module-academic/schema'
 import { parseRupeesToPaise } from '@campusos/money'
 import { feeIdempotencyKeys, studentCharges } from '../schema'
-import { FeeError, askFirst, lockTermIssue, type Actor } from './operations'
+import { FeeError, lockTermIssue, workflowRefusal, type Actor } from './operations'
 
 /**
  * Charges on one student. The office raises them by hand; another module
@@ -317,11 +317,11 @@ export async function cancelStudentCharge(actor: Actor, input: unknown) {
       throw new FeeError(409, 'not_ours', `that charge belongs to ${row.sourceModule}; cancel it there`)
     }
     // A rule can ask for another person's approval first (P2-01, decision 547).
-    const g = await askFirst(tx, tenant, actor, {
+    const g = await wf.gate(tx, tenant, actor, {
       docType: 'fee_charge_cancel', docId: d.chargeId, amountPaise: row.amountPaise,
       payload: { chargeId: d.chargeId, reason: d.reason },
       title: `Cancel charge ${row.label}`, link: '/m/fees/charges',
-    })
+    }).catch(workflowRefusal)
     if (!g.go) return { id: d.chargeId, requested: true as boolean, requestId: g.requestId, notice: 'Cancellation requested. It needs approval before it applies.' }
     try {
       await tx
@@ -340,8 +340,9 @@ export async function cancelStudentCharge(actor: Actor, input: unknown) {
       entity: 'fee_student_charges',
       entityId: d.chargeId,
       reason: d.reason,
+      detail: g.requestId ? { requestId: g.requestId } : undefined,
     })
-    if (g.requestId) await wf.markDone(tx, g.requestId)
+    if (g.requestId) await wf.markDone(tx, g.requestId).catch(workflowRefusal)
     return { id: d.chargeId, notice: 'Cancelled.' }
   })
 }

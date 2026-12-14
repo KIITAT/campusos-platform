@@ -9,6 +9,8 @@
 --   DELETE FROM workflow_doc_types WHERE module_id = 'finance';
 --   DROP VIEW workflow_approver_sets.finance_approver;
 -- then restore finance 0.20.0, which reads the old tables.
+-- Export the workflow rules and decisions before rollback. Rules configured after the
+-- upgrade must be restored manually, and drafts approved since then need reapproval.
 DO $$ BEGIN
   IF to_regclass('public.workflow_requests') IS NULL THEN
     RAISE EXCEPTION 'core migration 0023 (workflow engine) must be applied first';
@@ -26,9 +28,12 @@ ON CONFLICT (doc_type) DO UPDATE SET module_id = EXCLUDED.module_id, label = EXC
   mandatory = EXCLUDED.mandatory, self_check = EXCLUDED.self_check;
 --> statement-breakpoint
 CREATE OR REPLACE VIEW workflow_approver_sets.finance_approver WITH (security_invoker = true) AS
-  SELECT user_id FROM finance_staff WHERE capability = 'approver'
+  SELECT u.id AS user_id FROM finance_staff f
+    JOIN users u ON u.id = f.user_id AND u.institution_id = f.institution_id
+   WHERE f.capability = 'approver' AND u.erased_at IS NULL
+     AND u.role IN ('super_admin', 'institution_admin', 'hod', 'faculty', 'accounts_staff', 'library_staff', 'hostel_staff')
   UNION
-  SELECT id AS user_id FROM users WHERE role IN ('institution_admin', 'super_admin', 'accounts_staff');
+  SELECT id AS user_id FROM users WHERE role IN ('institution_admin', 'super_admin', 'accounts_staff') AND erased_at IS NULL;
 --> statement-breakpoint
 COMMENT ON VIEW workflow_approver_sets.finance_approver IS 'Finance approvers';
 --> statement-breakpoint

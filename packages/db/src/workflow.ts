@@ -43,6 +43,12 @@ export class WorkflowError extends Error {
 export const STAFF_ROLES = ['super_admin', 'institution_admin', 'hod', 'faculty', 'accounts_staff', 'library_staff', 'hostel_staff'] as const
 const ADMIN_ROLES = ['institution_admin', 'super_admin']
 const TODAY = sql`(now() at time zone 'Asia/Kolkata')::date`
+const STAFF_SQL = sql.join(STAFF_ROLES.map((r) => sql`${r}`), sql`, `)
+const ADMIN_SQL = sql.join(ADMIN_ROLES.map((r) => sql`${r}`), sql`, `)
+
+const activeDelegation = (creator: SQL) => sql`
+  d.revoked_at is null and d.starts_on <= ${TODAY} and d.ends_on >= ${TODAY}
+  and d.delegator_id <> ${creator} and d.created_by is distinct from ${creator}`
 
 async function rows<T>(tx: Tx, q: SQL): Promise<T[]> {
   return ((await tx.execute(q)) as { rows: T[] }).rows
@@ -211,10 +217,8 @@ export function describe(step: StepDef): string {
 /** Whether the type's self check (single-officer mode for finance) lets a creator decide. */
 export async function selfOk(tx: Tx, institutionId: string, type: string): Promise<boolean> {
   const dt = await docType(tx, type)
-  if (!dt.selfCheck || !/^[a-z_]{3,60}$/.test(dt.selfCheck)) return false
-  const [exists] = await rows<{ ok: boolean }>(tx, sql`select to_regprocedure(${dt.selfCheck + '(uuid)'}) is not null as ok`)
-  if (!exists?.ok) return false
-  const [r] = await rows<{ ok: boolean }>(tx, sql`select ${sql.raw(`public.${dt.selfCheck}`)}(${institutionId}::uuid) as ok`)
+  if (!dt.selfCheck) return false
+  const [r] = await rows<{ ok: boolean }>(tx, sql`select campusos_workflow_self_ok(${institutionId}::uuid, ${dt.selfCheck}) as ok`)
   return r?.ok === true
 }
 
@@ -347,6 +351,17 @@ const requestOf = (r: RequestRow): Request => ({
   status: r.status, step: r.step, stepSince: new Date(r.step_since), escalatedStep: r.escalated_step,
 })
 
+// The first step without an effective approval, or NULL if all steps count.
+const EFFECTIVE_STEP = sql`(
+  select min(s.step) from generate_series(1, jsonb_array_length(r.steps)) as s(step)
+   where not exists (
+     select 1 from workflow_decisions a where a.request_id = r.id and a.step = s.step and a.decision = 'approved'
+       and case when a.decided_by = r.creator_id or a.on_behalf_of = r.creator_id
+                then a.self_ok and campusos_workflow_self_ok(r.institution_id, t.self_check)
+                else true end
+   )
+)`
+
 export async function liveRequest(tx: Tx, type: string, id: string, lock = false): Promise<Request | null> {
   const [r] = await rows<RequestRow>(tx, sql`
     select ${REQUEST_COLUMNS} from workflow_requests
@@ -368,6 +383,16 @@ export async function withdrawRequest(tx: Tx, type: string, id: string): Promise
      where doc_type = ${type} and doc_id = ${id} and status in ('pending', 'approved')`)
 }
 
+type OpenRequest = {
+  docType: string; docId: string; fingerprint: string; amountPaise: number; creatorId: string
+  title: string; link: string; payload?: Record<string, unknown>
+}
+
+// Even a document with no request yet needs a lock before looking for a live row.
+async function lockDocument(tx: Tx, institutionId: string, docType: string, docId: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'workflow:' + institutionId + ':' + docType + ':' + docId}, 0))`)
+}
+
 /**
  * Open the approval round for a document as it stands (decision 534). No
  * matching rule: any live request is withdrawn and the answer is null. A live
@@ -377,15 +402,20 @@ export async function withdrawRequest(tx: Tx, type: string, id: string): Promise
 export async function openRequest(
   tx: Tx,
   institutionId: string,
-  r: { docType: string; docId: string; fingerprint: string; amountPaise: number; creatorId: string; title: string; link: string; payload?: Record<string, unknown> },
+  r: OpenRequest,
 ): Promise<Request | null> {
+  await lockDocument(tx, institutionId, r.docType, r.docId)
   const live = await liveRequest(tx, r.docType, r.docId, true)
   const rule = await ruleFor(tx, r.docType, r.amountPaise)
   if (!rule) {
     if (live) await withdrawRequest(tx, r.docType, r.docId)
     return null
   }
-  if (live && live.fingerprint === r.fingerprint) return live
+  return openForRule(tx, institutionId, r, live, rule)
+}
+
+async function openForRule(tx: Tx, institutionId: string, r: OpenRequest, live: Request | null, rule: Rule): Promise<Request> {
+  if (live?.fingerprint === r.fingerprint) return live
   if (live) await withdrawRequest(tx, r.docType, r.docId)
   const [row] = await rows<RequestRow>(tx, sql`
     insert into workflow_requests (institution_id, doc_type, doc_id, fingerprint, amount_paise, rule_id, steps, creator_id, title, link, payload)
@@ -398,9 +428,9 @@ export async function openRequest(
 
 async function approvedDecisions(tx: Tx, requestId: string) {
   if (!requestId) return []
-  return rows<{ step: number; decided_by: string; on_behalf_of: string | null; self_ok: boolean }>(tx, sql`
-    select step, decided_by, on_behalf_of, self_ok from workflow_decisions
-     where request_id = ${requestId}::uuid and decision = 'approved' order by created_at`)
+  return rows<{ step: number; decided_by: string; on_behalf_of: string | null }>(tx, sql`
+    select step, decided_by, on_behalf_of from workflow_decisions
+     where request_id = ${requestId}::uuid and decision = 'approved'`)
 }
 
 /**
@@ -410,14 +440,11 @@ async function approvedDecisions(tx: Tx, requestId: string) {
  */
 export async function stateOf(tx: Tx, institutionId: string, req: Request): Promise<{ status: RequestStatus; step: number }> {
   if (req.status === 'withdrawn' || req.status === 'rejected' || req.status === 'done') return { status: req.status, step: req.step }
-  const self = await selfOk(tx, institutionId, req.docType)
-  const decisions = (await approvedDecisions(tx, req.id)).filter(
-    (d) => (d.decided_by !== req.creatorId && d.on_behalf_of !== req.creatorId) || (d.self_ok && self),
-  )
-  for (let s = 1; s <= req.steps.length; s++) {
-    if (!decisions.some((d) => d.step === s)) return { status: 'pending', step: s }
-  }
-  return { status: 'approved', step: req.steps.length }
+  const [current] = await rows<{ step: number | null }>(tx, sql`
+    select ${EFFECTIVE_STEP} as step from workflow_requests r join workflow_doc_types t on t.doc_type = r.doc_type
+     where r.id = ${req.id}::uuid and r.institution_id = ${institutionId}::uuid`)
+  if (!current) throw new WorkflowError(404, 'no_such_request', 'no such request')
+  return current.step === null ? { status: 'approved', step: req.steps.length } : { status: 'pending', step: current.step }
 }
 
 type MayDecide = { ok: true; onBehalfOf: string | null; self: boolean } | { ok: false; error: WorkflowError }
@@ -438,11 +465,12 @@ export async function mayDecide(tx: Tx, institutionId: string, actor: WfActor, r
     return { ok: false, error: new WorkflowError(403, 'workflow_same_person', 'you approved an earlier step; someone else must approve this one') }
   }
   if (ADMIN_ROLES.includes(actor.role) || (await matches(tx, actor.id, actor.role, def))) return { ok: true, onBehalfOf: null, self }
-  if (req.escalatedStep >= stepNo && actor.role === (def.escalateToRole ?? 'institution_admin')) return { ok: true, onBehalfOf: null, self }
+  if (req.step === stepNo && req.escalatedStep >= stepNo && actor.role === (def.escalateToRole ?? 'institution_admin')) {
+    return { ok: true, onBehalfOf: null, self }
+  }
   const given = await rows<{ delegator_id: string; role: string }>(tx, sql`
     select d.delegator_id, u.role from workflow_delegations d join users u on u.id = d.delegator_id
-     where d.delegate_id = ${actor.id} and d.revoked_at is null and d.starts_on <= ${TODAY} and d.ends_on >= ${TODAY}
-       and d.delegator_id <> ${req.creatorId} and d.created_by is distinct from ${req.creatorId}
+     where d.delegate_id = ${actor.id} and ${activeDelegation(sql`${req.creatorId}`)}
        and u.erased_at is null
      order by d.created_at, d.id`)
   for (const g of given) {
@@ -517,7 +545,11 @@ export async function decide(
   } else {
     out = await stateOf(tx, institutionId, { ...req, status: 'pending' })
     await tx.execute(sql`
-      update workflow_requests set status = ${out.status}, step_since = case when step <> ${out.step} then now() else step_since end, step = ${out.step}
+      update workflow_requests set status = ${out.status}, step_since = case when step <> ${out.step} then now() else step_since end,
+             notified_step = case when step > ${out.step} then 0 else notified_step end,
+             escalated_step = case when step > ${out.step} then 0 else escalated_step end,
+             closed_notified = case when ${st.status} = 'pending' and status = 'approved' then false else closed_notified end,
+             step = ${out.step}
        where id = ${req.id}::uuid`)
   }
   await audit(tx, {
@@ -532,7 +564,9 @@ export async function decide(
 /** The act an approval allowed has been done: the request is spent. */
 export async function markDone(tx: Tx, requestId: string): Promise<void> {
   const done = await rows<{ id: string }>(tx, sql`
-    update workflow_requests set status = 'done', closed_at = now() where id = ${requestId}::uuid and status = 'approved' returning id::text as id`)
+    update workflow_requests r set status = 'done', closed_at = now() from workflow_doc_types t
+     where r.id = ${requestId}::uuid and r.status in ('pending', 'approved') and t.doc_type = r.doc_type
+       and ${EFFECTIVE_STEP} is null returning r.id::text as id`)
   if (done.length === 0) throw new WorkflowError(409, 'not_pending', 'this is no longer waiting for a decision')
 }
 
@@ -554,15 +588,16 @@ export async function gate(
     return { go: true, requestId: null }
   }
   const print = fingerprint(input.payload)
+  await lockDocument(tx, institutionId, input.docType, input.docId)
   const live = await liveRequest(tx, input.docType, input.docId, true)
   if (live && live.fingerprint === print && (await stateOf(tx, institutionId, live)).status === 'approved') {
     return { go: true, requestId: live.id }
   }
-  const req = await openRequest(tx, institutionId, {
+  const req = await openForRule(tx, institutionId, {
     docType: input.docType, docId: input.docId, fingerprint: print, amountPaise: input.amountPaise,
     creatorId: actor.id, title: input.title, link: input.link, payload: input.payload,
-  })
-  return { go: false, requestId: req!.id }
+  }, live, rule)
+  return { go: false, requestId: req.id }
 }
 
 export async function decisionsFor(tx: Tx, type: string, id: string) {
@@ -592,52 +627,71 @@ export interface InboxRow {
   href: string
 }
 
-/** The oldest 500 pending requests this person may decide now (decision 551). */
-// ponytail: the eligibility filter is in TS over at most 500 rows; move it to SQL if an institution keeps more pending.
-export async function inbox(tx: Tx, institutionId: string, actor: WfActor): Promise<InboxRow[]> {
-  const pending = await rows<RequestRow & { label: string }>(tx, sql`
-    select ${REQUEST_COLUMNS}, (select label from workflow_doc_types t where t.doc_type = workflow_requests.doc_type) as label
-      from workflow_requests where status = 'pending' order by step_since limit 500`)
-  const out: InboxRow[] = []
-  for (const p of pending) {
-    const req = requestOf(p)
-    const st = await stateOf(tx, institutionId, req)
-    if (st.status !== 'pending') continue
-    const may = await mayDecide(tx, institutionId, actor, req, st.step)
-    if (!may.ok) continue
-    const sla = req.steps[st.step - 1]?.slaHours ?? null
-    const stepSince = req.stepSince
-    const dueAt = sla === null ? null : new Date(stepSince.getTime() + sla * 3600000)
-    out.push({
-      requestId: req.id, docType: req.docType, label: p.label, title: req.title, amountPaise: req.amountPaise,
-      step: st.step, steps: req.steps.length, since: stepSince, dueAt, overdue: dueAt !== null && dueAt.getTime() <= Date.now(),
-      onBehalfOf: may.onBehalfOf, href: req.link,
-    })
-  }
-  return out
+/** The oldest 500 requests this person may decide, or the one requested by its page. */
+export async function inbox(tx: Tx, institutionId: string, actor: WfActor, requestId?: string): Promise<InboxRow[]> {
+  const approvedElsewhere = (who: SQL) => sql`exists (
+    select 1 from workflow_decisions a where a.request_id = r.id and a.decision = 'approved'
+      and a.step <> e.step and (${who} = a.decided_by or ${who} = a.on_behalf_of)
+  )`
+  const match = (id: SQL, role: SQL) => sql`case s.def ->> 'kind'
+    when 'role' then (${role})::text = s.def ->> 'approver'
+    when 'user' then ${id} = s.def ->> 'approver'
+    when 'set' then campusos_workflow_in_set(${id}, s.def ->> 'approver')
+    else false end`
+  const list = await rows<{
+    id: string; doc_type: string; label: string; title: string; amount: string; step: number
+    steps: number; since: string; due_at: string | null; on_behalf_of: string | null; link: string
+  }>(tx, sql`
+    select r.id, r.doc_type, t.label, r.title, r.amount_paise::text as amount, e.step,
+           jsonb_array_length(r.steps) as steps, r.step_since as since,
+           r.step_since + make_interval(hours => (s.def ->> 'slaHours')::int) as due_at,
+           case when own.allowed then null else cover.delegator_id end as on_behalf_of, r.link
+      from workflow_requests r join workflow_doc_types t on t.doc_type = r.doc_type
+      cross join lateral (select ${EFFECTIVE_STEP} as step) e
+      cross join lateral (select r.steps -> (e.step - 1) as def) s
+      cross join lateral (select ${actor.role} in (${ADMIN_SQL}) or ${match(sql`${actor.id}`, sql`${actor.role}`)}
+        or (r.step = e.step and r.escalated_step >= e.step
+          and ${actor.role} = coalesce(s.def ->> 'escalateToRole', 'institution_admin')) as allowed) own
+      left join lateral (
+        select d.delegator_id from workflow_delegations d join users u on u.id = d.delegator_id
+         where not own.allowed and d.delegate_id = ${actor.id} and ${activeDelegation(sql`r.creator_id`)}
+           and u.erased_at is null and u.role in (${STAFF_SQL}) and ${match(sql`u.id`, sql`u.role`)}
+           and not ${approvedElsewhere(sql`d.delegator_id`)}
+         order by d.created_at, d.id limit 1
+      ) cover on true
+     where r.institution_id = ${institutionId}::uuid and r.status in ('pending', 'approved') and e.step is not null
+       and (r.creator_id <> ${actor.id} or campusos_workflow_self_ok(r.institution_id, t.self_check))
+       and not ${approvedElsewhere(sql`${actor.id}`)} and (own.allowed or cover.delegator_id is not null)
+       ${requestId === undefined ? sql`` : sql`and r.id = ${requestId}::uuid`}
+     order by r.step_since, r.id limit ${requestId === undefined ? 500 : 1}`)
+  return list.map((r) => {
+    const dueAt = r.due_at === null ? null : new Date(r.due_at)
+    return {
+      requestId: r.id, docType: r.doc_type, label: r.label, title: r.title, amountPaise: Number(r.amount),
+      step: r.step, steps: r.steps, since: new Date(r.since), dueAt, overdue: dueAt !== null && dueAt.getTime() <= Date.now(),
+      onBehalfOf: r.on_behalf_of, href: r.link,
+    }
+  })
 }
 
 /** Who can act on a step now, and so who is told about it (decision 540). */
-export async function eligiblePeople(tx: Tx, institutionId: string, req: Request, stepNo: number): Promise<string[]> {
-  void institutionId
+export async function eligiblePeople(tx: Tx, req: Request, stepNo: number): Promise<string[]> {
   const def = req.steps[stepNo - 1]
   if (!def) return []
-  const roles = sql.join(STAFF_ROLES.map((r) => sql`${r}`), sql`, `)
   const match =
     def.kind === 'role' ? sql`role = ${def.approver}` : def.kind === 'user' ? sql`id = ${def.approver}` : sql`campusos_workflow_in_set(id, ${def.approver})`
   const earlier = new Set(
     (await approvedDecisions(tx, req.id)).filter((d) => d.step !== stepNo).flatMap((d) => [d.decided_by, d.on_behalf_of ?? d.decided_by]),
   )
   const staff = await rows<{ id: string; matched: boolean }>(tx, sql`
-    select id, (${match}) as matched from users where erased_at is null and role in (${roles})
-      and (role in ('institution_admin', 'super_admin') or ${match})`)
+    select id, (${match}) as matched from users where erased_at is null and role in (${STAFF_SQL})
+      and (role in (${ADMIN_SQL}) or ${match})`)
   const base = staff.map((r) => r.id)
   const delegators = staff.filter((r) => r.matched && r.id !== req.creatorId && !earlier.has(r.id)).map((r) => r.id)
   const delegates = delegators.length === 0 ? [] : (await rows<{ id: string }>(tx, sql`
     select distinct d.delegate_id as id from workflow_delegations d join users u on u.id = d.delegate_id
-     where d.delegator_id in (${sql.join(delegators.map((b) => sql`${b}`), sql`, `)}) and u.erased_at is null and u.role in (${roles})
-       and d.created_by is distinct from ${req.creatorId}
-       and d.revoked_at is null and d.starts_on <= ${TODAY} and d.ends_on >= ${TODAY}`)).map((r) => r.id)
+     where d.delegator_id in (${sql.join(delegators.map((b) => sql`${b}`), sql`, `)}) and u.erased_at is null and u.role in (${STAFF_SQL})
+       and ${activeDelegation(sql`${req.creatorId}`)}`)).map((r) => r.id)
   return [...new Set([...base, ...delegates])].filter((id) => id !== req.creatorId && !earlier.has(id)).sort()
 }
 
@@ -646,25 +700,43 @@ const SLA_OF_STEP = sql`(steps -> (step - 1) ->> 'slaHours')::int`
 
 /** Pending requests whose current step nobody has been told about yet (oldest 500). */
 export async function dueForNotice(tx: Tx): Promise<Request[]> {
+  // A change to single-officer mode can reopen a request or move it back to an
+  // earlier step. Restart the notice and SLA counters for that step once.
+  await tx.execute(sql`
+    with changed as (
+      select r.id, e.step from workflow_requests r join workflow_doc_types t on t.doc_type = r.doc_type
+       cross join lateral (select ${EFFECTIVE_STEP} as step) e
+       where r.status in ('pending', 'approved') and e.step is not null and (r.status = 'approved' or e.step <> r.step)
+       order by r.step_since, r.id limit 500 for update of r skip locked
+    )
+    update workflow_requests r set status = 'pending', step = changed.step, step_since = now(),
+           notified_step = 0, escalated_step = 0, closed_notified = false
+      from changed where r.id = changed.id`)
   return (await rows<RequestRow>(tx, sql`
-    select ${REQUEST_COLUMNS} from workflow_requests
-     where status = 'pending' and notified_step < step order by step_since limit 500`)).map(requestOf)
+    select ${REQUEST_COLUMNS} from workflow_requests r
+     where status = 'pending' and notified_step < step
+       and exists (select from workflow_doc_types t where t.doc_type = r.doc_type and ${EFFECTIVE_STEP} = r.step)
+     order by step_since, id limit 500 for update skip locked`)).map(requestOf)
 }
 
 /** Pending requests whose step has an SLA, is past it and has not been escalated (oldest 500). */
 export async function dueForEscalation(tx: Tx): Promise<Request[]> {
   return (await rows<RequestRow>(tx, sql`
-    select ${REQUEST_COLUMNS} from workflow_requests
+    select ${REQUEST_COLUMNS} from workflow_requests r
      where status = 'pending' and escalated_step < step and ${SLA_OF_STEP} is not null
        and step_since + make_interval(hours => ${SLA_OF_STEP}) <= now()
-     order by step_since limit 500`)).map(requestOf)
+       and exists (select from workflow_doc_types t where t.doc_type = r.doc_type and ${EFFECTIVE_STEP} = r.step)
+     order by step_since, id limit 500 for update skip locked`)).map(requestOf)
 }
 
-/** Approved or refused requests whose requester has not been told (oldest 500). */
+/** Approved, spent or refused requests whose requester has not been told (oldest 500). */
 export async function closedUnnoticed(tx: Tx): Promise<Request[]> {
   return (await rows<RequestRow>(tx, sql`
-    select ${REQUEST_COLUMNS} from workflow_requests
-     where status in ('approved', 'rejected') and not closed_notified order by created_at limit 500`)).map(requestOf)
+    select ${REQUEST_COLUMNS} from workflow_requests r where not closed_notified
+       and (status in ('done', 'rejected') or (status in ('pending', 'approved') and exists (
+              select from workflow_doc_types t where t.doc_type = r.doc_type and ${EFFECTIVE_STEP} is null
+            )))
+     order by created_at, id limit 500 for update skip locked`)).map(requestOf)
 }
 
 export async function markNotified(tx: Tx, id: string, field: 'notified_step' | 'escalated_step', stepNo: number): Promise<void> {
