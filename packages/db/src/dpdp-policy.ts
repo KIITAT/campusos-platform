@@ -218,6 +218,13 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   charts_settings: 'exclude',
   documents_signatures: { only: ['id', 'document_id', 'signed_at', 'method', 'intent_version', 'sha256'] },
 
+  // chat (P2-28a): message text is disclosed only through the chat routes and the safeguarding export
+  chat_settings: 'exclude',
+  chat_conversations: { only: ['id', 'kind', 'name', 'created_at'] },
+  chat_members: { only: ['conversation_id', 'joined_at'] },
+  chat_messages: { only: ['id', 'conversation_id', 'body', 'created_at', 'edited_at', 'deleted_at'] },
+  chat_message_versions: 'exclude',
+
   // helpdesk
   helpdesk_cases: 'export',
   helpdesk_messages: 'export',
