@@ -84,3 +84,55 @@ test('a new message notifies ids only', async () => {
     assert.ok(!payload.includes('4711'))
   } finally { await listener.end(); await s.owner.end() }
 })
+
+const sqlCode = (e: { cause?: { code?: string }; code?: string }) => e.cause?.code ?? e.code
+
+test('the application role cannot delete messages, even with the purge switch set (NEW-990)', async () => {
+  const s = await seed()
+  try {
+    await assert.rejects(asApp(s.c.id, async (q) => {
+      await q(`select set_config('campusos.chat_purge', 'on', true)`)
+      return q(`delete from chat_messages where id = '${s.msg}'`)
+    }), (e: { cause?: { code?: string }; code?: string }) => sqlCode(e) === '42501')
+    assert.equal((await s.owner.query('select 1 from chat_messages where id = $1', [s.msg])).rows.length, 1)
+    await assert.rejects(asApp(s.c.id, (q) => q(`select dpdp_retention.purge_chat('${s.c.id}')`)), (e: { cause?: { code?: string }; code?: string }) => sqlCode(e) === '42501')
+  } finally { await s.owner.end() }
+})
+
+test('the edit history cannot be deleted by the application role (NEW-990)', async () => {
+  const s = await seed()
+  try {
+    await asApp(s.c.id, (q) => q(`update chat_messages set body = 'hello again' where id = '${s.msg}'`))
+    await assert.rejects(asApp(s.c.id, (q) => q(`delete from chat_message_versions where message_id = '${s.msg}'`)), (e: { cause?: { code?: string }; code?: string }) => sqlCode(e) === '23514')
+    assert.equal((await s.owner.query('select 1 from chat_message_versions where message_id = $1', [s.msg])).rows.length, 1)
+  } finally { await s.owner.end() }
+})
+
+test('an edit cannot be made to look unedited, and deleted_by cannot be rewritten (NEW-990)', async () => {
+  const s = await seed()
+  try {
+    const bad = (e: { cause?: { code?: string }; code?: string }) => sqlCode(e) === '23514'
+    await asApp(s.c.id, (q) => q(`update chat_messages set body = 'hello again' where id = '${s.msg}'`))
+    await assert.rejects(asApp(s.c.id, (q) => q(`update chat_messages set version = 1 where id = '${s.msg}'`)), bad)
+    await assert.rejects(asApp(s.c.id, (q) => q(`update chat_messages set edited_at = null where id = '${s.msg}'`)), bad)
+    await assert.rejects(asApp(s.c.id, (q) => q(`update chat_messages set deleted_by = '${s.c.actor(1).id}' where id = '${s.msg}'`)), bad)
+    await asApp(s.c.id, (q) => q(`update chat_messages set deleted_at = now(), deleted_by = '${s.c.actor(0).id}' where id = '${s.msg}'`))
+    await assert.rejects(asApp(s.c.id, (q) => q(`update chat_messages set deleted_by = '${s.c.actor(1).id}' where id = '${s.msg}'`)), bad)
+    const m = (await s.owner.query('select version, deleted_by from chat_messages where id = $1', [s.msg])).rows[0]!
+    assert.deepEqual(m, { version: 2, deleted_by: s.c.actor(0).id })
+  } finally { await s.owner.end() }
+})
+
+test('the owner purge removes expired messages and their versions', async () => {
+  const s = await seed()
+  try {
+    await asApp(s.c.id, (q) => q(`update chat_messages set body = 'hello again' where id = '${s.msg}'`))
+    await s.owner.query('begin')
+    await s.owner.query('set local session_replication_role = replica')
+    await s.owner.query(`update chat_messages set created_at = now() - interval '2 years' where id = $1`, [s.msg])
+    await s.owner.query('commit')
+    await s.owner.query('select dpdp_retention.purge_chat($1)', [s.c.id])
+    assert.equal((await s.owner.query('select 1 from chat_messages where id = $1', [s.msg])).rows.length, 0)
+    assert.equal((await s.owner.query('select 1 from chat_message_versions where message_id = $1', [s.msg])).rows.length, 0)
+  } finally { await s.owner.end() }
+})
