@@ -184,3 +184,44 @@ test('message limits, threads, deletes and read marks', async () => {
   assert.equal(after2[0]!.deleted, true)
   assert.equal(after2[0]!.body, null)
 })
+
+test('a lapsed relation stops an edit in a guardian conversation too (NEW-991)', async () => {
+  const { sendMessage, editMessage, createConversation } = await api()
+  const c = await college(['institution_admin', 'faculty', 'student', 'parent'])
+  const owner = await ownerClient()
+  try {
+    await academy(owner, c, { faculty: c.actor(1).id, student: c.actor(2).id, parent: c.actor(3).id })
+    const conv = await createConversation(c.actor(3), { kind: 'guardian', studentId: c.actor(2).id, staffId: c.actor(1).id })
+    const m = await sendMessage(c.actor(3), { conversationId: conv.id, body: 'before' })
+    await editMessage(c.actor(3), { messageId: m.id, body: 'edited while linked' })
+    await owner.query('update parent_links set verified_at = null where parent_id = $1', [c.actor(3).id])
+    await assert.rejects(editMessage(c.actor(3), { messageId: m.id, body: 'after the link ended' }), (e) => code(e) === 'relation_ended')
+  } finally { await owner.end() }
+})
+
+test('a staff member who became a parent leaves the staff conversations (NEW-1004)', async () => {
+  const { sendMessage, listMessages, searchMessages, listConversations } = await api()
+  const { c, room } = await staffRoom()
+  await sendMessage(c.actor(1), { conversationId: room, body: 'staff planning talk' })
+  const owner = await ownerClient()
+  try {
+    await owner.query(`update users set role = 'parent' where id = $1`, [c.actor(1).id])
+    await assert.rejects(sendMessage(c.actor(1), { conversationId: room, body: 'still here' }), (e) => code(e) === 'forbidden')
+    await assert.rejects(listMessages(c.actor(1), { conversationId: room }), (e) => code(e) === 'forbidden')
+    assert.deepEqual(await searchMessages(c.actor(1), { q: 'planning' }), [])
+    assert.ok(!(await listConversations(c.actor(1))).some((x) => x.id === room))
+  } finally { await owner.end() }
+})
+
+test('addMeetingMember only adds to meeting conversations (NEW-1003)', async () => {
+  const { createConversation, addMeetingMember } = await api()
+  const { withTenant } = await import('@campusos/db')
+  const c = await college(['institution_admin', 'faculty', 'student', 'parent'])
+  const owner = await ownerClient()
+  try {
+    await academy(owner, c, { faculty: c.actor(1).id, student: c.actor(2).id, parent: c.actor(3).id })
+    const conv = await createConversation(c.actor(3), { kind: 'guardian', studentId: c.actor(2).id, staffId: c.actor(1).id })
+    await withTenant(c.id, (tx) => addMeetingMember(tx, c.id, conv.id, c.actor(0).id))
+    assert.equal((await owner.query('select 1 from chat_members where conversation_id = $1', [conv.id])).rows.length, 2)
+  } finally { await owner.end() }
+})

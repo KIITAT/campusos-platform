@@ -136,3 +136,37 @@ test('staff without a student get the staff directory; a parent gets their child
     assert.deepEqual(mine.map((c) => [c.studentId, c.teachers.map((t) => t.id)]), [[s.S.id, [s.F.id]]], 'a parent sees their child teachers, not the directory')
   } finally { await s.owner.end() }
 })
+
+test('a teacher finds a taught student even when twelve others match the name first (NEW-997)', async () => {
+  const { studentChoices } = await api()
+  const s = await school()
+  try {
+    await s.owner.query(`update users set name = 'Zed Common' where id = $1`, [s.S.id])
+    for (let i = 0; i < 14; i++) await s.owner.query(`insert into users (id, institution_id, role, email, name) values ($1, $2, 'student', $3, $4)`, [`common-${i}-${s.c.id}`, s.c.id, `c${i}@${s.c.slug}.test`, `Aaa Common ${i}`])
+    const req = new Request(`http://x.test/student-choices?q=${encodeURIComponent('Common')}`)
+    assert.deepEqual((await studentChoices(s.F, req)).hits.map((h) => h.id), [s.S.id])
+  } finally { await s.owner.end() }
+})
+
+test('the staff directory can be searched by name (NEW-998)', async () => {
+  const { contacts } = await api()
+  const s = await school()
+  try {
+    await s.owner.query(`update users set name = 'Unique Colleague' where id = $1`, [s.G.id])
+    const hit = (await contacts(s.F, { q: 'unique' })) as { id: string }[]
+    assert.deepEqual(hit.map((p) => p.id), [s.G.id])
+  } finally { await s.owner.end() }
+})
+
+test('two owners filling a group at once cannot pass 20 members (NEW-1005)', async () => {
+  const { createConversation, addMembers } = await api()
+  const c = await college(['faculty', ...Array<Role>(22).fill('faculty')])
+  const g = await createConversation(c.actor(0), { kind: 'group', userIds: [c.actor(1).id, c.actor(2).id] })
+  const ids = (from: number) => Array.from({ length: 10 }, (_, i) => c.actor(from + i).id)
+  const results = await Promise.allSettled([addMembers(c.actor(0), { conversationId: g.id, userIds: ids(3) }), addMembers(c.actor(0), { conversationId: g.id, userIds: ids(13) })])
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1)
+  const owner = await ownerClient()
+  try {
+    assert.ok(((await owner.query('select count(*)::int as n from chat_members where conversation_id = $1', [g.id])).rows[0]!.n as number) <= 20)
+  } finally { await owner.end() }
+})
