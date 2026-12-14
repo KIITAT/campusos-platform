@@ -8,7 +8,7 @@
 --   DELETE FROM workflow_requests WHERE doc_type IN ('purchase_order','purchase_invoice','payment_pay','journal','material_request','fiscal_year_reopen');
 --   DELETE FROM workflow_doc_types WHERE module_id = 'finance';
 --   DROP VIEW workflow_approver_sets.finance_approver;
--- then restore finance 0.20.0, which reads the old tables.
+-- then restore the pre-upgrade finance archive, which reads the old tables.
 -- Export the workflow rules and decisions before rollback. Rules configured after the
 -- upgrade must be restored manually, and drafts approved since then need reapproval.
 DO $$ BEGIN
