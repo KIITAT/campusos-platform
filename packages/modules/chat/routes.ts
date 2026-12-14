@@ -24,6 +24,11 @@ export const specs: RouteSpec[] = [
   { method: 'POST', path: '/messages/edit', summary: 'Edit your message within 24 hours', body: api.editSchema, handler: async (actor, request) => api.editMessage(actor, await body(request)) },
   { method: 'POST', path: '/messages/delete', summary: 'Delete a message', body: api.messageIdSchema, handler: async (actor, request) => api.deleteMessage(actor, await body(request)) },
   { method: 'POST', path: '/read', summary: 'Mark a conversation read up to a message number', body: api.readSchema, handler: async (actor, request) => api.markRead(actor, await body(request)) },
+  { method: 'GET', path: '/settings', summary: 'How long chat messages are kept', handler: (actor) => api.getSettings(actor) },
+  { method: 'POST', path: '/settings', summary: 'Set how long chat messages are kept', body: api.settingsSchema, handler: async (actor, request) => api.setSettings(actor, await body(request)) },
+  { method: 'GET', path: '/review', summary: 'Safeguarded conversations, for review', query: [{ name: 'page' }], handler: (actor, request) => api.reviewList(actor, query(request)) },
+  { method: 'GET', path: '/review/messages', summary: 'Read a safeguarded conversation (logged)', query: [{ name: 'conversation', format: 'uuid', required: true }, { name: 'before' }], handler: (actor, request) => api.reviewMessages(actor, query(request)) },
+  { method: 'GET', path: '/export.csv', summary: 'Export a safeguarded conversation as CSV (logged)', query: [{ name: 'conversation', format: 'uuid', required: true }], handler: (actor, request) => api.exportConversation(actor, query(request)) },
   { method: 'GET', path: '/search', summary: 'Search messages in your conversations', query: [{ name: 'q', required: true }], handler: (actor, request) => api.searchMessages(actor, query(request)) },
 ]
 export const routes: PluginRoute[] = specs

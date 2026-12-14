@@ -2,7 +2,8 @@ import { sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import { readUpload, UploadError, type ReadUpload } from '@campusos/module-framework'
 import { ATTACHMENT_MAX_BYTES, ATTACHMENT_TYPES, readAttachment, storeAttachment } from '@campusos/module-documents/api'
-import { ChatError, currentRole, filesTooLarge, isStaff, notFound, tooManyFiles, type Actor, type Tx } from './core'
+import { ChatError, currentRole, filesTooLarge, isAdmin, isStaff, notFound, tooManyFiles, type Actor, type Tx } from './core'
+import { openForReview } from './review'
 import { attachmentSchema } from './schemas'
 
 /** Decision 1961: four files, 10 MiB each, 11 MiB together (NEW-947). */
@@ -65,7 +66,10 @@ export async function findAttachment(tx: Tx, actor: Actor, documentId: string): 
    where a.document_id = ${documentId}`)).rows[0] as Found | undefined) ?? null
 }
 
-/** A member downloads; everyone else, and every student, gets the same 404. */
+/**
+ * A member downloads, and an administrator reviewing a safeguarded conversation (the download is logged as a review,
+ * decision 1955); everyone else, and every student, gets the same 404.
+ */
 export async function downloadAttachment(actor: Actor, input: unknown): Promise<Response> {
   if (!actor.institutionId) throw new ChatError(400, 'no_institution', 'An institution is required.')
   const d = attachmentSchema.parse(input)
@@ -75,7 +79,9 @@ export async function downloadAttachment(actor: Actor, input: unknown): Promise<
     const a = await findAttachment(tx, actor, d.id)
     if (!a) throw notFound()
     const member = a.memberRole !== null && !a.deleted && (isStaff(role) || !['channel', 'private_channel', 'dm', 'group'].includes(a.kind))
-    if (!member) throw notFound()
+    const reviewer = !member && a.memberRole === null && a.safeguarded && isAdmin(role)
+    if (!member && !reviewer) throw notFound()
+    if (reviewer) await openForReview(tx, actor, a.conversationId)
     const file = await readAttachment(tx, a.documentId)
     return attachmentResponse(a.name, file.mediaType, file.body)
   })
