@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { sql } from 'drizzle-orm'
 import { authDb, withTenant } from '@campusos/db'
-import { outstandingOf, trialBalance } from '@campusos/module-finance/api'
+import { createItem, createStockEntry, createWarehouse, outstandingOf, stockBalance, trialBalance } from '@campusos/module-finance/api'
 import * as api from './api'
 import { menu, order, pos, sell, till, waitingOn } from './test-support.test'
 
@@ -55,6 +55,31 @@ test('a full credit returns tax, income and the receipt and the books balance', 
   assert.equal(out, 0)
   const posts = await q<{ status: string }>(o.id, sql`select status from pos_postings order by created_at`)
   assert.deepEqual(posts.map((p) => p.status), ['posted', 'posted', 'posted'])
+})
+
+test('crediting a stock-linked line keeps the bill SAC on the posted return', async () => {
+  const { o } = await ready()
+  const { id: warehouseId } = await createWarehouse(o.admin, { code: 'POS', name: 'Cafe stock' })
+  const { id: financeItemId } = await createItem(o.accounts, { code: 'TEA', name: 'Tea', uom: 'Nos', hsnSac: '0902' })
+  await createStockEntry(o.accounts, { kind: 'receipt', lines: [{ itemId: financeItemId, toWarehouseId: warehouseId, qty: '10', rate: '15' }], submit: true })
+  await api.saveOutlet(o.admin, { id: o.outletId, code: 'CAFE', name: 'Test Cafe', fsaiNo: '12345678901234', taxTemplateId: o.templateId, warehouseId })
+  const { id: itemId } = await api.saveItem(o.admin, { code: 'PKT', name: 'Tea packet', category: 'Drinks', pricePaise: 10000, stationId: o.kit, financeItemId, hsnSac: '996331' }) as { id: string }
+
+  const b = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId, qty: 2 }]))
+  assert.equal(b.postingState, 'posted')
+  const stock = async () => (await stockBalance(o.admin, { itemId: financeItemId, warehouseId }))[0]?.qtyMilli
+  assert.equal(await stock(), 8000)
+  const [line] = await billLines(o, b.billId)
+  const lines = [{ billLineId: line!.id, qtyMilli: 1000 }]
+  const c = await credit(o, o.cashierA, b.billId, lines, await approved(o, b.billId, lines))
+  assert.equal(c.totalPaise, 10500)
+  const returns = await q(o.id, sql`select l.hsn_sac as sac, l.warehouse_id as warehouse
+    from finance_invoice_lines l join finance_invoices i on i.id = l.invoice_id
+    where i.source_module = 'pos' and i.source_ref = ${'credit:' + c.creditId} and i.is_return and i.docstatus = 'submitted'`)
+  assert.deepEqual(returns, [{ sac: '996331', warehouse: warehouseId }])
+  assert.equal(await stock(), 9000)
+  const tb = await trialBalance(o.admin, {})
+  assert.equal(tb.debitPaise, tb.creditPaise)
 })
 
 test('a partial credit leaves the rest and a credit above the billed quantity is refused', async () => {
