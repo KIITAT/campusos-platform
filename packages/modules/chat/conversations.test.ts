@@ -124,7 +124,7 @@ test("a teacher's student choices list only students they teach", async () => {
   } finally { await s.owner.end() }
 })
 
-test('staff without a student get the staff directory, parents do not', async () => {
+test('staff without a student get the staff directory; a parent gets their child teachers', async () => {
   const { contacts } = await api()
   const s = await school()
   try {
@@ -132,6 +132,7 @@ test('staff without a student get the staff directory, parents do not', async ()
     assert.ok(dir.some((p) => p.id === s.G.id))
     assert.ok(!dir.some((p) => p.id === s.F.id), 'not yourself')
     assert.ok(!dir.some((p) => p.id === s.P.id), 'staff only')
-    assert.deepEqual(await contacts(s.P, {}), [])
+    const mine = (await contacts(s.P, {})) as { studentId: string; teachers: { id: string }[] }[]
+    assert.deepEqual(mine.map((c) => [c.studentId, c.teachers.map((t) => t.id)]), [[s.S.id, [s.F.id]]], 'a parent sees their child teachers, not the directory')
   } finally { await s.owner.end() }
 })

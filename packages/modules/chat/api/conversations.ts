@@ -210,9 +210,9 @@ export async function browseChannels(actor: Actor, input: unknown = {}) {
 }
 
 /**
- * Whom the caller may start a guardian conversation with: a parent sees the
- * teachers of each verified child; staff who teach the student (or ADMIN) see
- * that student's verified parents.
+ * Whom the caller may start a conversation with: a parent sees the teachers of
+ * each verified child; staff who teach the student (or ADMIN) see that
+ * student's verified parents; staff with no student get the staff directory.
  */
 export async function contacts(actor: Actor, input: unknown = {}) {
   const inst = tenant(actor, [...STAFF, 'parent'])
@@ -244,7 +244,11 @@ export async function contacts(actor: Actor, input: unknown = {}) {
       }
       return [...byChild.values()].map((c) => ({ studentId: c.studentId, studentName: c.studentName, teachers: [...c.teachers.values()] }))
     }
-    if (!d.studentId) return []
+    if (!d.studentId) {
+      // The staff directory for the direct and group tabs: names and roles of active staff, never students or parents.
+      return (await tx.execute(sql`select u.id, coalesce(nullif(btrim(u.name), ''), 'Staff') as name, u.role from users u
+        where u.institution_id = ${inst} and u.role::text = any(${`{${STAFF.join(",")}}`}::text[]) and u.erased_at is null and u.id <> ${actor.id} order by name limit 500`)).rows
+    }
     if (!isAdmin(role) && !(await teachesStudent(tx, actor.id, d.studentId))) throw notYourStudent()
     return (await tx.execute(sql`select u.id, coalesce(nullif(btrim(u.name), ''), 'Parent') as name, l.relation from parent_links l join users u on u.id = l.parent_id
       where l.student_id = ${d.studentId} and l.verified_at is not null and u.erased_at is null and (public.campusos_age_status(l.student_id) <> 'adult' or l.adult_confirmed_at is not null) order by name`)).rows
