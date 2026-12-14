@@ -152,8 +152,9 @@ test('the export opens in Excel (BOM) and says when it stops short (NEW-1012)', 
   const s = await school()
   try {
     for (const body of ['नमस्ते', 'two', 'three']) await sendMessage(s.P, { conversationId: s.guardian, body })
-    const full = await (await exportConversation(s.admin, { conversation: s.guardian })).text()
-    assert.ok(full.startsWith('﻿sent_at,'), 'a UTF-8 byte order mark leads the file')
+    const raw = Buffer.from(await (await exportConversation(s.admin, { conversation: s.guardian })).arrayBuffer())
+    assert.deepEqual([...raw.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'a UTF-8 byte order mark leads the file')
+    const full = raw.toString('utf8')
     assert.ok(!full.includes('stopped at'), 'a complete export carries no notice')
     const cut = await (await exportConversation(s.admin, { conversation: s.guardian }, 2)).text()
     const lines = cut.trim().split('\r\n')

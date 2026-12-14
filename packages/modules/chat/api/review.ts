@@ -115,11 +115,11 @@ export async function reviewMessages(actor: Actor, input: unknown): Promise<{ co
   })
 }
 
-/** Upper bound on rows in one export; a conversation larger than this is exported in the retention window it has. */
+/** Upper bound on rows in one export; a longer conversation is cut there, and the file says so. */
 const EXPORT_MAX_ROWS = 50_000
 
 /** The whole conversation as a CSV file, formulas neutralised (P1-09a). Audited with the count, never the text. */
-export async function exportConversation(actor: Actor, input: unknown): Promise<Response> {
+export async function exportConversation(actor: Actor, input: unknown, max = EXPORT_MAX_ROWS): Promise<Response> {
   const inst = tenant(actor, ADMIN)
   const d = exportSchema.parse(input)
   return withTenant(inst, async (tx) => {
@@ -128,11 +128,15 @@ export async function exportConversation(actor: Actor, input: unknown): Promise<
     const rows = (await tx.execute(sql`select ${iso('m.created_at')} as sent, coalesce(nullif(btrim(u.name), ''), 'Someone') as author, u.role as role,
         r.seq::text as thread, m.body, m.version > 1 as edited, m.deleted_at is not null as deleted
       from chat_messages m join users u on u.id = m.author_id left join chat_messages r on r.id = m.thread_root_id
-     where m.conversation_id = ${c.id} order by m.seq limit ${EXPORT_MAX_ROWS}`)).rows as { sent: string; author: string; role: string; thread: string | null; body: string; edited: boolean; deleted: boolean }[]
-    await logChat(tx, actor, 'chat.exported', 'chat_conversations', c.id, { rows: rows.length })
+     where m.conversation_id = ${c.id} order by m.seq limit ${max + 1}`)).rows as { sent: string; author: string; role: string; thread: string | null; body: string; edited: boolean; deleted: boolean }[]
+    const truncated = rows.length > max
+    if (truncated) rows.length = max
+    await logChat(tx, actor, 'chat.exported', 'chat_conversations', c.id, truncated ? { rows: rows.length, truncated: true } : { rows: rows.length })
     const lines = [['sent_at', 'author', 'role', 'thread', 'body', 'edited', 'deleted'].join(',')]
     for (const r of rows) lines.push([r.sent, r.author, r.role, r.thread ?? '', r.body, r.edited ? 'yes' : 'no', r.deleted ? 'yes' : 'no'].map(csvCell).join(','))
-    return new Response(lines.join('\r\n') + '\r\n', { headers: {
+    if (truncated) lines.push(csvCell(`[export stopped at ${max} messages; the rest of the conversation is not in this file]`))
+    // a byte order mark so Excel reads Devanagari and other non-Latin text as UTF-8
+    return new Response('\uFEFF' + lines.join('\r\n') + '\r\n', { headers: {
       'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="chat-${c.id.slice(0, 8)}.csv"`, 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff',
     } })
   })

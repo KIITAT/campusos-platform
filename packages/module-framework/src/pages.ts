@@ -96,6 +96,11 @@ export interface PluginTable {
    */
   fixedOrder?: boolean
   /**
+   * The host offers no "Export CSV" for this table and refuses the export route: the module has its own audited,
+   * rate-limited export (chat's review page, NEW-1011).
+   */
+  noExport?: boolean
+  /**
    * The rows were paged by the server (DATA-01): the host shows them as
    * loaded -- no filter, sort or cut of its own -- and offers "next page"
    * from `data[paging.data]`, a `PageInfo`. `sorts` are the column keys
