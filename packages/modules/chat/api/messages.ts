@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import { notify } from '@campusos/module-notices/api'
 import {
-  assertNotStudent, badThread, conversationArchived, currentRole, displayName, editWindowClosed, entitled, filesUnavailable, forbidden, isAdmin, isStaff, isVerifiedParentOf, messageEmpty, messageTooLong,
+  assertNotStudent, badThread, conversationArchived, currentRole, displayName, editWindowClosed, filesAvailable, filesUnavailable, forbidden, isAdmin, isStaff, isVerifiedParentOf, messageEmpty, messageTooLong,
   meetingChatReadOnly, notAMember, notFound, relationEnded, teachesStudent, tenant, type Actor, type Tx,
 } from './core'
 import { editSchema, listMessagesSchema, messageIdSchema, readSchema, searchSchema, sendSchema } from './schemas'
@@ -68,7 +68,7 @@ export async function sendMessage(actor: Actor, input: unknown): Promise<{ id: s
     if (c.kind === 'meeting') { if (!isStaff(role)) throw meetingChatReadOnly() } else assertNotStudent(role)
     if (c.kind === 'guardian') await recheckGuardian(tx, c, role)
     if (files.length) {
-      if (!(await entitled(tx, inst, 'documents'))) throw filesUnavailable()
+      if (!(await filesAvailable(tx, inst))) throw filesUnavailable()
       // A student never attaches; a parent only in a conversation with a teacher of their child.
       if (role === 'student' || (role === 'parent' && c.kind !== 'guardian')) throw forbidden()
     }
