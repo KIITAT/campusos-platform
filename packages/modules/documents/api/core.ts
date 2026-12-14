@@ -112,10 +112,3 @@ export async function readAttachment(tx: Tx, id: string): Promise<{ title: strin
   return { title: row.title, mediaType: row.mediaType, body: row.body, sha256: row.sha256 }
 }
 
-/** Remove chat attachments (their message was erased or purged). Only `chat` rows can go through this. */
-export async function deleteAttachments(tx: Tx, ids: string[]): Promise<number> {
-  const clean = ids.filter(isUuid)
-  if (clean.length === 0) return 0
-  const r = await tx.execute(sql`delete from documents_files where scope = 'chat' and id = any(${clean}::uuid[]) returning id`)
-  return r.rows.length
-}

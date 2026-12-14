@@ -101,12 +101,11 @@ test('office files keep the 5 MiB limit and the signer rules', async () => {
   await assert.rejects(() => insert('chat', 'record', pdf(100)), violates)
 })
 
-test('chat attachments can be deleted, records cannot', async () => {
+test('the application role deletes neither a chat attachment nor a record (NEW-1010)', async () => {
   const c = await college()
   const { withTenant } = await import('@campusos/db')
   const a = await attach(c.id, c.teacher.id, pdf(500))
-  const del = await withTenant(c.id, async (tx) => (await tx.execute(sql`delete from documents_files where id = ${a.id} returning id`)).rows.length)
-  assert.equal(del, 1)
+  await assert.rejects(() => withTenant(c.id, (tx) => tx.execute(sql`delete from documents_files where id = ${a.id}`)), violates)
   const body = pdf(500)
   const record = await withTenant(c.id, async (tx) => (await tx.execute(sql`insert into documents_files (institution_id, subject_user_id, kind, scope, title, media_type, body, sha256)
     values (${c.id}, ${c.student.id}, 'record', 'office', 'r', 'application/pdf', ${body}, ${createHash('sha256').update(body).digest('hex')}) returning id`)).rows[0] as { id: string })

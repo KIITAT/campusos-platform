@@ -2,7 +2,7 @@
 -- campusos:contract the only TRUNCATE here is REVOKE TRUNCATE on a new table
 -- Rollback (owner, dump first; the files themselves are rows of documents_files with scope 'chat', delete them first):
 --   DELETE FROM documents_files WHERE scope = 'chat' (with documents 0001 applied);
---   DROP TABLE public.chat_attachments;
+--   DROP TABLE public.chat_attachments; DROP FUNCTION public.chat_attachment_guard();
 --   then re-run the CREATE FUNCTION texts of dpdp_subject.erase_chat(text) and dpdp_retention.purge_chat(uuid)
 --   from 0000_chat.sql as CREATE OR REPLACE.
 DO $$ BEGIN
@@ -31,6 +31,22 @@ CREATE POLICY chat_attachments_tenant_isolation ON public.chat_attachments TO ca
 REVOKE TRUNCATE ON public.chat_attachments FROM PUBLIC, campusos_app;
 --> statement-breakpoint
 GRANT SELECT, INSERT, DELETE ON public.chat_attachments TO campusos_app;
+--> statement-breakpoint
+-- The files are part of the kept record (NEW-1010): never updated; deleted only by the owner (retention purge, institution
+-- delete) or for an erased author's message in an unsafeguarded conversation (erase_chat). The web host's migrate.mjs
+-- revokes UPDATE after its blanket grant; this guard holds even if the grant comes back.
+CREATE FUNCTION public.chat_attachment_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN RAISE EXCEPTION 'chat attachments are kept as sent' USING ERRCODE = '23514'; END IF;
+  IF pg_has_role(current_user, (SELECT c.relowner FROM pg_class c WHERE c.oid = TG_RELID), 'USAGE') THEN RETURN OLD; END IF;
+  IF EXISTS (SELECT 1 FROM chat_messages m JOIN chat_conversations c ON (c.institution_id, c.id) = (m.institution_id, m.conversation_id)
+              JOIN users u ON u.id = m.author_id
+             WHERE (m.institution_id, m.id) = (OLD.institution_id, OLD.message_id) AND NOT c.safeguarded AND u.erased_at IS NOT NULL) THEN RETURN OLD; END IF;
+  RAISE EXCEPTION 'chat attachments are kept until retention ends' USING ERRCODE = '23514';
+END $$;
+--> statement-breakpoint
+CREATE TRIGGER chat_attachment_guard BEFORE UPDATE OR DELETE ON public.chat_attachments FOR EACH ROW EXECUTE FUNCTION public.chat_attachment_guard();
 --> statement-breakpoint
 -- Erasure: the files and names of the person's messages in unsafeguarded conversations go with the text; a safeguarded
 -- conversation keeps its messages and so its files until retention ends. The channels and groups the person opened lose

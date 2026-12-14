@@ -39,7 +39,7 @@ ALTER TABLE public.documents_files
       'application/vnd.openxmlformats-officedocument.presentationml.presentation'))),
   ADD CONSTRAINT documents_files_size CHECK (octet_length(body) BETWEEN 1 AND CASE WHEN scope = 'chat' THEN 10485760 ELSE 5242880 END);
 --> statement-breakpoint
--- The 0000 guard with one branch first in DELETE: chat owns the lifecycle of its attachments.
+-- The 0000 guard with one branch first in DELETE: a chat attachment goes only with chat's purge or erasure (NEW-1010).
 CREATE OR REPLACE FUNCTION public.documents_file_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path=public,pg_temp AS $$
 BEGIN
@@ -53,7 +53,21 @@ BEGIN
     RETURN NEW;
   END IF;
   IF TG_OP='DELETE' THEN
-    IF OLD.scope='chat' THEN RETURN OLD; END IF;
+    IF OLD.scope='chat' THEN
+      -- chat owns the lifecycle (NEW-1010): the owner (retention purge, institution delete), or an erased author's file in an
+      -- unsafeguarded conversation (erase_chat, which deletes the file while its link still exists). Nothing else.
+      IF pg_has_role(current_user, (SELECT c.relowner FROM pg_class c WHERE c.oid = TG_RELID), 'USAGE') THEN RETURN OLD; END IF;
+      IF to_regclass('public.chat_attachments') IS NOT NULL THEN
+        IF EXISTS (SELECT 1 FROM chat_attachments a
+            JOIN chat_messages m ON (m.institution_id, m.id) = (a.institution_id, a.message_id)
+            JOIN chat_conversations c ON (c.institution_id, c.id) = (m.institution_id, m.conversation_id)
+            JOIN users u ON u.id = m.author_id
+           WHERE (a.institution_id, a.document_id) = (OLD.institution_id, OLD.id) AND NOT c.safeguarded AND u.erased_at IS NOT NULL) THEN
+          RETURN OLD;
+        END IF;
+      END IF;
+      RAISE EXCEPTION 'chat attachments are kept until retention ends' USING ERRCODE='23514';
+    END IF;
     IF pg_trigger_depth()>1 THEN RETURN OLD; END IF;
     IF EXISTS (SELECT 1 FROM documents_signatures s
       WHERE (s.institution_id,s.document_id)=(OLD.institution_id,OLD.id)) THEN
