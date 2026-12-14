@@ -15,7 +15,7 @@ test('the newest drizzle snapshot agrees with the schema about row level securit
   const dir = join(import.meta.dirname, '..', 'migrations', 'meta')
   const newest = readdirSync(dir).filter((f) => /^\d{4}_snapshot\.json$/.test(f)).sort().at(-1)!
   const snap = JSON.parse(readFileSync(join(dir, newest), 'utf8')) as { tables: Record<string, { isRLSEnabled?: boolean }> }
-  for (const t of Object.values(schema).filter((v): v is PgTable => is(v, PgTable))) {
+  for (const t of (Object.values(schema) as unknown[]).filter((v): v is PgTable => is(v, PgTable))) {
     const { name, schema: ns, enableRLS } = getTableConfig(t)
     const entry = snap.tables[`${ns ?? 'public'}.${name}`]
     assert.ok(entry, `${name} is in the snapshot ${newest}`)
