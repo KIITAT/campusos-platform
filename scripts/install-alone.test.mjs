@@ -163,18 +163,23 @@ test('POS 0000 rolls back completely and can be reapplied on a fresh database', 
       assert.deepEqual(grants, { table_update: false, id_update: true, session_delete: false })
     })
 
-    await t.test('POS operates with its migration grants', () => {
+    await t.test('POS operates with its migration grants', (testContext) => {
       const app = new URL(process.env.DATABASE_URL)
       app.pathname = `/${name}`
       const cwd = join(MODULES, 'pos')
       const env = { ...process.env, DATABASE_URL: app.toString(), MIGRATION_DATABASE_URL: at(name) }
       delete env.AUTH_DATABASE_URL
       const files = readdirSync(cwd).filter((file) => file.endsWith('.test.ts'))
-      const run = spawnSync(process.execPath, ['--import', 'tsx', '--test', '--test-concurrency=1', ...files], {
+      const run = spawnSync(process.execPath, [
+        '--import', 'tsx', '--test', '--test-concurrency=1', '--test-reporter=tap', ...files,
+      ], {
         cwd, env, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024,
       })
       assert.ifError(run.error)
       assert.equal(run.status, 0, run.stdout + run.stderr)
+      const passed = run.stdout.match(/^# pass ([1-9]\d*)$/m)
+      assert.ok(passed, `the POS suite must run at least one test\n${run.stdout}${run.stderr}`)
+      testContext.diagnostic(`${passed[1]} POS tests passed with the migration grants`)
     })
   } finally {
     await admin((c) => c.query(`drop database "${name}"`))
