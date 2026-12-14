@@ -332,3 +332,38 @@ test('a second erasure changes nothing', async () => {
   const again = await eraseSubject(inst, id.S, { actorId: id.A, reason: 'test erasure again' })
   assert.deepEqual(Object.values(again.redacted).filter((n) => n !== 0), [])
 })
+
+test('chat: erasure redacts staff DMs and channel labels, keeps guardian messages, and says so (P2-28b)', async () => {
+  const slug = `dpdp-chat-${randomUUID().slice(0, 8)}`
+  const [ci] = await authDb.insert(institutions).values({ slug, name: 'Chat Erasure College', allowedEmailDomains: [] }).returning({ id: institutions.id })
+  const I = ci!.id
+  try {
+    const roles = ['faculty', 'faculty', 'parent', 'student', 'institution_admin'] as const
+    const people = await authDb.insert(users).values(roles.map((role, n) => ({ institutionId: I, email: `${n}@${slug}.test`, role, name: `Chat ${n}` }))).returning({ id: users.id })
+    const [E, F, P, S, A] = people.map((p) => p.id) as [string, string, string, string, string]
+    const conv = async (kind: string, extra: { name?: string; topic?: string; studentId?: string; dmKey?: string; safeguarded?: boolean }) =>
+      (await q(`insert into chat_conversations (institution_id, kind, name, topic, created_by, student_id, dm_key, safeguarded, last_seq)
+        values ($1, $2, $3, $4, $5, $6, $7, $8, 3) returning id`, [I, kind, extra.name ?? null, extra.topic ?? null, E, extra.studentId ?? null, extra.dmKey ?? null, extra.safeguarded ?? false])).rows[0].id as string
+    const dm = await conv('dm', { dmKey: [E, F].sort().join('|') })
+    const guardian = await conv('guardian', { studentId: S, dmKey: `${P}|${E}|${S}`, safeguarded: true })
+    const channel = await conv('channel', { name: 'Chess club of E', topic: 'E posts the draws here' })
+    const msg = (c: string, seq: number, author: string, body: string) => q(`insert into chat_messages (institution_id, conversation_id, seq, author_id, body) values ($1, $2, $3, $4, $5)`, [I, c, seq, author, body])
+    await msg(dm, 1, E, 'dm one'); await msg(dm, 2, E, 'dm two'); await msg(dm, 3, F, 'reply from F')
+    await msg(guardian, 1, E, 'about the child'); await msg(channel, 1, F, 'F in the channel')
+
+    const r = await eraseSubject(I, E, { actorId: A, reason: 'test erasure of a teacher with chat' })
+    assert.equal(r.redacted.chat_messages, 2, 'the two DM messages E wrote')
+    assert.equal(r.redacted.chat_channel_labels, 1)
+    assert.ok('chat_messages.author_id' in r.retained, 'the guardian message E wrote is on the receipt as kept')
+    assert.match(r.retainedBecause.chat_messages ?? '', /safeguarding/)
+    const bodies = (await q(`select body from chat_messages where institution_id = $1 order by conversation_id, seq`, [I])).rows.map((x) => x.body as string).sort()
+    assert.deepEqual(bodies, ['F in the channel', '[erased]', '[erased]', 'about the child', 'reply from F'])
+    const label = (await q(`select name, topic from chat_conversations where id = $1`, [channel])).rows[0]
+    assert.deepEqual(label, { name: '[erased]', topic: null })
+    assert.equal((await q(`select count(*)::int as n from chat_conversations where institution_id = $1`, [I])).rows[0].n, 3, 'no conversation is removed')
+    const again = await eraseSubject(I, E, { actorId: A, reason: 'test erasure again' })
+    assert.deepEqual(Object.entries(again.redacted).filter(([k, n]) => k.startsWith('chat_') && n !== 0), [])
+  } finally {
+    await authDb.delete(institutions).where(eq(institutions.id, I))
+  }
+})
