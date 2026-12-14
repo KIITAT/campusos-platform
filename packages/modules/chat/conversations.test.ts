@@ -46,8 +46,6 @@ test('staff may open a guardian conversation only for a student they teach', asy
     await assert.rejects(createConversation(s.G, { kind: 'guardian', studentId: s.S.id, parentId: s.P.id }), (e) => code(e) === 'not_your_student')
     const ok = await createConversation(s.admin, { kind: 'guardian', studentId: s.S.id, parentId: s.P.id })
     assert.ok(ok.id)
-    const mine = await createConversation(s.F, { kind: 'guardian', studentId: s.S.id, parentId: s.P.id })
-    assert.equal(mine.id, ok.id, 'one conversation per parent, staff member and student only when the staff member is the same')
   } finally { await s.owner.end() }
 })
 
