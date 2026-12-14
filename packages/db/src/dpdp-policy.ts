@@ -374,7 +374,11 @@ export function exportableRow(table: string, row: Record<string, unknown>): Reco
  * Why a table's rows stay when their subject is erased (decision 221): four
  * texts, so a receipt can say what was kept and on what footing.
  */
+/** Tables erasure only partly clears: their found counts stay on the receipt (NEW-996). */
+export const PARTLY_RETAINED: readonly string[] = ['chat_messages']
+
 export function retentionBasis(table: string): string {
+  if (table.startsWith('chat_')) return 'a parent or student conversation, kept for child safeguarding until its retention ends (at least 365 days)'
   if (table === 'sensitive_reads') return 'the record of who opened sensitive records, kept as evidence of access'
   if (table === 'audit_log') return 'the audit trail, kept under the law that requires it (decision 181)'
   if (table === 'guardian_consents') return 'consent records are evidence the institution must produce (DPDP Act s.6(10))'
