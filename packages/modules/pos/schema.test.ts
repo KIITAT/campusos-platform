@@ -177,8 +177,9 @@ test('an approval cannot be decided by its requester', async () => {
 async function creditable(b: Awaited<ReturnType<typeof base>>, r: Awaited<ReturnType<typeof rawOutlet>>) {
   const id = await bill(b, r, { number: `XXA-2627-${String(Math.floor(Math.random() * 900000) + 100000)}`, seq: Math.floor(Math.random() * 100000) + 10, total: 10500 })
   const line = (await authDb.execute<{ id: string }>(sql`select id from pos_bill_lines where bill_id = ${id}`)).rows[0]!.id
-  const approval = (await authDb.execute<{ id: string }>(sql`insert into pos_approvals (institution_id, outlet_id, kind, target_id, binding, binding_hash, amount_paise, reason, requested_by, status, decided_by, decided_at)
-    values (${b.id}, ${r.outlet}, 'credit', ${id}, '{}'::jsonb, ${'c'.repeat(64)}, 0, 'spilled', ${b.cashierA.id}, 'approved', ${b.managerA.id}, now()) returning id`)).rows[0]!.id
+  const approval = (await authDb.execute<{ id: string }>(sql`insert into pos_approvals (institution_id, outlet_id, kind, target_id, binding, binding_hash, amount_paise, reason, requested_by)
+    values (${b.id}, ${r.outlet}, 'credit', ${id}, '{}'::jsonb, ${'c'.repeat(64)}, 0, 'spilled', ${b.cashierA.id}) returning id`)).rows[0]!.id
+  await authDb.execute(sql`update pos_approvals set status = 'approved', decided_by = ${b.managerA.id}, decided_at = now() where id = ${approval}`)
   return { id, line, approval }
 }
 let creditSeq = 0

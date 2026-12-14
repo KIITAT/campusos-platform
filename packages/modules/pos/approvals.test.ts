@@ -100,9 +100,12 @@ test('a discount approval caps the amount at application and at issue', async ()
 test('an approval older than 24 hours is refused', async () => {
   const { o, ord } = await ready()
   const req = (await api.requestApproval(o.cashierA, { kind: 'discount', targetId: ord.id, reason: 'regular guest', discountBp: 1000 })) as { approvalId: string }
-  await approve(o, req.approvalId)
-  await authDb.execute(sql`update pos_approvals set requested_at = now() - interval '25 hours' where id = ${req.approvalId}`)
-  await assert.rejects(api.applyDiscount(o.cashierA, { orderId: ord.id, expectedVersion: ord.version, discountBp: 1000, approvalId: req.approvalId }), (e) => code(e) === 'approval_expired')
+  const [old] = (await authDb.execute<{ id: string }>(sql`insert into pos_approvals (institution_id, outlet_id, kind, target_id, binding, binding_hash,
+    amount_paise, reason, requested_by, requested_at)
+    select institution_id, outlet_id, kind, target_id, binding, binding_hash, amount_paise, reason, requested_by, now() - interval '25 hours'
+    from pos_approvals where id = ${req.approvalId} returning id`)).rows
+  await approve(o, old!.id)
+  await assert.rejects(api.applyDiscount(o.cashierA, { orderId: ord.id, expectedVersion: ord.version, discountBp: 1000, approvalId: old!.id }), (e) => code(e) === 'approval_expired')
 })
 
 test('a threshold of 5000 lets a 40 rupee discount through with no approval row', async () => {

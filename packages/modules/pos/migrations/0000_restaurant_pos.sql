@@ -8,7 +8,7 @@
 --     pos_menu_history, pos_combo_components, pos_combos, pos_item_groups, pos_modifiers, pos_modifier_groups, pos_variants,
 --     pos_menu_items, pos_stations, pos_tables, pos_floors, pos_staff, pos_registers, pos_outlets;
 --   DROP FUNCTION pos_immutable(), pos_tender_guard(), pos_counter_guard(), pos_bill_balanced(), pos_tender_balanced(), pos_credit_cap(), pos_credit_line_cap(),
---     pos_ledger_guard(), pos_ledger_immutable(), pos_order_guard(), pos_order_line_guard(), pos_credit_approval_guard(), pos_refund_guard();
+--     pos_ledger_guard(), pos_ledger_immutable(), pos_order_guard(), pos_order_line_guard(), pos_approval_guard(), pos_credit_approval_guard(), pos_refund_guard();
 DO $$
 BEGIN
   IF EXISTS (
@@ -747,6 +747,25 @@ BEGIN
 END $$;
 --> statement-breakpoint
 CREATE TRIGGER pos_tenders_guard BEFORE UPDATE OR DELETE ON public.pos_tenders FOR EACH ROW EXECUTE FUNCTION public.pos_tender_guard();
+--> statement-breakpoint
+CREATE FUNCTION public.pos_approval_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.status = 'pending' AND NEW.decided_at IS NULL AND NEW.decision_note IS NULL THEN RETURN NEW; END IF;
+  ELSIF TG_OP = 'DELETE' THEN
+    IF pg_trigger_depth() > 1 THEN RETURN OLD; END IF;
+  ELSIF OLD.status = 'pending' AND NEW.status IN ('approved', 'rejected') AND NEW.decided_at IS NOT NULL
+      AND (to_jsonb(OLD) - ARRAY['status','decided_by','decided_at','decision_note'])
+        = (to_jsonb(NEW) - ARRAY['status','decided_by','decided_at','decision_note']) THEN
+    RETURN NEW;
+  ELSIF OLD.status = 'approved' AND NEW.status = 'used'
+      AND (to_jsonb(OLD) - ARRAY['status','used_at']) = (to_jsonb(NEW) - ARRAY['status','used_at']) THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'approval requests and decisions cannot be rewritten' USING ERRCODE = '23514';
+END $$;
+--> statement-breakpoint
+CREATE TRIGGER pos_approvals_guard BEFORE INSERT OR UPDATE OR DELETE ON public.pos_approvals FOR EACH ROW EXECUTE FUNCTION public.pos_approval_guard();
 --> statement-breakpoint
 CREATE FUNCTION public.pos_credit_approval_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE approver text;
