@@ -136,3 +136,77 @@ test('the owner purge removes expired messages and their versions', async () => 
     assert.equal((await s.owner.query('select 1 from chat_message_versions where message_id = $1', [s.msg])).rows.length, 0)
   } finally { await s.owner.end() }
 })
+
+// NEW-990 round 2: the guards hold even when the grants drift back (the web host's migrate.mjs grants
+// the application role every privilege on every deploy) and never trust a setting the role can set.
+const refused = (e: { cause?: { code?: string }; code?: string }) => ['42501', '23514'].includes(sqlCode(e) ?? '')
+const guarded = (e: { cause?: { code?: string }; code?: string }) => sqlCode(e) === '23514'
+
+/** A guardian conversation (safeguarded) holding one parent message, edited once. */
+async function guardianSeed() {
+  const c = await college(['faculty', 'student', 'parent'])
+  const owner = await ownerClient()
+  try {
+    const conv = (await owner.query(`insert into chat_conversations (institution_id, kind, created_by, student_id, dm_key, safeguarded) values ($1, 'guardian', $2, $3, $4, true) returning id`, [c.id, c.actor(2).id, c.actor(1).id, `${c.actor(0).id}:${c.actor(2).id}`])).rows[0]!.id as string
+    const msg = (await owner.query(`insert into chat_messages (institution_id, conversation_id, seq, author_id, body) values ($1, $2, 1, $3, 'about the child') returning id`, [c.id, conv, c.actor(2).id])).rows[0]!.id as string
+    await asApp(c.id, (q) => q(`update chat_messages set body = 'about the child, edited' where id = '${msg}'`))
+    return { c, owner, conv, msg }
+  } catch (e) { await owner.end(); throw e }
+}
+
+/** What migrate.mjs's blanket grant does to the chat tables on every deploy. */
+const drift = (owner: { query: (s: string) => Promise<unknown> }) => owner.query('grant select, insert, update, delete on chat_messages, chat_conversations, chat_message_versions to campusos_app')
+const undrift = (owner: { query: (s: string) => Promise<unknown> }) => owner.query('revoke delete on chat_messages, chat_conversations from campusos_app; revoke update on chat_message_versions from campusos_app')
+
+test('with the blanket grant back, the application role still cannot delete or rewrite the record (NEW-990)', async () => {
+  const s = await guardianSeed()
+  try {
+    await drift(s.owner)
+    await assert.rejects(asApp(s.c.id, async (q) => { await q(`select set_config('campusos.chat_purge', 'on', true)`); return q(`delete from chat_messages where id = '${s.msg}'`) }), guarded)
+    await assert.rejects(asApp(s.c.id, (q) => q(`delete from chat_conversations where id = '${s.conv}'`)), guarded)
+    await assert.rejects(asApp(s.c.id, (q) => q(`delete from chat_message_versions where message_id = '${s.msg}'`)), guarded)
+    await assert.rejects(asApp(s.c.id, (q) => q(`update chat_message_versions set body = 'forged history' where message_id = '${s.msg}'`)), guarded)
+    const n = (await s.owner.query(`select (select count(*) from chat_messages where conversation_id = $1)::int m, (select count(*) from chat_message_versions where message_id = $2)::int v, (select body from chat_message_versions where message_id = $2) b`, [s.conv, s.msg])).rows[0]!
+    assert.deepEqual(n, { m: 1, v: 1, b: 'about the child' })
+  } finally { await undrift(s.owner); await s.owner.end() }
+})
+
+test('the application role holds no UPDATE on the history and no DELETE on conversations (NEW-990)', async () => {
+  const s = await guardianSeed()
+  try {
+    await assert.rejects(asApp(s.c.id, (q) => q(`update chat_message_versions set body = 'forged history' where message_id = '${s.msg}'`)), (e: { cause?: { code?: string }; code?: string }) => sqlCode(e) === '42501')
+    await assert.rejects(asApp(s.c.id, (q) => q(`delete from chat_conversations where id = '${s.conv}'`)), (e: { cause?: { code?: string }; code?: string }) => sqlCode(e) === '42501')
+  } finally { await s.owner.end() }
+})
+
+test('a conversation keeps its kind, student, pair and tenant, and a safeguard is never lifted (NEW-990)', async () => {
+  const s = await guardianSeed()
+  try {
+    await drift(s.owner)
+    for (const set of [`kind = 'group', student_id = null, dm_key = null`, `safeguarded = false`, `dm_key = 'other'`]) {
+      await assert.rejects(asApp(s.c.id, (q) => q(`update chat_conversations set ${set} where id = '${s.conv}'`)), refused, set)
+    }
+    const other = await academyId(s.owner)
+    await assert.rejects(asApp(s.c.id, (q) => q(`update chat_conversations set institution_id = '${other}' where id = '${s.conv}'`)), refused)
+    await asApp(s.c.id, (q) => q(`update chat_conversations set name = null, archived_at = now() where id = '${s.conv}'`))
+    const room = (await s.owner.query(`insert into chat_conversations (institution_id, kind, name, created_by) values ($1, 'channel', 'r', $2) returning id`, [s.c.id, s.c.actor(0).id])).rows[0]!.id as string
+    await asApp(s.c.id, (q) => q(`update chat_conversations set safeguarded = true where id = '${room}'`))
+    await assert.rejects(asApp(s.c.id, (q) => q(`update chat_conversations set safeguarded = false where id = '${room}'`)), refused)
+  } finally { await undrift(s.owner); await s.owner.end() }
+})
+async function academyId(owner: { query: (s: string) => Promise<{ rows: Record<string, unknown>[] }> }) {
+  return (await owner.query(`insert into institutions (slug, name) values ('chat-other-' || gen_random_uuid(), 'Other') returning id`)).rows[0]!.id as string
+}
+
+test('an erased author does not open a safeguarded message, and only the erased marker passes elsewhere (NEW-990)', async () => {
+  const s = await guardianSeed()
+  try {
+    await s.owner.query('update users set erased_at = now() where id = $1', [s.c.actor(2).id])
+    await asApp(s.c.id, (q) => q(`update chat_messages set body = 'rewritten while safeguarded' where id = '${s.msg}'`))
+    const m = (await s.owner.query('select version from chat_messages where id = $1', [s.msg])).rows[0]!
+    assert.equal(m.version, 3, 'the rewrite left no history row')
+    assert.equal((await s.owner.query('select 1 from chat_message_versions where message_id = $1', [s.msg])).rows.length, 2)
+    // history of a safeguarded message cannot be deleted even for an erased author
+    await assert.rejects(asApp(s.c.id, (q) => q(`delete from chat_message_versions where message_id = '${s.msg}'`)), guarded)
+  } finally { await s.owner.end() }
+})
