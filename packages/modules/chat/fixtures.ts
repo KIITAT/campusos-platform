@@ -31,3 +31,17 @@ export async function college(roles: Role[] = ['institution_admin', 'faculty', '
   const actor = (index: number): PluginActor => ({ ...people[index]!, institutionId: id })
   return { id, slug, actor, people }
 }
+
+/** One current term, one section holding `student`, one offering taught by `faculty`; `parent` is verified for `student`. Written as the owner. */
+export async function academy(owner: Owner, c: { id: string }, who: { faculty: string; student: string; parent?: string; classTeacher?: string }) {
+  const q = async (text: string, values: unknown[]) => (await owner.query(text, values)).rows[0]!.id as string
+  const dept = await q(`insert into academic_departments (institution_id, code, name) values ($1, 'D', 'Dept') returning id`, [c.id])
+  const program = await q(`insert into academic_programs (institution_id, department_id, code, name, level, duration_terms) values ($1, $2, 'P', 'Program', 'undergraduate', 6) returning id`, [c.id, dept])
+  const term = await q(`insert into academic_terms (institution_id, code, name, starts_on, ends_on) values ($1, 'T1', 'Term', current_date - 30, current_date + 30) returning id`, [c.id])
+  const course = await q(`insert into academic_courses (institution_id, department_id, code, title, credits) values ($1, $2, 'C1', 'Course', 3) returning id`, [c.id, dept])
+  const section = await q(`insert into academic_sections (institution_id, program_id, label, admission_year, class_teacher_id) values ($1, $2, 'A', 2026, $3) returning id`, [c.id, program, who.classTeacher ?? null])
+  const offering = await q(`insert into academic_offerings (institution_id, term_id, course_id, section_id, faculty_user_id) values ($1, $2, $3, $4, $5) returning id`, [c.id, term, course, section, who.faculty])
+  await owner.query(`insert into academic_section_members (institution_id, section_id, user_id) values ($1, $2, $3)`, [c.id, section, who.student])
+  if (who.parent) await owner.query(`insert into parent_links (institution_id, parent_id, student_id, relation, verified_at) values ($1, $2, $3, 'mother', now())`, [c.id, who.parent, who.student])
+  return { dept, program, term, course, section, offering }
+}
