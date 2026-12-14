@@ -147,3 +147,57 @@ test('the retention purge deletes the attachments of the messages it removes', a
     assert.deepEqual(docs, ['new.pdf'])
   } finally { await s.owner.end() }
 })
+
+/** Run SQL as the application role inside a tenant, the way every module does. */
+async function asApp<T>(institutionId: string, f: (q: (s: string) => Promise<{ rows: Record<string, unknown>[] }>) => Promise<T>): Promise<T> {
+  const { withTenant } = await import('@campusos/db')
+  const { sql } = await import('drizzle-orm')
+  return withTenant(institutionId, async (tx) => f(async (text) => tx.execute(sql.raw(text)) as unknown as { rows: Record<string, unknown>[] }))
+}
+const sqlCode = (e: unknown) => (e as { cause?: { code?: string }; code?: string }).cause?.code ?? (e as { code?: string }).code
+const refused = (e: unknown) => sqlCode(e) === '23514' || sqlCode(e) === '42501'
+
+test('the application role cannot delete, rename or unlink attachments, even with the blanket grant back (NEW-1010)', async () => {
+  const { sendMessage } = await api()
+  const s = await school()
+  try {
+    // migrate.mjs's blanket grant gives the application role UPDATE and DELETE on both tables on every deploy
+    await s.owner.query('grant select, insert, update, delete on chat_attachments, documents_files to campusos_app')
+    await sendMessage(s.F, { conversationId: s.dm, body: 'staff file', files: [file(pdf(500, 'dm'), 'dm.pdf')] })
+    await sendMessage(s.F, { conversationId: s.guardian, body: 'guardian file', files: [file(pdf(600, 'g'), 'g.pdf')] })
+    const ids = async (conv: string) => (await s.owner.query(
+      `select a.document_id from chat_attachments a join chat_messages m on m.id = a.message_id where m.conversation_id = $1`, [conv])).rows[0]!.document_id as string
+    const dmDoc = await ids(s.dm)
+    const gdDoc = await ids(s.guardian)
+    // the safeguarded record: no unlink, no rename, no deleting the file
+    await assert.rejects(asApp(s.c.id, (q) => q(`delete from chat_attachments where document_id = '${gdDoc}'`)), refused)
+    await assert.rejects(asApp(s.c.id, (q) => q(`update chat_attachments set name = 'renamed' where document_id = '${gdDoc}'`)), refused)
+    await assert.rejects(asApp(s.c.id, (q) => q(`delete from documents_files where id = '${gdDoc}'`)), refused)
+    // an unsafeguarded file of a person who is not erased is kept too
+    await assert.rejects(asApp(s.c.id, (q) => q(`delete from chat_attachments where document_id = '${dmDoc}'`)), refused)
+    await assert.rejects(asApp(s.c.id, (q) => q(`update chat_attachments set name = 'renamed' where document_id = '${dmDoc}'`)), refused)
+    await assert.rejects(asApp(s.c.id, (q) => q(`delete from documents_files where id = '${dmDoc}'`)), refused)
+    const left = (await s.owner.query(`select (select count(*) from chat_attachments where institution_id = $1)::int a, (select count(*) from documents_files where institution_id = $1 and scope = 'chat')::int d, (select string_agg(name, ',' order by name) from chat_attachments where institution_id = $1) n`, [s.c.id])).rows[0]
+    assert.deepEqual(left, { a: 2, d: 2, n: 'dm.pdf,g.pdf' })
+  } finally {
+    await s.owner.query('revoke update on chat_attachments from campusos_app')
+    await s.owner.end()
+  }
+})
+
+test('erasure still deletes an erased person\'s unsafeguarded file as the application role after the guard (NEW-1010)', async () => {
+  const { sendMessage } = await api()
+  const { eraseSubject } = await import('@campusos/db')
+  const s = await school()
+  try {
+    await s.owner.query('grant select, insert, update, delete on chat_attachments, documents_files to campusos_app')
+    await sendMessage(s.F, { conversationId: s.dm, body: 'staff file', files: [file(pdf(500, 'dm2'), 'dm.pdf')] })
+    await sendMessage(s.F, { conversationId: s.guardian, body: 'guardian file', files: [file(pdf(600, 'g2'), 'g.pdf')] })
+    await eraseSubject(s.c.id, s.F.id, { actorId: s.admin.id, reason: 'test erasure under the guard' })
+    const names = (await s.owner.query('select name from chat_attachments where institution_id = $1', [s.c.id])).rows.map((r) => r.name)
+    assert.deepEqual(names, ['g.pdf'])
+  } finally {
+    await s.owner.query('revoke update on chat_attachments from campusos_app')
+    await s.owner.end()
+  }
+})
