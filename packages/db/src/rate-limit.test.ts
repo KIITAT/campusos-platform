@@ -118,6 +118,7 @@ test('RATE_LIMITS is the table in the plan', () => {
     'charts.write': { limit: 20, windowSeconds: 60 },
     'charts.export': { limit: 10, windowSeconds: 60 },
     'certificate.verify.ip': { limit: 30, windowSeconds: 600 },
+    'pos.receipt.till': { limit: 120, windowSeconds: 3600 },
   })
 })
 
