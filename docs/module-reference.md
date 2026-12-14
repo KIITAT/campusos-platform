@@ -15,6 +15,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Student Care](#care) | 0.22.0 | 7 | 24 | academic, notices |
 | [Ceremonies](#ceremonies) | 0.25.0 | 6 | 23 | academic |
 | [Charts](#charts) | 0.1.0 | 2 | 0 | None |
+| [Chat](#chat) | 0.1.0 | 1 | 16 | notices |
 | [Sales CRM](#crm) | 0.20.0 | 4 | 32 | finance, notices |
 | [Documents](#documents) | 0.1.0 | 1 | 8 | None |
 | [Enrollment](#enrollment) | 0.16.0 | 3 | 9 | academic |
@@ -383,6 +384,41 @@ Source: `campusos-platform/packages/modules/charts/`.
 
 | Method and path | Operation | Body fields / query parameters |
 |---|---|---|
+
+<a id="chat"></a>
+## Chat
+
+Conversations between staff, and between parents and teachers.
+
+Module roles: `institution_admin`, `super_admin`, `hod`, `faculty`, `accounts_staff`, `library_staff`, `hostel_staff`, `student`, `parent`.
+Source: `campusos-platform/packages/modules/chat/`.
+
+### Screens
+
+| Path | Page | Roles |
+|---|---|---|
+| `/m/chat` | Chat | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff, parent |
+
+### Operations
+
+| Method and path | Operation | Body fields / query parameters |
+|---|---|---|
+| `GET /api/v1/modules/chat/conversations` | List the caller's conversations with unread counts | See runtime OpenAPI schema |
+| `POST /api/v1/modules/chat/conversations` | Open a channel, direct message, group or parent conversation | See runtime OpenAPI schema |
+| `POST /api/v1/modules/chat/conversation/update` | Rename, set the topic of, or archive a conversation | `conversationId`, `name`, `topic`, `archived` |
+| `GET /api/v1/modules/chat/channels` | Browse public channels | `q` (query) |
+| `POST /api/v1/modules/chat/channels/join` | Join a public channel | `conversationId` |
+| `POST /api/v1/modules/chat/leave` | Leave a channel or group | `conversationId` |
+| `POST /api/v1/modules/chat/members/add` | Add staff to a private channel or group | `conversationId`, `userIds` |
+| `POST /api/v1/modules/chat/members/remove` | Remove a member from a channel or group | `conversationId`, `userId` |
+| `GET /api/v1/modules/chat/contacts` | A parent's child teachers, or the verified parents of a student a teacher teaches | `studentId` (query) |
+| `GET /api/v1/modules/chat/student-choices` | Find a student the caller teaches, for the parent conversation picker | `q` (query) |
+| `GET /api/v1/modules/chat/messages` | Page through a conversation or a thread | `conversationId` (query), `threadRootId` (query), `after` (query), `before` (query), `limit` (query) |
+| `POST /api/v1/modules/chat/messages` | Send a message | `conversationId`, `body`, `threadRootId` |
+| `POST /api/v1/modules/chat/messages/edit` | Edit your message within 24 hours | `messageId`, `body` |
+| `POST /api/v1/modules/chat/messages/delete` | Delete a message | `messageId` |
+| `POST /api/v1/modules/chat/read` | Mark a conversation read up to a message number | `conversationId`, `seq` |
+| `GET /api/v1/modules/chat/search` | Search messages in your conversations | `q` (query) |
 
 <a id="crm"></a>
 ## Sales CRM

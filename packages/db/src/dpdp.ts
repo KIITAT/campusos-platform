@@ -1,7 +1,7 @@
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import { audit } from './audit'
 import { authDb, db, withTenant } from './client'
-import { EXPORT_POLICY, exportableRow, retentionBasis, type ExportRule } from './dpdp-policy'
+import { EXPORT_POLICY, PARTLY_RETAINED, exportableRow, retentionBasis, type ExportRule } from './dpdp-policy'
 import { consentGiven, GuardianConsentRequiredError, ageStatus } from './minors'
 import { users } from './schema'
 
@@ -132,8 +132,12 @@ export async function exportSubject(
     for (const { table_name, column_name } of classified) {
       const rule = EXPORT_POLICY[table_name]!
       if (throughAuth(rule)) continue
+      // Text a person deleted from someone else's message is that person's data, not the deleter's (NEW-995).
+      const cols = table_name === 'chat_messages' && column_name === 'deleted_by'
+        ? sql`id, conversation_id, created_at, edited_at, deleted_at`
+        : select(rule)
       const rows = await tx.execute<Record<string, unknown>>(
-        sql`select ${select(rule)} from ${sql.identifier(table_name)}
+        sql`select ${cols} from ${sql.identifier(table_name)}
              where ${sql.identifier(column_name)} = ${userId}`,
       )
       keep(table_name, column_name, rows.rows)
@@ -276,7 +280,7 @@ export async function eraseSubject(
       const parts = key.split('.')
       return parts[0] === 'about' ? parts[parts.length - 1]! : parts[0]!
     }
-    retained = Object.fromEntries(Object.entries(retained).filter(([k]) => !(redacted[tableOf(k)]! > 0)))
+    retained = Object.fromEntries(Object.entries(retained).filter(([k]) => !(redacted[tableOf(k)]! > 0) || PARTLY_RETAINED.includes(tableOf(k))))
     retainedBecause = Object.fromEntries(Object.keys(retained).map((k) => [tableOf(k), retentionBasis(tableOf(k))]))
 
     // The audit row names the subject id, never the erased identity: it has to

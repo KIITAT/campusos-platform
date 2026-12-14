@@ -226,6 +226,13 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   charts_settings: 'exclude',
   documents_signatures: { only: ['id', 'document_id', 'signed_at', 'method', 'intent_version', 'sha256'] },
 
+  // chat (P2-28a): message text is disclosed only through the chat routes and the safeguarding export
+  chat_settings: 'exclude',
+  chat_conversations: { only: ['id', 'kind', 'name', 'created_at'] },
+  chat_members: { only: ['conversation_id', 'joined_at'] },
+  chat_messages: { only: ['id', 'conversation_id', 'body', 'created_at', 'edited_at', 'deleted_at'] },
+  chat_message_versions: 'exclude',
+
   // helpdesk
   helpdesk_cases: 'export',
   helpdesk_messages: 'export',
@@ -375,7 +382,11 @@ export function exportableRow(table: string, row: Record<string, unknown>): Reco
  * Why a table's rows stay when their subject is erased (decision 221): four
  * texts, so a receipt can say what was kept and on what footing.
  */
+/** Tables erasure only partly clears: their found counts stay on the receipt (NEW-996). */
+export const PARTLY_RETAINED: readonly string[] = ['chat_messages']
+
 export function retentionBasis(table: string): string {
+  if (table.startsWith('chat_')) return 'a parent or student conversation, kept for child safeguarding until its retention ends (at least 365 days)'
   if (table === 'sensitive_reads') return 'the record of who opened sensitive records, kept as evidence of access'
   if (table === 'audit_log') return 'the audit trail, kept under the law that requires it (decision 181)'
   if (table === 'guardian_consents') return 'consent records are evidence the institution must produce (DPDP Act s.6(10))'

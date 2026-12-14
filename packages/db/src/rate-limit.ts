@@ -31,6 +31,14 @@ export const RATE_LIMITS = {
   'charts.export': { limit: 10, windowSeconds: 60 },
   // Public certificate verification (P1-09d): one trusted client address, across institutions.
   'certificate.verify.ip': { limit: 30, windowSeconds: 600 },
+  // Chat and meetings (P2-28, decision 1960): sends, exports, stream connects, joins and guest knocks.
+  'chat.send': { limit: 60, windowSeconds: 60 },
+  'chat.export': { limit: 5, windowSeconds: 3600 },
+  'stream.connect': { limit: 30, windowSeconds: 60 },
+  'meetings.join': { limit: 20, windowSeconds: 60 },
+  'meetings.guest.ip': { limit: 20, windowSeconds: 900 },
+  'meetings.guest.poll': { limit: 240, windowSeconds: 600 },
+  'meetings.write': { limit: 30, windowSeconds: 60 },
 } as const
 
 export type RateBucket = keyof typeof RATE_LIMITS

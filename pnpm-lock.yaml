@@ -72,6 +72,9 @@ importers:
       '@campusos/module-charts':
         specifier: workspace:*
         version: link:../modules/charts
+      '@campusos/module-chat':
+        specifier: workspace:*
+        version: link:../modules/chat
       '@campusos/module-crm':
         specifier: workspace:*
         version: link:../modules/crm
@@ -405,6 +408,34 @@ importers:
       '@campusos/module-framework':
         specifier: workspace:*
         version: link:../../module-framework
+      drizzle-orm:
+        specifier: ^0.45.2
+        version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^24.10.1
+        version: 24.13.4
+      tsx:
+        specifier: ^4.23.12
+        version: 4.23.13
+
+  packages/modules/chat:
+    dependencies:
+      '@campusos/db':
+        specifier: workspace:*
+        version: link:../../db
+      '@campusos/module-academic':
+        specifier: workspace:*
+        version: link:../academic
+      '@campusos/module-framework':
+        specifier: workspace:*
+        version: link:../../module-framework
+      '@campusos/module-notices':
+        specifier: workspace:*
+        version: link:../notices
       drizzle-orm:
         specifier: ^0.45.2
         version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)

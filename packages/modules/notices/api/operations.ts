@@ -108,6 +108,8 @@ export const NOTIFICATION_CATEGORIES: Record<string, string> = {
   hostel: 'Hostel',
   hostel_safety: 'Hostel safety alerts',
   library: 'Library',
+  chat: 'Chat',
+  meetings: 'Meetings',
 }
 
 /**

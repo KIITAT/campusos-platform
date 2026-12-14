@@ -120,6 +120,13 @@ test('RATE_LIMITS is the table in the plan', () => {
     'charts.write': { limit: 20, windowSeconds: 60 },
     'charts.export': { limit: 10, windowSeconds: 60 },
     'certificate.verify.ip': { limit: 30, windowSeconds: 600 },
+    'chat.send': { limit: 60, windowSeconds: 60 },
+    'chat.export': { limit: 5, windowSeconds: 3600 },
+    'stream.connect': { limit: 30, windowSeconds: 60 },
+    'meetings.join': { limit: 20, windowSeconds: 60 },
+    'meetings.guest.ip': { limit: 20, windowSeconds: 900 },
+    'meetings.guest.poll': { limit: 240, windowSeconds: 600 },
+    'meetings.write': { limit: 30, windowSeconds: 60 },
   })
 })
 
