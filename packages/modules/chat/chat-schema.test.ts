@@ -210,3 +210,12 @@ test('an erased author does not open a safeguarded message, and only the erased 
     await assert.rejects(asApp(s.c.id, (q) => q(`delete from chat_message_versions where message_id = '${s.msg}'`)), guarded)
   } finally { await s.owner.end() }
 })
+
+test('an institution delete by the owner still cascades through the guarded record', async () => {
+  const s = await guardianSeed()
+  try {
+    await s.owner.query('delete from institutions where id = $1', [s.c.id])
+    const n = (await s.owner.query(`select (select count(*) from chat_conversations where id = $1)::int c, (select count(*) from chat_message_versions where message_id = $2)::int v`, [s.conv, s.msg])).rows[0]!
+    assert.deepEqual(n, { c: 0, v: 0 })
+  } finally { await s.owner.end() }
+})
