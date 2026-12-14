@@ -14,9 +14,9 @@ export const tenderSchema = z.object({ method: z.enum(['cash', 'upi', 'card']), 
 export const issueSchema = z.object({ orderId: z.uuid(), expectedVersion: version, checkoutId: z.uuid(), tenders: z.array(tenderSchema).min(1).max(4) }).meta({ id: 'PosBillIssue' })
 const REFERENCE = /^[A-Za-z0-9/_-]{4,40}$/
 
-/** A run of 13 to 19 digits that passes the Luhn check looks like a card number (D1513). */
+/** Check for Luhn-valid card numbers, including numbers written in groups (D1513). */
 export function looksLikeCard(reference: string): boolean {
-  for (const run of reference.match(/\d{13,19}/g) ?? []) {
+  for (const run of reference.replace(/[-/_ ]/g, '').match(/\d{13,19}/g) ?? []) {
     let sum = 0
     for (let i = 0; i < run.length; i++) {
       let d = Number(run[run.length - 1 - i])
@@ -29,8 +29,8 @@ export function looksLikeCard(reference: string): boolean {
 }
 
 export function validateTenderReference(reference: string) {
-  if (!REFERENCE.test(reference)) fail('bad_tender')
   if (looksLikeCard(reference)) fail('reference_looks_like_card')
+  if (!REFERENCE.test(reference)) fail('bad_tender')
 }
 
 export async function beginCheckout(actor: Actor, input: unknown) {
