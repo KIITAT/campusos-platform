@@ -44,6 +44,7 @@ jobs:
     permissions:
       contents: read
       security-events: write
+      actions: read
     strategy:
       matrix:
         language: [javascript-typescript, actions]
