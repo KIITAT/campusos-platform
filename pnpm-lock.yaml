@@ -66,6 +66,9 @@ importers:
       '@campusos/module-charts':
         specifier: workspace:*
         version: link:../modules/charts
+      '@campusos/module-chat':
+        specifier: workspace:*
+        version: link:../modules/chat
       '@campusos/module-crm':
         specifier: workspace:*
         version: link:../modules/crm

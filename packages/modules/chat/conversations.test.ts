@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
 import type { Role } from '@campusos/module-framework'
-import { academy, cleanup, college, ownerClient } from './fixtures'
+import { academy, cleanup, college, ownerClient } from './fixtures.test'
 
 after(cleanup)
 

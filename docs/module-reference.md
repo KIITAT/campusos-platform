@@ -8,33 +8,34 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | Module | Version | Pages | API routes | Dependencies |
 |---|---|---:|---:|---|
 | [Academic Core](#academic) | 0.23.0 | 8 | 47 | None |
-| [Admissions](#admissions) | 0.25.0 | 3 | 9 | academic |
+| [Admissions](#admissions) | 0.26.0 | 3 | 9 | academic |
 | [Alumni and events](#alumni) | 0.5.0 | 4 | 12 | None |
-| [Attendance & QR](#attendance) | 0.30.0 | 8 | 30 | academic, notices |
-| [Student Care](#care) | 0.21.0 | 7 | 24 | academic, notices |
-| [Ceremonies](#ceremonies) | 0.24.0 | 6 | 23 | academic |
+| [Attendance & QR](#attendance) | 0.31.0 | 8 | 30 | academic, notices |
+| [Student Care](#care) | 0.22.0 | 7 | 24 | academic, notices |
+| [Ceremonies](#ceremonies) | 0.25.0 | 6 | 23 | academic |
 | [Charts](#charts) | 0.1.0 | 2 | 0 | None |
-| [Sales CRM](#crm) | 0.19.0 | 4 | 32 | finance, notices |
+| [Chat](#chat) | 0.1.0 | 1 | 15 | notices |
+| [Sales CRM](#crm) | 0.20.0 | 4 | 32 | finance, notices |
 | [Documents](#documents) | 0.1.0 | 1 | 8 | None |
 | [Enrollment](#enrollment) | 0.16.0 | 3 | 9 | academic |
-| [Examinations & Grading](#examinations) | 0.47.0 | 11 | 44 | academic, notices |
+| [Examinations & Grading](#examinations) | 0.48.0 | 11 | 44 | academic, notices |
 | [Feedback](#feedback) | 0.18.0 | 8 | 19 | academic |
-| [Fees & Finance](#fees) | 0.44.0 | 14 | 56 | academic, finance, notices |
+| [Fees & Finance](#fees) | 0.45.0 | 14 | 56 | academic, finance, notices |
 | [Finance & Books](#finance) | 0.27.0 | 92 | 209 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.5.0 | 2 | 7 | None |
-| [Hostel](#hostel) | 0.32.0 | 16 | 81 | academic, notices |
-| [HR & Payroll](#hr) | 0.38.0 | 18 | 134 | finance, notices |
-| [Library](#library) | 0.32.0 | 7 | 26 | academic, notices |
-| [Mentoring](#mentoring) | 0.49.0 | 6 | 19 | academic, notices |
-| [Communication & Notices](#notices) | 0.24.0 | 4 | 14 | academic |
-| [Parent Portal](#parents) | 0.49.0 | 4 | 13 | academic |
-| [Placement](#placement) | 0.21.0 | 8 | 15 | academic, notices |
+| [Hostel](#hostel) | 0.33.0 | 16 | 81 | academic, notices |
+| [HR & Payroll](#hr) | 0.39.0 | 18 | 134 | finance, notices |
+| [Library](#library) | 0.33.0 | 7 | 26 | academic, notices |
+| [Mentoring](#mentoring) | 0.50.0 | 6 | 19 | academic, notices |
+| [Communication & Notices](#notices) | 0.25.0 | 4 | 14 | academic |
+| [Parent Portal](#parents) | 0.50.0 | 4 | 13 | academic |
+| [Placement](#placement) | 0.22.0 | 8 | 15 | academic, notices |
 | [Projects and timesheets](#projects) | 0.8.0 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.18.0 | 7 | 22 | academic |
-| [Reports](#reports) | 0.12.0 | 5 | 10 | notices |
+| [Reports](#reports) | 0.13.0 | 5 | 10 | notices |
 | [Skills](#skills) | 0.6.0 | 5 | 12 | None |
 | [Timetable](#timetable) | 0.21.0 | 12 | 42 | academic |
-| [Transport](#transport) | 0.18.0 | 4 | 14 | None |
+| [Transport](#transport) | 0.19.0 | 4 | 14 | None |
 
 <a id="academic"></a>
 ## Academic Core
@@ -348,6 +349,40 @@ Source: `campusos-platform/packages/modules/charts/`.
 
 | Method and path | Operation | Body fields / query parameters |
 |---|---|---|
+
+<a id="chat"></a>
+## Chat
+
+Conversations between staff, and between parents and teachers.
+
+Module roles: `institution_admin`, `super_admin`, `hod`, `faculty`, `accounts_staff`, `library_staff`, `hostel_staff`, `student`, `parent`.
+Source: `campusos-platform/packages/modules/chat/`.
+
+### Screens
+
+| Path | Page | Roles |
+|---|---|---|
+| `/m/chat` | Chat | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff, parent |
+
+### Operations
+
+| Method and path | Operation | Body fields / query parameters |
+|---|---|---|
+| `GET /api/v1/modules/chat/conversations` | List the caller's conversations with unread counts | See runtime OpenAPI schema |
+| `POST /api/v1/modules/chat/conversations` | Open a channel, direct message, group or parent conversation | See runtime OpenAPI schema |
+| `POST /api/v1/modules/chat/conversation/update` | Rename, set the topic of, or archive a conversation | `conversationId`, `name`, `topic`, `archived` |
+| `GET /api/v1/modules/chat/channels` | Browse public channels | `q` (query) |
+| `POST /api/v1/modules/chat/channels/join` | Join a public channel | `conversationId` |
+| `POST /api/v1/modules/chat/leave` | Leave a channel or group | `conversationId` |
+| `POST /api/v1/modules/chat/members/add` | Add staff to a private channel or group | `conversationId`, `userIds` |
+| `POST /api/v1/modules/chat/members/remove` | Remove a member from a channel or group | `conversationId`, `userId` |
+| `GET /api/v1/modules/chat/contacts` | A parent's child teachers, or the verified parents of a student a teacher teaches | `studentId` (query) |
+| `GET /api/v1/modules/chat/messages` | Page through a conversation or a thread | `conversationId` (query), `threadRootId` (query), `after` (query), `before` (query), `limit` (query) |
+| `POST /api/v1/modules/chat/messages` | Send a message | `conversationId`, `body`, `threadRootId` |
+| `POST /api/v1/modules/chat/messages/edit` | Edit your message within 24 hours | `messageId`, `body` |
+| `POST /api/v1/modules/chat/messages/delete` | Delete a message | `messageId` |
+| `POST /api/v1/modules/chat/read` | Mark a conversation read up to a message number | `conversationId`, `seq` |
+| `GET /api/v1/modules/chat/search` | Search messages in your conversations | `q` (query) |
 
 <a id="crm"></a>
 ## Sales CRM

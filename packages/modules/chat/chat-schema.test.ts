@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
-import { cleanup, college, ownerClient } from './fixtures'
+import { cleanup, college, ownerClient } from './fixtures.test'
 
 after(cleanup)
 
