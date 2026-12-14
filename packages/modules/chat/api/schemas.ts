@@ -19,3 +19,14 @@ export const memberSchema = z.strictObject({ conversationId: z.uuid(), userId: i
 export const updateSchema = z.strictObject({ conversationId: z.uuid(), name: optional(name), topic: optional(z.string().trim().max(250)), archived: z.boolean().optional() })
 export const browseSchema = z.strictObject({ q: optional(z.string().trim().max(80)) })
 export const contactsSchema = z.strictObject({ studentId: optional(id) })
+
+const blankBody = z.string().max(20_000)
+export const sendSchema = z.strictObject({ conversationId: z.uuid(), body: blankBody, threadRootId: optional(z.uuid()) })
+export const listMessagesSchema = z.strictObject({
+  conversationId: z.uuid(), threadRootId: optional(z.uuid()),
+  after: optional(z.coerce.number().int().min(0)), before: optional(z.coerce.number().int().min(1)), limit: optional(z.coerce.number().int().min(1).max(100)),
+})
+export const editSchema = z.strictObject({ messageId: z.uuid(), body: blankBody })
+export const messageIdSchema = z.strictObject({ messageId: z.uuid() })
+export const readSchema = z.strictObject({ conversationId: z.uuid(), seq: z.coerce.number().int().min(0) })
+export const searchSchema = z.strictObject({ q: z.string().trim().min(2).max(200) })

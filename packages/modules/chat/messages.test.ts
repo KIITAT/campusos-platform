@@ -38,7 +38,7 @@ test('two concurrent sends get consecutive sequence numbers', async () => {
     const two = sendMessage(c.actor(1), { conversationId: room, body: 'two' })
     const deadline = Date.now() + 10_000
     for (;;) {
-      const r = await holder.query(`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`)
+      const r = await holder.query('select count(*)::int as n from pg_locks where not granted')
       if ((r.rows[0]!.n as number) >= 2) break
       if (Date.now() > deadline) throw new Error('timed out waiting for both sends to wait on the conversation row')
       await new Promise((r2) => setTimeout(r2, 25))
