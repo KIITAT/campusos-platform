@@ -123,9 +123,18 @@ test('digital refund references reject card-like values on issue and settlement'
   const approvalId = await approved(o, b.billId, lines)
   await assert.rejects(credit(o, o.cashierA, b.billId, lines, approvalId, 'upi', { reference: '4111111111111111' }),
     (e) => code(e) === 'reference_looks_like_card')
+  const separated = ['-', '/', '_', ' '].map((separator) => ['5500', '0000', '0000', '0004'].join(separator))
+  for (const reference of separated) {
+    await assert.rejects(credit(o, o.cashierA, b.billId, lines, approvalId, 'upi', { reference }),
+      (e) => code(e) === 'reference_looks_like_card')
+  }
   const c = await credit(o, o.cashierA, b.billId, lines, approvalId, 'upi')
   await assert.rejects(api.settleRefund(o.managerB, { refundId: c.refundId, reference: '5500000000000004' }),
     (e) => code(e) === 'reference_looks_like_card')
+  for (const reference of separated) {
+    await assert.rejects(api.settleRefund(o.managerB, { refundId: c.refundId, reference }),
+      (e) => code(e) === 'reference_looks_like_card')
+  }
   await assert.rejects(api.settleRefund(o.managerA, { refundId: c.refundId, reference: 'RFND-1234' }),
     (e) => code(e) === 'same_person')
   await api.settleRefund(o.managerB, { refundId: c.refundId, reference: 'RFND-1234' })

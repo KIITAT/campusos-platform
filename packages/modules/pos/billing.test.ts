@@ -74,6 +74,11 @@ test('the payments must add up and be well formed', async () => {
   await assert.rejects(api.issueBill(o.cashierA, { ...base, tenders: [{ method: 'upi', amountPaise: 10500, changePaise: 5, reference: 'UPI12345' }] }), (e) => code(e) === 'bad_tender')
   await assert.rejects(api.issueBill(o.cashierA, { ...base, tenders: [{ method: 'upi', amountPaise: 10500 }] }), (e) => code(e) === 'bad_tender')
   await assert.rejects(api.issueBill(o.cashierA, { ...base, tenders: [{ method: 'card', amountPaise: 10500, reference: '4111111111111111' }] }), (e) => code(e) === 'reference_looks_like_card')
+  for (const separator of ['-', '/', '_', ' ']) {
+    const reference = ['5500', '0000', '0000', '0004'].join(separator)
+    await assert.rejects(api.issueBill(o.cashierA, { ...base, tenders: [{ method: 'card', amountPaise: 10500, reference }] }),
+      (e) => code(e) === 'reference_looks_like_card', `card tender with separator ${JSON.stringify(separator)}`)
+  }
   const ok = (await api.issueBill(o.cashierA, { ...base, tenders: [{ method: 'upi', amountPaise: 5000, reference: 'UPI12345' }, { method: 'cash', amountPaise: 5500 }] })) as { number: string }
   assert.ok(ok.number)
 })
