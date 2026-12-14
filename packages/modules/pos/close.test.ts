@@ -30,6 +30,8 @@ test('a variance needs a different manager', async () => {
   const c = (await api.countSession(o.cashierB, { sessionId: sB.id, countedCashPaise: 49000 })) as { variancePaise: number }
   assert.equal(c.variancePaise, -1000)
   await assert.rejects(api.closeSession(o.cashierB, { sessionId: sB.id, varianceReason: 'short by a coin tray' }), (e) => code(e) === 'not_manager')
+  await assert.rejects(api.closeSession(o.managerA, { sessionId: sB.id, varianceReason: 'Card 5500/0000/0000/0004 on slip' }),
+    (e) => code(e) === 'reference_looks_like_card')
   await api.closeSession(o.managerA, { sessionId: sB.id, varianceReason: 'short by a coin tray' })
   assert.equal((await q<{ s: string }>(o.id, sql`select status as s from pos_sessions where id = ${sB.id}`))[0]!.s, 'closed')
   await assert.rejects(authDb.execute(sql`update pos_sessions set variance_approved_by = counted_by where id = ${sB.id}`), (e) => /check/i.test(String((e as { cause?: { message?: string } }).cause?.message)))

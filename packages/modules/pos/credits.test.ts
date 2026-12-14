@@ -82,6 +82,19 @@ test('crediting a stock-linked line keeps the bill SAC on the posted return', as
   assert.equal(tb.debitPaise, tb.creditPaise)
 })
 
+test('a credit reason containing a card number is refused before audit', async () => {
+  const { o, m } = await ready()
+  const b = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea }]))
+  const [line] = await billLines(o, b.billId)
+  const lines = [{ billLineId: line!.id, qtyMilli: 1000 }]
+  const approvalId = await approved(o, b.billId, lines)
+  await assert.rejects(credit(o, o.cashierA, b.billId, lines, approvalId, 'cash', { reason: 'Refund card 5500 0000 0000 0004' }),
+    (e) => code(e) === 'reference_looks_like_card')
+  assert.deepEqual(await q(o.id, sql`select id from pos_credit_notes where bill_id = ${b.billId}`), [])
+  assert.deepEqual((await authDb.execute(sql`select id from audit_log where institution_id = ${o.id} and action = 'pos.credit_issued'`)).rows, [])
+  await credit(o, o.cashierA, b.billId, lines, approvalId)
+})
+
 test('a partial credit leaves the rest and a credit above the billed quantity is refused', async () => {
   const { o, m } = await ready()
   const b = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea, qty: 2 }]))

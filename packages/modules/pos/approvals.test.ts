@@ -39,6 +39,17 @@ test('a cashier cannot approve', async () => {
   await assert.rejects(api.decideApproval(o.cashierB, { approvalId: req.approvalId, decision: 'approve' }), (e) => code(e) === 'not_manager')
 })
 
+test('approval reasons and decision notes cannot contain card numbers', async () => {
+  const { o, ord } = await ready()
+  const request = { kind: 'discount', targetId: ord.id, discountBp: 500 }
+  await assert.rejects(api.requestApproval(o.cashierA, { ...request, reason: 'Card 4111-1111-1111-1111 on slip' }),
+    (e) => code(e) === 'reference_looks_like_card')
+  const { approvalId } = await api.requestApproval(o.cashierA, { ...request, reason: 'regular guest' }) as { approvalId: string }
+  await assert.rejects(api.decideApproval(o.managerA, { approvalId, decision: 'approve', note: 'Card 5500_0000_0000_0004 on slip' }),
+    (e) => code(e) === 'reference_looks_like_card')
+  await approve(o, approvalId)
+})
+
 test('an approval is single use', async () => {
   const { o, ord } = await ready()
   const req = (await api.requestApproval(o.cashierA, { kind: 'discount', targetId: ord.id, reason: 'regular guest', discountBp: 500 })) as { approvalId: string }
