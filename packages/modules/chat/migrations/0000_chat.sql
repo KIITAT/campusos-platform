@@ -3,7 +3,7 @@
 -- Rollback (nothing else depends on these; keep the applied migration and dump first in production):
 --   DROP FUNCTION dpdp_subject.erase_chat(text), dpdp_retention.purge_chat(uuid);
 --   DROP TABLE chat_message_versions, chat_messages, chat_members, chat_conversations, chat_settings;
---   DROP FUNCTION chat_message_guard(), chat_notify_message(), chat_notify_member();
+--   DROP FUNCTION chat_message_guard(), chat_version_guard(), chat_notify_message(), chat_notify_member();
 DO $$ BEGIN
   IF to_regclass('public.chat_conversations') IS NOT NULL THEN RAISE EXCEPTION 'the chat tables already exist'; END IF;
   IF to_regnamespace('dpdp_subject') IS NULL OR to_regnamespace('dpdp_retention') IS NULL
@@ -105,11 +105,32 @@ BEGIN
   IF NEW.body IS DISTINCT FROM OLD.body THEN
     INSERT INTO chat_message_versions(institution_id, message_id, version, body) VALUES (OLD.institution_id, OLD.id, OLD.version, OLD.body);
     NEW.version := OLD.version + 1; NEW.edited_at := clock_timestamp();
+  ELSIF (NEW.version, NEW.edited_at) IS DISTINCT FROM (OLD.version, OLD.edited_at) THEN
+    RAISE EXCEPTION 'chat message version is set by the edit only' USING ERRCODE = '23514';
+  END IF;
+  -- deleted_by is set once, together with deleted_at
+  IF NEW.deleted_by IS DISTINCT FROM OLD.deleted_by
+     AND NOT (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL AND NEW.deleted_by IS NOT NULL) THEN
+    RAISE EXCEPTION 'chat message deleted_by is set with deleted_at only' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
 END $$;
 --> statement-breakpoint
 CREATE TRIGGER chat_message_guard BEFORE UPDATE OR DELETE ON public.chat_messages FOR EACH ROW EXECUTE FUNCTION public.chat_message_guard();
+--> statement-breakpoint
+-- The edit history is append-only for the application role. Allowed: a cascade (retention purge, institution delete),
+-- and the erasure of a person's own unsafeguarded messages (erase_chat).
+CREATE FUNCTION public.chat_version_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF pg_trigger_depth() > 1 THEN RETURN OLD; END IF;
+  IF EXISTS (SELECT 1 FROM chat_messages m JOIN chat_conversations c ON (c.institution_id, c.id) = (m.institution_id, m.conversation_id)
+              JOIN users u ON u.id = m.author_id
+             WHERE (m.institution_id, m.id) = (OLD.institution_id, OLD.message_id) AND NOT c.safeguarded AND u.erased_at IS NOT NULL) THEN RETURN OLD; END IF;
+  RAISE EXCEPTION 'chat message history is kept until retention ends' USING ERRCODE = '23514';
+END $$;
+--> statement-breakpoint
+CREATE TRIGGER chat_version_guard BEFORE DELETE ON public.chat_message_versions FOR EACH ROW EXECUTE FUNCTION public.chat_version_guard();
 --> statement-breakpoint
 CREATE FUNCTION public.chat_notify_message() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
@@ -137,7 +158,12 @@ REVOKE TRUNCATE ON public.chat_settings, public.chat_conversations, public.chat_
 --> statement-breakpoint
 GRANT SELECT, INSERT, UPDATE ON public.chat_settings, public.chat_conversations TO campusos_app;
 --> statement-breakpoint
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.chat_members, public.chat_messages TO campusos_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.chat_members TO campusos_app;
+--> statement-breakpoint
+-- No DELETE on messages: they leave only by the retention purge, which runs as the database owner (NEW-990).
+REVOKE DELETE ON public.chat_messages FROM PUBLIC, campusos_app;
+--> statement-breakpoint
+GRANT SELECT, INSERT, UPDATE ON public.chat_messages TO campusos_app;
 --> statement-breakpoint
 GRANT SELECT, INSERT, DELETE ON public.chat_message_versions TO campusos_app;
 --> statement-breakpoint
@@ -185,6 +211,4 @@ BEGIN
   RETURN jsonb_build_object('chat_messages', n);
 END $$;
 --> statement-breakpoint
-REVOKE ALL ON FUNCTION dpdp_retention.purge_chat(uuid) FROM PUBLIC;
---> statement-breakpoint
-GRANT EXECUTE ON FUNCTION dpdp_retention.purge_chat(uuid) TO campusos_app;
+REVOKE ALL ON FUNCTION dpdp_retention.purge_chat(uuid) FROM PUBLIC, campusos_app;

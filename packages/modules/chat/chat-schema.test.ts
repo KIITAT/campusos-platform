@@ -62,7 +62,7 @@ test('an edit keeps the previous body', async () => {
 test('a message cannot be deleted outside the purge', async () => {
   const s = await seed()
   try {
-    await assert.rejects(asApp(s.c.id, (q) => q(`delete from chat_messages where id = '${s.msg}'`)), (e: { cause?: { code?: string }; code?: string }) => (e.cause?.code ?? e.code) === '23514')
+    await assert.rejects(asApp(s.c.id, (q) => q(`delete from chat_messages where id = '${s.msg}'`)), (e: { cause?: { code?: string }; code?: string }) => (e.cause?.code ?? e.code) === '42501')
   } finally { await s.owner.end() }
 })
 
