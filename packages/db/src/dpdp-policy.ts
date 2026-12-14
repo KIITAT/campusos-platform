@@ -95,7 +95,7 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   // workflow (core 0023, P2-01): who authorised what. No payload, title or note.
   workflow_requests: { only: ['id', 'doc_type', 'doc_id', 'status', 'step', 'creator_id', 'created_at', 'closed_at'] },
   workflow_decisions: { only: ['id', 'request_id', 'step', 'decision', 'decided_by', 'on_behalf_of', 'created_at'] },
-  workflow_delegations: 'export',
+  workflow_delegations: { omit: ['reason'] },
   workflow_rules: { only: ['id', 'doc_type', 'created_by', 'created_at'] },
 
   // academic
