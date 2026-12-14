@@ -426,21 +426,16 @@ type MayDecide = { ok: true; onBehalfOf: string | null; self: boolean } | { ok: 
 export async function mayDecide(tx: Tx, institutionId: string, actor: WfActor, req: Request, stepNo: number): Promise<MayDecide> {
   const def = req.steps[stepNo - 1]
   if (!def) return { ok: false, error: new WorkflowError(409, 'workflow_moved', 'someone decided this step already; open it again') }
-  const approvedElsewhere = async (who: string) =>
-    (await approvedDecisions(tx, req.id)).some((d) => d.step !== stepNo && (d.on_behalf_of ?? d.decided_by) === who)
+  const approvals = await approvedDecisions(tx, req.id)
+  const approvedElsewhere = (who: string) =>
+    approvals.some((d) => d.step !== stepNo && (d.decided_by === who || d.on_behalf_of === who))
   const isCreator = actor.id === req.creatorId
-  const earlier = await approvedElsewhere(actor.id)
-  let self = false
-  if (isCreator || earlier) {
-    if (!(await selfOk(tx, institutionId, req.docType))) {
-      return {
-        ok: false,
-        error: isCreator
-          ? new WorkflowError(403, 'separation_of_duties', 'you raised this request, so someone else must decide it')
-          : new WorkflowError(403, 'workflow_same_person', 'you approved an earlier step; someone else must approve this one'),
-      }
-    }
-    self = true
+  const self = isCreator && (await selfOk(tx, institutionId, req.docType))
+  if (isCreator && !self) {
+    return { ok: false, error: new WorkflowError(403, 'separation_of_duties', 'you raised this request, so someone else must decide it') }
+  }
+  if (approvedElsewhere(actor.id)) {
+    return { ok: false, error: new WorkflowError(403, 'workflow_same_person', 'you approved an earlier step; someone else must approve this one') }
   }
   if (ADMIN_ROLES.includes(actor.role) || (await matches(tx, actor.id, actor.role, def))) return { ok: true, onBehalfOf: null, self }
   if (req.escalatedStep >= stepNo && actor.role === (def.escalateToRole ?? 'institution_admin')) return { ok: true, onBehalfOf: null, self }
@@ -450,7 +445,7 @@ export async function mayDecide(tx: Tx, institutionId: string, actor: WfActor, r
      order by d.created_at`)
   for (const g of given) {
     if (g.delegator_id === req.creatorId) continue
-    if (!self && (await approvedElsewhere(g.delegator_id))) continue
+    if (approvedElsewhere(g.delegator_id)) continue
     if (ADMIN_ROLES.includes(g.role) || (await matches(tx, g.delegator_id, g.role, def))) {
       return { ok: true, onBehalfOf: g.delegator_id, self }
     }

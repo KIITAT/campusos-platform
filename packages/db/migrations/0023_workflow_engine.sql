@@ -161,15 +161,15 @@ CREATE OR REPLACE FUNCTION campusos_workflow_decision_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public, pg_catalog AS $$
 DECLARE creator text;
 BEGIN
-  SELECT r.creator_id INTO creator FROM workflow_requests r WHERE r.id = NEW.request_id;
+  SELECT r.creator_id INTO creator FROM workflow_requests r WHERE r.id = NEW.request_id FOR UPDATE;
   IF NOT NEW.self_ok AND (NEW.decided_by = creator OR NEW.on_behalf_of = creator) THEN
     RAISE EXCEPTION 'the person who raised a request does not decide it'
       USING ERRCODE = 'check_violation', CONSTRAINT = 'workflow_decider_is_creator';
   END IF;
-  IF NEW.decision = 'approved' AND NOT NEW.self_ok AND EXISTS (
+  IF EXISTS (
     SELECT 1 FROM workflow_decisions d
      WHERE d.request_id = NEW.request_id AND d.decision = 'approved' AND d.step <> NEW.step
-       AND coalesce(d.on_behalf_of, d.decided_by) = coalesce(NEW.on_behalf_of, NEW.decided_by)) THEN
+       AND ARRAY[d.decided_by, d.on_behalf_of] && ARRAY[NEW.decided_by, NEW.on_behalf_of]) THEN
     RAISE EXCEPTION 'one person approves one step of a request'
       USING ERRCODE = 'check_violation', CONSTRAINT = 'workflow_same_person';
   END IF;
