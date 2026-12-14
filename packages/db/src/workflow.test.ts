@@ -126,7 +126,7 @@ test('delegation limits', async () => {
     await assert.rejects(wf.delegate(tx, f.id, f.hod, { ...base, startsOn: day(3), endsOn: day(0) }), codeIs('bad_dates', 400))
     await assert.rejects(wf.delegate(tx, f.id, f.hod, { ...base, delegateId: f.student.id }), codeIs('not_staff', 400))
     await assert.rejects(wf.delegate(tx, f.id, f.clerk, { ...base, delegatorId: f.hod.id }), codeIs('forbidden', 403))
-    const made = await wf.delegate(tx, f.id, f.admin, { ...base, delegatorId: f.hod.id })
+    const made = await wf.delegate(tx, f.id, f.hod, base)
     let list = await wf.listDelegations(tx, f.admin)
     assert.equal(list.find((d) => d.id === made.id)!.active, true)
     await wf.revokeDelegation(tx, f.id, f.teacher, made.id)
@@ -280,6 +280,41 @@ test('a delegate who approves as the HOD cannot approve the next step as an acco
   assert.deepEqual(await decide(f, f.clerk, req.id, 'approved', undefined, 1), { status: 'pending', step: 2 })
   await assert.rejects(decide(f, f.clerk, req.id, 'approved', undefined, 2), codeIs('workflow_same_person', 403))
   assert.equal((await decide(f, f.admin, req.id, 'approved', undefined, 2)).status, 'approved')
+})
+
+test('only a super admin can set up an audited delegation for someone else', async () => {
+  const f = await fixture()
+  const [superAdmin] = await authDb.insert(users).values({
+    email: `superadmin@${PREFIX}${n}.test`, institutionId: f.id, role: 'super_admin', name: 'Super Admin',
+  }).returning({ id: users.id, email: users.email, role: users.role })
+  const today = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10)
+  const input = { delegatorId: f.admin2.id, delegateId: f.teacher.id, startsOn: today, endsOn: today, reason: 'Cover for admin today' }
+  await assert.rejects(inst(f, (tx) => wf.delegate(tx, f.id, f.admin, input)), codeIs('forbidden', 403))
+  const { id } = await inst(f, (tx) => wf.delegate(tx, f.id, superAdmin!, input))
+  assert.deepEqual((await auditRows(f, 'workflow.delegated')).rows.map((r) => r.entity_id), [id])
+
+  const own = (await open(f, superAdmin!, { docType: 'test_must' }))!
+  assert.ok(!(await inst(f, (tx) => wf.eligiblePeople(tx, f.id, own, 1))).includes(f.teacher.id))
+  await assert.rejects(decide(f, f.teacher, own.id, 'approved'), codeIs('forbidden', 403))
+  const unrelated = (await open(f, f.clerk, { docType: 'test_must' }))!
+  assert.ok((await inst(f, (tx) => wf.eligiblePeople(tx, f.id, unrelated, 1))).includes(f.teacher.id))
+  assert.equal((await decide(f, f.teacher, unrelated.id, 'approved')).status, 'approved')
+})
+
+test('a delegate only inherits step matches and cannot decide for the requester', async () => {
+  const f = await fixture()
+  const today = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10)
+  await inst(f, (tx) => wf.delegate(tx, f.id, f.admin, {
+    delegateId: f.teacher.id, startsOn: today, endsOn: today, reason: 'Admin away today',
+  }))
+  await rule(f, [step('role', 'hod')])
+  const hodStep = (await open(f, f.clerk))!
+  assert.ok(!(await inst(f, (tx) => wf.eligiblePeople(tx, f.id, hodStep, 1))).includes(f.teacher.id))
+  await assert.rejects(decide(f, f.teacher, hodStep.id, 'approved'), codeIs('forbidden', 403))
+  const own = (await open(f, f.admin, { docType: 'test_must' }))!
+  await withSelfCheck('test_must', true, async () => {
+    await assert.rejects(decide(f, f.teacher, own.id, 'approved'), codeIs('forbidden', 403))
+  })
 })
 
 test('an escalated step can be decided by the escalation role', async () => {

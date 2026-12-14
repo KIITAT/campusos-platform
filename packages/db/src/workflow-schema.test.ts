@@ -110,6 +110,10 @@ test('a decision by the creator is refused by the database', async () => {
     withTenant(A, (tx) => tx.execute(sql`insert into workflow_decisions (institution_id, request_id, step, decision, decided_by, on_behalf_of) values (${A}, ${req}, 1, 'approved', ${a2}, ${a1})`)),
     refusedBy('workflow_decider_is_creator'),
   )
+  await assert.rejects(
+    withTenant(A, (tx) => tx.execute(sql`insert into workflow_decisions (institution_id, request_id, step, decision, decided_by, on_behalf_of, self_ok) values (${A}, ${req}, 1, 'approved', ${a2}, ${a1}, true)`)),
+    refusedBy('workflow_decider_is_creator'),
+  )
   await withTenant(A, (tx) => tx.execute(sql`insert into workflow_decisions (institution_id, request_id, step, decision, decided_by, self_ok) values (${A}, ${req}, 1, 'approved', ${a1}, true)`))
 })
 
