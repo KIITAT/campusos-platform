@@ -47,6 +47,29 @@ test('an approval is single use', async () => {
   await assert.rejects(api.applyDiscount(o.cashierA, { orderId: ord.id, expectedVersion: r.version, discountBp: 500, approvalId: req.approvalId }), (e) => code(e) === 'approval_expired')
 })
 
+test('the database preserves approval decisions and requires a pending request first', async () => {
+  const { o, ord } = await ready()
+  const request = () => api.requestApproval(o.cashierA, { kind: 'discount', targetId: ord.id, reason: 'regular guest', discountBp: 500 }) as Promise<{ approvalId: string }>
+  const { approvalId } = await request()
+  await approve(o, approvalId)
+  await api.applyDiscount(o.cashierA, { orderId: ord.id, expectedVersion: ord.version, discountBp: 500, approvalId })
+
+  const update = (statement: ReturnType<typeof sql>) => withTenant(o.id, (tx) => tx.execute(statement))
+  const check = (e: unknown) => (e as { cause?: { code?: string } }).cause?.code === '23514'
+  await assert.rejects(update(sql`update pos_approvals set decided_by = ${o.managerB.id} where id = ${approvalId}`), check)
+  await assert.rejects(update(sql`update pos_approvals set status = 'approved', used_at = null where id = ${approvalId}`), check)
+  assert.deepEqual((await update(sql`select status, decided_by from pos_approvals where id = ${approvalId}`)).rows,
+    [{ status: 'used', decided_by: o.managerA.id }])
+
+  const rejected = await request()
+  await api.decideApproval(o.managerA, { approvalId: rejected.approvalId, decision: 'reject', note: 'discount declined' })
+  await assert.rejects(update(sql`update pos_approvals set status = 'approved' where id = ${rejected.approvalId}`), check)
+  await assert.rejects(update(sql`insert into pos_approvals (institution_id, outlet_id, kind, target_id, binding, binding_hash,
+    amount_paise, reason, requested_by, status, decided_by, decided_at)
+    select institution_id, outlet_id, kind, target_id, binding, binding_hash, amount_paise, reason, requested_by,
+      'approved', decided_by, decided_at from pos_approvals where id = ${approvalId}`), check)
+})
+
 test('an approval for 10 percent cannot be used for 20 percent', async () => {
   const { o, ord } = await ready()
   const req = (await api.requestApproval(o.cashierA, { kind: 'discount', targetId: ord.id, reason: 'regular guest', discountBp: 1000 })) as { approvalId: string }
