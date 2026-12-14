@@ -111,7 +111,8 @@ test('recorded cash movements are immutable and keep their session', async () =>
     await tx.execute(statement)
     assert.fail('the cash record write succeeded')
   })
-  await assert.rejects(appWrite(sql`delete from pos_sessions where id = ${r.session}`), (e) => code(e) === '23503')
+  await assert.rejects(appWrite(sql`delete from pos_sessions where id = ${r.session}`),
+    (e) => (code(e) === '23001' || code(e) === '23503') && says(e, /foreign key constraint.*pos_cash_movements/))
   for (const statement of [sql`update pos_cash_movements set amount_paise = 1 where id = ${movement}`, sql`delete from pos_cash_movements where id = ${movement}`]) {
     await assert.rejects(appWrite(statement), (e) => code(e) === '23514' && says(e, /issued documents are immutable/))
   }

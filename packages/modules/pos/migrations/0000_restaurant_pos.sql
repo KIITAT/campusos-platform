@@ -300,7 +300,7 @@ CREATE TABLE public.pos_cash_movements (
   reason text NOT NULL CHECK (length(btrim(reason)) BETWEEN 3 AND 120),
   by_user text NOT NULL REFERENCES public.users(id),
   at timestamptz NOT NULL DEFAULT now(),
-  FOREIGN KEY (institution_id, session_id) REFERENCES public.pos_sessions(institution_id, id) ON DELETE CASCADE
+  FOREIGN KEY (institution_id, session_id) REFERENCES public.pos_sessions(institution_id, id) ON DELETE RESTRICT
 );
 --> statement-breakpoint
 CREATE TABLE public.pos_orders (
@@ -731,7 +731,7 @@ END $$;
 DO $$
 DECLARE t text;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['pos_bills','pos_bill_lines','pos_bill_taxes','pos_credit_notes','pos_credit_lines','pos_credit_taxes'] LOOP
+  FOREACH t IN ARRAY ARRAY['pos_cash_movements','pos_bills','pos_bill_lines','pos_bill_taxes','pos_credit_notes','pos_credit_lines','pos_credit_taxes'] LOOP
     EXECUTE format('CREATE TRIGGER %I BEFORE UPDATE OR DELETE ON public.%I FOR EACH ROW EXECUTE FUNCTION public.pos_immutable()', t || '_immutable', t);
   END LOOP;
 END $$;
