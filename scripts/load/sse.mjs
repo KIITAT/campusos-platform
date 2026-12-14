@@ -9,7 +9,10 @@
 // It opens the streams, sends --rate messages a second through POST /messages round robin, and reports the poke
 // latency (send to `event: poke`) and the 5xx count. Gate: poke p95 under 1 s, no 5xx, and web RSS under 1.3 GB
 // (sample `docker stats web-a` yourself every 5 s while it runs).
+import { Buffer } from 'node:buffer'
 import { readFileSync } from 'node:fs'
+import { clearInterval, setInterval, setTimeout } from 'node:timers'
+/* global fetch, AbortController, crypto */
 
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : fallback }
 const base = arg('base'), conversation = arg('conversation')
