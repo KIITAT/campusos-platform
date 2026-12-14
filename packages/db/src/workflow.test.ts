@@ -16,7 +16,7 @@ let n = 0
 const codeIs = (code: string, status?: number) => (e: unknown) =>
   e instanceof wf.WorkflowError && e.code === code && (status === undefined || e.status === status)
 
-type Who = { id: string; email: string; role: string }
+type Who = wf.WfActor
 interface Fixture {
   id: string
   admin: Who
