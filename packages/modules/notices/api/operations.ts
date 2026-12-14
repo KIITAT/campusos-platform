@@ -104,6 +104,7 @@ export const NOTIFICATION_CATEGORIES: Record<string, string> = {
   care: 'Student care',
   crm: 'Sales CRM',
   reports: 'Scheduled reports',
+  approvals: 'Approvals',
   hostel: 'Hostel',
   hostel_safety: 'Hostel safety alerts',
   library: 'Library',

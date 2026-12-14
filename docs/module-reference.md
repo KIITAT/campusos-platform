@@ -8,33 +8,34 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | Module | Version | Pages | API routes | Dependencies |
 |---|---|---:|---:|---|
 | [Academic Core](#academic) | 0.23.0 | 8 | 47 | None |
-| [Admissions](#admissions) | 0.25.0 | 3 | 9 | academic |
+| [Admissions](#admissions) | 0.26.0 | 3 | 9 | academic |
 | [Alumni and events](#alumni) | 0.5.0 | 4 | 12 | None |
-| [Attendance & QR](#attendance) | 0.30.0 | 8 | 30 | academic, notices |
-| [Student Care](#care) | 0.21.0 | 7 | 24 | academic, notices |
-| [Ceremonies](#ceremonies) | 0.24.0 | 6 | 23 | academic |
+| [Approvals](#approvals) | 0.1.0 | 4 | 8 | notices |
+| [Attendance & QR](#attendance) | 0.31.0 | 8 | 30 | academic, notices |
+| [Student Care](#care) | 0.22.0 | 7 | 24 | academic, notices |
+| [Ceremonies](#ceremonies) | 0.25.0 | 6 | 23 | academic |
 | [Charts](#charts) | 0.1.0 | 2 | 0 | None |
-| [Sales CRM](#crm) | 0.19.0 | 4 | 32 | finance, notices |
+| [Sales CRM](#crm) | 0.20.0 | 4 | 32 | finance, notices |
 | [Documents](#documents) | 0.1.0 | 1 | 8 | None |
 | [Enrollment](#enrollment) | 0.16.0 | 3 | 9 | academic |
-| [Examinations & Grading](#examinations) | 0.47.0 | 11 | 44 | academic, notices |
+| [Examinations & Grading](#examinations) | 0.48.0 | 11 | 44 | academic, notices |
 | [Feedback](#feedback) | 0.18.0 | 8 | 19 | academic |
-| [Fees & Finance](#fees) | 0.44.0 | 14 | 56 | academic, finance, notices |
-| [Finance & Books](#finance) | 0.27.0 | 92 | 209 | None |
+| [Fees & Finance](#fees) | 0.45.0 | 14 | 56 | academic, finance, notices |
+| [Finance & Books](#finance) | 0.28.0 | 92 | 209 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.5.0 | 2 | 7 | None |
-| [Hostel](#hostel) | 0.32.0 | 16 | 81 | academic, notices |
-| [HR & Payroll](#hr) | 0.38.0 | 18 | 134 | finance, notices |
-| [Library](#library) | 0.32.0 | 7 | 26 | academic, notices |
-| [Mentoring](#mentoring) | 0.49.0 | 6 | 19 | academic, notices |
-| [Communication & Notices](#notices) | 0.24.0 | 4 | 14 | academic |
-| [Parent Portal](#parents) | 0.49.0 | 4 | 13 | academic |
-| [Placement](#placement) | 0.21.0 | 8 | 15 | academic, notices |
-| [Projects and timesheets](#projects) | 0.8.0 | 6 | 27 | finance |
+| [Hostel](#hostel) | 0.33.0 | 16 | 81 | academic, notices |
+| [HR & Payroll](#hr) | 0.39.0 | 18 | 134 | finance, notices |
+| [Library](#library) | 0.33.0 | 7 | 26 | academic, notices |
+| [Mentoring](#mentoring) | 0.50.0 | 6 | 19 | academic, notices |
+| [Communication & Notices](#notices) | 0.25.0 | 4 | 14 | academic |
+| [Parent Portal](#parents) | 0.50.0 | 4 | 13 | academic |
+| [Placement](#placement) | 0.22.0 | 8 | 15 | academic, notices |
+| [Projects and timesheets](#projects) | 0.9.0 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.18.0 | 7 | 22 | academic |
-| [Reports](#reports) | 0.12.0 | 5 | 10 | notices |
+| [Reports](#reports) | 0.13.0 | 5 | 10 | notices |
 | [Skills](#skills) | 0.6.0 | 5 | 12 | None |
-| [Timetable](#timetable) | 0.21.0 | 12 | 42 | academic |
-| [Transport](#transport) | 0.18.0 | 4 | 14 | None |
+| [Timetable](#timetable) | 0.22.0 | 12 | 42 | academic |
+| [Transport](#transport) | 0.19.0 | 4 | 14 | None |
 
 <a id="academic"></a>
 ## Academic Core
@@ -172,6 +173,40 @@ Source: `campusos-platform/packages/modules/alumni/`.
 | `GET /api/v1/modules/alumni/imports` | What this module can import from CSV, with each file’s columns | See runtime OpenAPI schema |
 | `GET /api/v1/modules/alumni/imports/template` | A CSV template: the header and one example row (binary response) | `id` (query) |
 | `POST /api/v1/modules/alumni/imports/run` | Check a CSV file, or with apply import it: all rows or none | `importId`, `file`, `csv`, `apply` |
+
+<a id="approvals"></a>
+## Approvals
+
+One inbox for every approval: steps, delegation, deadlines and escalation, for any module that asks.
+
+Module roles: `institution_admin`, `super_admin`, `hod`, `faculty`, `accounts_staff`, `library_staff`, `hostel_staff`.
+Source: `campusos-platform/packages/modules/approvals/`.
+
+### Screens
+
+| Path | Page | Roles |
+|---|---|---|
+| `/m/approvals` | Approvals | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
+| `/m/approvals/request` | Approval | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
+| `/m/approvals/rules` | Approval rules | institution_admin, super_admin |
+| `/m/approvals/delegations` | Delegations | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
+
+### Operations
+
+| Method and path | Operation | Body fields / query parameters |
+|---|---|---|
+| `GET /api/v1/modules/approvals/inbox` | Approvals waiting for this person | See runtime OpenAPI schema |
+| `POST /api/v1/modules/approvals/decide` | Approve or refuse one step of a request | `requestId`, `step`, `decision`, `note` |
+| `GET /api/v1/modules/approvals/rules` | Approval rules, document types and approver groups | See runtime OpenAPI schema |
+| `POST /api/v1/modules/approvals/rules` | Set the approval rule for a document type and amount | `docType`, `minAmount` |
+| `POST /api/v1/modules/approvals/rules/remove` | Remove an approval rule | `id` |
+| `GET /api/v1/modules/approvals/delegations` | Delegations given and received | See runtime OpenAPI schema |
+| `POST /api/v1/modules/approvals/delegations` | Hand approvals to a colleague for a time | `delegatorId`, `delegateId`, `startsOn`, `endsOn`, `reason` |
+| `POST /api/v1/modules/approvals/delegations/revoke` | Take a delegation back | `id` |
+
+### Background jobs
+
+- `approvals.tick`: explicitly queued; roles institution_admin, accounts_staff, super_admin.
 
 <a id="attendance"></a>
 ## Attendance & QR

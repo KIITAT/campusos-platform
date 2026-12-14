@@ -42,6 +42,8 @@ import { addDays, bpOf, divRound, extend, formatQty, mulDiv, parseDecimal, parse
 import { accountFor, postWithin, reverseWithin } from './operations'
 import { partyWithin, unapplyAdvances } from './parties'
 import { assertApproved, approvalsFor, minorUnitsOf, nextNumber, rateOn } from './setup'
+import { withdrawRequest } from '@campusos/db/workflow'
+import { syncApproval } from './approvals'
 import {
   batchFor,
   defaultWarehouse,
@@ -564,6 +566,7 @@ export async function saveDraftWithin(
     const c = await computeInvoice(tx, institutionId, draft, invoiceId)
     await tx.update(invoices).set(c.header).where(eq(invoices.id, invoiceId))
     await writeComputed(tx, institutionId, invoiceId, c)
+    if (draft.kind === 'purchase') await syncApproval(tx, institutionId, 'purchase_invoice', invoiceId)
     return invoiceId
   }
   const c = await computeInvoice(tx, institutionId, draft)
@@ -572,6 +575,7 @@ export async function saveDraftWithin(
     .values({ ...c.header, institutionId, createdBy: actorId })
     .returning({ id: invoices.id })
   await writeComputed(tx, institutionId, row!.id, c)
+  if (draft.kind === 'purchase') await syncApproval(tx, institutionId, 'purchase_invoice', row!.id)
   return row!.id
 }
 
@@ -596,6 +600,7 @@ export async function deleteInvoice(actor: Actor, input: unknown) {
       const [row] = await tx.select().from(invoices).where(eq(invoices.id, invoiceId))
       if (!row) throw new FinanceError(404, 'no_such_invoice', 'no such invoice')
       await tx.delete(invoices).where(eq(invoices.id, invoiceId))
+      if (row.kind === 'purchase') await withdrawRequest(tx, 'purchase_invoice', invoiceId)
       return { notice: 'Draft deleted.', next: `/m/finance/invoices?kind=${row.kind}` }
     }),
   )

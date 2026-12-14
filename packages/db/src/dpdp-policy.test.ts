@@ -91,3 +91,7 @@ test('assistant events export only their safe columns (P2-25a1)', () => {
     only: ['turn_id', 'ordinal', 'occurred_at', 'kind', 'status', 'tool', 'source', 'row_count'],
   })
 })
+
+test('a delegation export omits the free-text reason shared between colleagues', () => {
+  assert.deepEqual(EXPORT_POLICY.workflow_delegations, { omit: ['reason'] })
+})

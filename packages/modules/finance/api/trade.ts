@@ -26,6 +26,8 @@ import { accountFor, postWithin, reverseWithin } from './operations'
 import { spentSoFar } from './periods'
 import { partyWithin } from './parties'
 import { approvalsFor, assertApproved, minorUnitsOf, nextNumber, rateOn } from './setup'
+import { withdrawRequest } from '@campusos/db/workflow'
+import { syncApproval } from './approvals'
 import { batchFor, defaultWarehouse, moveStock, reverseStock, serialList, stockLines, type Movement } from './stock'
 import { computeTaxes, isIntraState, templatesWithin } from './tax'
 import { fiscalYearOf, localToday, settingsWithin } from './years'
@@ -216,6 +218,7 @@ export async function saveOrderWithin(
     id = row!.id
   }
   await tx.insert(orderLines).values(c.lines.map((l) => ({ ...l, institutionId: tenant, orderId: id! })))
+  if (data.kind === 'purchase_order') await syncApproval(tx, tenant, 'purchase_order', id!)
   return id!
 }
 
@@ -452,6 +455,7 @@ export async function deleteOrder(actor: Actor, input: unknown) {
     named(async () => {
       const [o] = await tx.select().from(orders).where(eq(orders.id, orderId))
       await tx.delete(orders).where(eq(orders.id, orderId))
+      if (o?.kind === 'purchase_order') await withdrawRequest(tx, 'purchase_order', orderId)
       return { notice: 'Draft deleted.', next: `/m/finance/orders?kind=${o?.kind ?? 'purchase_order'}` }
     }),
   )

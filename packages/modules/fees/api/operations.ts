@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, isNotNull, isNull, notLike, sql } from 'drizzle-orm'
 import { audit, auditLog, users, withIdempotencyKey, withTenant } from '@campusos/db'
+import * as wf from '@campusos/db/workflow'
 import {
   assertCanAccessStudent,
   cursorColumn,
@@ -208,11 +209,14 @@ export async function listFeeItems(actor: Actor, termId?: string) {
 
 // --- waivers ---------------------------------------------------------------
 
-/**
- * A scholarship or waiver. Audited with a mandatory reason, exactly as the
- * spec requires and by the same shared utility grade revisions use.
- */
-export async function grantWaiver(actor: Actor, input: unknown) {
+export function workflowRefusal(e: unknown): never {
+  throw e instanceof wf.WorkflowError ? new FeeError(e.status, e.code, e.message) : e
+}
+
+/** A scholarship or waiver, audited with its mandatory reason. */
+export async function grantWaiver(actor: Actor, input: unknown): Promise<
+  { id: string; requested?: never } | { id?: never; requested: true; requestId: string; notice: string }
+> {
   const tenant = tenantOf(actor)
   if (!canWaive(actor.role)) throw new FeeError(403, 'forbidden', 'not permitted')
   const data = grantWaiverSchema.parse(input)
@@ -250,6 +254,16 @@ export async function grantWaiver(actor: Actor, input: unknown) {
         'waiver_exceeds_charge',
         `a waiver cannot exceed the ${item.label} charge itself`,
       )
+    }
+
+    // A rule can ask for another person's approval first (P2-01, decision 546).
+    const g = await wf.gate(tx, tenant, actor, {
+      docType: 'fee_waiver', docId: `${data.studentId}:${data.feeItemId}`, amountPaise: data.amount,
+      payload: { studentId: data.studentId, feeItemId: data.feeItemId, amount: data.amount, reason: data.reason },
+      title: `Fee waiver on ${item.label}`, link: '/m/fees/waivers',
+    }).catch(workflowRefusal)
+    if (!g.go) {
+      return { requested: true, requestId: g.requestId, notice: 'Waiver requested. It needs approval before it applies.' }
     }
 
     const [existing] = await tx
@@ -294,6 +308,7 @@ export async function grantWaiver(actor: Actor, input: unknown) {
         label: item.label,
         fromPaise: existing?.amountPaise ?? 0,
         toPaise: data.amount,
+        ...(g.requestId ? { requestId: g.requestId } : {}),
       },
     })
 
@@ -318,6 +333,7 @@ export async function grantWaiver(actor: Actor, input: unknown) {
       await noteWaiver(tx, data.studentId, data.feeItemId, data.amount - (existing?.postedPaise ?? 0))
     }
 
+    if (g.requestId) await wf.markDone(tx, g.requestId).catch(workflowRefusal)
     return row!
   })
 }

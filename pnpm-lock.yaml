@@ -54,6 +54,9 @@ importers:
       '@campusos/module-alumni':
         specifier: workspace:*
         version: link:../modules/alumni
+      '@campusos/module-approvals':
+        specifier: workspace:*
+        version: link:../modules/approvals
       '@campusos/module-attendance':
         specifier: workspace:*
         version: link:../modules/attendance
@@ -254,6 +257,37 @@ importers:
         specifier: ^4.4.3
         version: 4.6.5
     devDependencies:
+      '@types/node':
+        specifier: ^24.10.1
+        version: 24.13.4
+      tsx:
+        specifier: ^4.23.12
+        version: 4.23.13
+
+  packages/modules/approvals:
+    dependencies:
+      '@campusos/db':
+        specifier: workspace:*
+        version: link:../../db
+      '@campusos/module-framework':
+        specifier: workspace:*
+        version: link:../../module-framework
+      '@campusos/module-notices':
+        specifier: workspace:*
+        version: link:../notices
+      '@campusos/money':
+        specifier: workspace:*
+        version: link:../../money
+      drizzle-orm:
+        specifier: ^0.45.2
+        version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)
+      zod:
+        specifier: ^4.4.3
+        version: 4.6.5
+    devDependencies:
+      '@campusos/module-finance':
+        specifier: workspace:*
+        version: link:../finance
       '@types/node':
         specifier: ^24.10.1
         version: 24.13.4

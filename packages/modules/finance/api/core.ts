@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm'
 import { DocStatusError, withTenant } from '@campusos/db'
 import type { Role, ViewerScope } from '@campusos/module-framework'
 import { UploadError } from '@campusos/module-framework'
+import { WorkflowError } from '@campusos/db/workflow'
 import { staff } from '../schema'
 
 /**
@@ -264,6 +265,7 @@ export function refusal(e: unknown): unknown {
   if (e instanceof FinanceError) return e
   if (e instanceof DocStatusError) return new FinanceError(e.status, e.code, e.message)
   if (e instanceof UploadError) return new FinanceError(400, e.code, e.message)
+  if (e instanceof WorkflowError) return new FinanceError(e.status, e.code, e.message)
   const cause = (e as { cause?: { constraint?: string; code?: string } }).cause
   const constraint = cause?.constraint ?? (e as { constraint?: string }).constraint
   const known = constraint ? REFUSALS[constraint] : undefined

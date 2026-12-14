@@ -21,6 +21,7 @@
     "@campusos/module-academic": "workspace:*",
     "@campusos/module-admissions": "workspace:*",
     "@campusos/module-alumni": "workspace:*",
+    "@campusos/module-approvals": "workspace:*",
     "@campusos/module-attendance": "workspace:*",
     "@campusos/module-care": "workspace:*",
     "@campusos/module-ceremonies": "workspace:*",
