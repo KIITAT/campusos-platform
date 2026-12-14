@@ -47,7 +47,7 @@ test('a member downloads, a non-member gets 404', async () => {
     const res = await downloadAttachment(s.G, { id: att[0]!.id })
     assert.deepEqual(Buffer.from(await res.arrayBuffer()), bytes)
     assert.equal(res.headers.get('content-type'), 'application/pdf')
-    assert.match(res.headers.get('content-disposition') ?? '', /^attachment; filename\*=UTF-8''r%C3%A9sum%C3%A9%201\.pdf/)
+    assert.match(res.headers.get('content-disposition') ?? '', /^attachment; filename="r_sum_ 1\.pdf"; filename\*=UTF-8''r%C3%A9sum%C3%A9%201\.pdf$/)
     assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
     assert.equal(res.headers.get('content-security-policy'), 'sandbox')
     // a staff member outside the conversation, a parent outside it, and a stranger id: the same 404

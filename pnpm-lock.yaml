@@ -396,6 +396,9 @@ importers:
       '@campusos/module-academic':
         specifier: workspace:*
         version: link:../academic
+      '@campusos/module-documents':
+        specifier: workspace:*
+        version: link:../documents
       '@campusos/module-framework':
         specifier: workspace:*
         version: link:../../module-framework
@@ -406,8 +409,8 @@ importers:
         specifier: ^0.45.2
         version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)
       zod:
-        specifier: ^4.4.3
-        version: 4.6.5
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^24.10.1

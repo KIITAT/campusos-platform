@@ -21,7 +21,8 @@ export const browseSchema = z.strictObject({ q: optional(z.string().trim().max(8
 export const contactsSchema = z.strictObject({ studentId: optional(id), q: optional(z.string().trim().max(80)) })
 
 const blankBody = z.string().max(20_000)
-export const sendSchema = z.strictObject({ conversationId: z.uuid(), body: blankBody, threadRootId: optional(z.uuid()) })
+/** Each file is checked by the operation (count, total size, type) so that its answer is the fixed code of decision 1989. */
+export const sendSchema = z.strictObject({ conversationId: z.uuid(), body: blankBody, threadRootId: optional(z.uuid()), files: z.array(z.unknown()).optional() })
 export const listMessagesSchema = z.strictObject({
   conversationId: z.uuid(), threadRootId: optional(z.uuid()),
   after: optional(z.coerce.number().int().min(0)), before: optional(z.coerce.number().int().min(1)), limit: optional(z.coerce.number().int().min(1).max(100)),
@@ -30,3 +31,4 @@ export const editSchema = z.strictObject({ messageId: z.uuid(), body: blankBody 
 export const messageIdSchema = z.strictObject({ messageId: z.uuid() })
 export const readSchema = z.strictObject({ conversationId: z.uuid(), seq: z.coerce.number().int().min(0) })
 export const searchSchema = z.strictObject({ q: z.string().trim().min(2).max(200) })
+export const attachmentSchema = z.strictObject({ id: z.uuid() })
