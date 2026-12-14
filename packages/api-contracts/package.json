@@ -25,6 +25,7 @@
     "@campusos/module-care": "workspace:*",
     "@campusos/module-ceremonies": "workspace:*",
     "@campusos/module-charts": "workspace:*",
+    "@campusos/module-chat": "workspace:*",
     "@campusos/module-documents": "workspace:*",
     "@campusos/module-enrollment": "workspace:*",
     "@campusos/module-examinations": "workspace:*",

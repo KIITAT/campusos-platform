@@ -25,6 +25,7 @@ import timetable from '@campusos/module-timetable/plugin'
 import admissions from '@campusos/module-admissions/plugin'
 import alumni from '@campusos/module-alumni/plugin'
 import charts from '@campusos/module-charts/plugin'
+import chat from '@campusos/module-chat/plugin'
 import crm from '@campusos/module-crm/plugin'
 import documents from '@campusos/module-documents/plugin'
 import helpdesk from '@campusos/module-helpdesk/plugin'
@@ -62,6 +63,7 @@ const PLUGINS: Plugin[] = [
   admissions,
   alumni,
   charts,
+  chat,
   crm,
   documents,
   helpdesk,
@@ -176,7 +178,8 @@ test('the whole product still answers the same number of endpoints', () => {
   // P1-03f: +4 (fees: credit a charge, list credits, request and decide a receipt repair)
   // P2-22d, P2-22e: +26 (hostel: mess 16, room requests, condition checklist and damage charge 10)
   // P2-22c: +14 (hostel: maintenance tickets, photos, categories, lifecycle and escalation)
-  assert.equal(total, 958, `expected 958 endpoints across all modules, found ${total}`)
+  // P2-28a: +15 (chat: conversations, channels, members, contacts, messages, edits, deletes, read marks, search)
+  assert.equal(total, 973, `expected 973 endpoints across all modules, found ${total}`)
 })
 
 test('a longer path is never swallowed by a shorter one', () => {
