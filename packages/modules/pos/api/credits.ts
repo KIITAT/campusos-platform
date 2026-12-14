@@ -60,8 +60,9 @@ async function creditWithin(tx: Tx, tenant: string, actor: Actor, outlet: Outlet
   })
   const settingsParty = (await one<{ id: string | null }>(tx, sql`select walkin_party_id as id from pos_outlets limit 1`))!.id!
   const calc = await computeInvoice(tx, tenant, {
-    kind: 'sales', isReturn: true, returnAgainst: posting.invoiceId, partyId: settingsParty, postingDate: date, updateStock: false,
-    lines: financeLines(wanted.map((w) => ({ seq: Number(w.f.seq), name: w.f.name, detail: w.f.detail, hsnSac: w.f.hsnSac, qtyMilli: w.qtyMilli, ratePaise: Number(w.f.ratePaise), discountBp: Number(w.f.discountBp), taxTemplateId: w.f.taxTemplateId, financeItemId: w.f.financeItemId })), { ...outlet, warehouseId: null }),
+    kind: 'sales', isReturn: true, returnAgainst: posting.invoiceId, partyId: settingsParty, postingDate: date,
+    updateStock: outlet.warehouseId !== null, warehouseId: outlet.warehouseId,
+    lines: financeLines(wanted.map((w) => ({ seq: Number(w.f.seq), name: w.f.name, detail: w.f.detail, hsnSac: w.f.hsnSac, qtyMilli: w.qtyMilli, ratePaise: Number(w.f.ratePaise), discountBp: Number(w.f.discountBp), taxTemplateId: w.f.taxTemplateId, financeItemId: w.f.financeItemId })), outlet),
   })
   const net = calc.lines.reduce((n, l) => n + Number(l.amountPaise), 0)
   const taxes = calc.taxes.map((t) => ({ templateId: t.templateId as string, component: t.component, rateBp: t.rateBp, taxablePaise: Number(t.taxableFc), taxPaise: Number(t.taxPaise) }))
