@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
-import { fail, isManager, need, one, rows, run, writeAudit, type Actor, type Tx } from './core'
+import { fail, isManager, need, one, rejectCardNumber, rows, run, writeAudit, type Actor, type Tx } from './core'
 import { expectedCash } from './sessions'
 
 export const countSchema = z.object({ sessionId: z.uuid(), countedCashPaise: z.coerce.number().int().min(0).max(1_000_000_000) }).meta({ id: 'PosSessionCount' })
@@ -55,6 +55,7 @@ export async function closeSession(actor: Actor, input: unknown) {
       if (!isManager(cap)) fail('not_manager')
       if (s.countedBy === actor.id) fail('variance_needs_other')
       if (!d.varianceReason) fail('bad_state')
+      rejectCardNumber(d.varianceReason)
     }
     const warnings = await warningsOf(tx, d.sessionId)
     await tx.execute(sql`update pos_sessions set status = 'closed', closed_by = ${actor.id}, closed_at = now(), close_warnings = ${JSON.stringify(warnings)}::jsonb,
@@ -114,6 +115,7 @@ export async function rollup(actor: Actor, input: unknown = {}) {
 export async function matchTender(actor: Actor, input: unknown) {
   return run(actor, matchSchema, input, async (tx, d) => {
     await need(tx, actor, 'manager')
+    rejectCardNumber(d.note)
     const t = await one<{ method: string }>(tx, sql`select method from pos_tenders where id = ${d.tenderId} for update`)
     if (!t) fail('no_such_record')
     if (t!.method === 'cash') fail('bad_state')

@@ -65,6 +65,24 @@ export const fail = (code: PosCode): never => {
   throw new PosError(status, code, message)
 }
 
+/** Check for Luhn-valid card numbers, including numbers written in groups (D1513). */
+export function looksLikeCard(text: string): boolean {
+  for (const run of text.replace(/[-/_ ]/g, '').match(/\d{13,19}/g) ?? []) {
+    let sum = 0
+    for (let i = 0; i < run.length; i++) {
+      let d = Number(run[run.length - 1 - i])
+      if (i % 2 === 1) { d *= 2; if (d > 9) d -= 9 }
+      sum += d
+    }
+    if (sum % 10 === 0) return true
+  }
+  return false
+}
+
+export function rejectCardNumber(text: string | undefined) {
+  if (text && looksLikeCard(text)) fail('reference_looks_like_card')
+}
+
 export type Cap = 'admin' | 'manager' | 'cashier' | 'office'
 export type Outlet = {
   id: string; code: string; name: string; address: string | null; fssaiNo: string | null; seriesPrefix: string; taxProfile: string

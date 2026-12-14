@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { withTenant } from '@campusos/db'
-import { bump, fail, lockOrder, need, one, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
+import { bump, fail, lockOrder, need, one, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
 import { consumeApproval, discountAmount } from './approvals'
 import { nextCounter } from './counters'
 import { expandCombo, priceLine, type GroupRule, type Picked } from './pricing'
@@ -116,6 +116,7 @@ const activeCount = async (tx: Tx, orderId: string) => Number((await one<{ n: nu
 export async function addLine(actor: Actor, input: unknown) {
   return run(actor, addLineSchema, input, async (tx, d, tenant) => {
     const { outlet } = await need(tx, actor, 'cashier')
+    rejectCardNumber(d.note)
     const o = await lockOrder(tx, d.orderId, d.expectedVersion)
     if (o.status !== 'open') fail('bad_state')
     if (!!d.itemId === !!d.comboId) fail('bad_state')
@@ -144,6 +145,7 @@ export async function addLine(actor: Actor, input: unknown) {
 export async function updateLine(actor: Actor, input: unknown) {
   return run(actor, updateLineSchema, input, async (tx, d) => {
     const { outlet } = await need(tx, actor, 'cashier')
+    rejectCardNumber(d.note)
     const o = await lockOrder(tx, d.orderId, d.expectedVersion)
     if (o.status !== 'open') fail('bad_state')
     const l = await one<{ kotSent: boolean; status: string }>(tx, sql`select kot_sent as "kotSent", status from pos_order_lines where id = ${d.lineId} and order_id = ${d.orderId} for update`)
@@ -200,6 +202,7 @@ export async function transferOrder(actor: Actor, input: unknown) {
 export async function cancelOrder(actor: Actor, input: unknown) {
   return run(actor, cancelSchema, input, async (tx, d) => {
     await need(tx, actor, 'cashier')
+    rejectCardNumber(d.reason)
     const o = await lockOrder(tx, d.orderId, d.expectedVersion)
     if (!['open', 'held'].includes(o.status)) fail('bad_state')
     const sent = await one(tx, sql`select 1 as x from pos_order_lines where order_id = ${d.orderId} and kot_sent limit 1`)

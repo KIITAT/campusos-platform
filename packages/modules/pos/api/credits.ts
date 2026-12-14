@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { computeInvoice, fiscalShort, localToday } from '@campusos/module-finance/api'
-import { fail, idem, lineList, isManager, need, one, rows, run, sha256, writeAudit, type Actor, type Outlet, type Tx } from './core'
+import { fail, idem, lineList, isManager, need, one, rejectCardNumber, rows, run, sha256, writeAudit, type Actor, type Outlet, type Tx } from './core'
 import { consumeApproval } from './approvals'
 import { validateTenderReference } from './billing'
 import { nextCounter, seriesNumber } from './counters'
@@ -24,6 +24,7 @@ type Out = { id: string; creditId: string; number: string; totalPaise: number; r
 export async function createCredit(actor: Actor, input: unknown) {
   const out = await run(actor, creditSchema, input, async (tx, d, tenant) => {
     const { outlet } = await need(tx, actor, 'cashier')
+    rejectCardNumber(d.reason)
     return idem<Out>(tx, actor, 'credit_create', d, () => creditWithin(tx, tenant, actor, outlet, d), async (id) =>
       (await one<Out>(tx, sql`select c.id, c.id as "creditId", c.number, c.total_paise::float8 as "totalPaise", r.id as "refundId", p.id as "creditPostingId",
           (select id from pos_postings where source_kind = 'refund' and source_id = r.id) as "refundPostingId"

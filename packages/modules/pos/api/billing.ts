@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { withTenant } from '@campusos/db'
 import { fiscalShort } from '@campusos/module-finance/api'
-import { bump, fail, idem, isManager, lockOrder, need, one, rows, run, tenantOf, writeAudit, type Actor, type Tx } from './core'
+import { bump, fail, idem, isManager, lockOrder, need, one, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Tx } from './core'
 import { nextCounter, seriesNumber } from './counters'
 import { buildBill, frozenLines, snapshotHash } from './snapshot'
 import { sessionIdOf } from './sessions'
@@ -14,22 +14,8 @@ export const tenderSchema = z.object({ method: z.enum(['cash', 'upi', 'card']), 
 export const issueSchema = z.object({ orderId: z.uuid(), expectedVersion: version, checkoutId: z.uuid(), tenders: z.array(tenderSchema).min(1).max(4) }).meta({ id: 'PosBillIssue' })
 const REFERENCE = /^[A-Za-z0-9/_-]{4,40}$/
 
-/** Check for Luhn-valid card numbers, including numbers written in groups (D1513). */
-export function looksLikeCard(reference: string): boolean {
-  for (const run of reference.replace(/[-/_ ]/g, '').match(/\d{13,19}/g) ?? []) {
-    let sum = 0
-    for (let i = 0; i < run.length; i++) {
-      let d = Number(run[run.length - 1 - i])
-      if (i % 2 === 1) { d *= 2; if (d > 9) d -= 9 }
-      sum += d
-    }
-    if (sum % 10 === 0) return true
-  }
-  return false
-}
-
 export function validateTenderReference(reference: string) {
-  if (looksLikeCard(reference)) fail('reference_looks_like_card')
+  rejectCardNumber(reference)
   if (!REFERENCE.test(reference)) fail('bad_tender')
 }
 
@@ -60,6 +46,7 @@ export async function beginCheckout(actor: Actor, input: unknown) {
 export async function abandonCheckout(actor: Actor, input: unknown) {
   return run(actor, abandonSchema, input, async (tx, d) => {
     await need(tx, actor, 'cashier')
+    rejectCardNumber(d.reason)
     const c = await one<{ orderId: string; status: string }>(tx, sql`select order_id as "orderId", status from pos_checkouts where id = ${d.checkoutId}`)
     if (!c) fail('no_such_record')
     await lockOrder(tx, c!.orderId)

@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
-import { fail, need, one, rows, run, writeAudit, type Actor, type Tx } from './core'
+import { fail, need, one, rejectCardNumber, rows, run, writeAudit, type Actor, type Tx } from './core'
 
 export const eraseSchema = z.object({ guestId: z.uuid(), reason: z.string().trim().min(5).max(200) }).meta({ id: 'PosGuestErase' })
 export const exportSchema = z.object({ id: z.uuid() })
@@ -9,6 +9,7 @@ export const exportSchema = z.object({ id: z.uuid() })
 export async function eraseGuest(actor: Actor, input: unknown) {
   return run(actor, eraseSchema, input, async (tx, d) => {
     await need(tx, actor, 'manager')
+    rejectCardNumber(d.reason)
     const g = await one(tx, sql`select 1 as x from pos_guests where id = ${d.guestId} for update`)
     if (!g) fail('no_such_record')
     await tx.execute(sql`delete from pos_guests where id = ${d.guestId}`)

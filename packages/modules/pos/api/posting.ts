@@ -4,7 +4,7 @@ import { withTenant } from '@campusos/db'
 import {
   FinanceError, accountFor, makeReturnWithin, refusal, returnSchema, saveDraftWithin, savePaymentWithin, submitPaymentWithin, submitWithin, paymentSchema,
 } from '@campusos/module-finance/api'
-import { fail, need, one, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
+import { fail, need, one, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
 import { financeLines } from './snapshot'
 
 /** A test can fail the posting after the invoice is written, to prove nothing is left behind (D1522). */
@@ -151,6 +151,7 @@ export async function retryPosting(actor: Actor, input: unknown) {
 export async function retryOnDate(actor: Actor, input: unknown) {
   return run(actor, redateSchema, input, async (tx, d, tenant) => {
     await need(tx, actor, 'admin')
+    rejectCardNumber(d.reason)
     const today = (await one<{ d: string }>(tx, sql`select (now() at time zone coalesce((select time_zone from finance_settings limit 1), 'Asia/Kolkata'))::date::text as d`))!.d
     if (d.date > today) fail('bad_state')
     await tx.execute(sql`update pos_postings set post_date_override = ${d.date}, override_by = ${actor.id}, override_reason = ${d.reason} where id = ${d.postingId} and status <> 'posted'`)

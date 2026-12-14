@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
-import { fail, hasAdmin, lineList, isManager, need, one, rows, run, sha256, writeAudit, type Actor, type Tx } from './core'
+import { fail, hasAdmin, lineList, isManager, need, one, rejectCardNumber, rows, run, sha256, writeAudit, type Actor, type Tx } from './core'
 
 const lineSchema = z.object({ billLineId: z.uuid(), qtyMilli: z.coerce.number().int().min(1).max(99_000) })
 export const requestSchema = z.object({
@@ -31,6 +31,7 @@ export async function discountAmount(tx: Tx, orderId: string, discountBp: number
 export async function requestApproval(actor: Actor, input: unknown) {
   return run(actor, requestSchema, input, async (tx, d, tenant) => {
     const { outlet } = await need(tx, actor, 'cashier')
+    rejectCardNumber(d.reason)
     let amount = 0
     if (d.kind === 'discount') {
       if (!d.discountBp || d.discountBp > outlet.maxDiscountBp) fail('bad_state')
@@ -57,6 +58,7 @@ export async function requestApproval(actor: Actor, input: unknown) {
 export async function decideApproval(actor: Actor, input: unknown) {
   return run(actor, decideSchema, input, async (tx, d) => {
     await need(tx, actor, 'manager')
+    rejectCardNumber(d.note)
     const a = await one<{ status: string; requestedBy: string }>(tx, sql`select status, requested_by as "requestedBy" from pos_approvals where id = ${d.approvalId} for update`)
     if (!a) fail('no_such_record')
     if (a!.status !== 'pending') fail('approval_expired')

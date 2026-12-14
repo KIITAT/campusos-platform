@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { withTenant } from '@campusos/db'
-import { businessDate, fail, idem, isManager, need, one, rows, run, tenantOf, writeAudit, type Actor, type Tx } from './core'
+import { businessDate, fail, idem, isManager, need, one, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Tx } from './core'
 
 export const openSchema = z.object({ registerId: z.uuid(), openingFloatPaise: z.coerce.number().int().min(0).max(10_000_000).default(0) }).meta({ id: 'PosOpenSession' })
 export const cashSchema = z.object({ sessionId: z.uuid(), kind: z.enum(['pay_in', 'pay_out', 'deposit']), amountPaise: z.coerce.number().int().min(1).max(10_000_000), reason: z.string().trim().min(3).max(120) }).meta({ id: 'PosCashMove' })
@@ -63,6 +63,7 @@ export async function moveCash(actor: Actor, input: unknown) {
   return run(actor, cashSchema, input, async (tx, d, tenant) => {
     const { cap } = await need(tx, actor, 'cashier')
     if (d.kind !== 'pay_in' && !isManager(cap)) fail('not_manager')
+    rejectCardNumber(d.reason)
     const s = await one<{ status: string }>(tx, sql`select status from pos_sessions where id = ${d.sessionId} for update`)
     if (!s) fail('no_such_record')
     if (s!.status !== 'open') fail('bad_state')
