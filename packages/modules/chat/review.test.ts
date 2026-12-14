@@ -146,3 +146,28 @@ test('a reviewer downloads a safeguarded conversation file and it is logged', as
     await assert.rejects(() => downloadAttachment(s.admin, { id: sid }), (e) => status(e) === 404)
   } finally { await s.owner.end() }
 })
+
+test('the export opens in Excel (BOM) and says when it stops short (NEW-1012)', async () => {
+  const { sendMessage, exportConversation } = await api()
+  const s = await school()
+  try {
+    for (const body of ['नमस्ते', 'two', 'three']) await sendMessage(s.P, { conversationId: s.guardian, body })
+    const full = await (await exportConversation(s.admin, { conversation: s.guardian })).text()
+    assert.ok(full.startsWith('﻿sent_at,'), 'a UTF-8 byte order mark leads the file')
+    assert.ok(!full.includes('stopped at'), 'a complete export carries no notice')
+    const cut = await (await exportConversation(s.admin, { conversation: s.guardian }, 2)).text()
+    const lines = cut.trim().split('\r\n')
+    assert.equal(lines.length, 1 + 2 + 1, 'header, two messages, one notice row')
+    assert.match(lines[3]!, /stopped at 2 messages/)
+    const rows = await audits(s.owner, s.c.id, 'chat.exported')
+    assert.deepEqual(rows.map((r) => r.detail).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))), [{ rows: 2, truncated: true }, { rows: 3 }])
+  } finally { await s.owner.end() }
+})
+
+test('the review page keeps its messages out of the generic list export (NEW-1011)', async () => {
+  const { pages } = await import('./pages')
+  const review = pages.find((p) => p.path === '/review')!
+  const tables = review.sections({ opened: { id: 'x', student: 'a', people: 'b' }, conversations: [], messages: [] }).filter((x) => x.kind === 'table')
+  const messages = tables.find((t) => t.kind === 'table' && t.rows === 'messages')
+  assert.ok(messages && messages.kind === 'table' && messages.noExport === true, 'the generic export would bypass the chat export audit and rate limit')
+})
