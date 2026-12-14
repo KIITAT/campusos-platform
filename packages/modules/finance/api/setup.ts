@@ -498,12 +498,19 @@ export async function mayApprove(tx: Tx, actor: Actor, approver: string) {
 const institutionOf = async (tx: Tx) =>
   (await tx.execute<{ i: string }>(sql`select current_setting('app.institution_id') as i`)).rows[0]!.i
 
-/** The latest approval given before the workflow engine, at this fingerprint. */
+/** The latest legacy decision, if the engine has not decided the same draft since. */
 export async function legacyApproval(tx: Tx, docType: string, docId: string, print: string) {
   const [last] = await tx
     .select()
     .from(approvals)
-    .where(and(eq(approvals.docType, docType), eq(approvals.docId, docId), eq(approvals.fingerprint, print)))
+    .where(and(
+      eq(approvals.docType, docType), eq(approvals.docId, docId), eq(approvals.fingerprint, print),
+      sql`not exists (
+        select 1 from workflow_requests r join workflow_decisions d on d.request_id = r.id
+         where r.doc_type = ${docType} and r.doc_id = ${docId} and r.fingerprint = ${print}
+           and d.created_at >= ${approvals.createdAt}
+      )`,
+    ))
     .orderBy(desc(approvals.createdAt))
     .limit(1)
   return last ?? null
@@ -514,8 +521,8 @@ export async function legacyApproval(tx: Tx, docType: string, docId: string, pri
  *
  * An approval counts only if it was given to the document as it stands now:
  * the fingerprint must match. A refusal after the last approval stands until
- * somebody approves again. An approval from before the engine (one step only)
- * still counts.
+ * somebody approves again. A legacy approval counts for a one-step rule
+ * until the engine records a decision on the same fingerprint.
  */
 export async function assertApproved(tx: Tx, docType: string, docId: string, doc: unknown, amountPaise: number) {
   const rule = await wf.ruleFor(tx, docType, amountPaise)
