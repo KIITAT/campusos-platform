@@ -197,18 +197,29 @@ export async function runChartBlocks(
   blockIds?: readonly string[],
   timeoutMs = 3000,
 ): Promise<Record<string, unknown>> {
-  if (!page.loadChartBlocks || blockIds?.length === 0) return {}
+  return (await runChartBlocksWithOutcome(page, actor, req, blockIds, timeoutMs)).data
+}
+
+export async function runChartBlocksWithOutcome(
+  page: PluginPage,
+  actor: PluginActor,
+  req: Request,
+  blockIds?: readonly string[],
+  timeoutMs = 3000,
+): Promise<{ data: Record<string, unknown>; failure: 'refused' | 'timeout' | 'failed' | null }> {
+  if (!page.loadChartBlocks || blockIds?.length === 0) return { data: {}, failure: null }
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     const data = await Promise.race([
       page.loadChartBlocks(actor, req, blockIds),
       new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs) }),
     ])
-    if (!data) return {}
+    if (data === null) return { data: {}, failure: 'timeout' }
     const wanted = blockIds ? new Set(blockIds.map(chartDataKey)) : null
-    return Object.fromEntries(Object.entries(data).filter(([k]) => k.startsWith('p227_') && (!wanted || wanted.has(k))))
-  } catch {
-    return {}
+    return { data: Object.fromEntries(Object.entries(data).filter(([k]) => k.startsWith('p227_') && (!wanted || wanted.has(k)))), failure: null }
+  } catch (error) {
+    const status = (error as { status?: unknown } | null | undefined)?.status
+    return { data: {}, failure: status === 403 ? 'refused' : 'failed' }
   } finally {
     clearTimeout(timer)
   }

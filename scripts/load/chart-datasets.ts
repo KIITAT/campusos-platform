@@ -83,7 +83,7 @@ async function main() {
   }
 }
 
-async function time(call: () => Promise<unknown>): Promise<Run[]> {
+export async function time(call: () => Promise<unknown>): Promise<Run[]> {
   await call().catch(() => undefined) // one unmeasured warm-up
   const out: Run[] = []
   for (let i = 0; i < RUNS; i++) {

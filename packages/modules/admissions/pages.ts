@@ -1,16 +1,29 @@
 import { listSections, listStructure } from '@campusos/module-academic/api'
 import { CATEGORY_LABELS, STUDENT_CATEGORIES } from '@campusos/module-academic/schema'
 import type { PluginPage } from '@campusos/module-framework'
+import { chartDataKey } from '@campusos/module-framework/chart-datasets'
 import { ADMIN, listApplications, listEnquiries } from './api'
+import { readLandingChart } from './landing-chart'
 import { choice, field, form, people, pick, screen, table } from './ui'
 
 export const pages: PluginPage[] = [
   screen({
     path: '/', title: 'Admissions enquiries', menu: 'Enquiries', roles: ADMIN,
     load: async actor => ({ enquiries: await listEnquiries(actor) }),
-    sections: () => [
+    landingChartIds: ['applications-by-status'],
+    async loadChartBlocks(actor, _req, ids) {
+      if (ids && !ids.includes('applications-by-status')) return {}
+      return { [chartDataKey('applications-by-status')]: await readLandingChart(actor) }
+    },
+    sections: (data) => [
       { kind: 'note', text: 'Record an enquiry, submit its programme application, then record an offer. Accepting enrols the applicant: it creates their student account (or uses the one you pick), gives a roll number, seats them in the section and, when Fees is on, invoices the term.' },
       { kind: 'shortcuts', items: [{ label: 'Applications and offers', href: '/m/admissions/applications' }] },
+      ...(Array.isArray((data as Record<string, unknown>).p227_applications_by_status)
+        ? [{
+            kind: 'chart' as const, id: 'applications-by-status', title: 'Application statuses in the last 90 days', type: 'bar' as const, rows: 'p227_applications_by_status',
+            x: 'status', unit: 'number' as const, series: [{ key: 'applications', label: 'Applications' }], empty: 'No data for these filters.',
+          }]
+        : []),
       table('Enquiries', 'enquiries', [{ key: 'name', label: 'Applicant' }, { key: 'email', label: 'Email' }, { key: 'phone', label: 'Phone' }, { key: 'note', label: 'Enquiry' }]),
       form('Record enquiry', '/enquiries', [field('name', 'Applicant name'), field('email', 'Email', 'text'), field('phone', 'Phone', 'text', true), field('note', 'Enquiry notes', 'textarea', true)]),
     ],
