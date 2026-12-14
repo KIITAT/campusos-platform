@@ -18,11 +18,16 @@ on:
         required: true
       first_signed_release:
         description: Merge an unsigned published index once (the first signed release only)
+        type: boolean
         required: false
-        default: 'false'
+        default: false
 
 permissions:
   contents: read
+
+concurrency:
+  group: campusos-registry-release
+  cancel-in-progress: false
 
 jobs:
   # A release is built only from a commit whose CI passes (OPS-03).
@@ -31,12 +36,14 @@ jobs:
 
   publish:
     needs: ci
+    timeout-minutes: 40
     environment: release
     permissions:
       contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false, fetch-depth: 0 }
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
@@ -78,7 +85,11 @@ jobs:
             exit 1
           fi
           gh release download --repo "$GITHUB_REPOSITORY" --pattern registry.json --output dist/previous-registry.json
-          gh release download --repo "$GITHUB_REPOSITORY" --pattern registry.json.sig --output dist/previous-registry.json.sig || echo "the published index has no signature"
+          if gh release view "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qx registry.json.sig; then
+            gh release download --repo "$GITHUB_REPOSITORY" --pattern registry.json.sig --output dist/previous-registry.json.sig
+          else
+            echo "the published index has no signature"
+          fi
           echo "merging $(jq '[.packages[].versions | length] | add' dist/previous-registry.json) existing versions"
 
       # The previous index is re-signed by this release, so it is verified
@@ -86,16 +97,17 @@ jobs:
       - name: verify the published index
         env:
           CAMPUSOS_REGISTRY_SIGNING_KEY: ${{ secrets.CAMPUSOS_REGISTRY_SIGNING_KEY }}
-          FIRST_SIGNED_RELEASE: ${{ inputs.first_signed_release }}
+          FIRST_SIGNED_RELEASE: ${{ inputs.first_signed_release || 'false' }}
+          VERSION: ${{ steps.v.outputs.version }}
         run: |
-          if [ ! -f dist/previous-registry.json ]; then exit 0; fi
-          if [ -f dist/previous-registry.json.sig ]; then
+          state=none
+          if [ -f dist/previous-registry.json.sig ]; then state=signed
+          elif [ -f dist/previous-registry.json ]; then state=unsigned; fi
+          bash scripts/check-release-inputs.sh "$VERSION" "$FIRST_SIGNED_RELEASE" "$state"
+          if [ "$state" = signed ]; then
             node scripts/registry-sign.mjs verify dist/previous-registry.json
-          elif [ "$FIRST_SIGNED_RELEASE" = "true" ]; then
+          elif [ "$state" = unsigned ]; then
             echo "merging the unsigned published index once, as asked"
-          else
-            echo "::error::the published registry.json is unsigned; run this workflow by hand with first_signed_release=true once"
-            exit 1
           fi
 
       - name: pack
@@ -124,6 +136,15 @@ jobs:
         run: |
           node scripts/registry-sign.mjs sign dist/registry/registry.json --require-key
           node scripts/registry-sign.mjs verify dist/registry/registry.json
+
+      - name: SBOM
+        uses: anchore/sbom-action@f8bdd1d8ac5e901a77a92f111440fdb1b593736b # v0.20.6
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: dist/registry/campusos-platform.sbom.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
 
       - name: publish
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
