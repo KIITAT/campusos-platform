@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
-import { rosterDateIST, sectionRosterOn } from '@campusos/module-academic/api'
+import { findStudentChoicesWithin, lookupQuery, lookupTimeout, rosterDateIST, sectionRosterOn } from '@campusos/module-academic/api'
+import type { LookupResult } from '@campusos/module-framework'
 import { notify } from '@campusos/module-notices/api'
 import {
   assertNotStudent, badMembers, ChatError, conversationArchived, currentRole, displayName, forbidden, isAdmin, isStaff, isVerifiedParentOf, logChat, notAMember,
@@ -269,3 +270,21 @@ export async function archiveMeetingConversation(tx: Tx, conversationId: string)
   await tx.execute(sql`update chat_conversations set archived_at = coalesce(archived_at, now()) where id = ${conversationId} and kind = 'meeting'`)
 }
 export { ChatError }
+
+/**
+ * The student picker of the "Parent" tab: students matching the search whom the
+ * caller teaches (ADMIN: any). Reuses Academic's reader, then keeps the hits the
+ * caller may open a conversation about.
+ */
+export async function studentChoices(actor: Actor, req: Request): Promise<LookupResult> {
+  const inst = tenant(actor, STAFF)
+  const query = lookupQuery(req)
+  return withTenant(inst, async (tx) => {
+    const role = await currentRole(tx, actor)
+    await lookupTimeout(tx)
+    const hits = await findStudentChoicesWithin(tx, inst, query, false)
+    const out: LookupResult['hits'] = []
+    for (const h of hits) if (isAdmin(role) || (await teachesStudent(tx, actor.id, h.id))) out.push({ ...h, href: null })
+    return { hits: out }
+  })
+}

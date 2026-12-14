@@ -19,6 +19,7 @@ export const routeRoles: Record<string, readonly Role[]> = {
   'POST /members/add': STAFF,
   'POST /members/remove': STAFF,
   'GET /contacts': STAFF_AND_PARENTS,
+  'GET /student-choices': STAFF,
   'GET /messages': MEMBERS,
   'POST /messages': MEMBERS,
   'POST /messages/edit': MEMBERS,

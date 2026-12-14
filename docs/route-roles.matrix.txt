@@ -171,6 +171,7 @@ POST /api/v1/modules/chat/leave                                          SIHFALO
 POST /api/v1/modules/chat/members/add                                    SIHFALO... op
 POST /api/v1/modules/chat/members/remove                                 SIHFALO... op
 GET /api/v1/modules/chat/contacts                                        SIHFALO.p. op
+GET /api/v1/modules/chat/student-choices                                 SIHFALO... op
 GET /api/v1/modules/chat/messages                                        SIHFALOsp. op
 POST /api/v1/modules/chat/messages                                       SIHFALOsp. op
 POST /api/v1/modules/chat/messages/edit                                  SIHFALOsp. op

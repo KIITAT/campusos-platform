@@ -14,7 +14,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Student Care](#care) | 0.22.0 | 7 | 24 | academic, notices |
 | [Ceremonies](#ceremonies) | 0.25.0 | 6 | 23 | academic |
 | [Charts](#charts) | 0.1.0 | 2 | 0 | None |
-| [Chat](#chat) | 0.1.0 | 1 | 15 | notices |
+| [Chat](#chat) | 0.1.0 | 1 | 16 | notices |
 | [Sales CRM](#crm) | 0.20.0 | 4 | 32 | finance, notices |
 | [Documents](#documents) | 0.1.0 | 1 | 8 | None |
 | [Enrollment](#enrollment) | 0.16.0 | 3 | 9 | academic |
@@ -377,6 +377,7 @@ Source: `campusos-platform/packages/modules/chat/`.
 | `POST /api/v1/modules/chat/members/add` | Add staff to a private channel or group | `conversationId`, `userIds` |
 | `POST /api/v1/modules/chat/members/remove` | Remove a member from a channel or group | `conversationId`, `userId` |
 | `GET /api/v1/modules/chat/contacts` | A parent's child teachers, or the verified parents of a student a teacher teaches | `studentId` (query) |
+| `GET /api/v1/modules/chat/student-choices` | Find a student the caller teaches, for the parent conversation picker | `q` (query) |
 | `GET /api/v1/modules/chat/messages` | Page through a conversation or a thread | `conversationId` (query), `threadRootId` (query), `after` (query), `before` (query), `limit` (query) |
 | `POST /api/v1/modules/chat/messages` | Send a message | `conversationId`, `body`, `threadRootId` |
 | `POST /api/v1/modules/chat/messages/edit` | Edit your message within 24 hours | `messageId`, `body` |
