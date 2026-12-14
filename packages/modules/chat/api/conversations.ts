@@ -14,7 +14,7 @@ const pairKey = (a: string, b: string) => [a, b].sort().join('|')
 
 export interface ConversationSummary {
   id: string; kind: string; name: string | null; topic: string | null; safeguarded: boolean; lastSeq: number; unread: number
-  lastMessageAt: string | null; archived: boolean; members: { id: string; name: string; role: string }[]
+  lastMessageAt: string | null; archived: boolean; myRole: 'owner' | 'member'; members: { id: string; name: string; role: string }[]
 }
 
 /** The caller's memberships, newest activity first. Archived meeting conversations are closed to non-staff (1953). */
@@ -25,7 +25,7 @@ export async function listConversations(actor: Actor): Promise<ConversationSumma
     const rows = (await tx.execute(sql`
       select c.id, c.kind, c.name, c.topic, c.safeguarded, c.last_seq::int as "lastSeq", greatest(c.last_seq - m.last_read_seq, 0)::int as unread,
              (select to_char(x.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') from chat_messages x where x.conversation_id = c.id and x.seq = c.last_seq) as "lastMessageAt",
-             c.archived_at is not null as archived,
+             c.archived_at is not null as archived, m.role as "myRole",
              coalesce((select json_agg(json_build_object('id', t.id, 'name', t.name, 'role', t.role) order by t.joined_at)
                          from (select u.id, coalesce(nullif(btrim(u.name), ''), 'Someone') as name, mm.role, mm.joined_at from chat_members mm join users u on u.id = mm.user_id
                                 where mm.conversation_id = c.id order by mm.joined_at limit 6) t), '[]'::json) as members

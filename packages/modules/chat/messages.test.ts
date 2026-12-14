@@ -223,3 +223,10 @@ test('addMeetingMember only adds to meeting conversations (NEW-1003)', async () 
     assert.equal((await owner.query('select 1 from chat_members where conversation_id = $1', [conv.id])).rows.length, 2)
   } finally { await owner.end() }
 })
+
+test('the conversation list says whether I own the conversation', async () => {
+  const { listConversations } = await api()
+  const { c, room } = await staffRoom()
+  assert.equal((await listConversations(c.actor(0))).find((x) => x.id === room)!.myRole, 'owner')
+  assert.equal((await listConversations(c.actor(1))).find((x) => x.id === room)!.myRole, 'member')
+})
