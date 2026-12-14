@@ -34,8 +34,8 @@ export interface DocumentAccess {
   id: string
   institutionId: string
   subjectUserId: string
-  kind: 'record' | 'offer' | 'contract' | 'agreement'
-  scope: 'office' | 'student_academic' | 'signer'
+  kind: 'record' | 'offer' | 'contract' | 'agreement' | 'attachment'
+  scope: 'office' | 'student_academic' | 'signer' | 'chat'
   title: string
   mediaType: string
   sha256: string
@@ -66,7 +66,8 @@ export async function requireDocument(tx: Tx, actor: Actor, id: string, write = 
   const me = (await tx.execute(sql`select role from users where id = ${actor.id} and institution_id = ${actor.institutionId} and erased_at is null`)).rows[0] as { role: Role } | undefined
   if (!me || me.role === 'pending') throw missing()
   const row = (await tx.execute(sql`select ${ACCESS_COLUMNS} from documents_files d left join documents_sign_requests r on (r.institution_id, r.document_id) = (d.institution_id, d.id) where d.id = ${id}`)).rows[0] as unknown as DocumentAccess | undefined
-  if (!row) throw missing()
+  // A chat attachment is chat's to serve, for everyone including an administrator (decision 1961).
+  if (!row || row.scope === 'chat') throw missing()
   const admin = hasRole(me.role, ADMIN)
   if (write && !admin) throw missing()
   const allowed = admin
@@ -79,3 +80,42 @@ export async function requireDocument(tx: Tx, actor: Actor, id: string, write = 
 /** Ids and a fixed reason only: no title, address, code or bytes (D859). */
 export const logDocument = (tx: Tx, actor: Actor, action: string, documentId: string, reason: string, detail?: Record<string, unknown>) =>
   audit(tx, { institutionId: actor.institutionId!, actorId: actor.id, actorEmail: null, moduleId: 'documents', action, entity: 'documents_files', entityId: documentId, reason, detail })
+
+/** The wider list a chat attachment may carry (decision 1961); the migration's CHECK repeats it. */
+export const ATTACHMENT_TYPES = [
+  'application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'text/plain',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+]
+export const ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
+
+/**
+ * Chat's door into the store (P2-28b). The caller has already read the upload and decided who may attach; this only
+ * files the bytes under the uploader, scope `chat`. No audit row: chat's own rows say who sent what, and a file's name
+ * and size are not put in the audit log.
+ */
+export async function storeAttachment(tx: Tx, a: { institutionId: string; uploaderId: string; title: string; file: { type: string; bytes: Buffer; sha256: string } }): Promise<{ id: string; sha256: string; size: number; mediaType: string }> {
+  const title = a.title.trim().slice(0, 140) || 'file'
+  const [row] = (await tx.execute(sql`insert into documents_files (institution_id, subject_user_id, kind, scope, title, media_type, body, sha256)
+    values (${a.institutionId}, ${a.uploaderId}, 'attachment', 'chat', ${title}, ${a.file.type}, ${a.file.bytes}, ${a.file.sha256}) returning id::text as id`)).rows as { id: string }[]
+  return { id: row!.id, sha256: a.file.sha256, size: a.file.bytes.length, mediaType: a.file.type }
+}
+
+/** The bytes of one chat attachment, hash recomputed by the database; a mismatch is an integrity failure. Chat has already decided who may read it. */
+export async function readAttachment(tx: Tx, id: string): Promise<{ title: string; mediaType: string; body: Buffer; sha256: string }> {
+  if (!isUuid(id)) throw missing()
+  const row = (await tx.execute(sql`select title, media_type as "mediaType", body, sha256, encode(sha256(body), 'hex') as actual from documents_files where id = ${id} and scope = 'chat'`)).rows[0] as
+    { title: string; mediaType: string; body: Buffer; sha256: string; actual: string } | undefined
+  if (!row) throw missing()
+  if (row.actual !== row.sha256) throw integrity()
+  return { title: row.title, mediaType: row.mediaType, body: row.body, sha256: row.sha256 }
+}
+
+/** Remove chat attachments (their message was erased or purged). Only `chat` rows can go through this. */
+export async function deleteAttachments(tx: Tx, ids: string[]): Promise<number> {
+  const clean = ids.filter(isUuid)
+  if (clean.length === 0) return 0
+  const r = await tx.execute(sql`delete from documents_files where scope = 'chat' and id = any(${clean}::uuid[]) returning id`)
+  return r.rows.length
+}
