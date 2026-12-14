@@ -162,7 +162,7 @@ LANGUAGE plpgsql SET search_path = public, pg_catalog AS $$
 DECLARE creator text;
 BEGIN
   SELECT r.creator_id INTO creator FROM workflow_requests r WHERE r.id = NEW.request_id FOR UPDATE;
-  IF NOT NEW.self_ok AND (NEW.decided_by = creator OR NEW.on_behalf_of = creator) THEN
+  IF NEW.on_behalf_of = creator OR (NOT NEW.self_ok AND NEW.decided_by = creator) THEN
     RAISE EXCEPTION 'the person who raised a request does not decide it'
       USING ERRCODE = 'check_violation', CONSTRAINT = 'workflow_decider_is_creator';
   END IF;

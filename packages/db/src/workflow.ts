@@ -237,7 +237,7 @@ export async function delegate(
   input: { delegatorId?: string; delegateId: string; startsOn: string; endsOn: string; reason: string },
 ): Promise<{ id: string }> {
   const delegatorId = input.delegatorId || actor.id
-  if (delegatorId !== actor.id && !ADMIN_ROLES.includes(actor.role)) {
+  if (delegatorId !== actor.id && actor.role !== 'super_admin') {
     throw new WorkflowError(403, 'forbidden', 'you may delegate only your own approvals')
   }
   if (!DAY.test(input.startsOn) || !DAY.test(input.endsOn)) throw new WorkflowError(400, 'bad_dates', 'the end is before the start')
@@ -442,11 +442,12 @@ export async function mayDecide(tx: Tx, institutionId: string, actor: WfActor, r
   const given = await rows<{ delegator_id: string; role: string }>(tx, sql`
     select d.delegator_id, u.role from workflow_delegations d join users u on u.id = d.delegator_id
      where d.delegate_id = ${actor.id} and d.revoked_at is null and d.starts_on <= ${TODAY} and d.ends_on >= ${TODAY}
-     order by d.created_at`)
+       and d.delegator_id <> ${req.creatorId} and d.created_by is distinct from ${req.creatorId}
+       and u.erased_at is null
+     order by d.created_at, d.id`)
   for (const g of given) {
-    if (g.delegator_id === req.creatorId) continue
-    if (approvedElsewhere(g.delegator_id)) continue
-    if (ADMIN_ROLES.includes(g.role) || (await matches(tx, g.delegator_id, g.role, def))) {
+    if (!isStaffRole(g.role) || approvedElsewhere(g.delegator_id)) continue
+    if (await matches(tx, g.delegator_id, g.role, def)) {
       return { ok: true, onBehalfOf: g.delegator_id, self }
     }
   }
@@ -624,15 +625,19 @@ export async function eligiblePeople(tx: Tx, institutionId: string, req: Request
   const roles = sql.join(STAFF_ROLES.map((r) => sql`${r}`), sql`, `)
   const match =
     def.kind === 'role' ? sql`role = ${def.approver}` : def.kind === 'user' ? sql`id = ${def.approver}` : sql`campusos_workflow_in_set(id, ${def.approver})`
-  const base = (await rows<{ id: string; role: string }>(tx, sql`
-    select id, role from users where erased_at is null and role in (${roles}) and (role in ('institution_admin', 'super_admin') or ${match})`)).map((r) => r.id)
-  const delegates = base.length === 0 ? [] : (await rows<{ id: string }>(tx, sql`
-    select distinct d.delegate_id as id from workflow_delegations d join users u on u.id = d.delegate_id
-     where d.delegator_id in (${sql.join(base.map((b) => sql`${b}`), sql`, `)}) and u.erased_at is null
-       and d.revoked_at is null and d.starts_on <= ${TODAY} and d.ends_on >= ${TODAY}`)).map((r) => r.id)
   const earlier = new Set(
     (await approvedDecisions(tx, req.id)).filter((d) => d.step !== stepNo).flatMap((d) => [d.decided_by, d.on_behalf_of ?? d.decided_by]),
   )
+  const staff = await rows<{ id: string; matched: boolean }>(tx, sql`
+    select id, (${match}) as matched from users where erased_at is null and role in (${roles})
+      and (role in ('institution_admin', 'super_admin') or ${match})`)
+  const base = staff.map((r) => r.id)
+  const delegators = staff.filter((r) => r.matched && r.id !== req.creatorId && !earlier.has(r.id)).map((r) => r.id)
+  const delegates = delegators.length === 0 ? [] : (await rows<{ id: string }>(tx, sql`
+    select distinct d.delegate_id as id from workflow_delegations d join users u on u.id = d.delegate_id
+     where d.delegator_id in (${sql.join(delegators.map((b) => sql`${b}`), sql`, `)}) and u.erased_at is null and u.role in (${roles})
+       and d.created_by is distinct from ${req.creatorId}
+       and d.revoked_at is null and d.starts_on <= ${TODAY} and d.ends_on >= ${TODAY}`)).map((r) => r.id)
   return [...new Set([...base, ...delegates])].filter((id) => id !== req.creatorId && !earlier.has(id)).sort()
 }
 
