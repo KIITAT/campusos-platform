@@ -13,6 +13,7 @@ import {
   deleteOrder,
   listApprovalRules,
   loadIndiaPreset,
+  pendingApprovals,
   saveJournal,
   saveOrder,
   setApprovalRule,
@@ -118,22 +119,39 @@ test('a two-step journal needs two approvals, in order', async () => {
   assert.deepEqual((await requestsOf(b, j.id)).rows.map((r) => r.status), ['done'])
 })
 
+async function approveBeforeUpgrade(b: Books, journalId: string) {
+  const view = await withTenant(b.id, async (tx) => {
+    const [row] = await tx.select().from(journals).where(eq(journals.id, journalId))
+    const ls = await tx.select().from(journalLines).where(eq(journalLines.journalId, journalId))
+    return approvalViewOfJournal(row!, ls.sort((x, y) => x.seq - y.seq))
+  })
+  await authDb.execute(sql`
+    insert into finance_approvals (institution_id, doc_type, doc_id, fingerprint, decision, decided_by, created_at)
+    values (${b.id}, 'journal', ${journalId}, ${wf.fingerprint(view)}, 'approved', ${b.admin.id}, now() - interval '1 day')`)
+}
+
 test('an approval given before the upgrade still counts', async () => {
   const b = await books()
   await setApprovalRule(b.admin, { docType: 'journal', minAmount: '1', approver: 'institution_admin' })
   const j = await draftJournal(b.clerk, b)
   await refused(submitJournal(b.clerk2, { journalId: j.id }), 'needs_approval')
-  const view = await withTenant(b.id, async (tx) => {
-    const [row] = await tx.select().from(journals).where(eq(journals.id, j.id))
-    const ls = await tx.select().from(journalLines).where(eq(journalLines.journalId, j.id))
-    return approvalViewOfJournal(row!, ls.sort((x, y) => x.seq - y.seq))
-  })
-  await authDb.execute(sql`
-    insert into finance_approvals (institution_id, doc_type, doc_id, fingerprint, decision, decided_by)
-    values (${b.id}, 'journal', ${j.id}, ${wf.fingerprint(view)}, 'approved', ${b.admin.id})`)
+  await approveBeforeUpgrade(b, j.id)
   await submitJournal(b.clerk2, { journalId: j.id })
   // The request the save opened is withdrawn, not left waiting in the inbox.
   assert.deepEqual((await requestsOf(b, j.id)).rows.map((r) => r.status), ['withdrawn'])
+})
+
+test('a workflow refusal overrides a pre-upgrade approval at the same fingerprint', async () => {
+  const b = await books()
+  await setApprovalRule(b.admin, { docType: 'journal', minAmount: '1', approver: 'institution_admin' })
+  const j = await draftJournal(b.clerk, b)
+  await approveBeforeUpgrade(b, j.id)
+  await decideApproval(b.admin, { docType: 'journal', docId: j.id, decision: 'rejected', note: 'Wrong account' })
+
+  await refused(submitJournal(b.clerk2, { journalId: j.id }), 'needs_approval')
+  assert.equal((await pendingApprovals(b.admin)).find((r) => r.docId === j.id)?.refused, true)
+  await decideApproval(b.admin, { docType: 'journal', docId: j.id, decision: 'approved' })
+  await submitJournal(b.clerk2, { journalId: j.id })
 })
 
 test('editing an approved draft needs approving again', async () => {
