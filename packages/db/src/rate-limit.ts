@@ -28,6 +28,8 @@ export const RATE_LIMITS = {
   'charts.export': { limit: 10, windowSeconds: 60 },
   // Public certificate verification (P1-09d): one trusted client address, across institutions.
   'certificate.verify.ip': { limit: 30, windowSeconds: 600 },
+  // Restaurant POS (P2-24): receipt mail attempts for the till that issued the bill.
+  'pos.receipt.till': { limit: 120, windowSeconds: 3600 },
 } as const
 
 export type RateBucket = keyof typeof RATE_LIMITS
