@@ -1,6 +1,6 @@
 {
   "id": "97d138be-8c38-4609-8838-c2972f8519de",
-  "prevId": "352c3522-5a6b-45e7-85ee-dbc302174f50",
+  "prevId": "f4d64359-fbcc-497b-bbee-f2eb8a2b5178",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -103,98 +103,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.auth_mfa": {
-      "name": "auth_mfa",
-      "schema": "",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "institution_id": {
-          "name": "institution_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "secret_cipher": {
-          "name": "secret_cipher",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "enrollment_expires_at": {
-          "name": "enrollment_expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "enabled_at": {
-          "name": "enabled_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_step": {
-          "name": "last_step",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "auth_mfa_user_id_users_id_fk": {
-          "name": "auth_mfa_user_id_users_id_fk",
-          "tableFrom": "auth_mfa",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "auth_mfa_institution_id_institutions_id_fk": {
-          "name": "auth_mfa_institution_id_institutions_id_fk",
-          "tableFrom": "auth_mfa",
-          "tableTo": "institutions",
-          "columnsFrom": [
-            "institution_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {
-        "auth_mfa_tenant": {
-          "name": "auth_mfa_tenant",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "campusos_app"
-          ],
-          "using": "institution_id = nullif(current_setting('app.institution_id',true),'')::uuid",
-          "withCheck": "institution_id = nullif(current_setting('app.institution_id',true),'')::uuid"
-        }
-      },
-      "checkConstraints": {
-        "auth_mfa_enrollment_state": {
-          "name": "auth_mfa_enrollment_state",
-          "value": "(\"auth_mfa\".\"enabled_at\" IS NULL AND \"auth_mfa\".\"enrollment_expires_at\" IS NOT NULL AND \"auth_mfa\".\"last_step\" IS NULL) OR (\"auth_mfa\".\"enabled_at\" IS NOT NULL AND \"auth_mfa\".\"enrollment_expires_at\" IS NULL AND \"auth_mfa\".\"last_step\" >= 0 AND \"auth_mfa\".\"last_step\" IS NOT NULL)"
-        }
-      },
       "isRLSEnabled": false
     },
     "public.dashboard_layouts": {
@@ -2186,6 +2094,98 @@
         }
       },
       "isRLSEnabled": true
+    },
+    "public.auth_mfa": {
+      "name": "auth_mfa",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "institution_id": {
+          "name": "institution_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "secret_cipher": {
+          "name": "secret_cipher",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "enrollment_expires_at": {
+          "name": "enrollment_expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "enabled_at": {
+          "name": "enabled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_step": {
+          "name": "last_step",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "auth_mfa_user_id_users_id_fk": {
+          "name": "auth_mfa_user_id_users_id_fk",
+          "tableFrom": "auth_mfa",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "auth_mfa_institution_id_institutions_id_fk": {
+          "name": "auth_mfa_institution_id_institutions_id_fk",
+          "tableFrom": "auth_mfa",
+          "tableTo": "institutions",
+          "columnsFrom": [
+            "institution_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "auth_mfa_tenant": {
+          "name": "auth_mfa_tenant",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "campusos_app"
+          ],
+          "using": "institution_id = nullif(current_setting('app.institution_id',true),'')::uuid",
+          "withCheck": "institution_id = nullif(current_setting('app.institution_id',true),'')::uuid"
+        }
+      },
+      "checkConstraints": {
+        "auth_mfa_enrollment_state": {
+          "name": "auth_mfa_enrollment_state",
+          "value": "(\"auth_mfa\".\"enabled_at\" IS NULL AND \"auth_mfa\".\"enrollment_expires_at\" IS NOT NULL AND \"auth_mfa\".\"last_step\" IS NULL) OR (\"auth_mfa\".\"enabled_at\" IS NOT NULL AND \"auth_mfa\".\"enrollment_expires_at\" IS NULL AND \"auth_mfa\".\"last_step\" >= 0 AND \"auth_mfa\".\"last_step\" IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
     }
   },
   "enums": {

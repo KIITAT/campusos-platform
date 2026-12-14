@@ -183,6 +183,13 @@
       "when": 1796723706129,
       "tag": "0025_device_pairing",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796810000000,
+      "tag": "0026_audit_tenants",
+      "breakpoints": true
     }
   ]
 }

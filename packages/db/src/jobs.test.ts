@@ -145,6 +145,18 @@ test('tenants with due work are found without a binding (REL-05)', async () => {
   }
 })
 
+test('the security audit lists every active institution, bound or not (NEW-906)', async () => {
+  const active = await freshInstitution('jobs-audit-active')
+  const suspended = await freshInstitution('jobs-audit-suspended', true)
+  try {
+    const found = await database.auditTenants()
+    assert.ok(found.includes(active.id))
+    assert.ok(!found.includes(suspended.id))
+  } finally {
+    for (const slug of ['jobs-audit-active', 'jobs-audit-suspended']) await database.authDb.delete(database.institutions).where(eq(database.institutions.slug, slug))
+  }
+})
+
 test('finished jobs are purged after their time, live ones never (REL-05)', async () => {
   const t = await freshInstitution('jobs-purge')
   const c = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL })

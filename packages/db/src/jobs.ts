@@ -116,6 +116,12 @@ export async function dueTenants(): Promise<string[]> {
   return rows.map((r) => r.id)
 }
 
+/** Every active institution, for the worker's security audit (NEW-906); the app role cannot read `institutions`. */
+export async function auditTenants(): Promise<string[]> {
+  const { rows } = await corePool.query<{ id: string }>('select campusos_audit_tenants() as id')
+  return rows.map((r) => r.id)
+}
+
 /** Finished jobs past their keeping time, at most 10,000 a call (C8). */
 export async function purgeJobs(): Promise<number> {
   const { rows } = await corePool.query<{ n: number }>('select campusos_purge_jobs() as n')
