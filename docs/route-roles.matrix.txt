@@ -171,7 +171,7 @@ GET /api/v1/modules/ceremonies/verify                                    SIHF...
 
 ## charts 0.1.0
 
-## chat 0.1.0
+## chat 0.2.0
 GET /api/v1/modules/chat/conversations                                   SIHFALOsp. op
 POST /api/v1/modules/chat/conversations                                  SIHFALO.p. gate
 POST /api/v1/modules/chat/conversation/update                            SIHFALO... op
@@ -183,10 +183,16 @@ POST /api/v1/modules/chat/members/remove                                 SIHFALO
 GET /api/v1/modules/chat/contacts                                        SIHFALO.p. op
 GET /api/v1/modules/chat/student-choices                                 SIHFALO... op
 GET /api/v1/modules/chat/messages                                        SIHFALOsp. op
+GET /api/v1/modules/chat/attachment                                      SIHFALOsp. gate
 POST /api/v1/modules/chat/messages                                       SIHFALOsp. op
 POST /api/v1/modules/chat/messages/edit                                  SIHFALOsp. op
 POST /api/v1/modules/chat/messages/delete                                SIHFALOsp. op
 POST /api/v1/modules/chat/read                                           SIHFALOsp. op
+GET /api/v1/modules/chat/settings                                        SI........ op
+POST /api/v1/modules/chat/settings                                       SI........ op
+GET /api/v1/modules/chat/review                                          SI........ op
+GET /api/v1/modules/chat/review/messages                                 SI........ op
+GET /api/v1/modules/chat/export.csv                                      SI........ op
 GET /api/v1/modules/chat/search                                          SIHFALO.p. op
 
 ## crm 0.21.0
@@ -223,7 +229,7 @@ POST /api/v1/modules/crm/activities/done                                 SIHFALO
 POST /api/v1/modules/crm/leads/convert                                   SIHFALO... op
 POST /api/v1/modules/crm/leads/erase                                     SI........ op
 
-## documents 0.1.0
+## documents 0.2.0
 GET /api/v1/modules/documents/files                                      SIHFALOsp. op
 GET /api/v1/modules/documents/file                                       SIHFALOsp. op
 GET /api/v1/modules/documents/receipt.pdf                                SIHFALOsp. op

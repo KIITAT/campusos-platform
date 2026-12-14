@@ -1,6 +1,6 @@
 {
   "name": "@campusos/module-chat",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -21,6 +21,7 @@
   "dependencies": {
     "@campusos/db": "workspace:*",
     "@campusos/module-academic": "workspace:*",
+    "@campusos/module-documents": "workspace:*",
     "@campusos/module-framework": "workspace:*",
     "@campusos/module-notices": "workspace:*",
     "drizzle-orm": "^0.45.2",

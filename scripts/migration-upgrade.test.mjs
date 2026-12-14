@@ -113,6 +113,8 @@ const NEW_FILES = new Set([
   'hr/0020_workflow.sql',
   'chat/0000_chat.sql',
   'pos/0000_restaurant_pos.sql',
+  'documents/0001_chat_attachments.sql',
+  'chat/0001_attachments.sql',
 ])
 const NEW_CORE_FROM = 5
 

@@ -15,9 +15,9 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Student Care](#care) | 0.22.0 | 7 | 24 | academic, notices |
 | [Ceremonies](#ceremonies) | 0.25.0 | 6 | 23 | academic |
 | [Charts](#charts) | 0.1.0 | 2 | 0 | None |
-| [Chat](#chat) | 0.1.0 | 1 | 16 | notices |
+| [Chat](#chat) | 0.2.0 | 3 | 22 | notices |
 | [Sales CRM](#crm) | 0.21.0 | 4 | 32 | finance, notices |
-| [Documents](#documents) | 0.1.0 | 1 | 8 | None |
+| [Documents](#documents) | 0.2.0 | 1 | 8 | None |
 | [Enrollment](#enrollment) | 0.16.0 | 3 | 9 | academic |
 | [Examinations & Grading](#examinations) | 0.49.0 | 11 | 44 | academic, notices |
 | [Feedback](#feedback) | 0.18.0 | 8 | 19 | academic |
@@ -399,6 +399,8 @@ Source: `campusos-platform/packages/modules/chat/`.
 | Path | Page | Roles |
 |---|---|---|
 | `/m/chat` | Chat | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff, parent |
+| `/m/chat/settings` | Chat retention | institution_admin, super_admin |
+| `/m/chat/review` | Safeguarding review | institution_admin, super_admin |
 
 ### Operations
 
@@ -415,10 +417,16 @@ Source: `campusos-platform/packages/modules/chat/`.
 | `GET /api/v1/modules/chat/contacts` | A parent's child teachers, or the verified parents of a student a teacher teaches | `studentId` (query) |
 | `GET /api/v1/modules/chat/student-choices` | Find a student the caller teaches, for the parent conversation picker | `q` (query) |
 | `GET /api/v1/modules/chat/messages` | Page through a conversation or a thread | `conversationId` (query), `threadRootId` (query), `after` (query), `before` (query), `limit` (query) |
-| `POST /api/v1/modules/chat/messages` | Send a message | `conversationId`, `body`, `threadRootId` |
+| `GET /api/v1/modules/chat/attachment` | Download a file attached to a message | `id` (query) |
+| `POST /api/v1/modules/chat/messages` | Send a message, with up to four files | `conversationId`, `body`, `threadRootId`, `files` |
 | `POST /api/v1/modules/chat/messages/edit` | Edit your message within 24 hours | `messageId`, `body` |
 | `POST /api/v1/modules/chat/messages/delete` | Delete a message | `messageId` |
 | `POST /api/v1/modules/chat/read` | Mark a conversation read up to a message number | `conversationId`, `seq` |
+| `GET /api/v1/modules/chat/settings` | How long chat messages are kept | See runtime OpenAPI schema |
+| `POST /api/v1/modules/chat/settings` | Set how long chat messages are kept | `retentionDays` |
+| `GET /api/v1/modules/chat/review` | Safeguarded conversations, for review | `page` (query) |
+| `GET /api/v1/modules/chat/review/messages` | Read a safeguarded conversation (logged) | `conversation` (query), `before` (query) |
+| `GET /api/v1/modules/chat/export.csv` | Export a safeguarded conversation as CSV (logged) | `conversation` (query) |
 | `GET /api/v1/modules/chat/search` | Search messages in your conversations | `q` (query) |
 
 <a id="crm"></a>

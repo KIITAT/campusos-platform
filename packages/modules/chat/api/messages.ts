@@ -2,12 +2,13 @@ import { sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import { notify } from '@campusos/module-notices/api'
 import {
-  assertNotStudent, badThread, conversationArchived, currentRole, displayName, editWindowClosed, forbidden, isAdmin, isStaff, isVerifiedParentOf, messageEmpty, messageTooLong,
+  assertNotStudent, badThread, conversationArchived, currentRole, displayName, editWindowClosed, filesAvailable, filesUnavailable, forbidden, isAdmin, isStaff, isVerifiedParentOf, messageEmpty, messageTooLong,
   meetingChatReadOnly, notAMember, notFound, relationEnded, teachesStudent, tenant, type Actor, type Tx,
 } from './core'
 import { editSchema, listMessagesSchema, messageIdSchema, readSchema, searchSchema, sendSchema } from './schemas'
 import type { Role } from '@campusos/module-framework'
 import { STAFF_AND_PARENTS } from '../route-roles'
+import { attachFiles, checkFiles, readFiles } from './attachments'
 
 const EDIT_HOURS = 24
 const NOTIFY_MINUTES = 15
@@ -57,12 +58,20 @@ export async function sendMessage(actor: Actor, input: unknown): Promise<{ id: s
   const inst = tenant(actor)
   const d = sendSchema.parse(input)
   const body = cleanBody(d.body)
+  // Count and total size first, then each file's type and bytes, all before the database is touched (decision 1961).
+  if (d.files?.length) checkFiles(d.files)
+  const files = d.files?.length ? readFiles(d.files) : []
   return withTenant(inst, async (tx) => {
     const role = await currentRole(tx, actor)
     const c = await loadConversation(tx, actor, d.conversationId, role)
     if (c.archived) throw conversationArchived()
     if (c.kind === 'meeting') { if (!isStaff(role)) throw meetingChatReadOnly() } else assertNotStudent(role)
     if (c.kind === 'guardian') await recheckGuardian(tx, c, role)
+    if (files.length) {
+      if (!(await filesAvailable(tx, inst))) throw filesUnavailable()
+      // A student never attaches; a parent only in a conversation with a teacher of their child.
+      if (role === 'student' || (role === 'parent' && c.kind !== 'guardian')) throw forbidden()
+    }
     if (d.threadRootId) {
       const root = (await tx.execute(sql`select 1 from chat_messages where id = ${d.threadRootId} and conversation_id = ${c.id} and thread_root_id is null`)).rows
       if (root.length === 0) throw badThread()
@@ -71,6 +80,7 @@ export async function sendMessage(actor: Actor, input: unknown): Promise<{ id: s
     const msg = (await tx.execute(sql`insert into chat_messages (institution_id, conversation_id, seq, author_id, thread_root_id, body)
       values (${inst}, ${c.id}, ${seq}, ${actor.id}, ${d.threadRootId ?? null}, ${body})
       returning id, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as "createdAt"`)).rows[0] as { id: string; createdAt: string }
+    if (files.length) await attachFiles(tx, inst, actor.id, msg.id, files)
     await tx.execute(sql`update chat_members set last_read_seq = ${seq} where conversation_id = ${c.id} and user_id = ${actor.id}`)
     await notifyRecipients(tx, actor, c)
     return { id: msg.id, seq, createdAt: msg.createdAt }
@@ -80,6 +90,8 @@ export async function sendMessage(actor: Actor, input: unknown): Promise<{ id: s
 export interface MessageRow {
   id: string; seq: number; authorId: string; authorName: string; body: string | null; deleted: boolean; edited: boolean
   threadRootId: string | null; createdAt: string; replyCount: number; lastReplyAt: string | null
+  /** Files the message carries (the document id is the download key); none once the message is deleted. */
+  attachments: { id: string; name: string }[]
 }
 
 export async function listMessages(actor: Actor, input: unknown): Promise<{ messages: MessageRow[]; lastReadSeq: number }> {
@@ -99,6 +111,7 @@ export async function listMessages(actor: Actor, input: unknown): Promise<{ mess
              case when m.deleted_at is null then m.body end as body, m.deleted_at is not null as deleted, m.version > 1 as edited,
              m.thread_root_id as "threadRootId", ${iso('m.created_at')} as "createdAt",
              (select count(*)::int from chat_messages r where r.thread_root_id = m.id) as "replyCount",
+             case when m.deleted_at is null then coalesce((select json_agg(json_build_object('id', a.document_id, 'name', a.name) order by a.name) from chat_attachments a where a.message_id = m.id), '[]'::json) else '[]'::json end as attachments,
              (select ${iso('max(r.created_at)')} from chat_messages r where r.thread_root_id = m.id) as "lastReplyAt"
         from chat_messages m join users u on u.id = m.author_id
        where m.conversation_id = ${c.id} and ${scope} and ${window} order by m.seq ${order} limit ${limit}) t order by seq asc`)).rows as unknown as MessageRow[]

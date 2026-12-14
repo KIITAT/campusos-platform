@@ -1,4 +1,4 @@
-import { MEMBERS, STAFF, type Role } from '@campusos/module-framework'
+import { ADMIN, MEMBERS, STAFF, type Role } from '@campusos/module-framework'
 
 export const STAFF_AND_PARENTS: readonly Role[] = [...STAFF, 'parent']
 
@@ -21,9 +21,15 @@ export const routeRoles: Record<string, readonly Role[]> = {
   'GET /contacts': STAFF_AND_PARENTS,
   'GET /student-choices': STAFF,
   'GET /messages': MEMBERS,
+  'GET /attachment': MEMBERS,
   'POST /messages': MEMBERS,
   'POST /messages/edit': MEMBERS,
   'POST /messages/delete': MEMBERS,
   'POST /read': MEMBERS,
   'GET /search': STAFF_AND_PARENTS,
+  'GET /settings': ADMIN,
+  'POST /settings': ADMIN,
+  'GET /review': ADMIN,
+  'GET /review/messages': ADMIN,
+  'GET /export.csv': ADMIN,
 }

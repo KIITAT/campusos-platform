@@ -25,6 +25,9 @@ export const conversationArchived = () => new ChatError(409, 'conversation_archi
 export const badMembers = () => new ChatError(400, 'bad_members', 'A group has 3 to 20 staff members.')
 export const forbidden = () => new ChatError(403, 'forbidden', 'Your role cannot perform this operation.')
 export const notFound = () => new ChatError(404, 'not_found', 'Not found.')
+export const tooManyFiles = () => new ChatError(400, 'too_many_files', 'Attach at most 4 files.')
+export const filesTooLarge = () => new ChatError(400, 'files_too_large', 'Files in one message can be at most 11 MB together.')
+export const filesUnavailable = () => new ChatError(409, 'files_unavailable', 'Files are not available in chat on this server.')
 export const badThread = () => new ChatError(400, 'bad_thread', 'Reply to a message in this conversation.')
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -88,4 +91,18 @@ export const logChat = (tx: Tx, actor: Actor, action: string, entity: string, en
 export async function displayName(tx: Tx, userId: string): Promise<string> {
   const r = (await tx.execute(sql`select coalesce(nullif(btrim(name), ''), 'Someone') as n from users where id = ${userId}`)).rows[0] as { n: string } | undefined
   return r?.n ?? 'Someone'
+}
+
+/** Documents is on for the institution and its chat support (documents 0001) is applied: a hub may run chat 0.2.0 beside documents 0.1.0 (NEW-1015). */
+export async function filesAvailable(tx: Tx, institutionId: string): Promise<boolean> {
+  if (!(await entitled(tx, institutionId, 'documents'))) return false
+  const r = (await tx.execute(sql`select 1 from pg_constraint where conrelid = to_regclass('public.documents_files') and conname = 'documents_files_scope'
+    and pg_get_constraintdef(oid) like '%''chat''%'`)).rows
+  return r.length > 0
+}
+
+/** Whether the institution has an entitlement on, read on the caller's own transaction. */
+export async function entitled(tx: Tx, institutionId: string, moduleId: string): Promise<boolean> {
+  const rows = (await tx.execute(sql`select enabled from institution_modules where institution_id = ${institutionId} and module_id = ${moduleId}`)).rows as { enabled: boolean }[]
+  return rows[0]?.enabled === true
 }

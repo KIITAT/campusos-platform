@@ -433,6 +433,9 @@ importers:
       '@campusos/module-academic':
         specifier: workspace:*
         version: link:../academic
+      '@campusos/module-documents':
+        specifier: workspace:*
+        version: link:../documents
       '@campusos/module-framework':
         specifier: workspace:*
         version: link:../../module-framework

@@ -4,7 +4,7 @@ export const manifest: ModuleManifest = {
   id: 'documents',
   name: 'Documents',
   description: 'Store institutional files and record electronic assent.',
-  version: '0.1.0',
+  version: '0.2.0',
   alwaysEnabled: false,
   dependsOn: [],
   pricing: { model: 'not_priced_yet', priceINR: null },

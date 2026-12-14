@@ -124,8 +124,8 @@ export async function listDocuments(actor: Actor, page: PageRequest, studentId?:
     if (studentId !== undefined) {
       try { await assertCanAccessStudent(tx, { ...actor, role: me.role, authzReportOnly: false }, studentId, 'academic_record') } catch { throw missing() }
       scope = sql`d.scope = 'student_academic' and d.subject_user_id = ${studentId}`
-    } else if (hasRole(me.role, ADMIN)) scope = sql`true`
-    else scope = sql`((d.scope = 'signer' and d.subject_user_id = ${actor.id} and r.id is not null) or (d.scope = 'student_academic' and d.subject_user_id = ${actor.id}))`
+    } else if (hasRole(me.role, ADMIN)) scope = sql`d.scope <> 'chat'`
+    else scope = sql`d.scope <> 'chat' and ((d.scope = 'signer' and d.subject_user_id = ${actor.id} and r.id is not null) or (d.scope = 'student_academic' and d.subject_user_id = ${actor.id}))`
     const join = sql`from documents_files d left join documents_sign_requests r on (r.institution_id, r.document_id) = (d.institution_id, d.id)`
     const cut = keyset(NEWEST, request)
     const rows = (await tx.execute(sql`select ${ACCESS_COLUMNS}, encode(sha256(d.body), 'hex') as "actualSha256", ${cursorColumn(NEWEST)} as _cursor
