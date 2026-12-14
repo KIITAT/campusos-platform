@@ -110,3 +110,16 @@ test('a staff member who is not a member cannot be added to a public channel by 
     await assert.rejects(addMembers(s.F, { conversationId: ch.id, userIds: [s.G.id] }), (e) => code(e) === 'not_a_member')
   } finally { await s.owner.end() }
 })
+
+test("a teacher's student choices list only students they teach", async () => {
+  const { studentChoices } = await api()
+  const s = await school()
+  try {
+    await s.owner.query(`update users set name = 'Asha Rao' where id = $1`, [s.S.id])
+    const req = (q: string) => new Request(`http://x.test/student-choices?q=${encodeURIComponent(q)}`)
+    assert.deepEqual((await studentChoices(s.F, req('Asha Rao'))).hits.map((h) => h.id), [s.S.id])
+    assert.deepEqual((await studentChoices(s.G, req('Asha Rao'))).hits, [])
+    assert.deepEqual((await studentChoices(s.admin, req('Asha Rao'))).hits.map((h) => h.id), [s.S.id])
+    await assert.rejects(studentChoices(s.P, req('Asha Rao')), (e) => code(e) === 'forbidden')
+  } finally { await s.owner.end() }
+})
