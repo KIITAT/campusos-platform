@@ -895,17 +895,17 @@ GET /api/v1/modules/parents/children                                     SI.....
 GET /api/v1/modules/parents/child                                        SI......p. gate
 
 ## placement 0.22.0
-GET /api/v1/modules/placement/workspace                                  SI.....s.. gate
-GET /api/v1/modules/placement/statistics                                 SI........ gate
+GET /api/v1/modules/placement/workspace                                  SI.....s.. op
+GET /api/v1/modules/placement/statistics                                 SI........ op
 POST /api/v1/modules/placement/officers                                  SI........ op
-POST /api/v1/modules/placement/companies                                 SI........ gate
-POST /api/v1/modules/placement/drives                                    SI........ gate
-POST /api/v1/modules/placement/drives/state                              SI........ gate
+POST /api/v1/modules/placement/companies                                 SI........ op
+POST /api/v1/modules/placement/drives                                    SI........ op
+POST /api/v1/modules/placement/drives/state                              SI........ op
 POST /api/v1/modules/placement/apply                                     .......s.. op
 POST /api/v1/modules/placement/withdraw                                  .......s.. op
-POST /api/v1/modules/placement/rounds                                    SI........ gate
-POST /api/v1/modules/placement/results                                   SI........ gate
-POST /api/v1/modules/placement/offers                                    SI........ gate
+POST /api/v1/modules/placement/rounds                                    SI........ op
+POST /api/v1/modules/placement/results                                   SI........ op
+POST /api/v1/modules/placement/offers                                    SI........ op
 POST /api/v1/modules/placement/offers/respond                            .......s.. op
 GET /api/v1/modules/placement/imports                                    SIHF...... gate
 GET /api/v1/modules/placement/imports/template                           SIHF...... gate
@@ -915,8 +915,8 @@ POST /api/v1/modules/placement/imports/run                               SIHF...
 GET /api/v1/modules/pos/outlet                                           SIHFALO... op
 GET /api/v1/modules/pos/layout                                           SIHFALO... op
 GET /api/v1/modules/pos/menu                                             SIHFALO... op
-GET /api/v1/modules/pos/menu/history                                     SI........ gate
-GET /api/v1/modules/pos/staff                                            SI........ gate
+GET /api/v1/modules/pos/menu/history                                     SI........ op
+GET /api/v1/modules/pos/staff                                            SI........ op
 GET /api/v1/modules/pos/orders                                           SIHFALO... op
 GET /api/v1/modules/pos/order                                            SIHFALO... gate
 GET /api/v1/modules/pos/kots                                             SIHFALO... op
