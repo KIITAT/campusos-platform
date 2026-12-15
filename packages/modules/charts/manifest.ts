@@ -10,7 +10,7 @@ export const manifest: ModuleManifest = {
   id: 'charts',
   name: 'Charts',
   description: 'Build, save, share and export charts from the institution\'s own figures.',
-  version: '0.1.0',
+  version: '0.2.0',
   alwaysEnabled: false,
   dependsOn: [],
   pricing: { model: 'not_priced_yet', priceINR: null },

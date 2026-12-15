@@ -14,7 +14,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Attendance & QR](#attendance) | 0.31.0 | 8 | 30 | academic, notices |
 | [Student Care](#care) | 0.22.0 | 7 | 24 | academic, notices |
 | [Ceremonies](#ceremonies) | 0.25.0 | 6 | 23 | academic |
-| [Charts](#charts) | 0.1.0 | 2 | 0 | None |
+| [Charts](#charts) | 0.2.0 | 2 | 0 | None |
 | [Chat](#chat) | 0.2.0 | 3 | 22 | notices |
 | [Sales CRM](#crm) | 0.21.0 | 4 | 32 | finance, notices |
 | [Documents](#documents) | 0.2.0 | 1 | 8 | None |

@@ -169,7 +169,7 @@ POST /api/v1/modules/ceremonies/transfer-certificates/reissue            SI.....
 GET /api/v1/modules/ceremonies/transfer-certificate.pdf                  SI........ gate
 GET /api/v1/modules/ceremonies/verify                                    SIHF...... gate
 
-## charts 0.1.0
+## charts 0.2.0
 
 ## chat 0.2.0
 GET /api/v1/modules/chat/conversations                                   SIHFALOsp. op
