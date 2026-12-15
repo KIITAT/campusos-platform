@@ -159,12 +159,14 @@ test('the database counts the delegate and delegator across approval steps', asy
   await approve(2, other!, null)
 })
 
+// On a database the host's migrate built, the application role also lacks the privilege (NEW-1102), so either refusal is right.
+const keptOrDenied = (e: unknown) => refusedBy('workflow_decisions_kept')(e) || says(/permission denied/)(e)
 test('decisions are kept', async () => {
   const gone = await institution('gone', ['g1', 'g2'])
   const req = await request(gone.id, gone.people[0]!, 'doc-kept')
   await authDb.execute(sql`insert into workflow_decisions (institution_id, request_id, step, decision, decided_by) values (${gone.id}, ${req}, 1, 'approved', ${gone.people[1]!})`)
-  await assert.rejects(withTenant(gone.id, (tx) => tx.execute(sql`update workflow_decisions set note = 'changed' where request_id = ${req}`)), refusedBy('workflow_decisions_kept'))
-  await assert.rejects(withTenant(gone.id, (tx) => tx.execute(sql`delete from workflow_decisions where request_id = ${req}`)), refusedBy('workflow_decisions_kept'))
+  await assert.rejects(withTenant(gone.id, (tx) => tx.execute(sql`update workflow_decisions set note = 'changed' where request_id = ${req}`)), keptOrDenied)
+  await assert.rejects(withTenant(gone.id, (tx) => tx.execute(sql`delete from workflow_decisions where request_id = ${req}`)), keptOrDenied)
   await authDb.delete(institutions).where(eq(institutions.id, gone.id))
   const left = await authDb.execute(sql`select 1 from workflow_decisions where request_id = ${req}`)
   assert.equal(left.rows.length, 0)
