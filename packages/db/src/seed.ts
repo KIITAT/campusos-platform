@@ -9,7 +9,9 @@ import * as academic from '../../modules/academic/schema'
 // Owns its own connection because it must run as the owner role: the tenant
 // tables are RLS-protected and the app role cannot write without
 // app.institution_id set.
-const db = drizzle(new Pool({ connectionString: process.env.MIGRATION_DATABASE_URL }))
+const pool = new Pool({ connectionString: process.env.MIGRATION_DATABASE_URL })
+  .on('error', (e) => console.error(JSON.stringify({ event: 'db.pool_idle_error', pool: 'seed', code: (e as { code?: string }).code ?? null })))
+const db = drizzle(pool)
 
 const email = process.env.SUPER_ADMIN_EMAILS?.split(',')[0]?.trim() || 'you@example.com'
 const domain = email.split('@')[1]
