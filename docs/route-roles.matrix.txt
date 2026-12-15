@@ -2,7 +2,7 @@
 # rewrite with UPDATE_MATRIX=1. Columns: S=super_admin I=institution_admin H=hod F=faculty A=accounts_staff L=library_staff O=hostel_staff s=student p=parent n=pending.
 # Last column: op = the operation also refuses every undeclared role; gate = the gate is its only role check.
 
-## academic 0.23.0
+## academic 0.24.0
 POST /api/v1/modules/academic/departments                                SI........ op
 POST /api/v1/modules/academic/programs                                   SI........ op
 POST /api/v1/modules/academic/courses                                    SI........ op
@@ -62,7 +62,7 @@ GET /api/v1/modules/admissions/imports                                   SI.....
 GET /api/v1/modules/admissions/imports/template                          SI........ gate
 POST /api/v1/modules/admissions/imports/run                              SI........ gate
 
-## alumni 0.5.0
+## alumni 0.6.0
 GET /api/v1/modules/alumni/profiles                                      SIHFALOs.. op
 GET /api/v1/modules/alumni/events                                        SIHFALOs.. op
 GET /api/v1/modules/alumni/registrations                                 SIHFALOs.. op
@@ -239,7 +239,7 @@ POST /api/v1/modules/documents/request                                   SI.....
 POST /api/v1/modules/documents/sign                                      SIHFALOsp. op
 POST /api/v1/modules/documents/close                                     SIHFALOsp. op
 
-## enrollment 0.16.0
+## enrollment 0.17.0
 POST /api/v1/modules/enrollment/register                                 SIH....s.. gate
 POST /api/v1/modules/enrollment/drop                                     SIH....s.. gate
 POST /api/v1/modules/enrollment/seats                                    SIH....... op
@@ -296,7 +296,7 @@ GET /api/v1/modules/examinations/imports                                 SIHF...
 GET /api/v1/modules/examinations/imports/template                        SIHF...... gate
 POST /api/v1/modules/examinations/imports/run                            SIHF...... gate
 
-## feedback 0.18.0
+## feedback 0.19.0
 GET /api/v1/modules/feedback/forms                                       SIH....... op
 POST /api/v1/modules/feedback/forms                                      SIH....... op
 GET /api/v1/modules/feedback/form                                        SIH....... gate
@@ -586,7 +586,7 @@ GET /api/v1/modules/finance/imports                                      SI..A..
 GET /api/v1/modules/finance/imports/template                             SI..A..... gate
 POST /api/v1/modules/finance/imports/run                                 SI..A..... gate
 
-## helpdesk 0.5.0
+## helpdesk 0.6.0
 GET /api/v1/modules/helpdesk/cases                                       SIHFALOs.. op
 GET /api/v1/modules/helpdesk/cases/detail                                SIHFALOs.. op
 POST /api/v1/modules/helpdesk/cases                                      SIHFALOs.. op
@@ -1014,7 +1014,7 @@ POST /api/v1/modules/projects/costings                                   SI..A..
 POST /api/v1/modules/projects/costings/reverse                           SI..A..... op
 GET /api/v1/modules/projects/profitability                               SI..A..... op
 
-## quizzes 0.18.0
+## quizzes 0.19.0
 GET /api/v1/modules/quizzes/courses                                      SIHF...... op
 GET /api/v1/modules/quizzes/questions                                    SIHF...... gate
 POST /api/v1/modules/quizzes/questions                                   SIHF...... op
@@ -1050,7 +1050,7 @@ GET /api/v1/modules/reports/runs/csv                                     SIHFALO
 GET /api/v1/modules/reports/reports/parquet                              SI........ op
 GET /api/v1/modules/reports/dashboard                                    SIHFALO... op
 
-## skills 0.6.0
+## skills 0.7.0
 GET /api/v1/modules/skills/frameworks                                    SIHF...... op
 POST /api/v1/modules/skills/frameworks                                   SI........ op
 GET /api/v1/modules/skills/framework                                     SIHF...... gate
