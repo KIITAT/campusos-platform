@@ -1,5 +1,5 @@
 import { assertCanAccessStudent, viewsOnBehalf, type StudentPurpose } from '@campusos/module-framework'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { audit, consentGiven, users, withTenant } from '@campusos/db'
 import { STUDENT_CATEGORIES, studentProfiles, type StudentCategory } from '../schema'
@@ -101,6 +101,24 @@ export async function studentProfile(actor: Actor, studentId: string, purpose: S
       updatedAt: p?.updatedAt ?? null,
     }
   })
+}
+
+/**
+ * The APAAR (ABC) IDs of these students, for statutory files (P3-01b, decision 2165): only a student whose ID is
+ * recorded and whose latest APAAR consent is 'given' appears, in one set-based statement. This is the only reader of
+ * the ID outside this module's own profile; the latest-consent rule is the one `currentConsent` uses (recorded_at, then id).
+ */
+export async function apaarIdsWithin(tx: Parameters<Parameters<typeof withTenant>[1]>[0], studentIds: readonly string[]): Promise<Map<string, string>> {
+  if (studentIds.length === 0) return new Map()
+  const res = await tx.execute(sql`
+    select p.student_id, p.apaar_id
+      from academic_student_profiles p
+     where p.student_id in (${sql.join(studentIds.map((id) => sql`${id}`), sql`, `)})
+       and p.apaar_id is not null
+       and (select c.decision from guardian_consents c
+             where c.student_id = p.student_id and c.purpose = 'apaar'
+             order by c.recorded_at desc, c.id desc limit 1) = 'given'`)
+  return new Map((res.rows as { student_id: string; apaar_id: string }[]).map((r) => [r.student_id, r.apaar_id]))
 }
 
 export async function setStudentProfile(actor: Actor, input: unknown) {
