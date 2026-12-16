@@ -47,6 +47,11 @@ export const manifest: ModuleManifest = {
       roles: ['super_admin', 'institution_admin', 'hod', 'faculty'],
     },
     {
+      label: 'Credit limits',
+      href: '/m/enrollment/credit-limits',
+      roles: ['super_admin', 'institution_admin'],
+    },
+    {
       label: 'Seats',
       href: '/m/enrollment/seats',
       roles: ['super_admin', 'institution_admin', 'hod'],

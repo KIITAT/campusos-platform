@@ -163,7 +163,7 @@ test("another institution's programme is 404", async () => {
 test('a limit can be listed and deleted by an administrator only', async () => {
   const c = await campus()
   const row = await enr.setCreditLimit(c.admin, { programId: null, termKind: 'summer', minCredits: 0, maxCredits: 8 })
-  assert.equal((await enr.listCreditLimits(c.faculty)).length, 1)
+  assert.equal((await enr.listCreditLimits(c.admin)).length, 1)
   await assert.rejects(() => enr.deleteCreditLimit(c.faculty, { id: row.id }), (e: unknown) => errorCode(e) === 'forbidden')
   await enr.deleteCreditLimit(c.admin, { id: row.id })
   assert.equal((await enr.listCreditLimits(c.admin)).length, 0)
