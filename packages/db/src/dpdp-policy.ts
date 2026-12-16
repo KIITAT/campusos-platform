@@ -158,6 +158,8 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   // enrollment
   enrollment_registration_events: 'export',
   enrollment_registrations: 'export',
+  // Who last changed an institution-wide credit limit; not about a student (P3-01a).
+  enrollment_credit_limits: 'exclude',
 
   // examinations
   exam_backlog_bookings: 'export',
