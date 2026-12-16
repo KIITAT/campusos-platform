@@ -1,0 +1,2 @@
+# The official headers and the golden file are compared byte for byte: git must not touch their line endings.
+* -text

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { like, sql } from 'drizzle-orm'
 import { authDb, institutions, users, withTenant } from '@campusos/db'
@@ -190,6 +190,8 @@ test('the marksheet file matches the golden file', async () => {
   const b = await build(w)
   const { bytes } = await reg.batchFile(w.admin, b.id)
   // The generated file holds no ids: the names, numbers and dates above fix every byte.
+  // WRITE_GOLDEN=1 rewrites the golden file; review the diff before committing it.
+  if (process.env.WRITE_GOLDEN) writeFileSync(new URL('./fixtures/nad-marksheet.golden.csv', import.meta.url), bytes)
   const golden = readFileSync(new URL('./fixtures/nad-marksheet.golden.csv', import.meta.url))
   assert.equal(Buffer.from(bytes).toString('utf8'), golden.toString('utf8'))
   assert.ok(Buffer.from(bytes).toString('utf8').includes(CRLF))
@@ -246,7 +248,11 @@ test('a pass/fail course blocks only a student with an ABC ID', async () => {
   await ac.recordStudentConsent(asAc(w.admin), { studentId: noName.id, purpose: 'apaar', decision: 'given', note: 'form 12 on file' })
   await ac.setStudentProfile(asAc(w.admin), { studentId: noName.id, apaarId: '444455556666' })
   // An ungraded course for the student with an ID and for the one without.
+  // A completed course is changed only through an audited correction; the test seeds an ungraded one with the guard off.
+  await owner.query('begin')
+  await owner.query('set local session_replication_role = replica')
   await owner.query(`update academic_course_completions set grade_points = null, grade_label = null where student_id = any($1) and course_id = $2 and term_id = $3`, [[withId.id, plain.id], w.courseB, w.t1.id])
+  await owner.query('commit')
   const b = await build(w)
   const blocked = await reg.batchBlocked(w.admin, b.id)
   const reasons = Object.fromEntries(blocked.map((x) => [x.studentId, x.reason]))

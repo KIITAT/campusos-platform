@@ -1,4 +1,5 @@
 import * as z from 'zod'
+import { ticked } from '@campusos/module-framework'
 import { RELIGIONS, QUALIFICATIONS, SOCIAL_CATEGORIES, APPOINTMENTS, ACCOUNT_HEADS } from '../schema'
 
 /** The module owns its contract; api-contracts builds the OpenAPI document from these. */
@@ -99,3 +100,19 @@ export const accountHeadSchema = z
 
 export type StudentFactsInput = z.infer<typeof studentFactsSchema>
 export type StaffFactsInput = z.infer<typeof staffFactsSchema>
+
+export const buildBatchSchema = z
+  .object({
+    kind: z.enum(['marksheet', 'certificate']),
+    /** A marksheet batch is for one term. */
+    termId: z.preprocess(blank, uuid.optional()),
+    /** A trial is built from the same rules, named TRIAL-, and can only be discarded (decision 2170). */
+    trial: z.preprocess(ticked, z.boolean()).default(false),
+  })
+  .meta({ id: 'RegulatorBuildBatch' })
+
+export const batchRefSchema = z.object({ batchId: uuid }).meta({ id: 'RegulatorBatchRef' })
+
+export const closeBatchSchema = z
+  .object({ batchId: uuid, reason: z.string().trim().min(10).max(300) })
+  .meta({ id: 'RegulatorCloseBatch' })
