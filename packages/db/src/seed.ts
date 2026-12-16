@@ -10,6 +10,7 @@ import * as academic from '../../modules/academic/schema'
 // tables are RLS-protected and the app role cannot write without
 // app.institution_id set.
 const pool = new Pool({ connectionString: process.env.MIGRATION_DATABASE_URL })
+  .on('connect', (client) => client.on('error', () => {}))
   .on('error', (e) => console.error(JSON.stringify({ event: 'db.pool_idle_error', pool: 'seed', code: (e as { code?: string }).code ?? null })))
 const db = drizzle(pool)
 

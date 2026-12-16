@@ -35,7 +35,10 @@ const pool =
     connectionTimeoutMillis: 5000,
     statement_timeout: 120000,
     max: 5, // ponytail: fine for serverless + local; tune if pool waits show up in traces
-  }).on('error', (e) => console.error(JSON.stringify({ event: 'db.pool_idle_error', pool: 'core', code: (e as { code?: string }).code ?? null })))
+  })
+    // pg-pool removes its idle listener while the client is checked out.
+    .on('connect', (client) => client.on('error', () => {}))
+    .on('error', (e) => console.error(JSON.stringify({ event: 'db.pool_idle_error', pool: 'core', code: (e as { code?: string }).code ?? null })))
 
 /** Called once by the host, before the first plugin is loaded. */
 export function useSharedPool(p: Pool): void {
@@ -69,6 +72,7 @@ const owner = () =>
   (ownerDb ??= drizzle(
     // Five, not two: every mobile request resolves its bearer token here.
     new Pool({ connectionString: process.env.AUTH_DATABASE_URL ?? process.env.MIGRATION_DATABASE_URL, ssl: dbTlsOptions(process.env, process.env.AUTH_DATABASE_URL ?? process.env.MIGRATION_DATABASE_URL ?? ''), connectionTimeoutMillis: 5000, statement_timeout: process.env.AUTH_DATABASE_URL ? 30000 : 0, max: 5 })
+      .on('connect', (client) => client.on('error', () => {}))
       .on('error', (e) => console.error(JSON.stringify({ event: 'db.pool_idle_error', pool: 'auth', code: (e as { code?: string }).code ?? null }))),
     { schema },
   ))

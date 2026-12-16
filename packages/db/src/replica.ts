@@ -15,6 +15,7 @@ const g = globalThis as Global
 
 export function publishReportPool(url: string): void {
   g.__campusosReportPool ??= new Pool({ connectionString: url, ssl: dbTlsOptions(process.env, url), max: 3, connectionTimeoutMillis: 5000, statement_timeout: 30000, application_name: 'campusos-reports' })
+    .on('connect', (client) => client.on('error', () => {}))
     .on('error', (e) => console.error(JSON.stringify({ event: 'db.pool_idle_error', pool: 'reports', code: (e as { code?: string }).code ?? null })))
 }
 
