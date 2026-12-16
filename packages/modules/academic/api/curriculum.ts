@@ -31,6 +31,7 @@ import {
   eligibilitySchema,
   exitOptionsQuerySchema,
   exitWithAwardSchema,
+  reenterProgrammeSchema,
   recordCompletionSchema,
   studentRefSchema,
   waivePrerequisiteSchema,
@@ -799,4 +800,65 @@ export async function exitWithAward(actor: Actor, input: unknown) {
     })
     return { parent: parent!, exit: award! }
   }).catch((e) => rethrowConflict(e, 'invalid', 'exit rejected by a constraint'))
+}
+
+/**
+ * Come back to the parent programme after an exit (decision 2158). Completions are per student, so every credit
+ * earned counts again with no copy. Allowed until seven years after the student's first declaration of the parent
+ * programme, in any status, so a returning student cannot restart the window.
+ */
+export async function reenterProgramme(actor: Actor, input: unknown) {
+  const tenant = requireWriter(actor)
+  const data = reenterProgrammeSchema.parse(input)
+  return withTenant(tenant, async (tx) => {
+    const [award] = await tx
+      .select()
+      .from(studentPrograms)
+      .where(and(eq(studentPrograms.id, data.exitStudentProgramId), eq(studentPrograms.status, 'completed')))
+      .for('update')
+    if (!award) throw new AcademicError(404, 'not_found', 'no such completed declaration')
+    const [exit] = await tx.select().from(programs).where(eq(programs.id, award.programId))
+    if (!exit?.exitOfProgramId) {
+      throw new AcademicError(409, 'not_an_exit_of_programme', 'That declaration is not an exit award.')
+    }
+    const parentId = exit.exitOfProgramId
+    const mine = await tx
+      .select()
+      .from(studentPrograms)
+      .where(and(eq(studentPrograms.studentId, award.studentId), eq(studentPrograms.programId, parentId)))
+      .orderBy(desc(studentPrograms.endedOn), desc(studentPrograms.createdAt))
+    if (mine.some((d) => d.status === 'active')) {
+      throw new AcademicError(409, 'exists', 'that student is already reading that programme')
+    }
+    const today = todayIST()
+    const first = mine.reduce((m, d) => (d.declaredOn < m ? d.declaredOn : m), today)
+    const [lim] = (await tx.execute(sql`select (${first}::date + interval '7 years')::date::text as last_day`)).rows as { last_day: string }[]
+    if (today > lim!.last_day) {
+      throw new AcademicError(409, 'reentry_window_closed', 'That student left more than seven years after first reading this programme; re-entry is closed.')
+    }
+    const lastLeft = mine.find((d) => d.status === 'withdrawn') ?? mine[0]
+    await tx
+      .update(studentPrograms)
+      .set({ isPrimary: false })
+      .where(and(eq(studentPrograms.studentId, award.studentId), eq(studentPrograms.status, 'active'), eq(studentPrograms.isPrimary, true)))
+    const [row] = await tx
+      .insert(studentPrograms)
+      .values({
+        institutionId: tenant,
+        studentId: award.studentId,
+        programId: parentId,
+        curriculumId: lastLeft?.curriculumId ?? null,
+        isPrimary: true,
+        declaredOn: today,
+      })
+      .returning()
+    await auditAcademic(tx, actor, tenant, 'programme.reentered', 'academic_student_programs', row!.id, data.reason, {
+      studentId: award.studentId,
+      exitStudentProgramId: award.id,
+      programId: parentId,
+      curriculumId: row!.curriculumId,
+      declaredOn: today,
+    })
+    return row!
+  }).catch((e) => rethrowConflict(e, 'exists', 'that student is already reading that programme'))
 }

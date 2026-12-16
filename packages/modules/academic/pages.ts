@@ -910,6 +910,9 @@ export const pages: PluginPage[] = [
         declarationOptions: programmes
           .filter((p) => p.status === 'active')
           .map((p) => ({ value: p.id, label: `${p.programCode} - ${p.programName}` })),
+        reentryOptions: programmes
+          .filter((p) => p.status === 'completed')
+          .map((p) => ({ value: p.id, label: `${p.programCode} - ${p.programName} (${p.declaredOn})` })),
         exitProgramOptions: exits.map((o) => ({ value: o.programId, label: `${o.code} - ${o.name}` })),
         programmes: programmes.map((p) => ({
           ...p,
@@ -1145,6 +1148,22 @@ export const pages: PluginPage[] = [
                 { name: 'studentProgramId', label: 'Programme being left', kind: 'select' as const, options: 'declarationOptions' },
                 { name: 'exitProgramId', label: 'Exit award', kind: 'select' as const, options: 'exitProgramOptions' },
                 { name: 'endedOn', label: 'On', kind: 'date' as const, optional: true },
+                { name: 'reason', label: 'Reason (10 to 300 characters)' },
+              ],
+            },
+          ]
+        : []),
+      ...(data.registrar && (data.reentryOptions as unknown[]).length
+        ? [
+            {
+              kind: 'form' as const,
+              title: 'Re-enter after an exit award',
+              note: 'Returns the student to the programme the award was taken from, within seven years of first reading it. Every credit already earned counts again; the award stays.',
+              submit: 'Re-enter',
+              path: '/reentries',
+              roles: [...REGISTRAR],
+              fields: [
+                { name: 'exitStudentProgramId', label: 'Exit award taken', kind: 'select' as const, options: 'reentryOptions' },
                 { name: 'reason', label: 'Reason (10 to 300 characters)' },
               ],
             },

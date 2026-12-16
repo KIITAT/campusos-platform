@@ -309,6 +309,10 @@ export const exitWithAwardSchema = z
   })
   .meta({ id: 'AcademicExitWithAward' })
 
+export const reenterProgrammeSchema = z
+  .object({ exitStudentProgramId: uuid, reason: z.string().trim().min(10).max(300) })
+  .meta({ id: 'AcademicReenterProgramme' })
+
 export const recordCompletionSchema = z
   .object({
     studentId: z.string().min(1),
