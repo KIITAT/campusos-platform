@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, execSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -8,9 +8,9 @@ import { compareArchiveMembers, snapshotDirectory } from './chart-archive-baseli
 /**
  * Immutable module versions (P1-15g.1, NEW-38, NEW-463): a published archive version is never republished with
  * different bytes. Compares every member (plugin.json, server.mjs, migrations) of the candidate archives with a
- * baseline and fails any module whose bytes changed without a higher version. Signatures and tar packaging time
- * are not members, so they never count. The baseline is a directory of unpacked `dist/plugins`, or a git ref
- * (the latest shipped tag) that this script packs in a temporary worktree.
+ * baseline and fails any module whose content changed without a higher version. The pack-time stamp in
+ * plugin.json, signatures and tar packaging time are ignored. The baseline is a directory of unpacked
+ * `dist/plugins`, or a git ref (the latest shipped tag) that this script packs in a temporary worktree.
  *
  *   node scripts/archive-version-gate.mjs --baseline <dir> [--current dist/plugins] [--scope a,b]
  *   node scripts/archive-version-gate.mjs --baseline-ref v0.14.0 [--scope a,b]
@@ -21,7 +21,7 @@ import { compareArchiveMembers, snapshotDirectory } from './chart-archive-baseli
 export function latestReleaseTag(root, excludeTag) {
   return execFileSync('git', ['tag', '--list', '--sort=-v:refname', 'v*'], { cwd: root, encoding: 'utf8' })
     .split(/\r?\n/)
-    .find((tag) => tag && tag !== excludeTag)
+    .find((tag) => /^v\d+\.\d+\.\d+$/.test(tag) && tag !== excludeTag)
 }
 
 /** `{ failures, unchanged }` for two snapshots; `scope` limits it to the named modules. */
@@ -34,16 +34,6 @@ export function gate(before, after, { scope } = {}) {
   const failures = changes.filter((c) => !c.versionOk).map((c) => c.reason ? `${c.id}: ${c.reason}` : `${c.id}: ${c.members.join(', ')} changed but version ${b[c.id].version} was not raised`)
   const changed = new Set(changes.map((c) => c.id))
   return { failures, unchanged: Object.keys(a).filter((id) => !changed.has(id) && b[id]).sort(), changed: [...changed].sort() }
-}
-
-/** Packs the platform at `ref` in a temporary worktree and returns its dist/plugins directory and SHA. */
-function packBaseline(ref, root) {
-  const dir = mkdtempSync(join(tmpdir(), 'archive-baseline-'))
-  const sha = execFileSync('git', ['rev-parse', `${ref}^{commit}`], { cwd: root, encoding: 'utf8' }).trim()
-  execFileSync('git', ['worktree', 'add', '--detach', dir, sha], { cwd: root, stdio: 'inherit' })
-  execFileSync('pnpm', ['install', '--frozen-lockfile'], { cwd: dir, stdio: 'inherit' })
-  execFileSync('pnpm', ['pack:plugins'], { cwd: dir, stdio: 'inherit' })
-  return { dir, sha, out: join(dir, 'dist', 'plugins') }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
@@ -62,23 +52,33 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       process.exit(0)
     }
   }
-  if (!baseline && baselineRef) {
-    worktree = packBaseline(baselineRef, root)
-    baseline = worktree.out
-    console.log(`baseline ${baselineRef} at ${worktree.sha}`)
-  }
-  if (!baseline || !existsSync(baseline) || !existsSync(current)) {
-    console.error('usage: --baseline <dir> | --baseline-ref <ref> | --latest-release [--current <dir>] [--scope a,b]; both directories must exist')
-    process.exit(2)
-  }
   try {
-    const { failures, changed, unchanged } = gate(snapshotDirectory(baseline), snapshotDirectory(current), { scope })
-    for (const f of failures) console.log(`FAIL ${f}`)
-    console.log(`${changed.length} changed, ${unchanged.length} unchanged, ${failures.length} without a higher version`)
-    process.exitCode = failures.length ? 1 : 0
+    if (!baseline && baselineRef) {
+      const sha = execFileSync('git', ['rev-parse', `${baselineRef}^{commit}`], { cwd: root, encoding: 'utf8' }).trim()
+      worktree = mkdtempSync(join(tmpdir(), 'archive-baseline-'))
+      execFileSync('git', ['worktree', 'add', '--detach', worktree, sha], { cwd: root, stdio: 'inherit' })
+      // The shell resolves the pnpm.cmd shim on Windows.
+      execSync('pnpm install --frozen-lockfile', { cwd: worktree, stdio: 'inherit' })
+      execSync('pnpm pack:plugins', { cwd: worktree, stdio: 'inherit' })
+      baseline = join(worktree, 'dist', 'plugins')
+      console.log(`baseline ${baselineRef} at ${sha}`)
+    }
+    if (!baseline || !existsSync(baseline) || !existsSync(current)) {
+      console.error('usage: --baseline <dir> | --baseline-ref <ref> | --latest-release [--current <dir>] [--scope a,b]; both directories must exist')
+      process.exitCode = 2
+    } else {
+      const { failures, changed, unchanged } = gate(snapshotDirectory(baseline), snapshotDirectory(current), { scope })
+      for (const f of failures) console.log(`FAIL ${f}`)
+      console.log(`${changed.length} changed, ${unchanged.length} unchanged, ${failures.length} without a higher version`)
+      process.exitCode = failures.length ? 1 : 0
+    }
   } finally {
     if (worktree) {
-      try { execFileSync('git', ['worktree', 'remove', '--force', worktree.dir], { cwd: root }) } catch { rmSync(worktree.dir, { recursive: true, force: true }) }
+      if (existsSync(join(worktree, '.git'))) {
+        execFileSync('git', ['worktree', 'remove', '--force', worktree], { cwd: root })
+      } else {
+        rmSync(worktree, { recursive: true, force: true })
+      }
     }
   }
 }
