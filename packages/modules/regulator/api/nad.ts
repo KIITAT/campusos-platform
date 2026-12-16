@@ -12,7 +12,7 @@ import {
   MAX_SUBJECTS, MARKSHEET_HEADERS_FIXED, CERTIFICATE_HEADERS,
   MONTHS, casteCode, ddmmyyyy, dec2, genderCode, graduationLevel, marksheetHeader, roman,
 } from './nad-format'
-import { batchRefSchema, buildBatchSchema } from './schemas'
+import { batchRefSchema, buildBatchSchema, closeBatchSchema } from './schemas'
 import { requireSetting } from './settings'
 import { academicYearLabel, academicYearOf } from './years'
 
@@ -373,6 +373,50 @@ export async function markUploaded(actor: Actor, input: unknown) {
   }).catch(nadStateError)
 }
 
+/**
+ * Close an uploaded batch without a status file, so a missing NAD report never blocks the next batch (decision 2170).
+ * Rows with no answer keep their record status `sent`.
+ */
+export async function closeBatch(actor: Actor, input: unknown) {
+  const tenant = requireAdmin(actor)
+  const data = closeBatchSchema.parse(input)
+  return withTenant(tenant, async (tx) => {
+    const b = await lockedBatch(tx, tenant, data.batchId)
+    if (b.status !== 'uploaded') throw new RegulatorError(409, 'nad_batch_state', 'Only a batch that was uploaded can be closed.')
+    await tx.execute(sql`update regulator_nad_batches set status = 'closed', closed_at = now() where id = ${data.batchId}::uuid`)
+    await auditReg(tx, actor, tenant, 'nad.batch_closed', 'regulator_nad_batches', data.batchId, `Closed a NAD batch without a status file: ${data.reason}`, { batchId: data.batchId, kind: b.kind })
+    return { id: data.batchId, status: 'closed' }
+  }).catch(nadStateError)
+}
+
+/** What NAD answered for one record, in the open uploaded batch of a kind: a status file's rows (decision 2171). */
+export async function applyResult(
+  tx: Tx,
+  tenant: string,
+  r: { kind: 'marksheet' | 'certificate'; matchKey: string; status: 'accepted' | 'rejected'; remarks: string | null },
+): Promise<string> {
+  await tx.execute(lockKey(tenant, r.kind))
+  const hit = await tx.execute(sql`
+    select r.batch_id, r.subject_key from regulator_nad_batch_rows r join regulator_nad_batches b on b.id = r.batch_id
+     where b.kind = ${r.kind} and b.status = 'uploaded' and not b.trial and r.match_key = ${r.matchKey}`)
+  const row = hit.rows[0] as { batch_id: string; subject_key: string } | undefined
+  if (!row) throw new RegulatorError(404, 'not_found', 'not in the uploaded batch')
+  await tx.execute(sql`update regulator_nad_batch_rows set status = ${r.status}, remarks = ${r.remarks} where batch_id = ${row.batch_id}::uuid and subject_key = ${row.subject_key}`)
+  await tx.execute(sql`update regulator_nad_records set status = ${r.status}, remarks = ${r.remarks}, updated_at = now() where kind = ${r.kind} and subject_key = ${row.subject_key}`)
+  return row.batch_id
+}
+
+/** Close every batch of this file whose rows all have an answer now. */
+export async function closeAnswered(tx: Tx, actor: Actor, tenant: string, batchIds: readonly string[]) {
+  for (const id of batchIds) {
+    const open = await tx.execute(sql`select 1 from regulator_nad_batch_rows where batch_id = ${id}::uuid and status is null limit 1`)
+    if (open.rows.length) continue
+    const done = await tx.execute(sql`update regulator_nad_batches set status = 'closed', closed_at = now() where id = ${id}::uuid and status = 'uploaded' returning kind`)
+    const kind = (done.rows[0] as { kind: string } | undefined)?.kind
+    if (kind) await auditReg(tx, actor, tenant, 'nad.batch_closed', 'regulator_nad_batches', id, 'Closed a NAD batch: every row has an answer', { batchId: id, kind })
+  }
+}
+
 export async function listBatches(actor: Actor) {
   const tenant = requireAdmin(actor)
   return withTenant(tenant, async (tx) => {
@@ -407,3 +451,18 @@ export async function batchBlocked(actor: Actor, batchId: string): Promise<Block
   })
 }
 
+
+/** What NAD holds for each record, newest first; `q` is an exact roll number or registration number (decision 2170). */
+export async function listRecords(actor: Actor, q?: string) {
+  const tenant = requireAdmin(actor)
+  return withTenant(tenant, async (tx) => {
+    const r = await tx.execute(sql`
+      select rec.kind, rec.subject_key, u.name, p.roll_no, rec.last_op, rec.status, rec.remarks, rec.updated_at
+        from regulator_nad_records rec
+        join users u on u.id = rec.student_id
+        left join academic_student_profiles p on p.student_id = rec.student_id
+       where ${q ? sql`(p.roll_key = ${q.toLowerCase()} or p.registration_key = ${q.toLowerCase()})` : sql`true`}
+       order by rec.updated_at desc limit 200`)
+    return r.rows as { kind: string; subject_key: string; name: string | null; roll_no: string | null; last_op: string; status: string; remarks: string | null; updated_at: Date }[]
+  })
+}

@@ -19,4 +19,11 @@ export const routeRoles: Record<string, readonly Role[]> = {
   'POST /progressions': ADMIN,
   'POST /progressions/delete': ADMIN,
   'POST /account-heads': ADMIN,
+  'POST /nad/batches': ADMIN,
+  'POST /nad/batches/discard': ADMIN,
+  'POST /nad/batches/uploaded': ADMIN,
+  'POST /nad/batches/close': ADMIN,
+  'GET /nad/batches': ADMIN,
+  'GET /nad/batches/file': ADMIN,
+  'GET /nad/batches/blocked': ADMIN,
 }

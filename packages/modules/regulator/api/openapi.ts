@@ -2,6 +2,9 @@ import * as z from 'zod'
 import { manifest } from '../manifest'
 import {
   accountHeadSchema,
+  buildBatchSchema,
+  batchRefSchema,
+  closeBatchSchema,
   deleteProgressionSchema,
   intakeSchema,
   postsSchema,
@@ -58,5 +61,14 @@ export const paths: Record<string, unknown> = {
   [`${base}/posts`]: post('Save the sanctioned teaching posts for an academic year', postsSchema),
   [`${base}/progressions`]: post('Record higher studies or a qualifying examination for a student', progressionSchema),
   [`${base}/progressions/delete`]: post('Remove a recorded progression', deleteProgressionSchema),
+  [`${base}/nad/batches`]: {
+    ...get('Every NAD batch built, newest first, without its file'),
+    ...post('Build a NAD marksheet (with ABC credits) or certificate file for what changed since the last upload; trial: true builds a TRIAL file that can only be discarded', buildBatchSchema),
+  },
+  [`${base}/nad/batches/discard`]: post('Discard a built batch; nothing about what NAD holds changes', batchRefSchema),
+  [`${base}/nad/batches/uploaded`]: post('Say the file was uploaded on the NAD portal: each row becomes what NAD holds', batchRefSchema),
+  [`${base}/nad/batches/close`]: post('Close an uploaded batch without a NAD status file, with a reason of 10 to 300 characters', closeBatchSchema),
+  [`${base}/nad/batches/file`]: get('The NAD CSV exactly as built (audited)', [{ name: 'batchId', required: true, description: 'The batch id' }]),
+  [`${base}/nad/batches/blocked`]: get('The students left out of a batch, each with the first reason', [{ name: 'batchId', required: true, description: 'The batch id' }]),
   [`${base}/account-heads`]: post('Map a finance account to a NIRF expenditure head, or clear it', accountHeadSchema),
 }

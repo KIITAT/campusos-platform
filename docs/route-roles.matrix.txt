@@ -1060,6 +1060,13 @@ POST /api/v1/modules/regulator/posts                                     SI.....
 POST /api/v1/modules/regulator/progressions                              SI........ op
 POST /api/v1/modules/regulator/progressions/delete                       SI........ op
 POST /api/v1/modules/regulator/account-heads                             SI........ op
+POST /api/v1/modules/regulator/nad/batches                               SI........ op
+POST /api/v1/modules/regulator/nad/batches/discard                       SI........ op
+POST /api/v1/modules/regulator/nad/batches/uploaded                      SI........ op
+POST /api/v1/modules/regulator/nad/batches/close                         SI........ op
+GET /api/v1/modules/regulator/nad/batches                                SI........ op
+GET /api/v1/modules/regulator/nad/batches/file                           SI........ gate
+GET /api/v1/modules/regulator/nad/batches/blocked                        SI........ gate
 GET /api/v1/modules/regulator/imports                                    SI........ gate
 GET /api/v1/modules/regulator/imports/template                           SI........ gate
 POST /api/v1/modules/regulator/imports/run                               SI........ gate

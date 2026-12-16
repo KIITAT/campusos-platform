@@ -1,5 +1,12 @@
 import { jsonBody, param, requiredParam, type PluginRoute } from '@campusos/module-framework'
 import {
+  batchBlocked,
+  batchFile,
+  buildBatch,
+  closeBatch,
+  discardBatch,
+  listBatches,
+  markUploaded,
   deleteProgression,
   getSettings,
   listProgrammes,
@@ -23,6 +30,19 @@ const post = (path: string, fn: (a: Actor, body: unknown) => Promise<unknown>): 
   handler: async (a, req) => fn(a as Actor, await jsonBody(req)),
 })
 
+/** Bytes, not JSON: the NAD file exactly as built. */
+const file: PluginRoute = {
+  method: 'GET',
+  path: '/nad/batches/file',
+  raw: true,
+  handler: async (a, req) => {
+    const out = await batchFile(a as Actor, requiredParam(req, 'batchId'))
+    return new Response(out.bytes as unknown as BodyInit, {
+      headers: { 'content-type': out.type, 'content-disposition': `attachment; filename="${out.fileName}"`, 'cache-control': 'no-store' },
+    })
+  },
+}
+
 export const routes: PluginRoute[] = [
   { method: 'GET', path: '/settings', handler: (a) => getSettings(a as Actor) },
   post('/settings', saveSettings),
@@ -38,4 +58,11 @@ export const routes: PluginRoute[] = [
   post('/progressions', recordProgression),
   post('/progressions/delete', deleteProgression),
   post('/account-heads', saveAccountHead),
+  post('/nad/batches', buildBatch),
+  post('/nad/batches/discard', discardBatch),
+  post('/nad/batches/uploaded', markUploaded),
+  post('/nad/batches/close', closeBatch),
+  { method: 'GET', path: '/nad/batches', handler: (a) => listBatches(a as Actor) },
+  file,
+  { method: 'GET', path: '/nad/batches/blocked', handler: (a, req) => batchBlocked(a as Actor, requiredParam(req, 'batchId')) },
 ]

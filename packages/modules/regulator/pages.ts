@@ -1,5 +1,6 @@
 import type { PluginField, PluginPage } from '@campusos/module-framework'
-import { getSettings, listProgrammes, listStudentFacts, studentFacts, type Actor } from './api'
+import { listStructure } from '@campusos/module-academic/api'
+import { batchBlocked, getSettings, listBatches, listProgrammes, listRecords, listStudentFacts, studentFacts, type Actor } from './api'
 
 const ADMIN = ['institution_admin', 'super_admin'] as const
 
@@ -39,6 +40,7 @@ export const pages: PluginPage[] = [
         links: [
           { label: 'Student and staff facts', href: '/m/regulator/facts' },
           { label: 'Programmes and sanctioned intake', href: '/m/regulator/programmes' },
+          { label: 'NAD marksheets, ABC credits and certificates', href: '/m/regulator/nad' },
         ],
       }
     },
@@ -181,6 +183,97 @@ export const pages: PluginPage[] = [
         fields: [
           { name: 'academicYear', label: 'Academic year it starts in', kind: 'number' },
           { name: 'sanctionedTeaching', label: 'Sanctioned teaching posts', kind: 'number' },
+        ],
+      },
+    ],
+  },
+
+  {
+    path: '/nad',
+    title: 'NAD and ABC credits',
+    menu: 'NAD',
+    roles: [...ADMIN],
+    async load(actor, req) {
+      const a = actor as Actor
+      const q = new URL(req.url).searchParams.get('q') ?? undefined
+      const [batches, records, structure] = await Promise.all([listBatches(a), listRecords(a, q), listStructure(a as never)])
+      const blocked = batches[0] ? await batchBlocked(a, batches[0].id) : []
+      const open = batches.find((b) => !b.trial && (b.status === 'built' || b.status === 'uploaded')) ?? null
+      return {
+        open: open ? `${open.kind} ${open.term_code ?? ''} ${open.file_name}: ${open.row_count} rows, ${open.status}` : null,
+        batches: batches.map((b) => ({ ...b, what: `${b.kind}${b.trial ? ' (trial)' : ''} ${b.term_code ?? ''}`.trim() })),
+        blocked: blocked.map((b) => ({ ...b, reason: b.reason.replace(/_/g, ' ') })),
+        newest: batches[0]?.file_name ?? '',
+        records: records.map((r) => ({ ...r, key: r.roll_no ?? r.subject_key })),
+        termOptions: structure.terms.map((t) => ({ value: t.id, label: `${t.code} - ${t.name}` })),
+        builtOptions: batches.filter((b) => b.status === 'built').map((b) => ({ value: b.id, label: b.file_name })),
+        uploadedOptions: batches.filter((b) => b.status === 'uploaded').map((b) => ({ value: b.id, label: b.file_name })),
+      }
+    },
+    sections: (data) => [
+      {
+        kind: 'note',
+        tone: 'info',
+        text: 'Build a file, download it, upload it on the NAD portal (nad.digilocker.gov.in), then say so here. The ABC credit deposit is the same marksheet file: a student’s ABC ID is included only if the office recorded their consent to APAAR. Nothing is sent to NAD from here. Start with a trial file for your first upload.',
+      },
+      ...(data.open ? [{ kind: 'note' as const, tone: 'warn' as const, text: `Open batch: ${String(data.open)}. Finish or discard it before building another.` }] : []),
+      {
+        kind: 'table',
+        title: 'Batches',
+        note: 'Download the file; the blocked column counts the students left out and why (open the batch for the list).',
+        rows: 'batches',
+        empty: 'Nothing built yet.',
+        columns: [
+          { key: 'built_at', label: 'Built', kind: 'when' },
+          { key: 'what', label: 'File' },
+          { key: 'status', label: 'Status', kind: 'status' },
+          { key: 'row_count', label: 'Rows' },
+          { key: 'blocked', label: 'Left out' },
+          { key: 'file_name', label: 'Download', kind: 'code', href: '/api/v1/modules/regulator/nad/batches/file?batchId={id}' },
+        ],
+      },
+      {
+        kind: 'table',
+        title: 'Left out of the newest batch',
+        note: 'These students are not in the file, each for the first reason found. Fix the record and build again.',
+        rows: 'blocked',
+        empty: 'Nobody was left out.',
+        columns: [{ key: 'name', label: 'Student' }, { key: 'reason', label: 'Why' }],
+      },
+      {
+        kind: 'form',
+        title: 'Build a file',
+        submit: 'Build',
+        path: '/nad/batches',
+        fields: [
+          { name: 'kind', label: 'Which', kind: 'select', options: [{ value: 'marksheet', label: 'Marksheets (with ABC credits), one term' }, { value: 'certificate', label: 'Certificates' }] },
+          { name: 'termId', label: 'Term (marksheets)', kind: 'select', options: 'termOptions', optional: true },
+          { name: 'trial', label: 'A trial file: can only be discarded', kind: 'checkbox', optional: true },
+        ],
+      },
+      { kind: 'form', title: 'Uploaded it', note: 'Only after the file was uploaded on the NAD portal: each row becomes what NAD holds.', submit: 'Mark uploaded', path: '/nad/batches/uploaded', fields: [{ name: 'batchId', label: 'Batch', kind: 'select', options: 'builtOptions' }] },
+      { kind: 'form', title: 'Discard a batch', note: 'Nothing about what NAD holds changes.', submit: 'Discard', path: '/nad/batches/discard', fields: [{ name: 'batchId', label: 'Batch', kind: 'select', options: 'builtOptions' }] },
+      {
+        kind: 'form',
+        title: 'Close without a status file',
+        note: 'When NAD sent no report, so the next batch is not blocked. Rows with no answer stay as sent. Or import the status file under Import (NAD status file).',
+        submit: 'Close',
+        path: '/nad/batches/close',
+        fields: [{ name: 'batchId', label: 'Batch', kind: 'select', options: 'uploadedOptions' }, { name: 'reason', label: 'Reason (10 to 300 characters)' }],
+      },
+      {
+        kind: 'table',
+        title: 'What NAD holds',
+        note: 'Search by exact roll number or registration number with ?q=',
+        rows: 'records',
+        empty: 'Nothing uploaded yet.',
+        columns: [
+          { key: 'name', label: 'Student' },
+          { key: 'key', label: 'Roll no', kind: 'code' },
+          { key: 'kind', label: 'Kind' },
+          { key: 'last_op', label: 'Last sent' },
+          { key: 'status', label: 'NAD', kind: 'status' },
+          { key: 'remarks', label: 'Remarks' },
         ],
       },
     ],

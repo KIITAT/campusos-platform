@@ -3,7 +3,7 @@ import { withTenant } from '@campusos/db'
 import type { ImportSpec, PluginActor } from '@campusos/module-framework'
 import { intakes } from './schema'
 import { hasTable } from './api/common'
-import { recordProgression, saveIntake, saveStaffFacts, saveStudentFacts } from './api'
+import { applyResult, closeAnswered, recordProgression, requireAdmin, saveIntake, saveStaffFacts, saveStudentFacts, type Actor } from './api'
 
 /**
  * Loading the facts from a spreadsheet (P3-01c, decision 2171 pattern). Every row goes through the operation the form
@@ -160,5 +160,38 @@ export const imports: ImportSpec[] = [
       return 'created'
     },
   },
+  {
+    id: 'nad-results',
+    title: 'NAD status file',
+    note: 'What NAD answered for each record you uploaded: accepted or rejected. A marksheet row names the roll number and semester; a certificate row its certificate number. A rejected record is sent again in the next batch. When every row of the uploaded batch has an answer, the batch closes.',
+    roles: [...ADMIN],
+    columns: [
+      { name: 'kind', required: true, note: 'marksheet or certificate', example: 'marksheet' },
+      { name: 'rroll', note: 'Marksheet: the roll number as uploaded', example: 'R-107' },
+      { name: 'sem', note: 'Marksheet: the semester as uploaded, a Roman numeral', example: 'IV' },
+      { name: 'cert_no', note: 'Certificate: the certificate number as uploaded', example: 'CERT-2026-0001' },
+      { name: 'status', required: true, note: 'accepted or rejected', example: 'accepted' },
+      { name: 'remarks', note: 'NAD’s reason, up to 500 characters', example: '' },
+    ],
+    row: async (actor, { values: v }, memo) => {
+      requireAdmin(actor as never)
+      const kind = cell(v, 'kind').toLowerCase()
+      if (kind !== 'marksheet' && kind !== 'certificate') throw new Error('kind must be marksheet or certificate')
+      const status = cell(v, 'status').toLowerCase()
+      if (status !== 'accepted' && status !== 'rejected') throw new Error('status must be accepted or rejected')
+      const remarks = cell(v, 'remarks')
+      if (remarks.length > 500) throw new Error('remarks are at most 500 characters')
+      const matchKey = kind === 'marksheet' ? `${cell(v, 'rroll')}|${cell(v, 'sem')}`.toUpperCase() : cell(v, 'cert_no').toUpperCase()
+      if (kind === 'marksheet' ? !cell(v, 'rroll') || !cell(v, 'sem') : !cell(v, 'cert_no')) throw new Error(kind === 'marksheet' ? 'a marksheet row needs rroll and sem' : 'a certificate row needs cert_no')
+      const batchId = await withTenant(tenantOf(actor), (tx) => applyResult(tx, tenantOf(actor), { kind, matchKey, status, remarks: remarks || null }))
+      const seen = (memo.get('batches') as Set<string> | undefined) ?? new Set<string>()
+      seen.add(batchId)
+      memo.set('batches', seen)
+      return 'updated'
+    },
+    finish: async (actor, memo) => {
+      const ids = [...((memo.get('batches') as Set<string> | undefined) ?? [])]
+      await withTenant(tenantOf(actor), (tx) => closeAnswered(tx, actor as unknown as Actor, tenantOf(actor), ids))
+    },
+  },
 ]
-
