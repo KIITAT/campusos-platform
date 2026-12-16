@@ -4,7 +4,7 @@ import { after, test } from 'node:test'
 import { sql } from 'drizzle-orm'
 import { Client, type Pool } from 'pg'
 import { authDb, corePool, db } from './client'
-import { publishReportPool } from './replica'
+import { publishReportPool, withTenantRead } from './replica'
 
 const pools = {
   core: () => corePool,
@@ -24,17 +24,23 @@ after(async () => {
   for (const pool of openedPools) await pool.end()
 })
 
-for (const [name, database] of [['core', db], ['auth', authDb]] as const) {
+const sleep = sql`select pg_sleep(10)`
+const transactionQueries = {
+  core: () => db.transaction((tx) => tx.execute(sleep)),
+  auth: () => authDb.transaction((tx) => tx.execute(sleep)),
+  reports: () => withTenantRead('00000000-0000-0000-0000-000000000001', (tx) => tx.execute(sleep)),
+}
+
+for (const name of ['core', 'auth', 'reports'] as const) {
   test(`the ${name} pool survives termination during a transaction query`, async () => {
-    const pool = database.$client
+    const pool = pools[name]()
     openedPools.add(pool)
     const owner = new Client({ connectionString: process.env.MIGRATION_DATABASE_URL })
     try {
       await owner.connect()
       const { rows: [backend] } = await pool.query<{ pid: number }>('select pg_backend_pid() as pid')
       const pid = backend!.pid
-      const transaction = database.transaction((tx) => tx.execute(sql`select pg_sleep(10)`))
-      const rejected = assert.rejects(transaction)
+      const rejected = assert.rejects(transactionQueries[name]())
 
       // Wait until PostgreSQL is executing pg_sleep on this backend.
       const terminate = async () => {
