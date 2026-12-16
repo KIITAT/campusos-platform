@@ -403,3 +403,6 @@ export const degreeAuditSchema = z
   .meta({ id: 'AcademicDegreeAudit' })
 
 export type DegreeAudit = z.infer<typeof degreeAuditSchema>
+
+/** What one curriculum says of one student: the part of a degree audit that exit awards share (decision 2157). */
+export type CurriculumAudit = Pick<DegreeAudit, 'catalogYear' | 'totalCredits' | 'creditsEarned' | 'creditsRemaining' | 'complete' | 'requirements'>
