@@ -1,4 +1,5 @@
 import * as z from 'zod'
+import { ticked } from '@campusos/module-framework'
 import { examKindEnum, schemeKindEnum } from '../schema'
 
 const uuid = z.uuid()
@@ -36,8 +37,9 @@ export const createExamSchema = z
 export const markEntrySchema = z
   .object({
     studentId: z.string().min(1),
-    obtained: marks.nullish(),
-    absent: z.boolean().default(false),
+    // A blank cell is no mark; z.coerce.number would make it a false zero.
+    obtained: z.preprocess((v) => (v === '' ? null : v), marks.nullish()),
+    absent: z.preprocess(ticked, z.boolean()).default(false),
   })
   .refine((m) => !(m.absent && m.obtained !== null && m.obtained !== undefined), {
     message: 'an absent student cannot also have a score',

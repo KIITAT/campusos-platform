@@ -1,4 +1,4 @@
-import { param, type PluginPage } from '@campusos/module-framework'
+import { param, TEACHING, type PluginPage } from '@campusos/module-framework'
 import {
   listOfferings,
   listStructure,
@@ -64,7 +64,14 @@ export const pages: PluginPage[] = [
           .filter((e) => e.publishedAt)
           .map((e) => ({ value: e.id, label: e.name })),
         examId: examId ?? '',
-        entries: marks?.entries ?? [],
+        entries: (marks?.entries ?? []).map((r) => ({ ...r, studentName: r.name })),
+        marksRows: (marks?.entries ?? []).map((r) => ({
+          studentId: r.studentId,
+          studentName: r.name ?? r.email,
+          obtained: r.obtained === null ? '' : String(r.obtained),
+          absent: String(r.absent ?? false),
+        })),
+        maxMarks: marks?.exam.maxMarks ?? 0,
         examName: marks?.exam.name ?? null,
         locked: marks ? marks.exam.published || marks.exam.everPublished : false,
         reviews: (reviews?.rows ?? []).map((r) => ({
@@ -162,6 +169,36 @@ export const pages: PluginPage[] = [
                 { key: 'needsRecompute', label: 'Needs re-finalisation', kind: 'bool' as const },
               ],
             },
+            ...(data.locked
+              ? []
+              : [
+                  {
+                    kind: 'form' as const,
+                    title: 'Enter marks',
+                    note: `Out of ${String(data.maxMarks)}. Leave a mark blank to enter it later; tick Absent for a student who sat out.`,
+                    submit: 'Save marks',
+                    path: '/marks',
+                    // The grid is the sheet's work, not a page-head action: it stays on the page.
+                    placement: 'inline' as const,
+                    roles: [...TEACHING],
+                    fields: [
+                      { name: 'examId', kind: 'hidden' as const, label: '', value: String(data.examId ?? '') },
+                      {
+                        name: 'marks',
+                        label: 'Marks',
+                        kind: 'lines' as const,
+                        fixed: true,
+                        value: 'marksRows',
+                        columns: [
+                          { name: 'studentId', label: 'Student id', kind: 'hidden' as const },
+                          { name: 'studentName', label: 'Student', readonly: true },
+                          { name: 'obtained', label: `Marks (out of ${String(data.maxMarks)})`, kind: 'number' as const, step: 'any', optional: true },
+                          { name: 'absent', label: 'Absent', kind: 'checkbox' as const, optional: true },
+                        ],
+                      },
+                    ],
+                  },
+                ]),
             {
               kind: 'table' as const,
               title: 'Mark reviews',

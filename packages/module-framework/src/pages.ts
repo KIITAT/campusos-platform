@@ -172,6 +172,15 @@ export interface PluginField {
    * being edited -- each an object of the columns' values as strings.
    */
   lineCount?: number
+  /**
+   * For lines: exactly the rows `value` names -- no spare rows, no Add or Delete
+   * line -- for a sheet with one row per record, such as a marks grid. A
+   * `hidden` column carries each row's value unseen. An older host still draws
+   * the spare rows and the buttons, and the grid still posts.
+   */
+  fixed?: boolean
+  /** For a lines column: shown as the row's text and not posted. */
+  readonly?: boolean
 }
 
 export interface PluginForm {
