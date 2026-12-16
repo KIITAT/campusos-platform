@@ -198,7 +198,6 @@ after(async () => {
   await owner.end()
 })
 
-const today = () => new Date().toISOString().slice(0, 10)
 
 /** A student half way through a degree whose first two years are also a diploma. */
 async function scenario(c: Campus, earned = true) {
