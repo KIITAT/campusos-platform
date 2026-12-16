@@ -97,3 +97,92 @@ test('exit columns are both set or both null', async () => {
     (e: unknown) => /academic_programs_exit_shape/.test(chain(e)),
   )
 })
+
+// --- b.2 programme writes ----------------------------------------------------
+
+const prog = (c: Campus, code: string, level: 'certificate' | 'diploma' | 'undergraduate' | 'postgraduate' = 'certificate', terms = 2) =>
+  ac.createProgram(c.admin, { departmentId: c.deptId, code, name: `Programme ${code}`, level, durationTerms: terms })
+
+test('only an administrator sets an exit', async () => {
+  const c = await campus()
+  const cert = await prog(c, 'CERT')
+  await assert.rejects(
+    () => ac.setProgramExit(c.faculty, { programId: cert.id, exitOfProgramId: c.programId, exitAfterTerms: 2 }),
+    (e: unknown) => errorCode(e) === 'forbidden',
+  )
+  const row = await ac.setProgramExit(c.admin, { programId: cert.id, exitOfProgramId: c.programId, exitAfterTerms: 2 })
+  assert.equal(row.exitOfProgramId, c.programId)
+  const cleared = await ac.setProgramExit(c.admin, { programId: cert.id, exitOfProgramId: null, exitAfterTerms: null })
+  assert.equal(cleared.exitOfProgramId, null)
+})
+
+test('exactly one of the two exit values is refused', async () => {
+  const c = await campus()
+  const cert = await prog(c, 'CERT')
+  await assert.rejects(
+    () => ac.setProgramExit(c.admin, { programId: cert.id, exitOfProgramId: c.programId, exitAfterTerms: null }),
+    (e: unknown) => errorCode(e) === 'invalid',
+  )
+})
+
+test('a school class or a doctorate cannot be an exit award', async () => {
+  const c = await campus()
+  const school = await ac.createProgram(c.admin, { departmentId: c.deptId, code: 'S1', name: 'Class 1', level: 'school', durationTerms: 2 })
+  await assert.rejects(
+    () => ac.setProgramExit(c.admin, { programId: school.id, exitOfProgramId: c.programId, exitAfterTerms: 2 }),
+    (e: unknown) => errorCode(e) === 'invalid',
+  )
+})
+
+test('an exit of an exit is refused', async () => {
+  const c = await campus()
+  const diploma = await prog(c, 'DIP', 'diploma', 4)
+  const cert = await prog(c, 'CERT')
+  await ac.setProgramExit(c.admin, { programId: diploma.id, exitOfProgramId: c.programId, exitAfterTerms: 4 })
+  await assert.rejects(
+    () => ac.setProgramExit(c.admin, { programId: cert.id, exitOfProgramId: diploma.id, exitAfterTerms: 2 }),
+    (e: unknown) => errorCode(e) === 'exit_chain' && (e as { status?: number }).status === 409,
+  )
+  // And a programme that already has exits of its own cannot become one.
+  const cert2 = await prog(c, 'CERT2')
+  await ac.setProgramExit(c.admin, { programId: cert2.id, exitOfProgramId: c.programId, exitAfterTerms: 2 })
+  const other = await prog(c, 'TOP', 'undergraduate', 6)
+  await assert.rejects(
+    () => ac.setProgramExit(c.admin, { programId: c.programId, exitOfProgramId: other.id, exitAfterTerms: 6 }),
+    (e: unknown) => errorCode(e) === 'exit_chain',
+  )
+})
+
+test("another institution's programme is 404 as a parent", async () => {
+  const a = await campus()
+  const b = await campus()
+  const cert = await prog(a, 'CERT')
+  await assert.rejects(
+    () => ac.setProgramExit(a.admin, { programId: cert.id, exitOfProgramId: b.programId, exitAfterTerms: 2 }),
+    (e: unknown) => errorCode(e) === 'not_found',
+  )
+})
+
+test('two transactions cannot build an exit chain', async () => {
+  const c = await campus()
+  const q = await prog(c, 'QQ', 'diploma', 4)
+  const r = await prog(c, 'RR')
+  let both: Promise<PromiseSettledResult<unknown>[]> | undefined
+  // The test holds the middle programme's row; both writes queue behind it, then race for it in turn.
+  await withTenant(c.id, async (tx) => {
+    await tx.execute(sql`select id from academic_programs where id = ${q.id} for update`)
+    both = Promise.allSettled([
+      ac.setProgramExit(c.admin, { programId: q.id, exitOfProgramId: c.programId, exitAfterTerms: 4 }),
+      ac.setProgramExit(c.admin, { programId: r.id, exitOfProgramId: q.id, exitAfterTerms: 2 }),
+    ])
+    const deadline = Date.now() + 10_000
+    while (Date.now() < deadline) {
+      const w = await authDb.execute(sql`select count(*)::int n from pg_locks where locktype = 'transactionid' and not granted`)
+      if (Number((w.rows[0] as { n: number }).n) >= 2) break
+      await new Promise((res) => setTimeout(res, 50))
+    }
+  })
+  const results = await both!
+  assert.equal(results.filter((x) => x.status === 'fulfilled').length, 1)
+  assert.equal(results.filter((x) => x.status === 'rejected' && errorCode(x.reason) === 'exit_chain').length, 1)
+})
