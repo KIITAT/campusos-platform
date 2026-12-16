@@ -326,3 +326,69 @@ test('a student sees their own exit options and not another student\'s', async (
   assert.equal(opts[0]!.complete, false)
   assert.deepEqual(opts[0]!.shortOf, ['CORE'])
 })
+
+// --- b.5 re-entry -----------------------------------------------------------------
+
+const backdate = (id: string, days: number) =>
+  owner.query(`update academic_student_programs set declared_on = (current_date - $2::int) where id = $1`, [id, days])
+
+test('re-entry restores the parent programme and every earned credit counts', async () => {
+  const c = await campus()
+  const s = await scenario(c)
+  const out = await ac.exitWithAward(c.admin, { studentProgramId: s.decl.id, exitProgramId: s.diploma.id, reason: 'leaves after two years' })
+  const back = await ac.reenterProgramme(c.admin, { exitStudentProgramId: out.exit.id, reason: 'returns to finish the degree' })
+  assert.equal(back.status, 'active')
+  assert.equal(back.programId, c.programId)
+  assert.equal(back.isPrimary, true)
+  assert.equal(back.curriculumId, s.parentCur.id)
+  const audit = await ac.degreeAudit(c.admin, { studentId: c.student.id })
+  assert.equal(audit.programCode, 'BSC')
+  assert.equal(audit.creditsEarned, 8)
+  const rows = await declarations(c)
+  assert.equal(rows.filter((r) => r.status === 'active').length, 1)
+  assert.equal(rows.filter((r) => r.status === 'completed').length, 1, 'the exit award stays')
+})
+
+test('re-entry refuses while the parent programme is live, and a non-exit declaration', async () => {
+  const c = await campus()
+  const s = await scenario(c)
+  await assert.rejects(
+    () => ac.reenterProgramme(c.admin, { exitStudentProgramId: s.decl.id, reason: 'returns to finish the degree' }),
+    (e: unknown) => ['not_an_exit_of_programme', 'not_found'].includes(errorCode(e) ?? ''),
+  )
+  const out = await ac.exitWithAward(c.admin, { studentProgramId: s.decl.id, exitProgramId: s.diploma.id, reason: 'leaves after two years' })
+  await ac.reenterProgramme(c.admin, { exitStudentProgramId: out.exit.id, reason: 'returns to finish the degree' })
+  await assert.rejects(
+    () => ac.reenterProgramme(c.admin, { exitStudentProgramId: out.exit.id, reason: 'returns to finish the degree' }),
+    (e: unknown) => errorCode(e) === 'exists',
+  )
+  await assert.rejects(
+    () => ac.reenterProgramme(c.faculty, { exitStudentProgramId: out.exit.id, reason: 'returns to finish the degree' }),
+    (e: unknown) => errorCode(e) === 'forbidden',
+  )
+})
+
+test('re-entry after seven years is refused', async () => {
+  const c = await campus()
+  const s = await scenario(c)
+  const out = await ac.exitWithAward(c.admin, { studentProgramId: s.decl.id, exitProgramId: s.diploma.id, reason: 'leaves after two years' })
+  await backdate(s.decl.id, 7 * 366 + 2)
+  await assert.rejects(
+    () => ac.reenterProgramme(c.admin, { exitStudentProgramId: out.exit.id, reason: 'returns to finish the degree' }),
+    (e: unknown) => errorCode(e) === 'reentry_window_closed' && (e as { status?: number }).status === 409,
+  )
+})
+
+test('a second re-entry is refused once seven years have passed since the first declaration', async () => {
+  const c = await campus()
+  const s = await scenario(c)
+  const first = await ac.exitWithAward(c.admin, { studentProgramId: s.decl.id, exitProgramId: s.diploma.id, reason: 'leaves after two years' })
+  const back = await ac.reenterProgramme(c.admin, { exitStudentProgramId: first.exit.id, reason: 'returns to finish the degree' })
+  const second = await ac.exitWithAward(c.admin, { studentProgramId: back.id, exitProgramId: s.diploma.id, reason: 'leaves again after a year' })
+  // The first parent declaration is the oldest; moving it back past seven years closes the window for good.
+  await backdate(s.decl.id, 7 * 366 + 2)
+  await assert.rejects(
+    () => ac.reenterProgramme(c.admin, { exitStudentProgramId: second.exit.id, reason: 'returns once more' }),
+    (e: unknown) => errorCode(e) === 'reentry_window_closed',
+  )
+})
