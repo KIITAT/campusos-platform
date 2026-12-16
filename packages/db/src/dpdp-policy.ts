@@ -161,6 +161,16 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   // Who last changed an institution-wide credit limit; not about a student (P3-01a).
   enrollment_credit_limits: 'exclude',
 
+  // regulator (P3-01c, decision 2164): a person's own statutory facts are exported; codes, intakes, posts, programme facts and account heads are not about a person
+  regulator_settings: 'exclude',
+  regulator_student_facts: 'export',
+  regulator_staff_facts: 'export',
+  regulator_program_facts: 'exclude',
+  regulator_intakes: 'exclude',
+  regulator_posts: 'exclude',
+  regulator_progressions: 'export',
+  regulator_account_heads: 'exclude',
+
   // examinations
   exam_backlog_bookings: 'export',
   exam_eligibility_waivers: 'export',
