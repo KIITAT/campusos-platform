@@ -118,6 +118,7 @@ const NEW_FILES = new Set([
   'enrollment/0004_credit_limits.sql',
   'academic/0015_exit_awards.sql',
   'regulator/0000_regulator.sql',
+  'regulator/0001_nad_batches.sql',
 ])
 const NEW_CORE_FROM = 5
 

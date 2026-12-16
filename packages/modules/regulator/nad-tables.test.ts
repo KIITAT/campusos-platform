@@ -57,8 +57,7 @@ test('only one open batch per kind', async () => {
   await assert.rejects(withTenant(a.id, (tx) => tx.execute(batch(a.id).run)), (e: unknown) => /regulator_nad_batches_one_open/.test(chain(e)))
   // A trial one, another kind, and a discarded one all pass.
   await withTenant(a.id, (tx) => tx.execute(batch(a.id, { trial: true }).run))
-  await withTenant(a.id, (tx) => tx.execute(batch(a.id, { kind: 'marksheet', status: 'built' }).run).catch((e) => { throw e }))
-    .catch((e: unknown) => assert.match(chain(e), /regulator_nad_batches_kind_term/), 'a marksheet batch needs a term')
+  await assert.rejects(withTenant(a.id, (tx) => tx.execute(batch(a.id, { kind: 'marksheet' }).run)), (e: unknown) => /regulator_nad_batches_kind_term/.test(chain(e)))
   await withTenant(a.id, (tx) => tx.execute(batch(a.id, { status: 'discarded' }).run))
 })
 

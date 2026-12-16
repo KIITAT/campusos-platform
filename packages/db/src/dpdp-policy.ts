@@ -55,6 +55,10 @@ export const SAFE_COLUMNS: readonly string[] = [
   'attendance_devices.public_key',
   // The key of a preset remark in the class's report template ("steady"), not a credential.
   'exam_report_card_entries.remark_key',
+  // Student and term ids and roll numbers a NAD status file names; no secret (P3-01d, NEW-1209).
+  'regulator_nad_batch_rows.subject_key',
+  'regulator_nad_batch_rows.match_key',
+  'regulator_nad_records.subject_key',
 ]
 
 /**
@@ -170,6 +174,10 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   regulator_posts: 'exclude',
   regulator_progressions: 'export',
   regulator_account_heads: 'exclude',
+  // A batch's file holds other students' data and is the institution's statutory submission, kept indefinitely (decisions 2164, 2191); its rows and records are about the person (NEW-1209).
+  regulator_nad_batches: 'exclude',
+  regulator_nad_batch_rows: { omit: ['content_sha256'] },
+  regulator_nad_records: { omit: ['content_sha256'] },
 
   // examinations
   exam_backlog_bookings: 'export',

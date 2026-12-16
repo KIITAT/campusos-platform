@@ -2,9 +2,11 @@ import { sql } from 'drizzle-orm'
 import {
   boolean,
   check,
+  customType,
   foreignKey,
   index,
   integer,
+  jsonb,
   pgTable,
   primaryKey,
   smallint,
@@ -14,7 +16,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core'
 import { institutions, tenantPolicy, users } from '@campusos/db'
-import { programs } from '@campusos/module-academic/schema'
+import { programs, terms } from '@campusos/module-academic/schema'
 
 /**
  * What the regulators ask for and no other module holds (P3-01c, decisions 2161 to 2164): statutory facts about a
@@ -22,6 +24,8 @@ import { programs } from '@campusos/module-academic/schema'
  * became of a student after leaving, and which finance account is which NIRF head. No Aadhaar number is ever stored.
  * Written by hand in migration 0000; these are the Drizzle twins.
  */
+
+const bytea = customType<{ data: Buffer }>({ dataType: () => 'bytea' })
 
 const tenantId = () =>
   uuid('institution_id')
@@ -187,4 +191,83 @@ export const accountHeads = pgTable(
     head: text().notNull(),
   },
   () => [tenantPolicy('regulator_account_heads')],
+)
+
+// --- NAD batches (migration 0001; P3-01d) -------------------------------------
+
+/**
+ * One generated NAD file, kept as sent: its bytes, hash and row count never change, and the database refuses a
+ * change or a delete (decision 2193). Statutory submissions are kept indefinitely (decision 2191).
+ */
+export const nadBatches = pgTable(
+  'regulator_nad_batches',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    institutionId: tenantId(),
+    kind: text().notNull(),
+    termId: uuid('term_id').references(() => terms.id, { onDelete: 'restrict' }),
+    trial: boolean().notNull().default(false),
+    status: text().notNull().default('built'),
+    fileName: text('file_name').notNull(),
+    fileSha256: text('file_sha256').notNull(),
+    fileBytes: bytea('file_bytes').notNull(),
+    rowCount: integer('row_count').notNull(),
+    blocked: jsonb('blocked').$type<{ studentId: string; name: string | null; reason: string }[]>().notNull().default(sql`'[]'::jsonb`),
+    builtBy: text('built_by').references(() => users.id, { onDelete: 'set null' }),
+    builtAt: timestamp('built_at', { withTimezone: true }).notNull().defaultNow(),
+    uploadedBy: text('uploaded_by').references(() => users.id, { onDelete: 'set null' }),
+    uploadedAt: timestamp('uploaded_at', { withTimezone: true }),
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('regulator_nad_batches_one_open').on(t.institutionId, t.kind).where(sql`status in ('built','uploaded') and not trial`),
+    tenantPolicy('regulator_nad_batches'),
+  ],
+)
+
+/** The rows of a batch, one student each; `matchKey` is what a NAD status file names (decision 2171). */
+export const nadBatchRows = pgTable(
+  'regulator_nad_batch_rows',
+  {
+    batchId: uuid('batch_id')
+      .notNull()
+      .references(() => nadBatches.id, { onDelete: 'cascade' }),
+    institutionId: tenantId(),
+    subjectKey: text('subject_key').notNull(),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    op: text().notNull(),
+    contentSha256: text('content_sha256').notNull(),
+    matchKey: text('match_key').notNull(),
+    status: text(),
+    remarks: text(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.batchId, t.subjectKey] }),
+    uniqueIndex('regulator_nad_batch_rows_match').on(t.batchId, t.matchKey),
+    tenantPolicy('regulator_nad_batch_rows'),
+  ],
+)
+
+/** What NAD holds for each marksheet or certificate, as of the last upload: the hash decides O, M or skip (decision 2170). */
+export const nadRecords = pgTable(
+  'regulator_nad_records',
+  {
+    institutionId: tenantId(),
+    kind: text().notNull(),
+    subjectKey: text('subject_key').notNull(),
+    studentId: text('student_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    contentSha256: text('content_sha256').notNull(),
+    lastOp: text('last_op').notNull(),
+    lastBatchId: uuid('last_batch_id')
+      .notNull()
+      .references(() => nadBatches.id, { onDelete: 'restrict' }),
+    status: text().notNull(),
+    remarks: text(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.institutionId, t.kind, t.subjectKey] }), tenantPolicy('regulator_nad_records')],
 )
