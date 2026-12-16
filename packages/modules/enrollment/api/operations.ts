@@ -314,6 +314,24 @@ export async function register(actor: Actor, input: unknown) {
   }
 
   return withTenant(tenant, async (tx) => {
+    // One student's load in one term changes under this lock, taken before the seat count (decision 2154):
+    // two registrations at once cannot both pass the cap. Waitlisted credits count, so promotion needs no check.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'enrollment.load:' + detail.termId + ':' + studentId}, 0))`)
+    let overLimit = false
+    const cap = await limitFor(tx, studentId, detail.termId)
+    if (cap) {
+      const held = await tx.execute(sql`
+        select coalesce(sum(credits), 0)::int as n from enrollment_registrations
+         where student_id = ${studentId} and term_id = ${detail.termId}::uuid
+           and status in ('registered', 'waitlisted') and offering_id <> ${data.offeringId}::uuid`)
+      if (Number((held.rows[0] as { n: number }).n) + detail.credits > cap.maxCredits) {
+        const reasoned = staff && data.reason !== undefined && data.reason.length >= 10 && data.reason.length <= 300
+        if (!reasoned) {
+          throw new EnrollmentError(409, 'credit_limit_exceeded', 'That would take you past the credit limit for this term.')
+        }
+        overLimit = true
+      }
+    }
     const [limit] = await tx
       .select({
         capacity: offeringLimits.capacity,
@@ -404,7 +422,7 @@ export async function register(actor: Actor, input: unknown) {
             ? 'registered for the course'
             : 'joined the waiting list'
           : 'outside the registration window'),
-      detail: { studentId, offeringId: data.offeringId, effectiveOn: on, joinedSection },
+      detail: { studentId, offeringId: data.offeringId, effectiveOn: on, joinedSection, ...(overLimit ? { overLimit: true } : {}) },
     })
 
     return { ...row, courseCode: detail.courseCode, courseTitle: detail.courseTitle }
