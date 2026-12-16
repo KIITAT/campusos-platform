@@ -196,6 +196,7 @@ export const pages: PluginPage[] = [
           value: d.id,
           label: `${d.code} - ${d.name}`,
         })),
+        programOptions: s.programs.map((p) => ({ value: p.id, label: `${p.code} - ${p.name}` })),
         termOptions: s.terms.map((t) => ({ value: t.id, label: `${t.code} - ${t.name}` })),
       }
     },
@@ -304,6 +305,19 @@ export const pages: PluginPage[] = [
             ],
           },
           { name: 'durationTerms', label: 'Terms', kind: 'number' },
+        ],
+      },
+      {
+        kind: 'form',
+        title: 'Exit award of',
+        note: 'Make a programme the certificate or diploma a student may leave with after some terms of another. Leave the parent empty to clear it. An exit award cannot have exits of its own.',
+        submit: 'Save',
+        path: '/programs/exit',
+        roles: [...REGISTRAR],
+        fields: [
+          { name: 'programId', label: 'Exit programme', kind: 'select', options: 'programOptions' },
+          { name: 'exitOfProgramId', label: 'Exit of programme', kind: 'select', options: 'programOptions', optional: true },
+          { name: 'exitAfterTerms', label: 'After terms', kind: 'number', optional: true },
         ],
       },
       {

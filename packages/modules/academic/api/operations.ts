@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
 import { users, withTenant } from '@campusos/db'
 import { ADMIN, STAFF, TEACHING, type Role, type ViewerScope } from '@campusos/module-framework'
 import {
@@ -25,6 +25,7 @@ import {
   setClassTeacherSchema,
   setCurrentTermSchema,
   setDepartmentHeadSchema,
+  setProgramExitSchema,
   setTermCalendarSchema,
   type Timetable,
 } from './schemas'
@@ -48,6 +49,7 @@ export class AcademicError extends Error {
     readonly status: 400 | 403 | 404 | 409,
     readonly code: string,
     message: string,
+    readonly detail?: unknown,
   ) {
     super(message)
   }
@@ -119,6 +121,46 @@ export async function createProgram(actor: Actor, input: unknown) {
     })
     return row
   }).catch((e) => rethrowConflict(e, 'invalid', 'programme rejected by a constraint'))
+}
+
+/**
+ * Declare a programme as an exit award of another (P3-01b, decision 2155), or clear it. Both programme
+ * rows are locked in id order, so two writes cannot between them build a chain of exits.
+ */
+export async function setProgramExit(actor: Actor, input: unknown) {
+  const tenant = requireWriter(actor)
+  const data = setProgramExitSchema.parse(input)
+  if ((data.exitOfProgramId === null) !== (data.exitAfterTerms === null)) {
+    throw new AcademicError(400, 'invalid', 'name the parent programme and the terms together, or neither')
+  }
+  return withTenant(tenant, async (tx) => {
+    const wanted = [data.programId, ...(data.exitOfProgramId ? [data.exitOfProgramId] : [])]
+    const locked = await tx.select().from(programs).where(inArray(programs.id, [...new Set(wanted)])).orderBy(asc(programs.id)).for('update')
+    const row = locked.find((p) => p.id === data.programId)
+    if (!row) throw new AcademicError(404, 'not_found', 'no such programme')
+    if (data.exitOfProgramId) {
+      const parent = locked.find((p) => p.id === data.exitOfProgramId)
+      if (!parent) throw new AcademicError(404, 'not_found', 'no such programme')
+      if (row.level === 'school' || row.level === 'doctoral' || parent.level === 'school') {
+        throw new AcademicError(400, 'invalid', 'a school class or a doctorate cannot be an exit award')
+      }
+      const [child] = await tx.select({ id: programs.id }).from(programs).where(eq(programs.exitOfProgramId, data.programId)).limit(1)
+      if (parent.exitOfProgramId !== null || child) {
+        throw new AcademicError(409, 'exit_chain', 'An exit award cannot have exits of its own.')
+      }
+    }
+    const [saved] = await tx
+      .update(programs)
+      .set({ exitOfProgramId: data.exitOfProgramId, exitAfterTerms: data.exitAfterTerms })
+      .where(eq(programs.id, data.programId))
+      .returning()
+    await auditAcademic(tx, actor, tenant, 'programme.exit_set', 'academic_programs', data.programId, 'Set the exit award of a programme', {
+      programId: data.programId,
+      exitOfProgramId: data.exitOfProgramId,
+      exitAfterTerms: data.exitAfterTerms,
+    })
+    return saved!
+  }).catch((e) => rethrowConflict(e, 'invalid', 'exit award rejected by a constraint'))
 }
 
 export async function createCourse(actor: Actor, input: unknown) {

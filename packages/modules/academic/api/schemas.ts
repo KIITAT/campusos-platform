@@ -39,6 +39,15 @@ export const createProgramSchema = z
   })
   .meta({ id: 'AcademicCreateProgram' })
 
+/** A programme becomes the exit award of another after some terms of it, or stops being one (P3-01b). */
+export const setProgramExitSchema = z
+  .object({
+    programId: uuid,
+    exitOfProgramId: z.preprocess((v) => (v === '' || v === undefined ? null : v), uuid.nullable()),
+    exitAfterTerms: z.preprocess((v) => (v === '' || v === undefined || v === null ? null : Number(v)), z.number().int().min(1).max(23).nullable()),
+  })
+  .meta({ id: 'AcademicSetProgramExit' })
+
 export const createCourseSchema = z
   .object({
     departmentId: uuid,

@@ -16,6 +16,7 @@ export const routeRoles: Record<string, readonly Role[]> = {
   'POST /sections': ADMIN,
   'POST /sections/class-teacher': ADMIN,
   'POST /programs/next': ADMIN,
+  'POST /programs/exit': ADMIN,
   'POST /sections/promote': ADMIN,
   'POST /departments/head': ADMIN,
   'POST /sections/members': ADMIN,
