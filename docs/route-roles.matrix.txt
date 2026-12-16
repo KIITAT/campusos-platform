@@ -12,6 +12,9 @@ POST /api/v1/modules/academic/terms/current                              SI.....
 POST /api/v1/modules/academic/sections                                   SI........ op
 POST /api/v1/modules/academic/sections/class-teacher                     SI........ op
 POST /api/v1/modules/academic/programs/next                              SI........ op
+POST /api/v1/modules/academic/programs/exit                              SI........ op
+POST /api/v1/modules/academic/exits                                      SI........ op
+POST /api/v1/modules/academic/reentries                                  SI........ op
 POST /api/v1/modules/academic/sections/promote                           SI........ op
 POST /api/v1/modules/academic/departments/head                           SI........ op
 POST /api/v1/modules/academic/sections/members                           SI........ op
@@ -45,6 +48,7 @@ GET /api/v1/modules/academic/curricula                                   SIH....
 GET /api/v1/modules/academic/gpa-policy                                  SI........ gate
 GET /api/v1/modules/academic/prerequisites                               SIH....... gate
 GET /api/v1/modules/academic/prerequisites/waivers                       SI........ op
+GET /api/v1/modules/academic/exit-options                                SIHF...s.. gate
 GET /api/v1/modules/academic/students/programs                           SIHF...s.. gate
 GET /api/v1/modules/academic/completions                                 SIHF...s.. gate
 GET /api/v1/modules/academic/imports                                     SI........ gate
@@ -244,6 +248,9 @@ POST /api/v1/modules/enrollment/register                                 SIH....
 POST /api/v1/modules/enrollment/drop                                     SIH....s.. gate
 POST /api/v1/modules/enrollment/seats                                    SIH....... op
 POST /api/v1/modules/enrollment/sections/feed                            SIH....... op
+POST /api/v1/modules/enrollment/credit-limits                            SI........ op
+POST /api/v1/modules/enrollment/credit-limits/delete                     SI........ op
+GET /api/v1/modules/enrollment/credit-limits                             SIH....... op
 GET /api/v1/modules/enrollment/seats                                     SIH....... gate
 GET /api/v1/modules/enrollment/roster                                    SIHF...... gate
 GET /api/v1/modules/enrollment/registrations                             SIHF...s.. gate
@@ -1037,6 +1044,25 @@ POST /api/v1/modules/quizzes/attempts/answers                            .......
 POST /api/v1/modules/quizzes/attempts/submit                             .......s.. op
 GET /api/v1/modules/quizzes/attempt                                      SIHF...s.. gate
 POST /api/v1/modules/quizzes/responses/override                          SIHF...... op
+
+## regulator 0.1.0
+GET /api/v1/modules/regulator/settings                                   SI........ op
+POST /api/v1/modules/regulator/settings                                  SI........ op
+GET /api/v1/modules/regulator/student-facts                              SI.....s.. gate
+POST /api/v1/modules/regulator/student-facts                             SI........ op
+GET /api/v1/modules/regulator/student-facts/list                         SI........ op
+GET /api/v1/modules/regulator/staff-facts                                SI........ gate
+POST /api/v1/modules/regulator/staff-facts                               SI........ op
+GET /api/v1/modules/regulator/programmes                                 SI........ op
+POST /api/v1/modules/regulator/program-facts                             SI........ op
+POST /api/v1/modules/regulator/intakes                                   SI........ op
+POST /api/v1/modules/regulator/posts                                     SI........ op
+POST /api/v1/modules/regulator/progressions                              SI........ op
+POST /api/v1/modules/regulator/progressions/delete                       SI........ op
+POST /api/v1/modules/regulator/account-heads                             SI........ op
+GET /api/v1/modules/regulator/imports                                    SI........ gate
+GET /api/v1/modules/regulator/imports/template                           SI........ gate
+POST /api/v1/modules/regulator/imports/run                               SI........ gate
 
 ## reports 0.13.0
 GET /api/v1/modules/reports/datasets                                     SI........ op

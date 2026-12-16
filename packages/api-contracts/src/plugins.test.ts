@@ -187,8 +187,11 @@ test('the whole product still answers the same number of endpoints', () => {
   // P2-01: +8 (approvals: inbox, decisions, rules and delegations)
   // P2-28a: +16 (chat: conversations, channels, members, contacts, student choices, messages, edits, deletes, read marks, search)
   // P2-24: +72 (pos: outlet, menu, orders, kitchen, billing, credits, registers, reports, print, guests, posting)
+  // P3-01a: +3 (enrollment: credit limits set, deleted and listed)
+  // P3-01b: +4 (academic: programme exit award, exit options, exit, re-entry)
+  // P3-01c: +17 (regulator: settings, student and staff facts, programmes, intakes, posts, progressions, account heads; the module's three import routes)
   // P2-28b: +6 (chat: attachment download, retention settings read and write, safeguarded review list, messages and CSV export; the send route gains files, no new route)
-  assert.equal(total, 1060, `expected 1060 endpoints across all modules, found ${total}`)
+  assert.equal(total, 1084, `expected 1084 endpoints across all modules, found ${total}`)
 })
 
 test('a longer path is never swallowed by a shorter one', () => {
@@ -248,6 +251,7 @@ test('only the document routes return bytes instead of JSON', () => {
     'mentoring/leave/document.pdf',
     'notices/board/attachment',
     'placement/imports/template',
+    'regulator/imports/template',
     'reports/reports/parquet',
     'reports/runs/csv',
     'timetable/live/pdf',
