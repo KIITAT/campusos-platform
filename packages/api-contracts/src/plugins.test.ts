@@ -18,6 +18,7 @@ import notices from '@campusos/module-notices/plugin'
 import parents from '@campusos/module-parents/plugin'
 import quizzes from '@campusos/module-quizzes/plugin'
 import skills from '@campusos/module-skills/plugin'
+import regulator from '@campusos/module-regulator/plugin'
 import feedback from '@campusos/module-feedback/plugin'
 import mentoring from '@campusos/module-mentoring/plugin'
 import care from '@campusos/module-care/plugin'
@@ -58,6 +59,7 @@ const PLUGINS: Plugin[] = [
   parents,
   quizzes,
   skills,
+  regulator,
   feedback,
   mentoring,
   care,
