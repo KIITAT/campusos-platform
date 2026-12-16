@@ -22,6 +22,8 @@ test('the archive gate picks the highest release tag by version across branches'
   commit('shipped release')
   git('tag', '--no-sign', 'v0.10.0')
   git('tag', '--no-sign', 'v0.2.0')
+  git('tag', '--no-sign', 'v0.11.0-rc.1')
+  git('tag', '--no-sign', 'v0.10.0-beta.1')
   git('checkout', '--quiet', 'main')
 
   assert.equal(git('describe', '--tags', '--abbrev=0'), 'v0.9.0')
