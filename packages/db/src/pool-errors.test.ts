@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { setTimeout } from 'node:timers/promises'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
+import { sql } from 'drizzle-orm'
 import { Client, type Pool } from 'pg'
-import { authDb, corePool } from './client'
+import { authDb, corePool, db } from './client'
 import { publishReportPool } from './replica'
 
 const pools = {
@@ -18,9 +19,60 @@ const pools = {
   },
 }
 
+const openedPools = new Set<Pool>()
+after(async () => {
+  for (const pool of openedPools) await pool.end()
+})
+
+for (const [name, database] of [['core', db], ['auth', authDb]] as const) {
+  test(`the ${name} pool survives termination during a transaction query`, async () => {
+    const pool = database.$client
+    openedPools.add(pool)
+    const owner = new Client({ connectionString: process.env.MIGRATION_DATABASE_URL })
+    try {
+      await owner.connect()
+      const { rows: [backend] } = await pool.query<{ pid: number }>('select pg_backend_pid() as pid')
+      const pid = backend!.pid
+      const transaction = database.transaction((tx) => tx.execute(sql`select pg_sleep(10)`))
+      const rejected = assert.rejects(transaction)
+
+      // Wait until PostgreSQL is executing pg_sleep on this backend.
+      const terminate = async () => {
+        const deadline = Date.now() + 5000
+        while (Date.now() < deadline) {
+          const { rows: [activity] } = await owner.query(
+            'select wait_event from pg_stat_activity where pid = $1',
+            [pid],
+          )
+          if (activity?.wait_event === 'PgSleep') {
+            const { rows: [termination] } = await owner.query(
+              'select pg_terminate_backend($1, 5000) as terminated',
+              [pid],
+            )
+            assert.equal(termination.terminated, true)
+            return
+          }
+          await setTimeout(20)
+        }
+        assert.fail('transaction backend did not enter pg_sleep')
+      }
+      await Promise.all([rejected, terminate()])
+
+      const { rows: [replacement] } = await pool.query<{ pid: number; value: number }>(
+        'select pg_backend_pid() as pid, 1 as value',
+      )
+      assert.equal(replacement!.value, 1)
+      assert.notEqual(replacement!.pid, pid)
+    } finally {
+      await owner.end()
+    }
+  })
+}
+
 for (const [name, openPool] of Object.entries(pools)) {
   test(`the ${name} pool survives termination of an idle backend`, async (t) => {
     const pool = openPool()
+    openedPools.add(pool)
     const owner = new Client({ connectionString: process.env.MIGRATION_DATABASE_URL })
     const log = t.mock.method(console, 'error', () => {})
     try {
@@ -38,7 +90,6 @@ for (const [name, openPool] of Object.entries(pools)) {
         [JSON.stringify({ event: 'db.pool_idle_error', pool: name, code: '57P01' })],
       ])
     } finally {
-      await pool.end()
       await owner.end()
     }
   })
