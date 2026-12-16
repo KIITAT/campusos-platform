@@ -168,3 +168,79 @@ test('a limit can be listed and deleted by an administrator only', async () => {
   await enr.deleteCreditLimit(c.admin, { id: row.id })
   assert.equal((await enr.listCreditLimits(c.admin)).length, 0)
 })
+
+// --- a.3 enforce at registration ---------------------------------------------
+
+async function limited(max: number) {
+  const c = await campus()
+  const t = await term(c)
+  await declareProgram(academic(c.admin), { studentId: c.a.id, programId: c.programId })
+  await enr.setCreditLimit(c.admin, { programId: null, termKind: 'regular', minCredits: 0, maxCredits: max })
+  return { c, t }
+}
+
+test("a student cannot register past the term's maximum", async () => {
+  const { c, t } = await limited(6)
+  const o1 = await offering(c, t.id, 4)
+  const o2 = await offering(c, t.id, 4)
+  await enr.register(c.a, { offeringId: o1.id })
+  await assert.rejects(
+    () => enr.register(c.a, { offeringId: o2.id }),
+    (e: unknown) => errorCode(e) === 'credit_limit_exceeded' && (e as { status?: number }).status === 409,
+  )
+})
+
+test('waitlisted credits count towards the maximum', async () => {
+  const { c, t } = await limited(6)
+  const o1 = await offering(c, t.id, 4)
+  const o2 = await offering(c, t.id, 4)
+  await enr.setOfferingLimit(c.admin, { offeringId: o1.id, capacity: 0, waitlistCapacity: 5 })
+  const w = await enr.register(c.a, { offeringId: o1.id })
+  assert.equal(w.status, 'waitlisted')
+  await assert.rejects(
+    () => enr.register(c.a, { offeringId: o2.id }),
+    (e: unknown) => errorCode(e) === 'credit_limit_exceeded',
+  )
+})
+
+test('staff go past the maximum only with a reason', async () => {
+  const { c, t } = await limited(6)
+  const o1 = await offering(c, t.id, 4)
+  const o2 = await offering(c, t.id, 4)
+  await enr.register(c.a, { offeringId: o1.id })
+  await assert.rejects(
+    () => enr.register(c.admin, { studentId: c.a.id, offeringId: o2.id }),
+    (e: unknown) => errorCode(e) === 'credit_limit_exceeded',
+  )
+  await assert.rejects(
+    () => enr.register(c.admin, { studentId: c.a.id, offeringId: o2.id, reason: 'too short' }),
+    (e: unknown) => errorCode(e) === 'credit_limit_exceeded',
+  )
+  const r = await enr.register(c.admin, { studentId: c.a.id, offeringId: o2.id, reason: 'approved overload by dean' })
+  assert.equal(r.status, 'registered')
+  const events = await enr.listRegistrationEvents(c.admin, { termId: t.id, studentId: c.a.id })
+  assert.ok(events.some((e) => e.reason === 'approved overload by dean'))
+})
+
+test('two registrations at once cannot both pass the maximum', async () => {
+  const { c, t } = await limited(6)
+  const o1 = await offering(c, t.id, 4)
+  const o2 = await offering(c, t.id, 4)
+  const key = `enrollment.load:${t.id}:${c.a.id}`
+  let both: Promise<PromiseSettledResult<unknown>[]> | undefined
+  await withTenant(c.id, async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`)
+    both = Promise.allSettled([enr.register(c.a, { offeringId: o1.id }), enr.register(c.a, { offeringId: o2.id })])
+    const deadline = Date.now() + 10_000
+    while (Date.now() < deadline) {
+      const r = await authDb.execute(sql`select count(*)::int n from pg_locks where locktype = 'advisory' and not granted`)
+      if (Number((r.rows[0] as { n: number }).n) >= 2) break
+      await new Promise((res) => setTimeout(res, 50))
+    }
+  })
+  const results = await both!
+  const ok = results.filter((r) => r.status === 'fulfilled')
+  const refused = results.filter((r) => r.status === 'rejected' && errorCode(r.reason) === 'credit_limit_exceeded')
+  assert.equal(ok.length, 1)
+  assert.equal(refused.length, 1)
+})
