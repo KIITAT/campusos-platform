@@ -319,7 +319,7 @@ test('a student sees their own exit options and not another student\'s', async (
   assert.equal(own[0]!.programId, s.diploma.id)
   assert.equal(own[0]!.complete, true)
   assert.equal(own[0]!.exitAfterTerms, 4)
-  await assert.rejects(() => ac.exitOptions(c.other, { studentProgramId: s.decl.id }), (e: unknown) => ['forbidden', 'not_found'].includes(errorCode(e) ?? ''))
+  await assert.rejects(() => ac.exitOptions(c.other, { studentProgramId: s.decl.id }), /may not see this student/)
   const short = await campus()
   const t = await scenario(short, false)
   const opts = await ac.exitOptions(short.admin, { studentProgramId: t.decl.id })

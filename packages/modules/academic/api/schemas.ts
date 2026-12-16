@@ -295,6 +295,20 @@ export const endStudentProgramSchema = z
   })
   .meta({ id: 'AcademicEndStudentProgram' })
 
+export const exitOptionsQuerySchema = z
+  .object({ studentProgramId: uuid })
+  .meta({ id: 'AcademicExitOptionsQuery' })
+
+export const exitWithAwardSchema = z
+  .object({
+    studentProgramId: uuid,
+    exitProgramId: uuid,
+    /** The day the student leaves; today at the institution when omitted. */
+    endedOn: z.iso.date().optional(),
+    reason: z.string().trim().min(10).max(300),
+  })
+  .meta({ id: 'AcademicExitWithAward' })
+
 export const recordCompletionSchema = z
   .object({
     studentId: z.string().min(1),

@@ -21,6 +21,8 @@ import {
   setClassTeacher,
   setNextSchoolProgram,
   setProgramExit,
+  exitWithAward,
+  exitOptions,
   promoteSection,
   setDepartmentHead,
   createCurriculum,
@@ -66,6 +68,7 @@ export const routes: PluginRoute[] = [
   post('/sections/class-teacher', setClassTeacher),
   post('/programs/next', setNextSchoolProgram),
   post('/programs/exit', setProgramExit),
+  post('/exits', exitWithAward),
   post('/sections/promote', promoteSection),
   post('/departments/head', setDepartmentHead),
   post('/sections/members', addSectionMember),
@@ -121,6 +124,11 @@ export const routes: PluginRoute[] = [
     method: 'GET',
     path: '/prerequisites/waivers',
     handler: (actor) => listWaivers(actor as Actor),
+  },
+  {
+    method: 'GET',
+    path: '/exit-options',
+    handler: (actor, req) => exitOptions(actor as Actor, { studentProgramId: param(req, 'studentProgramId') }),
   },
   {
     method: 'GET',

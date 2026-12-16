@@ -1,5 +1,5 @@
 import { assertCanAccessStudent } from '@campusos/module-framework'
-import { and, desc, eq, inArray, or } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, lte, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { users, withTenant } from '@campusos/db'
 import {
@@ -29,11 +29,16 @@ import {
   declareProgramSchema,
   endStudentProgramSchema,
   eligibilitySchema,
+  exitOptionsQuerySchema,
+  exitWithAwardSchema,
   recordCompletionSchema,
   studentRefSchema,
   waivePrerequisiteSchema,
+  type CurriculumAudit,
   type Eligibility,
 } from './schemas'
+import { todayIST } from './promotion'
+import { auditCurriculumWithin } from './records'
 import { auditAcademic } from './structural-audit'
 
 /**
@@ -645,4 +650,153 @@ export async function listWaivers(actor: Actor) {
       .leftJoin(required, eq(required.id, prerequisiteWaivers.requiresCourseId))
       .orderBy(desc(prerequisiteWaivers.createdAt)),
   )
+}
+
+// --- exit awards (P3-01b, decisions 2155 to 2158) ----------------------------
+
+type Tx = Parameters<Parameters<typeof withTenant>[1]>[0]
+
+/** What the audit leaves outstanding, as the codes the office reads. */
+function shortOf(audit: CurriculumAudit): string[] {
+  const codes = audit.requirements.filter((r) => !r.satisfied).map((r) => r.code)
+  if (!codes.length && !audit.complete) codes.push('TOTAL_CREDITS')
+  return codes
+}
+
+/**
+ * The exit programme's curriculum for a student whose degree is held to `parentCurriculumId`: the active one with
+ * the greatest catalogue year not after the parent's, else (the parent names none) the greatest active one.
+ */
+async function exitCurriculumFor(tx: Tx, exitProgramId: string, parentCurriculumId: string | null): Promise<string | null> {
+  let year: number | null = null
+  if (parentCurriculumId) {
+    const [p] = await tx.select({ catalogYear: curricula.catalogYear }).from(curricula).where(eq(curricula.id, parentCurriculumId))
+    year = p?.catalogYear ?? null
+  }
+  const [row] = await tx
+    .select({ id: curricula.id })
+    .from(curricula)
+    .where(and(eq(curricula.programId, exitProgramId), eq(curricula.isActive, true), year === null ? undefined : lte(curricula.catalogYear, year)))
+    .orderBy(desc(curricula.catalogYear))
+    .limit(1)
+  return row?.id ?? null
+}
+
+/** A revised mark awaiting re-finalisation anywhere in the student's record (decision 2156). Examinations is not bundled here. */
+async function marksPending(tx: Tx, studentId: string): Promise<boolean> {
+  const present = await tx.execute(sql`select to_regclass('public.exam_marks') is not null as present`)
+  if (!(present.rows[0] as { present: boolean }).present) return false
+  const res = await tx.execute(sql`select exists (select 1 from exam_marks m where m.needs_recompute and m.student_id = ${studentId}) as pending`)
+  return (res.rows[0] as { pending: boolean }).pending
+}
+
+export interface ExitOption {
+  programId: string
+  code: string
+  name: string
+  exitAfterTerms: number
+  curriculumId: string | null
+  complete: boolean
+  creditsEarned: number | null
+  creditsRemaining: number | null
+  shortOf: string[]
+}
+
+/** What this student could leave with now, and what each would still need. */
+export async function exitOptions(actor: Actor, input: unknown): Promise<ExitOption[]> {
+  const data = exitOptionsQuerySchema.parse(input)
+  const tenant = requireReader(actor)
+  return withTenant(tenant, async (tx) => {
+    const [decl] = await tx.select().from(studentPrograms).where(eq(studentPrograms.id, data.studentProgramId))
+    if (!decl) throw new AcademicError(404, 'not_found', 'no such declaration')
+    await assertCanAccessStudent(tx, actor, decl.studentId, 'academic_record')
+    const exits = await tx.select().from(programs).where(eq(programs.exitOfProgramId, decl.programId)).orderBy(asc(programs.exitAfterTerms), asc(programs.code))
+    const out: ExitOption[] = []
+    for (const e of exits) {
+      const curriculumId = await exitCurriculumFor(tx, e.id, decl.curriculumId)
+      const audit = curriculumId ? await auditCurriculumWithin(tx, decl.studentId, curriculumId) : null
+      out.push({
+        programId: e.id,
+        code: e.code,
+        name: e.name,
+        exitAfterTerms: e.exitAfterTerms!,
+        curriculumId,
+        complete: audit?.complete ?? false,
+        creditsEarned: audit?.creditsEarned ?? null,
+        creditsRemaining: audit?.creditsRemaining ?? null,
+        shortOf: audit ? shortOf(audit) : ['CURRICULUM'],
+      })
+    }
+    return out
+  })
+}
+
+/**
+ * Leave a programme with an award it contains (decision 2156): the parent declaration is withdrawn and the
+ * exit award is recorded as a completed declaration of no length, so it is never billed or counted as enrolled.
+ * The certificate itself is issued later through ceremonies, behind its usual clearance.
+ */
+export async function exitWithAward(actor: Actor, input: unknown) {
+  const tenant = requireWriter(actor)
+  const data = exitWithAwardSchema.parse(input)
+  return withTenant(tenant, async (tx) => {
+    const [decl] = await tx
+      .select()
+      .from(studentPrograms)
+      .where(and(eq(studentPrograms.id, data.studentProgramId), eq(studentPrograms.status, 'active')))
+      .for('update')
+    if (!decl) throw new AcademicError(404, 'not_active', 'no live declaration with that id')
+
+    const [exit] = await tx.select().from(programs).where(eq(programs.id, data.exitProgramId))
+    if (!exit) throw new AcademicError(404, 'not_found', 'no such programme')
+    if (exit.exitOfProgramId !== decl.programId) {
+      throw new AcademicError(409, 'not_an_exit_of_programme', 'That programme is not an exit award of the programme the student is reading.')
+    }
+    const curriculumId = await exitCurriculumFor(tx, exit.id, decl.curriculumId)
+    if (!curriculumId) throw new AcademicError(409, 'exit_curriculum_missing', 'That exit award has no curriculum for this student\'s catalogue year.')
+
+    const endedOn = data.endedOn ?? todayIST()
+    if (endedOn < decl.declaredOn) throw new AcademicError(400, 'invalid', 'the exit cannot be before the programme was declared')
+
+    if (await marksPending(tx, decl.studentId)) {
+      throw new AcademicError(409, 'marks_recompute_required', 'A revised mark is awaiting re-finalisation.')
+    }
+    const audit = await auditCurriculumWithin(tx, decl.studentId, curriculumId)
+    if (!audit.complete) {
+      throw new AcademicError(409, 'exit_not_earned', 'The exit award\'s curriculum is not yet met.', {
+        shortOf: shortOf(audit),
+        creditsEarned: audit.creditsEarned,
+        totalCredits: audit.totalCredits,
+      })
+    }
+
+    const [parent] = await tx
+      .update(studentPrograms)
+      .set({ status: 'withdrawn', endedOn, isPrimary: false })
+      .where(eq(studentPrograms.id, decl.id))
+      .returning()
+    const [award] = await tx
+      .insert(studentPrograms)
+      .values({
+        institutionId: tenant,
+        studentId: decl.studentId,
+        programId: exit.id,
+        curriculumId,
+        status: 'completed',
+        isPrimary: false,
+        declaredOn: endedOn,
+        endedOn,
+      })
+      .returning()
+    await auditAcademic(tx, actor, tenant, 'programme.exited', 'academic_student_programs', decl.id, data.reason, {
+      studentId: decl.studentId,
+      parentStudentProgramId: decl.id,
+      parentProgramId: decl.programId,
+      exitStudentProgramId: award!.id,
+      exitProgramId: exit.id,
+      curriculumId,
+      endedOn,
+    })
+    return { parent: parent!, exit: award! }
+  }).catch((e) => rethrowConflict(e, 'invalid', 'exit rejected by a constraint'))
 }
