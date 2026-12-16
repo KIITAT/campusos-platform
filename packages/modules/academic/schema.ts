@@ -89,6 +89,10 @@ export const programs = pgTable(
     durationTerms: smallint('duration_terms').notNull(),
     /** A school class's successor, for the year-end promotion (P1-13c). Null: none, or not a school class. */
     nextProgramId: uuid('next_program_id'),
+    /** The programme this one is an exit award of (P3-01b): certificate after year 1, diploma after year 2. Null: not an exit. */
+    exitOfProgramId: uuid('exit_of_program_id'),
+    /** Terms of the parent after which the exit may be taken, 1 to 23. Set exactly when exitOfProgramId is. */
+    exitAfterTerms: smallint('exit_after_terms'),
     createdAt: createdAt(),
   },
   (t) => [
@@ -97,6 +101,11 @@ export const programs = pgTable(
     foreignKey({ name: 'academic_school_successor_fk', columns: [t.institutionId, t.nextProgramId], foreignColumns: [t.institutionId, t.id] }),
     check('academic_school_successor', sql`next_program_id is null or (level = 'school' and next_program_id <> id)`),
     check('academic_programs_duration', sql`duration_terms between 1 and 24`),
+    foreignKey({ name: 'academic_programs_exit_fk', columns: [t.institutionId, t.exitOfProgramId], foreignColumns: [t.institutionId, t.id] }).onDelete('restrict'),
+    check(
+      'academic_programs_exit_shape',
+      sql`(exit_of_program_id is null) = (exit_after_terms is null) and (exit_of_program_id is null or (exit_of_program_id <> id and level in ('certificate', 'diploma', 'undergraduate', 'postgraduate') and exit_after_terms between 1 and 23))`,
+    ),
     tenantPolicy('academic_programs'),
   ],
 )

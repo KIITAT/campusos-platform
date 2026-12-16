@@ -116,6 +116,7 @@ const NEW_FILES = new Set([
   'documents/0001_chat_attachments.sql',
   'chat/0001_attachments.sql',
   'enrollment/0004_credit_limits.sql',
+  'academic/0015_exit_awards.sql',
 ])
 const NEW_CORE_FROM = 5
 
