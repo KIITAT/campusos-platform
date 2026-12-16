@@ -75,7 +75,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   } finally {
     if (worktree) {
       if (existsSync(join(worktree, '.git'))) {
-        execFileSync('git', ['worktree', 'remove', '--force', worktree], { cwd: root })
+        execFileSync('git', ['-c', 'core.longpaths=true', 'worktree', 'remove', '--force', worktree], { cwd: root })
       } else {
         rmSync(worktree, { recursive: true, force: true })
       }
