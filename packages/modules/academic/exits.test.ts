@@ -1,5 +1,6 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
 import { like, sql } from 'drizzle-orm'
 import { authDb, institutions, users, withTenant } from '@campusos/db'
 import * as ac from './api'
@@ -177,7 +178,7 @@ test('two transactions cannot build an exit chain', async () => {
     ])
     const deadline = Date.now() + 10_000
     while (Date.now() < deadline) {
-      const w = await authDb.execute(sql`select count(*)::int n from pg_locks where locktype = 'transactionid' and not granted`)
+      const w = await authDb.execute(sql`select count(*)::int n from pg_locks where locktype in ('transactionid', 'tuple') and not granted`)
       if (Number((w.rows[0] as { n: number }).n) >= 2) break
       await new Promise((res) => setTimeout(res, 50))
     }
@@ -185,4 +186,143 @@ test('two transactions cannot build an exit chain', async () => {
   const results = await both!
   assert.equal(results.filter((x) => x.status === 'fulfilled').length, 1)
   assert.equal(results.filter((x) => x.status === 'rejected' && errorCode(x.reason) === 'exit_chain').length, 1)
+})
+
+// --- b.4 exit options and exit -------------------------------------------------
+
+const { Pool } = createRequire(new URL('../../db/package.json', import.meta.url))('pg') as {
+  Pool: new (o: { connectionString?: string }) => { query(t: string, v?: unknown[]): Promise<{ rows: Record<string, unknown>[] }>; end(): Promise<void> }
+}
+const owner = new Pool({ connectionString: process.env.MIGRATION_DATABASE_URL })
+after(async () => {
+  await owner.end()
+})
+
+const today = () => new Date().toISOString().slice(0, 10)
+
+/** A student half way through a degree whose first two years are also a diploma. */
+async function scenario(c: Campus, earned = true) {
+  const parentCur = await ac.createCurriculum(c.admin, { programId: c.programId, catalogYear: 2025, totalCredits: 160 })
+  const diploma = await ac.createProgram(c.admin, { departmentId: c.deptId, code: 'DIP', name: 'Diploma', level: 'diploma', durationTerms: 4 })
+  await ac.setProgramExit(c.admin, { programId: diploma.id, exitOfProgramId: c.programId, exitAfterTerms: 4 })
+  const exitCur = await ac.createCurriculum(c.admin, { programId: diploma.id, catalogYear: 2025, totalCredits: 8 })
+  const x = await ac.createCourse(c.admin, { departmentId: c.deptId, code: 'X1', title: 'Course X', credits: 4 })
+  const y = await ac.createCourse(c.admin, { departmentId: c.deptId, code: 'Y1', title: 'Course Y', credits: 4 })
+  await ac.createRequirement(c.admin, { curriculumId: exitCur.id, code: 'CORE', title: 'Core', kind: 'core', minCredits: 8, courseIds: [x.id, y.id] })
+  const decl = await ac.declareProgram(c.admin, { studentId: c.student.id, programId: c.programId, curriculumId: parentCur.id, declaredOn: '2025-07-01' })
+  if (earned) {
+    for (const course of [x, y]) {
+      await ac.recordCompletion(c.admin, { studentId: c.student.id, courseId: course.id, gradePoints: '8.00', gradeLabel: 'A', passed: true })
+    }
+  }
+  return { decl, diploma, exitCur, x, y, parentCur }
+}
+
+const declarations = (c: Campus) =>
+  withTenant(c.id, (tx) =>
+    tx.execute(sql`select id, program_id, status, is_primary, declared_on::text as declared_on, ended_on::text as ended_on, curriculum_id from academic_student_programs where student_id = ${c.student.id} order by created_at`),
+  ).then((r) => r.rows as { id: string; program_id: string; status: string; is_primary: boolean; declared_on: string; ended_on: string | null; curriculum_id: string | null }[])
+
+test('exit is refused until the exit curriculum is met', async () => {
+  const c = await campus()
+  const s = await scenario(c, false)
+  await assert.rejects(
+    () => ac.exitWithAward(c.admin, { studentProgramId: s.decl.id, exitProgramId: s.diploma.id, reason: 'leaves after two years' }),
+    (e: unknown) => errorCode(e) === 'exit_not_earned' && (e as { status?: number }).status === 409 && JSON.stringify((e as { detail?: unknown }).detail).includes('CORE'),
+  )
+  assert.equal((await declarations(c)).length, 1)
+})
+
+test('exit withdraws the parent and records the exit award as completed', async () => {
+  const c = await campus()
+  const s = await scenario(c)
+  const r = await ac.exitWithAward(c.admin, { studentProgramId: s.decl.id, exitProgramId: s.diploma.id, reason: 'leaves after two years' })
+  assert.ok(r)
+  const rows = await declarations(c)
+  assert.equal(rows.length, 2)
+  const parent = rows.find((x) => x.program_id === c.programId)!
+  const exit = rows.find((x) => x.program_id === s.diploma.id)!
+  assert.equal(parent.status, 'withdrawn')
+  assert.ok(parent.ended_on)
+  assert.equal(exit.status, 'completed')
+  assert.equal(exit.is_primary, false)
+  assert.equal(exit.declared_on, exit.ended_on)
+  assert.equal(exit.curriculum_id, s.exitCur.id)
+})
+
+test('two exits of one declaration at once: one succeeds, the other is 404 not_active', async () => {
+  const c = await campus()
+  const s = await scenario(c)
+  let both: Promise<PromiseSettledResult<unknown>[]> | undefined
+  await withTenant(c.id, async (tx) => {
+    await tx.execute(sql`select id from academic_student_programs where id = ${s.decl.id} for update`)
+    const go = () => ac.exitWithAward(c.admin, { studentProgramId: s.decl.id, exitProgramId: s.diploma.id, reason: 'leaves after two years' })
+    both = Promise.allSettled([go(), go()])
+    const deadline = Date.now() + 10_000
+    while (Date.now() < deadline) {
+      const w = await authDb.execute(sql`select count(*)::int n from pg_locks where locktype in ('transactionid', 'tuple') and not granted`)
+      if (Number((w.rows[0] as { n: number }).n) >= 2) break
+      await new Promise((res) => setTimeout(res, 50))
+    }
+  })
+  const results = await both!
+  assert.equal(results.filter((x) => x.status === 'fulfilled').length, 1)
+  assert.equal(results.filter((x) => x.status === 'rejected' && errorCode(x.reason) === 'not_active').length, 1)
+  assert.equal((await declarations(c)).filter((x) => x.program_id === s.diploma.id).length, 1)
+})
+
+test('exit refuses a programme that is not an exit of the declaration', async () => {
+  const c = await campus()
+  const s = await scenario(c)
+  const stray = await ac.createProgram(c.admin, { departmentId: c.deptId, code: 'STRAY', name: 'Stray', level: 'certificate', durationTerms: 2 })
+  await assert.rejects(
+    () => ac.exitWithAward(c.admin, { studentProgramId: s.decl.id, exitProgramId: stray.id, reason: 'leaves after two years' }),
+    (e: unknown) => errorCode(e) === 'not_an_exit_of_programme',
+  )
+})
+
+test('exit waits for a revised mark', async () => {
+  const c = await campus()
+  const s = await scenario(c)
+  await owner.query('begin')
+  try {
+    await owner.query(`set local session_replication_role = replica`)
+    await owner.query(
+      `insert into exam_marks (institution_id, exam_id, student_id, needs_recompute) values ($1, gen_random_uuid(), $2, true)`,
+      [c.id, c.student.id],
+    )
+    await owner.query('commit')
+  } catch (e) {
+    await owner.query('rollback')
+    throw e
+  }
+  await assert.rejects(
+    () => ac.exitWithAward(c.admin, { studentProgramId: s.decl.id, exitProgramId: s.diploma.id, reason: 'leaves after two years' }),
+    (e: unknown) => errorCode(e) === 'marks_recompute_required',
+  )
+})
+
+test('faculty cannot exit a student', async () => {
+  const c = await campus()
+  const s = await scenario(c)
+  await assert.rejects(
+    () => ac.exitWithAward(c.faculty, { studentProgramId: s.decl.id, exitProgramId: s.diploma.id, reason: 'leaves after two years' }),
+    (e: unknown) => errorCode(e) === 'forbidden',
+  )
+})
+
+test('a student sees their own exit options and not another student\'s', async () => {
+  const c = await campus()
+  const s = await scenario(c)
+  const own = await ac.exitOptions(c.student, { studentProgramId: s.decl.id })
+  assert.equal(own.length, 1)
+  assert.equal(own[0]!.programId, s.diploma.id)
+  assert.equal(own[0]!.complete, true)
+  assert.equal(own[0]!.exitAfterTerms, 4)
+  await assert.rejects(() => ac.exitOptions(c.other, { studentProgramId: s.decl.id }), (e: unknown) => ['forbidden', 'not_found'].includes(errorCode(e) ?? ''))
+  const short = await campus()
+  const t = await scenario(short, false)
+  const opts = await ac.exitOptions(short.admin, { studentProgramId: t.decl.id })
+  assert.equal(opts[0]!.complete, false)
+  assert.deepEqual(opts[0]!.shortOf, ['CORE'])
 })
