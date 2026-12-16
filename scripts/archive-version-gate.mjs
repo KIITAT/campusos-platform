@@ -14,7 +14,15 @@ import { compareArchiveMembers, snapshotDirectory } from './chart-archive-baseli
  *
  *   node scripts/archive-version-gate.mjs --baseline <dir> [--current dist/plugins] [--scope a,b]
  *   node scripts/archive-version-gate.mjs --baseline-ref v0.14.0 [--scope a,b]
+ *   node scripts/archive-version-gate.mjs --latest-release [--exclude-tag v0.15.0]
  */
+
+/** Release tags can live outside the candidate's history. Skip the tag being published. */
+export function latestReleaseTag(root, excludeTag) {
+  return execFileSync('git', ['tag', '--list', '--sort=-v:refname', 'v*'], { cwd: root, encoding: 'utf8' })
+    .split(/\r?\n/)
+    .find((tag) => tag && tag !== excludeTag)
+}
 
 /** `{ failures, unchanged }` for two snapshots; `scope` limits it to the named modules. */
 export function gate(before, after, { scope } = {}) {
@@ -45,13 +53,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const current = resolve(arg('--current') ?? join(root, 'dist', 'plugins'))
   let baseline = arg('--baseline')
   let worktree = null
-  if (!baseline && arg('--baseline-ref')) {
-    worktree = packBaseline(arg('--baseline-ref'), root)
+  let baselineRef = arg('--baseline-ref')
+  if (!baseline && !baselineRef && process.argv.includes('--latest-release')) {
+    const candidateTag = arg('--exclude-tag') ?? (process.env.GITHUB_REF_TYPE === 'tag' ? process.env.GITHUB_REF_NAME : undefined)
+    baselineRef = latestReleaseTag(root, candidateTag)
+    if (!baselineRef) {
+      console.log('no shipped tag yet; nothing to compare')
+      process.exit(0)
+    }
+  }
+  if (!baseline && baselineRef) {
+    worktree = packBaseline(baselineRef, root)
     baseline = worktree.out
-    console.log(`baseline ${arg('--baseline-ref')} at ${worktree.sha}`)
+    console.log(`baseline ${baselineRef} at ${worktree.sha}`)
   }
   if (!baseline || !existsSync(baseline) || !existsSync(current)) {
-    console.error('usage: --baseline <dir> | --baseline-ref <ref> [--current <dir>] [--scope a,b]; both directories must exist')
+    console.error('usage: --baseline <dir> | --baseline-ref <ref> | --latest-release [--current <dir>] [--scope a,b]; both directories must exist')
     process.exit(2)
   }
   try {
