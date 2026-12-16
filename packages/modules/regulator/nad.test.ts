@@ -1,6 +1,6 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -11,6 +11,7 @@ import { parseCsvRecords } from '@campusos/module-framework'
 import * as ac from '@campusos/module-academic/api'
 import * as reg from './api'
 import * as fmt from './api/nad-format'
+import * as imp from './imports'
 
 /**
  * NAD marksheets (with ABC credits) and certificates, built from the records, with O, M and C per record
@@ -505,4 +506,95 @@ test('the ABC ID is read only through the consent-checked accessor', () => {
     .filter((f) => /\.(ts|sql)$/.test(f) && !/\.test\.ts$/.test(f) && !f.includes(`${join('migrations')}`))
     .filter((f) => /apaar_id/.test(readFileSync(f, 'utf8')))
   assert.deepEqual(hits, [])
+})
+
+// --- results, closing, audit ---------------------------------------------------------
+
+const resultsSpec = () => imp.imports.find((s) => s.id === 'nad-results')!
+const asPlugin = (a: reg.Actor) => a as never
+const records = (w: World) => withTenant(w.id, async (tx) => (await tx.execute(sql`select subject_key, status, remarks, last_op from regulator_nad_records order by subject_key`)).rows as { subject_key: string; status: string; remarks: string | null; last_op: string }[])
+
+test('a results file marks records accepted and rejected and closes the batch', async () => {
+  const w = await world()
+  const b = await build(w)
+  await reg.markUploaded(w.admin, { batchId: b.id })
+  const [s1, s2, s3] = w.students as [World['students'][number], World['students'][number], World['students'][number]]
+  const memo = new Map<string, unknown>()
+  const row = (rroll: string, status: string, remarks = '') =>
+    resultsSpec().row(asPlugin(w.admin), { line: 2, values: { kind: 'marksheet', rroll, sem: 'I', cert_no: '', status, remarks } }, memo)
+  assert.equal(await row(s1.roll, 'ACCEPTED'), 'updated')
+  assert.equal(await row(s2.roll.toLowerCase(), 'rejected', 'name does not match'), 'updated')
+  await resultsSpec().finish?.(asPlugin(w.admin), memo)
+  assert.equal((await reg.listBatches(w.admin))[0]!.status, 'uploaded', 'one row has no answer yet')
+  assert.equal(await row(s3.roll, 'accepted'), 'updated')
+  await resultsSpec().finish?.(asPlugin(w.admin), memo)
+  assert.equal((await reg.listBatches(w.admin))[0]!.status, 'closed')
+  const by = Object.fromEntries((await records(w)).map((r) => [r.subject_key.split(':')[0], r]))
+  assert.equal(by[s1.id]!.status, 'accepted')
+  assert.equal(by[s2.id]!.status, 'rejected')
+  assert.equal(by[s2.id]!.remarks, 'name does not match')
+  // A rejected record is sent again, with its last op.
+  const again = await build(w)
+  const rows = (await fileOf(w, again.id)).rows
+  assert.deepEqual(rows.map((r) => [r.RROLL, r.MRKS_REC_STATUS]), [[s2.roll, 'O']])
+})
+
+test('a results row for another batch is refused by line', async () => {
+  const w = await world()
+  const memo = new Map<string, unknown>()
+  const spec = resultsSpec()
+  // Nothing is uploaded yet.
+  await assert.rejects(() => spec.row(asPlugin(w.admin), { line: 2, values: { kind: 'marksheet', rroll: w.students[0]!.roll, sem: 'I', cert_no: '', status: 'accepted', remarks: '' } }, memo), /not in the uploaded batch/)
+  const b = await build(w)
+  await reg.markUploaded(w.admin, { batchId: b.id })
+  await assert.rejects(() => spec.row(asPlugin(w.admin), { line: 3, values: { kind: 'marksheet', rroll: 'NOBODY', sem: 'I', cert_no: '', status: 'accepted', remarks: '' } }, memo), /not in the uploaded batch/)
+  await assert.rejects(() => spec.row(asPlugin(w.admin), { line: 4, values: { kind: 'marksheet', rroll: w.students[0]!.roll, sem: 'I', cert_no: '', status: 'maybe', remarks: '' } }, memo), /accepted or rejected/)
+  await assert.rejects(() => spec.row(asPlugin(w.admin), { line: 5, values: { kind: 'certificate', rroll: '', sem: '', cert_no: 'X-1', status: 'accepted', remarks: '' } }, memo), /not in the uploaded batch/)
+})
+
+test('closing an uploaded batch without a status file frees the next build', async () => {
+  const w = await world()
+  const b = await build(w)
+  await assert.rejects(() => reg.closeBatch(w.admin, { batchId: b.id, reason: 'twelve chars' }), (e: unknown) => errorCode(e) === 'nad_batch_state', 'a built batch is not closed, it is uploaded or discarded')
+  await reg.markUploaded(w.admin, { batchId: b.id })
+  await assert.rejects(() => reg.closeBatch(w.admin, { batchId: b.id, reason: 'too short' }), (e: unknown) => (e as { name?: string }).name === 'ZodError' || errorCode(e) === 'invalid')
+  await assert.rejects(() => reg.closeBatch(w.faculty, { batchId: b.id, reason: 'twelve chars' }), (e: unknown) => errorCode(e) === 'forbidden')
+  await reg.closeBatch(w.admin, { batchId: b.id, reason: 'NAD sent no report' })
+  assert.deepEqual([...new Set((await records(w)).map((r) => r.status))], ['sent'])
+  const next = await build(w)
+  assert.equal(next.rowCount, 0, 'nothing changed since the upload')
+  const trail = await withTenant(w.id, async (tx) => (await tx.execute(sql`select action, reason from audit_log where action = 'nad.batch_closed'`)).rows as { reason: string }[])
+  assert.equal(trail.length, 1)
+  assert.match(trail[0]!.reason, /NAD sent no report/)
+})
+
+test('downloading a NAD file is audited', async () => {
+  const w = await world()
+  const b = await build(w)
+  const file = await reg.batchFile(w.admin, b.id)
+  assert.equal(file.fileName, b.fileName)
+  assert.equal(createHash('sha256').update(file.bytes).digest('hex'), b.fileSha256)
+  const n = await withTenant(w.id, async (tx) => Number(((await tx.execute(sql`select count(*)::int as n from audit_log where action = 'nad.batch_downloaded'`)).rows[0] as { n: number }).n))
+  assert.equal(n, 1)
+  await assert.rejects(() => reg.batchFile(w.faculty, b.id), (e: unknown) => errorCode(e) === 'forbidden')
+})
+
+test('a discard and an upload of the same batch at once: one wins, the other answers 409 nad_batch_state', async () => {
+  const w = await world()
+  const b = await build(w)
+  const key = `regulator.nad:${w.id}:marksheet`
+  let both: Promise<PromiseSettledResult<unknown>[]> | undefined
+  await withTenant(w.id, async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`)
+    both = Promise.allSettled([reg.discardBatch(w.admin, { batchId: b.id }), reg.markUploaded(w.admin, { batchId: b.id })])
+    const deadline = Date.now() + 10_000
+    while (Date.now() < deadline) {
+      const r = await authDb.execute(sql`select count(*)::int n from pg_locks where locktype = 'advisory' and not granted`)
+      if (Number((r.rows[0] as { n: number }).n) >= 2) break
+      await new Promise((res) => setTimeout(res, 50))
+    }
+  })
+  const results = await both!
+  assert.equal(results.filter((x) => x.status === 'fulfilled').length, 1)
+  assert.equal(results.filter((x) => x.status === 'rejected' && errorCode(x.reason) === 'nad_batch_state').length, 1)
 })
