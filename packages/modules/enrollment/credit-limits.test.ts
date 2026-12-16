@@ -9,6 +9,7 @@ import {
   createProgram,
   createSection,
   createTerm,
+  declareProgram,
   setTermCalendar,
   type Actor as Academic,
 } from '@campusos/module-academic/api'
@@ -108,4 +109,62 @@ test('a credit limit row is tenant-isolated', async () => {
   assert.equal(other.rows.length, 0)
   const own = await withTenant(a.id, (tx) => tx.execute(sql`select 1 from enrollment_credit_limits`))
   assert.equal(own.rows.length, 1)
+})
+
+// --- a.2 set and read --------------------------------------------------------
+
+test('only an administrator sets a credit limit', async () => {
+  const c = await campus()
+  await assert.rejects(
+    () => enr.setCreditLimit(c.faculty, { programId: null, termKind: 'regular', minCredits: 0, maxCredits: 24 }),
+    (e: unknown) => errorCode(e) === 'forbidden',
+  )
+  const row = await enr.setCreditLimit(c.admin, { programId: null, termKind: 'regular', minCredits: 0, maxCredits: 24 })
+  assert.equal(row.maxCredits, 24)
+})
+
+test('the programme row overrides the institution row in the credit load', async () => {
+  const c = await campus()
+  const t = await term(c)
+  await declareProgram(academic(c.admin), { studentId: c.a.id, programId: c.programId })
+  await enr.setCreditLimit(c.admin, { programId: null, termKind: 'regular', minCredits: 12, maxCredits: 24 })
+  assert.equal((await enr.creditLoad(c.a, { termId: t.id })).maxCredits, 24)
+  await enr.setCreditLimit(c.admin, { programId: c.programId, termKind: 'regular', minCredits: 10, maxCredits: 20 })
+  const load = await enr.creditLoad(c.a, { termId: t.id })
+  assert.equal(load.maxCredits, 20)
+  assert.equal(load.minCredits, 10)
+})
+
+test('a credit load with no limit row has null limits', async () => {
+  const c = await campus()
+  const t = await term(c)
+  const load = await enr.creditLoad(c.a, { termId: t.id })
+  assert.equal(load.maxCredits, null)
+  assert.equal(load.minCredits, null)
+})
+
+test('a minimum above the maximum is refused', async () => {
+  const c = await campus()
+  await assert.rejects(
+    () => enr.setCreditLimit(c.admin, { programId: null, termKind: 'regular', minCredits: 10, maxCredits: 8 }),
+    (e: unknown) => errorCode(e) === 'invalid',
+  )
+})
+
+test("another institution's programme is 404", async () => {
+  const c = await campus()
+  const other = await campus()
+  await assert.rejects(
+    () => enr.setCreditLimit(c.admin, { programId: other.programId, termKind: 'regular', minCredits: 0, maxCredits: 24 }),
+    (e: unknown) => errorCode(e) === 'not_found',
+  )
+})
+
+test('a limit can be listed and deleted by an administrator only', async () => {
+  const c = await campus()
+  const row = await enr.setCreditLimit(c.admin, { programId: null, termKind: 'summer', minCredits: 0, maxCredits: 8 })
+  assert.equal((await enr.listCreditLimits(c.faculty)).length, 1)
+  await assert.rejects(() => enr.deleteCreditLimit(c.faculty, { id: row.id }), (e: unknown) => errorCode(e) === 'forbidden')
+  await enr.deleteCreditLimit(c.admin, { id: row.id })
+  assert.equal((await enr.listCreditLimits(c.admin)).length, 0)
 })
