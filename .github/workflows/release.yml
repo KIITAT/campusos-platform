@@ -147,7 +147,7 @@ jobs:
           node scripts/registry-sign.mjs verify dist/registry/registry.json
 
       - name: SBOM
-        uses: anchore/sbom-action@f8bdd1d8ac5e901a77a92f111440fdb1b593736b # v0.20.6
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: .
           format: cyclonedx-json
