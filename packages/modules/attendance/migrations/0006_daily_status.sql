@@ -3,10 +3,14 @@
 -- (late is present; absent and leave are not), so every reader that only knows
 -- present keeps working. A row with no status is read by its present flag.
 --
--- Rollback:
+-- Rollback (before redeploying code older than this change, drop the constraint
+-- or the whole column; older code writes present only, which the check rejects
+-- when status is left stale):
 --   ALTER TABLE attendance_daily_marks DROP CONSTRAINT attendance_daily_marks_status;
 --   ALTER TABLE attendance_daily_marks DROP COLUMN status;
 
+SET LOCAL lock_timeout = '5s';
+--> statement-breakpoint
 -- Pre-flight: the register exists (attendance 0005).
 DO $$
 BEGIN
@@ -16,4 +20,5 @@ BEGIN
 END $$;
 --> statement-breakpoint
 ALTER TABLE "attendance_daily_marks" ADD COLUMN "status" text;--> statement-breakpoint
-ALTER TABLE "attendance_daily_marks" ADD CONSTRAINT "attendance_daily_marks_status" CHECK (status is null or (status in ('present', 'late') and present) or (status in ('absent', 'leave') and not present));
+ALTER TABLE "attendance_daily_marks" ADD CONSTRAINT "attendance_daily_marks_status" CHECK (status is null or (status in ('present', 'late') and present) or (status in ('absent', 'leave') and not present)) NOT VALID;--> statement-breakpoint
+ALTER TABLE "attendance_daily_marks" VALIDATE CONSTRAINT "attendance_daily_marks_status";
