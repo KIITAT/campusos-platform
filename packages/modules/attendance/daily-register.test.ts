@@ -217,7 +217,7 @@ test('the page is a fixed grid of one row per student with a select and the load
   await markDay(ct(), grid([[ids.s3, 'late']]))
   const page = pages.find((p) => p.path === '/daily')!
   const data = (await page.load(ct() as never, new Request(`http://x/m/attendance/daily?sectionId=${ids.section}&onDate=${today()}`))) as Record<string, unknown>
-  const form = (page.sections(data) as { kind: string; path?: string; method?: string; fields: Record<string, unknown>[] }[]).find((s) => s.kind === 'form' && s.path === '/daily' && s.method !== 'GET')!
+  const form = (page.sections(data) as unknown as { kind: string; path?: string; method?: string; fields: Record<string, unknown>[] }[]).find((s) => s.kind === 'form' && s.path === '/daily' && s.method !== 'GET')!
   assert.equal(form.fields.some((f) => f.name === 'absent'), false)
   const g = form.fields.find((f) => f.name === 'marks') as { kind: string; fixed: boolean; value: string; columns: { name: string; kind?: string; readonly?: boolean; options?: { value: string; label: string }[] }[] }
   assert.equal(g.kind, 'lines')

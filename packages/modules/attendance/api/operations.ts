@@ -893,17 +893,17 @@ export async function attendanceSummaryWithin(
       left join users f on f.id = o.faculty_user_id
      where (${termId ?? null}::uuid is null or o.term_id = ${termId ?? null}::uuid)
      order by t.starts_on desc, c.code`)
-  // The section's daily register (P1-13a): a day held is a day marked; excused is an absent day under a whole-day excuse.
+  // The section's daily register (P1-13a): a day held is a day marked; excused is an absent day under a whole-day excuse, or a day marked on leave.
   const daily = await tx.execute(sql`
     select s.id as offering_id, 'Daily' as code, p.code || '-' || s.label as title,
            coalesce(ct.name, ct.email) as teacher,
            coalesce((select code from academic_terms where id = ${termId ?? null}::uuid), '') as term,
            count(*)::int as held,
            (count(*) filter (where d.present))::int as present,
-           (count(*) filter (where not d.present and exists (
+           (count(*) filter (where not d.present and (d.status = 'leave' or exists (
               select 1 from attendance_excuses e
                where e.student_id = d.student_id and e.revoked_at is null and e.offering_id is null
-                 and d.on_date between e.from_on and e.to_on)))::int as excused
+                 and d.on_date between e.from_on and e.to_on))))::int as excused
       from attendance_daily_marks d
       join academic_sections s on s.id = d.section_id
       join academic_programs p on p.id = s.program_id
