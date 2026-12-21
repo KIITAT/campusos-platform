@@ -4,6 +4,7 @@ import {
   teacherChoices,
   weekView,
   studentConsents,
+  studentOverview,
   studentProfile,
   degreeAudit,
   getTimetable,
@@ -17,9 +18,30 @@ import {
   listStudentPrograms,
   listWaivers,
   type Actor,
+  type StudentOverview,
 } from './api'
 import { promotionPage } from './promotion-page'
 import { CATEGORY_LABELS, STUDENT_CATEGORIES } from './schema'
+
+/** The student's identity and a link to each other module's page for them (see api/student-overview.ts). */
+function recordHeader(o: StudentOverview | null): PluginSection[] {
+  if (!o) return []
+  const h = o.header
+  return [
+    {
+      kind: 'figures',
+      title: h.name,
+      figures: [
+        { label: 'Roll number', value: h.rollNo ?? 'not recorded' },
+        { label: 'Registration number', value: h.registrationNo ?? 'not recorded' },
+        { label: 'Programme', value: h.programme ?? 'none declared' },
+        { label: 'Status', value: h.status ?? 'none declared' },
+        ...(h.classes.length ? [{ label: 'Class', value: h.classes.join(', ') }] : []),
+      ],
+    },
+    ...(o.links.length ? [{ kind: 'links' as const, title: 'Open this student in', links: o.links }] : []),
+  ]
+}
 
 const REGISTRAR = ['institution_admin', 'super_admin'] as const
 const EVERYONE = [
@@ -827,7 +849,10 @@ export const pages: PluginPage[] = [
       const passed = completions.filter((c) => c.passed)
       const profile = await studentProfile(a, studentId).catch(() => null)
       const consents = await studentConsents(a, studentId).catch(() => null)
+      // Null when the viewer may not read this student's profile: no header and no tabs, never a partial one.
+      const overview = await studentOverview(a, studentId).catch(() => null)
       return {
+        overview,
         studentId,
         mine: studentId === a.id,
         registrar,
@@ -904,6 +929,7 @@ export const pages: PluginPage[] = [
       }
     },
     sections: (data) => [
+      ...recordHeader(data.overview as StudentOverview | null),
       {
         kind: 'note',
         text: data.mine
