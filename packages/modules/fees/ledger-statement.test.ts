@@ -1,7 +1,8 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { like, sql } from 'drizzle-orm'
-import { authDb, institutions, users } from '@campusos/db'
+import { authDb, institutions, users, withTenant } from '@campusos/db'
+import * as wf from '@campusos/db/workflow'
 import * as academic from '@campusos/module-academic/api'
 import { setSingleOfficer } from '@campusos/module-finance/api'
 import { awardScholarship, chargeStudent, createFeeItem, createScholarship, grantWaiver, issueInvoices, recordPayment, refundPayment, studentLedger, type Actor } from './api'
@@ -187,6 +188,28 @@ test('a waiver is a credit and the balance still equals what is owed', async () 
   assert.equal(s.closingPaise, l.outstandingPaise)
   assert.equal(s.closingPaise, 3_000_000)
   assert.equal(s.reconciled, true)
+})
+
+test('a waiver waiting for approval is no row and no credit; once approved it is one row', async () => {
+  const c = await campus()
+  const item = await charge(c, 'Tuition', '45000')
+  await issueInvoices(c.admin, { termId: c.termId })
+  await withTenant(c.id, (tx) =>
+    wf.setRule(tx, c.id, c.admin, { docType: 'fee_waiver', minAmountPaise: 0, steps: [{ kind: 'role', approver: 'institution_admin', slaHours: null, escalateToRole: null }] }),
+  )
+  const input = { studentId: c.s1, feeItemId: item.id, amount: '5000', reason: 'merit concession' }
+  const asked = (await grantWaiver(c.admin, input)) as { requested?: true; requestId: string }
+  assert.equal(asked.requested, true)
+  const pending = await statement(c)
+  assert.deepEqual(pending.rows.map((r: { particulars: string }) => r.particulars), ['Fees charged'])
+  assert.equal(pending.closingPaise, 4_500_000)
+  assert.equal(pending.reconciled, true)
+  await withTenant(c.id, (tx) => wf.decide(tx, c.id, c.admin2, { requestId: asked.requestId, decision: 'approved' }))
+  await grantWaiver(c.admin, input)
+  const done = await statement(c)
+  assert.deepEqual(done.rows.map((r: { crPaise: number | null }) => r.crPaise), [null, 500_000])
+  assert.equal(done.closingPaise, 4_000_000)
+  assert.equal(done.reconciled, true)
 })
 
 test('a scholarship and a charge credit note are credits, and the books are still reproduced', async () => {
