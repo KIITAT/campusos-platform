@@ -77,7 +77,7 @@ const day = () => ({ sectionId: ids.section, onDate: today() })
 const grid = (rows: [string, string, string?][]) => ({ ...day(), marks: rows.map(([studentId, status, wasStatus]) => ({ studentId, status, ...(wasStatus === undefined ? {} : { wasStatus }) })) })
 /** What the browser posts, folded as the host does. */
 const posted = (rows: [string, string, string][]) =>
-  foldLines({ ...day(), ...Object.fromEntries(rows.flatMap(([id, s, w], i) => [[`marks.${i}.studentId`, id], [`marks.${i}.status`, s], [`marks.${i}.wasStatus`, w]])) })
+  foldLines({ ...day(), ...Object.fromEntries(rows.flatMap(([id, s, w], i) => [[`marks.${i}.studentId`, id], [`marks.${i}.status`, s], [`marks.${i}.wasStatus`, w || 'none']])) })
 
 // --- the schema ----------------------------------------------------------------------
 
@@ -116,9 +116,12 @@ test('the grid saves four states and keeps present consistent', async () => {
   assert.equal(r.present, 2)
 })
 
-test('a posted browser grid is saved, and a blank row stays unmarked', async () => {
+test('a posted browser grid is saved, and a row the host sent without its blank cell stays unmarked', async () => {
   await markDay(ct(), posted([[ids.s1, 'present', ''], [ids.s2, '', ''], [ids.s3, 'absent', ''], [ids.s4, '', '']]))
   assert.deepEqual(await stored(), { [ids.s1]: [true, 'present'], [ids.s3]: [false, 'absent'] })
+  // The host drops a blank select from the row: the status is missing, the loaded state says none.
+  await markDay(ct(), { ...day(), marks: [{ studentId: ids.s2, wasStatus: 'none' }, { studentId: ids.s4, status: 'late', wasStatus: 'none' }] })
+  assert.deepEqual(Object.keys(await stored()).sort(), [ids.s1, ids.s3, ids.s4].sort())
 })
 
 test('the old absent list keeps working and keeps a late or leave mark that is still consistent', async () => {
@@ -228,5 +231,5 @@ test('the page is a fixed grid of one row per student with a select and the load
   const rows = data[g.value] as Record<string, string>[]
   assert.equal(rows.length, 4)
   const row = (id: string) => rows.find((r) => r.studentId === id)!
-  assert.deepEqual([row(ids.s3).status, row(ids.s3).wasStatus, row(ids.s1).status, row(ids.s1).wasStatus], ['late', 'late', '', ''])
+  assert.deepEqual([row(ids.s3).status, row(ids.s3).wasStatus, row(ids.s1).status, row(ids.s1).wasStatus], ['late', 'late', '', 'none'])
 })
