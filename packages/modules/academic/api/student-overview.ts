@@ -1,9 +1,9 @@
 import { and, asc, desc, eq } from 'drizzle-orm'
-import { db, institutionModules, withTenant } from '@campusos/db'
-import { ADMIN, MEMBERS, OFFICE, TEACHING, canAccessStudent, type Role, type StudentPurpose } from '@campusos/module-framework'
+import { db, institutionModules, users, withTenant } from '@campusos/db'
+import { ADMIN, MEMBERS, OFFICE, STUDENT_PURPOSES, TEACHING, canAccessStudent, type Role, type StudentPurpose } from '@campusos/module-framework'
 import { programs, sectionMembers, sections, studentPrograms } from '../schema'
-import { requireReader, type Actor } from './operations'
-import { studentProfile } from './profiles'
+import { AcademicError, requireReader, type Actor } from './operations'
+import { studentProfile, type StudentProfile } from './profiles'
 
 /**
  * The header and tabs of a student's record. Identity is this module's own.
@@ -35,6 +35,10 @@ export const STUDENT_AREAS: readonly StudentArea[] = [
 ]
 
 export interface StudentOverview {
+  /** False when the viewer may not read the profile: the header is then the name alone. */
+  profile: boolean
+  /** False when the viewer may not read the academic record: programme, status and class are then unknown to them. */
+  record: boolean
   header: {
     name: string
     rollNo: string | null
@@ -47,14 +51,35 @@ export interface StudentOverview {
   links: { label: string; href: string }[]
 }
 
-export async function studentOverview(actor: Actor, studentId: string): Promise<StudentOverview> {
+/**
+ * `known` is the caller's own read of the profile (null when it was refused), so the page does not read it twice.
+ * Someone refused the profile but related to the student some other way (a subject lecturer, the accounts office)
+ * gets the name, which that same relation already shows them on a roster or a ledger, and the links their own
+ * purposes allow. Anyone else is refused.
+ */
+export async function studentOverview(actor: Actor, studentId: string, known?: StudentProfile | null): Promise<StudentOverview> {
   const tenant = requireReader(actor)
-  // Refuses (403 not_your_student, or 404 for another tenant's id) before anything is read.
-  const profile = await studentProfile(actor, studentId)
+  // Refuses with 404 for another tenant's id before anything else is read.
+  const profile =
+    known !== undefined
+      ? known
+      : await studentProfile(actor, studentId).catch((e: { code?: string }) => {
+          if (e?.code === 'not_your_student') return null
+          throw e
+        })
   const enabled = new Set(
     (await db.select({ id: institutionModules.moduleId }).from(institutionModules).where(and(eq(institutionModules.institutionId, tenant), eq(institutionModules.enabled, true)))).map((r) => r.id),
   )
   return withTenant(tenant, async (tx) => {
+    let name = profile?.name
+    if (!profile) {
+      let related = false
+      for (const p of STUDENT_PURPOSES) if ((related = await canAccessStudent(tx, actor, studentId, p))) break
+      if (!related) throw new AcademicError(403, 'not_your_student', 'you may not see this student’s record')
+      const [u] = await tx.select({ name: users.name, role: users.role }).from(users).where(eq(users.id, studentId))
+      if (!u || u.role !== 'student') throw new AcademicError(404, 'no_such_student', 'no such student')
+      name = u.name ?? ''
+    }
     const record = await canAccessStudent(tx, actor, studentId, 'academic_record')
     let programme: string | null = null
     let status: string | null = null
@@ -84,10 +109,15 @@ export async function studentOverview(actor: Actor, studentId: string): Promise<
     for (const a of STUDENT_AREAS) {
       if (!enabled.has(a.moduleId) || !a.roles.includes(actor.role as Role)) continue
       if (a.purpose && !(await canAccessStudent(tx, actor, studentId, a.purpose))) continue
-      links.push({ label: a.label, href: `${a.path}?studentId=${encodeURIComponent(studentId)}` })
+      // A student's own documents are listed without a studentId: with one, the list holds only
+      // student_academic files and the documents they must sign are left out.
+      const own = a.moduleId === 'documents' && actor.id === studentId
+      links.push({ label: a.label, href: own ? a.path : `${a.path}?studentId=${encodeURIComponent(studentId)}` })
     }
     return {
-      header: { name: profile.name, rollNo: profile.rollNo, registrationNo: profile.registrationNo, programme, status, classes },
+      profile: !!profile,
+      record,
+      header: { name: name ?? '', rollNo: profile?.rollNo ?? null, registrationNo: profile?.registrationNo ?? null, programme, status, classes },
       links,
     }
   })

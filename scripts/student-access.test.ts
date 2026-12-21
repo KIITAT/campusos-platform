@@ -22,6 +22,7 @@ import * as attendance from '../packages/modules/attendance/api/index'
 import * as mentoring from '../packages/modules/mentoring/api/index'
 import * as skills from '../packages/modules/skills/api/index'
 import * as fees from '../packages/modules/fees/api/index'
+import * as documents from '../packages/modules/documents/api/index'
 import * as enrollment from '../packages/modules/enrollment/api/index'
 
 type Who = 'admin' | 'accounts' | 'hodA' | 'hodB' | 'classTeacher' | 'lecturer' | 'mentor' | 'stranger' | 'student' | 'other'
@@ -165,6 +166,12 @@ test('fee ledger: another department’s HoD, a mentor and a lecturer are refuse
   for (const who of ['hodB', 'mentor', 'lecturer', 'classTeacher', 'stranger', 'other'] as Who[]) await refused(`ledger as ${who}`, read(who))
   for (const who of ['accounts', 'hodA', 'admin', 'student'] as Who[]) await admitted(`ledger as ${who}`, read(who))
   await admitted('ledger as a verified guardian', read('other', { role: 'parent', viewerOf: [S()] }))
+}))
+
+test('documents of one student (the student record\'s Documents tab): the record purpose, and a refusal looks like an empty shelf', () => quietly(async () => {
+  const page = { limit: 10 } as never
+  for (const who of ['stranger', 'hodB', 'accounts'] as Who[]) await assert.rejects(documents.listDocuments(as(who), page, S()), (e: { status?: number }) => e?.status === 404, `documents as ${who}`)
+  for (const who of ['lecturer', 'classTeacher', 'hodA', 'admin', 'student'] as Who[]) await documents.listDocuments(as(who), page, S())
 }))
 
 test('a relation in one institution is no relation in another (RLS on the views)', async () => {
