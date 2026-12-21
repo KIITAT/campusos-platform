@@ -91,6 +91,8 @@ jobs:
       - run: node --import ./packages/db/node_modules/tsx/dist/loader.mjs --test scripts/route-matrix.test.ts
       - run: node --import ./packages/db/node_modules/tsx/dist/loader.mjs --test scripts/module-reference.test.ts
       - run: node --import ./packages/db/node_modules/tsx/dist/loader.mjs --test scripts/student-access.test.ts
+      - run: node --import ./packages/db/node_modules/tsx/dist/loader.mjs --test scripts/student-360-links.test.ts
+      # Admission never depends on APAAR (FUNC-09, P1-12a, NEW-118).
       - run: node --test scripts/apaar-isolation.test.mjs
       - run: node --import ./packages/db/node_modules/tsx/dist/loader.mjs --test scripts/admission-apaar.test.ts
       - run: node --import ./packages/db/node_modules/tsx/dist/loader.mjs --test scripts/staging-anonymise.test.ts

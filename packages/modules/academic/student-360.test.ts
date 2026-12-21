@@ -4,7 +4,10 @@ import { like } from 'drizzle-orm'
 import { authDb, institutionModules, institutions, users } from '@campusos/db'
 import {
   addSectionMember,
+  createCourse,
   createDepartment,
+  createOffering,
+  createTerm,
   createProgram,
   createSection,
   declareProgram,
@@ -37,9 +40,10 @@ async function campus(on: string[]) {
       { email: `ot@${tag}.test`, institutionId: id, role: 'faculty', name: 'Unrelated Teacher' },
       { email: `s@${tag}.test`, institutionId: id, role: 'student', name: 'Asha Rao' },
       { email: `acc@${tag}.test`, institutionId: id, role: 'accounts_staff', name: 'Accounts' },
+      { email: `lec@${tag}.test`, institutionId: id, role: 'faculty', name: 'Subject Lecturer' },
     ])
     .returning({ id: users.id })
-  const [adm, ct, ot, st, acc] = people.map((p) => p.id) as [string, string, string, string, string]
+  const [adm, ct, ot, st, acc, lec] = people.map((p) => p.id) as [string, string, string, string, string, string]
   const admin: Actor = { id: adm, role: 'institution_admin', institutionId: id }
   const dept = await createDepartment(admin, { code: 'CSE', name: 'Computing' })
   const program = await createProgram(admin, { departmentId: dept.id, code: 'BTCS', name: 'B.Tech Computing', level: 'undergraduate', durationTerms: 8 })
@@ -47,12 +51,17 @@ async function campus(on: string[]) {
   await addSectionMember(admin, { sectionId: section.id, userId: st })
   await declareProgram(admin, { studentId: st, programId: program.id, isPrimary: true })
   await setStudentProfile(admin, { studentId: st, rollNo: 'CS25001', registrationNo: 'REG-9' })
+  const day = (d: number) => new Date(Date.now() + d * 864e5).toISOString().slice(0, 10)
+  const term = await createTerm(admin, { code: 't1', name: 'Now', startsOn: day(-30), endsOn: day(90) })
+  const course = await createCourse(admin, { departmentId: dept.id, code: 'cs101', title: 'Programming', credits: 4 })
+  await createOffering(admin, { termId: term.id, courseId: course.id, sectionId: section.id, facultyUserId: lec })
   await setClassTeacher(admin, { sectionId: section.id, email: `ct@${tag}.test` })
   return {
     id,
     student: st,
     admin,
     classTeacher: { id: ct, role: 'faculty', institutionId: id } as Actor,
+    lecturer: { id: lec, role: 'faculty', institutionId: id } as Actor,
     stranger: { id: ot, role: 'faculty', institutionId: id } as Actor,
     self: { id: st, role: 'student', institutionId: id } as Actor,
     accounts: { id: acc, role: 'accounts_staff', institutionId: id } as Actor,
@@ -108,8 +117,43 @@ test('a student sees their own header and only the tabs their role may open', as
 test('someone with no relation to the student is refused, and so is a cross-tenant id', async () => {
   const c = await campus(ALL)
   await assert.rejects(studentOverview(c.stranger, c.student), (e: { code?: string }) => e.code === 'not_your_student')
-  await assert.rejects(studentOverview(c.accounts, c.student))
   const other = await campus(ALL)
   await assert.rejects(studentOverview(c.admin, other.student))
   await assert.rejects(studentOverview(other.admin, c.student))
+})
+
+test('a subject lecturer gets the name and the links their own relation allows, and nothing of the profile', async () => {
+  const c = await campus(ALL)
+  const o = await studentOverview(c.lecturer, c.student)
+  assert.equal(o.profile, false)
+  assert.equal(o.header.name, 'Asha Rao')
+  assert.equal(o.header.rollNo, null)
+  assert.equal(o.header.registrationNo, null)
+  assert.deepEqual(labels(o), ['Marks', 'Skills', 'Documents'])
+})
+
+test('the accounts office gets the name and the fee link only', async () => {
+  const c = await campus(ALL)
+  const o = await studentOverview(c.accounts, c.student)
+  assert.equal(o.profile, false)
+  assert.equal(o.record, false)
+  assert.deepEqual(labels(o), ['Fees'])
+})
+
+test('without the academic record the overview says so, instead of reporting nothing declared', async () => {
+  const c = await campus(ALL)
+  assert.equal((await studentOverview(c.admin, c.student)).record, true)
+  const o = await studentOverview(c.accounts, c.student)
+  assert.equal(o.record, false)
+  assert.equal(o.header.programme, null)
+  assert.deepEqual(o.header.classes, [])
+  // A report-only host lets the profile through but the record is still not theirs.
+  const ro = await studentOverview({ ...c.stranger, authzReportOnly: true } as Actor, c.student)
+  assert.equal(ro.record, false)
+})
+
+test('a student reaches their own documents without a studentId, so signer documents show', async () => {
+  const c = await campus(ALL)
+  assert.equal((await studentOverview(c.self, c.student)).links.find((l) => l.label === 'Documents')!.href, '/m/documents')
+  assert.equal((await studentOverview(c.admin, c.student)).links.find((l) => l.label === 'Documents')!.href, `/m/documents?studentId=${encodeURIComponent(c.student)}`)
 })
