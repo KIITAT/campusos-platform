@@ -182,11 +182,16 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   // examinations
   exam_backlog_bookings: 'export',
   exam_eligibility_waivers: 'export',
+  exam_co_exams: 'exclude',
+  exam_co_po: 'exclude',
+  exam_course_outcomes: 'exclude',
   exam_enrolments: 'export',
   exam_mark_requests: 'export',
   exam_marks: 'export',
   exam_marks_history: 'export',
   exam_question_papers: 'export',
+  exam_obe_settings: 'exclude',
+  exam_programme_outcomes: 'exclude',
   exam_report_card_entries: 'export',
   // Issued report cards (P1-13b.3): the pupil's own version metadata and printable payload; erasure empties the payload.
   exam_report_card_versions: 'export',
