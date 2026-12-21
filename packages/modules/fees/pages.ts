@@ -17,8 +17,8 @@ import {
   cancellableCharges,
   chargePage,
   reconciliation,
-  feeLedgerStatement,
   studentLedger,
+  studentLedgerWithStatement,
   type Actor,
   qrSection,
   upiFor,
@@ -41,6 +41,8 @@ import { correctionPages, creditNotesSection } from './correction-pages'
 
 const OFFICE = ['institution_admin', 'super_admin', 'accounts_staff'] as const
 const ADMIN = ['institution_admin', 'super_admin'] as const
+/** The most rows a table shows (the framework's cap): a running balance must not be cut mid-way. */
+const STATEMENT_ROWS = 500
 
 /** The term being looked at: asked for, else the current one, else the last. */
 async function termFor(actor: Actor, req: Request) {
@@ -372,12 +374,15 @@ export const pages: PluginPage[] = [
       const { term } = await termFor(a, req)
       if (!term) return { lines: [], payments: [], pending: [], charges: [], statement: [], statementFooter: null }
 
-      const l = await studentLedger(a, studentId, term.id)
-      const st = await feeLedgerStatement(a, studentId, term.id)
+      const { ledger: l, statement: st } = await studentLedgerWithStatement(a, studentId, term.id)
+      // More rows than the table can show: say so, and draw no footer that claims to total a cut list.
+      const cut = st.rows.length > STATEMENT_ROWS
       return {
         // Drawn only when it reproduces the books' balance; the tables below stand on their own.
         statement: st.reconciled ? st.rows : [],
-        statementFooter: st.reconciled ? st.footer : null,
+        statementFooter: st.reconciled && !cut ? st.footer : null,
+        statementCut: st.reconciled && cut ? st.rows.length : 0,
+        statementClosing: st.reconciled && cut ? st.footer?.balance : '',
         statementOff: !st.reconciled,
         who: l.studentName ?? l.studentEmail,
         termCode: l.termCode,
@@ -486,6 +491,9 @@ export const pages: PluginPage[] = [
             },
           ]
         : []),
+      ...(Number(data.statementCut) > 0
+        ? [{ kind: 'note' as const, tone: 'warn' as const, text: `This term has ${data.statementCut} entries and the table lists the first ${STATEMENT_ROWS}, so no totals are drawn under it. The balance after every entry is ${data.statementClosing}.` }]
+        : []),
       ...(data.statementOff
         ? [{ kind: 'note' as const, tone: 'warn' as const, text: 'The statement could not be matched to the books just now, so it is not shown. The tables below are unaffected.' }]
         : []),
@@ -494,6 +502,7 @@ export const pages: PluginPage[] = [
         title: 'Statement',
         note: 'Every entry in date order. Dr is owed by the student, Cr is paid or credited; the balance reads Dr when money is owed and Cr when the student is in credit.',
         rows: 'statement',
+        pageSize: STATEMENT_ROWS,
         fixedOrder: true,
         footer: 'statementFooter',
         empty: 'No entries for this term.',

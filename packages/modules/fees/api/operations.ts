@@ -39,6 +39,7 @@ import {
   type DuesReport,
   type StudentLedger,
 } from './schemas'
+import { statementFromRow, statementSql } from './ledger-statement'
 import { overdueSql, postedOf, postedSql, receivableReport } from './books'
 import { postInvoice, postPayment, postRefund, postWaiverChange } from './posting'
 import { notEnrolled, priceListSql, termRoster } from './enrolment'
@@ -1260,14 +1261,20 @@ async function chargeCreditNotesOf(tx: Tx, studentId: string, termId: string) {
   return rows.map((r) => ({ id: r.id, chargeLabel: r.label, amountPaise: r.amountPaise, issuedAt: r.issuedAt.toISOString() }))
 }
 
-export async function studentLedger(
-  actor: Actor,
-  studentId: string,
-  termId: string,
-): Promise<StudentLedger> {
+export async function studentLedger(actor: Actor, studentId: string, termId: string): Promise<StudentLedger> {
+  return (await readLedger(actor, studentId, termId, false)).ledger
+}
+
+/** The ledger and its statement from one statement's snapshot, so the page figures and the closing balance agree. */
+export async function studentLedgerWithStatement(actor: Actor, studentId: string, termId: string) {
+  const r = await readLedger(actor, studentId, termId, true)
+  return { ledger: r.ledger, statement: r.statement! }
+}
+
+async function readLedger(actor: Actor, studentId: string, termId: string, withStatement: boolean) {
   const tenant = tenantOf(actor)
 
-  return withTenant(tenant, async (tx): Promise<StudentLedger> => {
+  return withTenant(tenant, async (tx) => {
     // The student, a verified guardian, the accounts office, and the HoD of the
     // student's department only (SEC-07).
     await assertCanAccessStudent(tx, actor, studentId, 'fee_ledger')
@@ -1291,15 +1298,18 @@ export async function studentLedger(
       .orderBy(asc(feePayments.receivedAt))
     const invoice = await invoiceFor(tx, studentId, termId)
 
-    const [row] = (await tx.execute(sql`select * from (${postedSql({ termId, studentId })}) p`)).rows
-    const p = postedOf(row as Record<string, unknown> | undefined)
+    const tz = withStatement ? (await settingsWithin(tx, tenant)).timeZone : ''
+    const [row] = (
+      await tx.execute(withStatement ? statementSql(tz, studentId, termId) : sql`select * from (${postedSql({ termId, studentId })}) p`)
+    ).rows as Record<string, unknown>[]
+    const p = postedOf(withStatement && row?.invoiced_paise == null ? undefined : row)
     const listed = charges.reduce((n, c) => n + c.chargedPaise, 0)
     const unposted = charges.reduce((n, c) => n + Math.max(0, (c.waivedPaise ?? 0) - (c.postedPaise ?? 0)), 0)
     const payablePaise = p.invoicedPaise - p.waivedPaise - p.creditedPaise
     const today = await localToday(tx, tenant)
     const [od] = (await tx.execute(overdueSql(termId, studentId, today))).rows as { overdue_paise: string | number }[]
 
-    return {
+    const ledger: StudentLedger = {
       studentId,
       studentName: student.name,
       studentEmail: student.email,
@@ -1339,6 +1349,7 @@ export async function studentLedger(
       invoicedAt: invoice?.issuedAt.toISOString() ?? null,
       creditNotes: await chargeCreditNotesOf(tx, studentId, termId),
     }
+    return { ledger, statement: withStatement ? statementFromRow(row) : null }
   })
 }
 
