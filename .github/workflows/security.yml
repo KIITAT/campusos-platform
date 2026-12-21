@@ -14,7 +14,7 @@ permissions:
 jobs:
   # Every commit in the history, not only the last one (OPS-02).
   secrets:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -27,7 +27,7 @@ jobs:
           git /repo --no-banner --redact --exit-code 1
 
   sast:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -39,7 +39,7 @@ jobs:
           semgrep scan --config p/default --severity ERROR --error --metrics off
 
   codeql:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 25
     permissions:
       contents: read
@@ -59,7 +59,7 @@ jobs:
   # New or changed dependencies with a known high-severity advisory fail the pull request.
   dependency-review:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
