@@ -41,12 +41,6 @@ after(async () => {
 })
 
 const code = (e: unknown) => (e as { code?: string }).code
-const chain = (e: unknown) => {
-  let t = ''
-  for (let x: unknown = e; x instanceof Error; x = (x as { cause?: unknown }).cause) t += x.message + '\n'
-  return t
-}
-
 interface World {
   id: string
   adm: Actor
@@ -259,4 +253,19 @@ test('mapping waits behind publishing the same exam', async () => {
   await barrier
   await publish
   assert.equal(await map, 'obe_mapping_frozen')
+})
+
+test('thresholds belong to the administrator and must rise', async () => {
+  const w = await world()
+  await assert.rejects(saveObeSettings(w.fac, { targetPercent: 60, level1: 50, level2: 60, level3: 70 }), (e) => code(e) === 'forbidden')
+  await assert.rejects(saveObeSettings(w.adm, { targetPercent: 60, level1: 60, level2: 50, level3: 70 }))
+  const { courseId, offeringId } = await w.newCourse('S1')
+  const co = await saveCourseOutcome(w.adm, { courseId, code: 'CO1', statement: 'Explain the basics' })
+  const a = await exam(w, offeringId, 'A', 100, [95, 95, 95, 95, 95, 95, 95, 40, 40, 40])
+  await mapExam(w.adm, { examId: a.id, coIds: [co.id] })
+  await enter(w, a)
+  await publishExam(w.fac, { examId: a.id })
+  assert.equal((await offeringAttainment(w.adm, offeringId)).outcomes[0]!.level, 3)
+  await saveObeSettings(w.adm, { targetPercent: 96, level1: 50, level2: 60, level3: 70 })
+  assert.equal((await offeringAttainment(w.adm, offeringId)).outcomes[0]!.level, 0)
 })

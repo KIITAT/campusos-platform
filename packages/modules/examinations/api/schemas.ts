@@ -231,3 +231,30 @@ export const transcriptSchema = z
 
 export type Transcript = z.infer<typeof transcriptSchema>
 export type Grade = z.infer<typeof gradeSchema>
+
+// --- outcome-based education (P3-02b, decisions 2176 to 2179) -------------------
+
+const statement = z.string().trim().min(5).max(500)
+
+export const saveCourseOutcomeSchema = z
+  .object({ id: uuid.optional(), courseId: uuid, code: z.string().regex(/^CO[1-9][0-9]?$/), statement })
+  .meta({ id: 'ExamSaveCourseOutcome' })
+export const saveProgrammeOutcomeSchema = z
+  .object({ id: uuid.optional(), programId: uuid, code: z.string().regex(/^(PO|PSO)[1-9][0-9]?$/), statement })
+  .meta({ id: 'ExamSaveProgrammeOutcome' })
+export const deleteOutcomeSchema = z.object({ id: uuid }).meta({ id: 'ExamDeleteOutcome' })
+export const setCoPoSchema = z
+  .object({ coId: uuid, poId: uuid, strength: z.union([z.literal(1), z.literal(2), z.literal(3), z.null()]) })
+  .meta({ id: 'ExamSetCoPo' })
+export const mapExamSchema = z
+  .object({ examId: uuid, coIds: z.array(uuid).max(99) })
+  .meta({ id: 'ExamMapExam' })
+export const saveObeSettingsSchema = z
+  .object({
+    targetPercent: z.coerce.number().gt(0).max(100),
+    level1: z.coerce.number().gt(0).max(100),
+    level2: z.coerce.number().gt(0).max(100),
+    level3: z.coerce.number().gt(0).max(100),
+  })
+  .refine((s) => s.level1 < s.level2 && s.level2 < s.level3, { message: 'levels must rise: level 1 < level 2 < level 3' })
+  .meta({ id: 'ExamSaveObeSettings' })

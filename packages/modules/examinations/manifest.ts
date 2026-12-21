@@ -30,6 +30,7 @@ export const manifest: ModuleManifest = {
     { label: 'My performance', href: '/m/examinations/performance', roles: ['student'] },
     { label: 'School report cards', href: '/m/examinations/report-cards', roles: ['super_admin', 'institution_admin', 'hod', 'faculty'] },
     { label: 'School report cards', href: '/m/examinations/my-report-cards', roles: ['student', 'parent'] },
+    { label: 'Learning outcomes', href: '/m/examinations/outcomes', roles: ['super_admin', 'institution_admin', 'hod', 'faculty'] },
     { label: 'Grade scales', href: '/m/examinations/scales', roles: ['super_admin', 'institution_admin'] },
   ],
 
