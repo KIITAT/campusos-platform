@@ -106,6 +106,7 @@ const NEW_FILES = new Set([
   'fees/0015_charge_credit_source_ref.sql',
   'hostel/0005_warden_portal.sql',
   'hostel/0007_maintenance_tickets.sql',
+  'attendance/0006_daily_status.sql',
 ])
 const NEW_CORE_FROM = 5
 
@@ -429,6 +430,15 @@ test('academic 0011 and attendance 0005 apply as an upgrade: the school level, t
         (select relrowsecurity from pg_class where oid = to_regclass('public.attendance_daily_marks')) as rls,
         (select count(*)::int from pg_policy where polrelid = to_regclass('public.attendance_daily_marks')) as policies`)
     assert.deepEqual(rows[0], { school: 1, house: 1, rls: true, policies: 1 })
+  })
+})
+
+test('attendance 0006 adds the register status beside present, and refuses a state that contradicts it (KAN-22)', { skip: !url && 'MIGRATION_DATABASE_URL is not set' }, async () => {
+  await withClient(at(DB), async (c) => {
+    const col = await c.query("select is_nullable from information_schema.columns where table_name = 'attendance_daily_marks' and column_name = 'status'")
+    assert.deepEqual(col.rows, [{ is_nullable: 'YES' }])
+    const ok = await c.query("select count(*)::int as n from pg_constraint where conname = 'attendance_daily_marks_status'")
+    assert.equal(ok.rows[0].n, 1)
   })
 })
 
