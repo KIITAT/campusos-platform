@@ -33,14 +33,16 @@ export const DAY_STATES = ['present', 'absent', 'late', 'leave'] as const
 type State = (typeof DAY_STATES)[number]
 const isPresent = (s: State) => s === 'present' || s === 'late'
 const state = z.enum(['', ...DAY_STATES])
+/** The host leaves a blank cell out of a posted row, so a state not marked yet is spelled `none` in the loaded column and a blank select reads as ''. */
+const loaded = z.enum(['', 'none', ...DAY_STATES]).transform((v) => (v === 'none' ? '' : v))
 
 /** One row of the grid. A blank state is "not marked yet": only allowed where the row was blank when loaded. */
 const gridRow = z
   .object({
     studentId: z.string().min(1),
-    status: state,
+    status: state.default(''),
     /** What the grid showed when it was loaded; posted by the browser form, so a save can tell what this tab changed. */
-    wasStatus: state.optional(),
+    wasStatus: loaded.optional(),
   })
   .refine((r) => r.status !== '' || r.wasStatus === '', { path: ['status'], message: 'choose a state for this student' })
 
