@@ -7,6 +7,8 @@ const name = z.string().min(1).max(200).trim()
 
 /** Two decimals, because that is what the numeric columns hold. */
 const marks = z.coerce.number().min(0).max(10_000).multipleOf(0.01)
+/** A blank or whitespace-only cell is no mark; z.coerce.number would make it a false zero. */
+const cell = <T extends z.ZodType>(t: T) => z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? null : v), t)
 
 export const createExamSchema = z
   .object({
@@ -37,9 +39,12 @@ export const createExamSchema = z
 export const markEntrySchema = z
   .object({
     studentId: z.string().min(1),
-    // A blank cell is no mark; z.coerce.number would make it a false zero.
-    obtained: z.preprocess((v) => (v === '' ? null : v), marks.nullish()),
+    obtained: cell(marks.nullish()),
     absent: z.preprocess(ticked, z.boolean()).default(false),
+    // What the grid showed when it was loaded (hidden columns). Present only
+    // from the browser form; a JSON caller that omits them overwrites as before.
+    wasObtained: cell(marks.nullish()),
+    wasAbsent: z.preprocess(ticked, z.boolean()).optional(),
   })
   .refine((m) => !(m.absent && m.obtained !== null && m.obtained !== undefined), {
     message: 'an absent student cannot also have a score',

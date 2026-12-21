@@ -14,7 +14,7 @@ import { pages } from './pages'
 
 const SLUG = 'marks-form-test'
 let inst: string
-const ids = { offering: '', other: '', s1: '', s2: '', fac: '', fac2: '', adm: '' }
+const ids = { prog: '', term: '', course: '', offering: '', other: '', s1: '', s2: '', fac: '', fac2: '', adm: '' }
 const A = (id: string, role: Actor['role']): Actor => ({ id, email: `${role}@mf.test`, role, institutionId: inst })
 const fac = () => A(ids.fac, 'faculty')
 
@@ -40,6 +40,7 @@ before(async () => {
   const section = await academic.createSection(st, { programId: prog.id, label: 'a', admissionYear: 2026 })
   await academic.addSectionMember(st, { sectionId: section.id, userId: ids.s1 })
   await academic.addSectionMember(st, { sectionId: section.id, userId: ids.s2 })
+  ;[ids.prog, ids.term, ids.course] = [prog.id, term.id, course.id]
   ids.offering = (await academic.createOffering(st, { termId: term.id, courseId: course.id, sectionId: section.id, facultyUserId: ids.fac })).id
 })
 
@@ -64,6 +65,11 @@ test('a blank score is no mark, not a zero', () => {
   assert.equal(markEntrySchema.parse({ studentId: 's', obtained: '0' }).obtained, 0)
   assert.equal(markEntrySchema.parse({ studentId: 's' }).obtained, undefined)
   assert.equal(markEntrySchema.parse({ studentId: 's', obtained: null }).obtained, null)
+})
+
+test('a whitespace-only score is no mark, not a zero', () => {
+  assert.equal(markEntrySchema.parse({ studentId: 's', obtained: ' ' }).obtained, null)
+  assert.equal(markEntrySchema.parse({ studentId: 's', obtained: ' 7 ' }).obtained, 7)
 })
 
 test('an unticked checkbox posts "false" and means not absent', () => {
@@ -123,8 +129,9 @@ test('the sheet offers a marks grid, one fixed row per student, while the exam i
   const grid = form.fields.find((f) => f.name === 'marks') as { kind: string; fixed: boolean; value: string; columns: { name: string; kind?: string }[] }
   assert.equal(grid.kind, 'lines')
   assert.equal(grid.fixed, true)
-  assert.deepEqual(grid.columns.map((c) => c.name), ['studentId', 'studentName', 'obtained', 'absent'])
-  assert.equal(grid.columns[0]!.kind, 'hidden')
+  assert.deepEqual(grid.columns.map((c) => c.name), ['studentId', 'wasObtained', 'wasAbsent', 'studentName', 'obtained', 'absent'])
+  assert.equal((grid.columns.find((c) => c.name === 'obtained') as { step?: string }).step, '0.01')
+  assert.deepEqual(grid.columns.slice(0, 3).map((c) => c.kind), ['hidden', 'hidden', 'hidden'])
   const rows = data[grid.value] as Record<string, string>[]
   assert.deepEqual(rows.map((r) => r.studentName).sort(), ['One Student', 'Two Student'])
   assert.ok(rows.every((r) => r.studentId))
@@ -148,4 +155,64 @@ test('no grid without an exam chosen, and none for a lecturer who does not own t
   assert.equal(entryForm((await sectionsFor(fac(), '')).sections), undefined)
   await assert.rejects(() => sheet(A(ids.fac2, 'faculty'), e.id), (err: unknown) => (err as { code: string }).code === 'not_your_offering')
   await assert.rejects(() => sectionsFor(A(ids.fac2, 'faculty'), e.id))
+})
+
+// --- review findings: stale tabs, refusals, an empty roster --------------------
+
+const row = (i: number, studentId: string, obtained: string, absent: string, wasObtained: string, wasAbsent: string) => ({
+  [`marks.${i}.studentId`]: studentId,
+  [`marks.${i}.obtained`]: obtained,
+  [`marks.${i}.absent`]: absent,
+  [`marks.${i}.wasObtained`]: wasObtained,
+  [`marks.${i}.wasAbsent`]: wasAbsent,
+})
+const stored = (examId: string) => withTenant(inst, (tx) => tx.select().from(examMarks).where(eq(examMarks.examId, examId)))
+
+test('two tabs: a stale tab that did not touch a row leaves what the other tab saved', async () => {
+  const e = await mkExam()
+  // Both tabs loaded the sheet with every mark blank. Tab B saves one mark for s1.
+  await enterMarks(fac(), foldLines({ examId: e.id, ...row(0, ids.s1, '30', 'false', '', 'false') }))
+  const before = (await stored(e.id)).find((r) => r.studentId === ids.s1)!
+  // Tab A, stale, posts both rows: s1 untouched (still blank), s2 newly marked.
+  await enterMarks(fac(), foldLines({ examId: e.id, ...row(0, ids.s1, '', 'false', '', 'false'), ...row(1, ids.s2, '20', 'false', '', 'false') }))
+  const rows = await stored(e.id)
+  const s1 = rows.find((r) => r.studentId === ids.s1)!
+  assert.equal(Number(s1.obtained), 30, 'the other tab\'s mark survives')
+  assert.equal(s1.enteredAt.getTime(), before.enteredAt.getTime(), 'an untouched row is not re-stamped')
+  assert.equal(Number(rows.find((r) => r.studentId === ids.s2)!.obtained), 20)
+})
+
+test('two tabs: changing a row someone else changed is a 409', async () => {
+  const e = await mkExam()
+  await enterMarks(fac(), foldLines({ examId: e.id, ...row(0, ids.s1, '30', 'false', '', 'false') }))
+  await assert.rejects(
+    () => enterMarks(fac(), foldLines({ examId: e.id, ...row(0, ids.s1, '40', 'false', '', 'false') })),
+    (err: unknown) => (err as { status: number }).status === 409 && (err as { code: string }).code === 'stale_marks',
+  )
+  assert.equal(Number((await stored(e.id)).find((r) => r.studentId === ids.s1)!.obtained), 30)
+})
+
+test('a form row above the maximum is a field issue on that row; the API keeps above_max', async () => {
+  const e = await mkExam()
+  const form = foldLines({ examId: e.id, ...row(0, ids.s1, '5', 'false', '', 'false'), ...row(1, ids.s2, '51', 'false', '', 'false') })
+  await assert.rejects(
+    () => enterMarks(fac(), form),
+    (err: unknown) => {
+      const x = err as { name: string; issues: { path: unknown[]; code: string }[] }
+      return x.name === 'ZodError' && JSON.stringify(x.issues.map((i) => i.path)) === '[["marks",1,"obtained"]]' && x.issues[0]!.code === 'too_big'
+    },
+  )
+  await assert.rejects(
+    () => enterMarks(fac(), { examId: e.id, marks: [{ studentId: ids.s1, obtained: 51 }] }),
+    (err: unknown) => (err as { code: string }).code === 'above_max',
+  )
+})
+
+test('no grid for an offering with an empty roster', async () => {
+  const st = A(ids.adm, 'institution_admin')
+  const empty = await academic.createSection(st, { programId: ids.prog, label: 'empty', admissionYear: 2026 })
+  const off = await academic.createOffering(st, { termId: ids.term, courseId: ids.course, sectionId: empty.id, facultyUserId: ids.fac })
+  const e = await createExam(fac(), { offeringId: off.id, name: 'Quiz', kind: 'quiz', maxMarks: 10, weightPercent: 5 })
+  const data = (await page.load(fac() as never, new Request(`http://x/m/examinations?offeringId=${off.id}&examId=${e.id}`))) as Record<string, unknown>
+  assert.equal(entryForm(page.sections(data) as { kind: string; path?: string }[]), undefined)
 })
