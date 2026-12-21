@@ -70,6 +70,9 @@ export const pages: PluginPage[] = [
           studentName: r.name ?? r.email,
           obtained: r.obtained === null ? '' : String(r.obtained),
           absent: String(r.absent ?? false),
+          // The loaded values, posted back so a save can tell what this tab changed.
+          wasObtained: r.obtained === null ? '' : String(r.obtained),
+          wasAbsent: String(r.absent ?? false),
         })),
         maxMarks: marks?.exam.maxMarks ?? 0,
         examName: marks?.exam.name ?? null,
@@ -169,7 +172,7 @@ export const pages: PluginPage[] = [
                 { key: 'needsRecompute', label: 'Needs re-finalisation', kind: 'bool' as const },
               ],
             },
-            ...(data.locked
+            ...(data.locked || (data.marksRows as unknown[]).length === 0
               ? []
               : [
                   {
@@ -191,8 +194,10 @@ export const pages: PluginPage[] = [
                         value: 'marksRows',
                         columns: [
                           { name: 'studentId', label: 'Student id', kind: 'hidden' as const },
+                          { name: 'wasObtained', label: 'Loaded marks', kind: 'hidden' as const },
+                          { name: 'wasAbsent', label: 'Loaded absent', kind: 'hidden' as const },
                           { name: 'studentName', label: 'Student', readonly: true },
-                          { name: 'obtained', label: `Marks (out of ${String(data.maxMarks)})`, kind: 'number' as const, step: 'any', optional: true },
+                          { name: 'obtained', label: `Marks (out of ${String(data.maxMarks)})`, kind: 'number' as const, step: '0.01', optional: true },
                           { name: 'absent', label: 'Absent', kind: 'checkbox' as const, optional: true },
                         ],
                       },
