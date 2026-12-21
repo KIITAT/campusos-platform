@@ -25,7 +25,7 @@ import { CATEGORY_LABELS, STUDENT_CATEGORIES } from './schema'
 
 /** The student's identity and a link to each other module's page for them (see api/student-overview.ts). */
 function recordHeader(o: StudentOverview | null): PluginSection[] {
-  if (!o) return []
+  if (!o?.header) return []
   const h = o.header
   return [
     {
