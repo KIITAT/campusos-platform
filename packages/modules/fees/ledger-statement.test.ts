@@ -244,3 +244,79 @@ test('the page carries the statement above the charges, in the fixed money colum
   assert.equal(tables[0]!.columns[2]!.kind, 'money')
   assert.equal(tables[1]!.title, 'Charges')
 })
+
+/** Date an invoice's issues, and optionally a waiver's creation, as the owner (the amend guards forbid it otherwise). */
+const dated = (c: Campus, issues: string[], waiverAt?: string) =>
+  authDb.transaction(async (tx) => {
+    await tx.execute(sql`set local session_replication_role = replica`)
+    await tx.execute(sql`update fee_invoices set versions_issued_at = ${sql.raw(`ARRAY[${issues.map((d) => `'${d}'::timestamptz`).join(',')}]`)}, issued_at = ${issues[0]}::timestamptz where student_id = ${c.s1}`)
+    if (waiverAt) await tx.execute(sql`update fee_waivers set created_at = ${waiverAt}::timestamptz where student_id = ${c.s1}`)
+  })
+
+test('a supplementary issue is its own debit on its own day, not folded into the first one', async () => {
+  const c = await campus()
+  await charge(c, 'Tuition', '45000')
+  await issueInvoices(c.admin, { termId: c.termId })
+  const p = await pay(c, '45000')
+  await redate(p.id, '2026-01-20T06:30:00Z')
+  await chargeStudent(c.clerk, { studentId: c.s1, termId: c.termId, label: 'Lab fee', amount: '2000' })
+  await issueInvoices(c.admin, { termId: c.termId })
+  await dated(c, ['2026-01-10T06:30:00Z', '2026-04-15T06:30:00Z'])
+
+  const s = await statement(c)
+  assert.deepEqual(s.rows.map((r: { date: string }) => r.date), ['2026-01-10', '2026-01-20', '2026-04-15'])
+  assert.deepEqual(s.rows.map((r: { balancePaise: number }) => r.balancePaise), [4_500_000, 0, 200_000])
+  assert.equal(s.rows[2].drPaise, 200_000)
+  const l = await studentLedger(c.admin, c.s1, c.termId)
+  assert.equal(s.closingPaise, l.outstandingPaise)
+  assert.equal(s.reconciled, true)
+})
+
+test('a waiver granted before the invoice is dated at the invoice, after the charge', async () => {
+  const c = await campus()
+  const item = await charge(c, 'Tuition', '45000')
+  await grantWaiver(c.admin, { studentId: c.s1, feeItemId: item.id, amount: '5000', reason: 'merit concession' })
+  await issueInvoices(c.admin, { termId: c.termId })
+  await dated(c, ['2026-01-10T06:30:00Z'], '2026-01-02T06:30:00Z')
+
+  const s = await statement(c)
+  assert.deepEqual(s.rows.map((r: { date: string }) => r.date), ['2026-01-10', '2026-01-10'])
+  assert.match(s.rows[0].particulars, /Fees charged/)
+  assert.match(s.rows[1].particulars, /Waiver/)
+  assert.deepEqual(s.rows.map((r: { balancePaise: number }) => r.balancePaise), [4_500_000, 4_000_000])
+  assert.equal(s.reconciled, true)
+})
+
+test('a waiver revised after invoicing is one row for what rode in the invoice and one per revision', async () => {
+  const c = await campus()
+  const item = await charge(c, 'Tuition', '45000')
+  await grantWaiver(c.admin, { studentId: c.s1, feeItemId: item.id, amount: '5000', reason: 'merit concession' })
+  await issueInvoices(c.admin, { termId: c.termId })
+  await grantWaiver(c.admin, { studentId: c.s1, feeItemId: item.id, amount: '8000', reason: 'raised after review' })
+  const s = await statement(c)
+  const credits = s.rows.filter((r: { particulars: string }) => /Waiver/.test(r.particulars)).map((r: { crPaise: number }) => r.crPaise)
+  assert.deepEqual(credits, [500_000, 300_000])
+  assert.equal(s.closingPaise, 3_700_000)
+  assert.equal(s.reconciled, true)
+})
+
+test('the page and its statement are read in one pass, so the closing balance is the page figure', async () => {
+  const c = await campus()
+  await charge(c, 'Tuition', '45000')
+  await issueInvoices(c.admin, { termId: c.termId })
+  await pay(c, '20000')
+  const both = await api.studentLedgerWithStatement(c.admin, c.s1, c.termId)
+  assert.equal(both.statement.closingPaise, both.ledger.balancePaise)
+  const page = pages.find((p) => p.path === '/student')!
+  const data = (await page.load!(c.admin as never, new Request(`https://x/?studentId=${c.s1}&termId=${c.termId}`))) as Record<string, number & { balancePaise: number }>
+  assert.equal(data.statementFooter!.balancePaise, data.outstanding! - data.overpaid!)
+  assert.equal(data.statementFooter!.balancePaise, 2_500_000)
+})
+
+test('the Statement shows up to 500 rows, and says so rather than footing a cut list', () => {
+  const page = pages.find((p) => p.path === '/student')!
+  const table = (d: object) => page.sections!({ statement: [], statementFooter: null, invoiced: true, ...d } as never)
+  assert.equal((table({}).find((s) => s.kind === 'table') as { pageSize?: number }).pageSize, 500)
+  const cut = table({ statementCut: 612 }).find((s) => s.kind === 'note' && /500/.test(s.text)) as { text: string } | undefined
+  assert.match(cut!.text, /612/)
+})
