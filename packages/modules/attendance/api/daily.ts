@@ -28,7 +28,7 @@ const mayKeep = (r: Actor['role']) => isAdmin(r) || r === 'faculty' || r === 'ho
 // One array literal, not one parameter per element (as notices/api/operations.ts).
 const literal = (ids: string[]) => `{${ids.join(',')}}`
 
-/** Late counts as present; on leave as an excused absence (see the attendance summary). */
+/** Late counts as present; on leave is a label only: it grants no excuse (only an office excuse does). */
 export const DAY_STATES = ['present', 'absent', 'late', 'leave'] as const
 type State = (typeof DAY_STATES)[number]
 const isPresent = (s: State) => s === 'present' || s === 'late'
@@ -253,7 +253,7 @@ export async function dailySheet(actor: Actor, sectionId?: string | null, onDate
       today: now,
       students: pupils.map((p) => ({ value: p.id, label: p.roll_no ? `${p.name} (${p.roll_no})` : p.name })),
       kept,
-      absent: marks.filter((m) => stateOf(m) === 'absent' && onRoster.has(m.student_id)).map((m) => m.student_id),
+      absent: marks.filter((m) => !m.present && onRoster.has(m.student_id)).map((m) => m.student_id),
       /** Each student's state on the day; blank is not marked yet. */
       statuses: Object.fromEntries(pupils.map((p) => [p.id, marks.find((m) => m.student_id === p.id) ? stateOf(marks.find((m) => m.student_id === p.id)!) : ''])) as Record<string, State | ''>,
       marked: marks.length > 0,

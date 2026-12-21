@@ -250,7 +250,7 @@ export const dailyMarks = pgTable(
     onDate: date('on_date').notNull(),
     studentId: text('student_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     present: boolean().notNull(),
-    /** present | absent | late | leave; null on a mark that predates it, read by `present`. Late counts as present; leave as an excused absence. */
+    /** present | absent | late | leave; null on a mark that predates it, read by `present`. Late counts as present; leave is an absence, excused only by an office excuse. */
     status: text(),
     markedBy: text('marked_by').references(() => users.id, { onDelete: 'set null' }),
     markedAt: timestamp('marked_at', { withTimezone: true }).notNull().defaultNow(),
