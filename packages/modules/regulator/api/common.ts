@@ -57,3 +57,10 @@ export async function hasTable(tx: Tx, name: string): Promise<boolean> {
   const r = await tx.execute(sql`select to_regclass(${'public.' + name}) is not null as present`)
   return (r.rows[0] as { present: boolean }).present
 }
+
+/**
+ * A list of ids as one bound parameter, for `= any(...)`. Never an `IN (...)` list: every id would be a bind
+ * parameter and a real batch passes Postgres's limit of 65,535 (NEW-1240).
+ */
+export const anyText = (ids: readonly string[]) => sql`any(array(select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)))`
+export const anyUuid = (ids: readonly string[]) => sql`any(array(select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid))`

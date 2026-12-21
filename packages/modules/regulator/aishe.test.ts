@@ -90,11 +90,11 @@ test('the programme table shows the intake and names the discipline', async () =
   const c = await college(SLUG)
   const p = await programme(c, 'BSC', 'undergraduate', 6)
   await withTenant(c.id, async (tx) => {
-    await tx.execute(sql`insert into regulator_program_facts (program_id, institution_id, aishe_level, discipline) values (${p}, ${c.id}, 'Under Graduate', 20)`)
+    await tx.execute(sql`insert into regulator_program_facts (program_id, institution_id, aishe_level, discipline) values (${p}, ${c.id}, 'ug', 20)`)
     await tx.execute(sql`insert into regulator_intakes (institution_id, program_id, academic_year, sanctioned) values (${c.id}, ${p}, 2024, 120)`)
   })
   const t = table(await reg.aisheReturn(c.admin, { surveyYear: 2024 }), 'programmes')
-  assert.deepEqual(t.rows[0]!.slice(0, 8), ['BSC', 'BSC', 'Under Graduate', 20, 'Science', 3, 'regular', 120])
+  assert.deepEqual(t.rows[0]!.slice(0, 8), ['BSC', 'BSC', 'ug', 20, 'Science', 3, 'regular', 120])
 })
 
 test('teaching staff are counted by designation, with no facts row in Unrecorded', async () => {

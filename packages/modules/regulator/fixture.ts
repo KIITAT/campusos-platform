@@ -86,8 +86,8 @@ export async function student(c: College, spec: StudentSpec): Promise<string> {
       id, c.id, spec.gender ?? null, spec.religion ?? null, spec.pwbd ?? false, spec.nationality ?? 'IN',
     ])
   }
-  await owner.query(`insert into academic_student_programs (institution_id, student_id, program_id, declared_on, ended_on) values ($1,$2,$3,$4,$5)`, [
-    c.id, id, spec.programId, spec.declaredOn, spec.endedOn ?? null,
+  await owner.query(`insert into academic_student_programs (institution_id, student_id, program_id, declared_on, ended_on, status) values ($1,$2,$3,$4,$5, $6::academic_enrolment_status)`, [
+    c.id, id, spec.programId, spec.declaredOn, spec.endedOn ?? null, spec.endedOn ? 'withdrawn' : 'active',
   ])
   return id
 }
