@@ -174,7 +174,7 @@ export const summaryPages: PluginPage[] = [
       return {
         v,
         students: v.students,
-        registerRows: v.students.map((st) => ({ studentId: st.value, studentName: st.label, status: v.statuses[st.value] ?? '', wasStatus: v.statuses[st.value] ?? '' })),
+        registerRows: v.students.map((st) => ({ studentId: st.value, studentName: st.label, status: v.statuses[st.value] ?? '', wasStatus: v.statuses[st.value] || 'none' })),
         links: v.sections.map((s) => ({ label: s.label, href: `/m/attendance/daily?sectionId=${s.value}&onDate=${v.onDate}`, active: s.value === v.sectionId })),
       }
     },
