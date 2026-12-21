@@ -17,6 +17,7 @@ import {
   cancellableCharges,
   chargePage,
   reconciliation,
+  feeLedgerStatement,
   studentLedger,
   type Actor,
   qrSection,
@@ -369,10 +370,15 @@ export const pages: PluginPage[] = [
       const a = actor as Actor
       const studentId = param(req, 'studentId') ?? a.id
       const { term } = await termFor(a, req)
-      if (!term) return { lines: [], payments: [], pending: [], charges: [] }
+      if (!term) return { lines: [], payments: [], pending: [], charges: [], statement: [], statementFooter: null }
 
       const l = await studentLedger(a, studentId, term.id)
+      const st = await feeLedgerStatement(a, studentId, term.id)
       return {
+        // Drawn only when it reproduces the books' balance; the tables below stand on their own.
+        statement: st.reconciled ? st.rows : [],
+        statementFooter: st.reconciled ? st.footer : null,
+        statementOff: !st.reconciled,
         who: l.studentName ?? l.studentEmail,
         termCode: l.termCode,
         studentId,
@@ -480,6 +486,25 @@ export const pages: PluginPage[] = [
             },
           ]
         : []),
+      ...(data.statementOff
+        ? [{ kind: 'note' as const, tone: 'warn' as const, text: 'The statement could not be matched to the books just now, so it is not shown. The tables below are unaffected.' }]
+        : []),
+      {
+        kind: 'table',
+        title: 'Statement',
+        note: 'Every entry in date order. Dr is owed by the student, Cr is paid or credited; the balance reads Dr when money is owed and Cr when the student is in credit.',
+        rows: 'statement',
+        fixedOrder: true,
+        footer: 'statementFooter',
+        empty: 'No entries for this term.',
+        columns: [
+          { key: 'date', label: 'Date', kind: 'date' },
+          { key: 'particulars', label: 'Particulars' },
+          { key: 'drPaise', label: 'Dr', kind: 'money' },
+          { key: 'crPaise', label: 'Cr', kind: 'money' },
+          { key: 'balance', label: 'Balance' },
+        ],
+      },
       {
         kind: 'table',
         title: 'Charges',
