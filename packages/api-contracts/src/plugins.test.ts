@@ -320,8 +320,8 @@ test('every form on a page posts to a route the module answers', () => {
         run: { id: 'run', termId: 'term', status: 'draft', createdAt: new Date('2026-10-05T09:00:00Z'), stats: {}, cost: {} }, term: { name: 'Term' },
         index: { sections: [], teachers: [], rooms: [] }, grid: null, noCurrentTerm: true,
       }, { get: (target, key) => Reflect.has(target, key) ? Reflect.get(target, key) : [] }) : p.manifest.id === 'finance' ? new Proxy({
-        admin: true, query: {}, settings: {}, totals: {}, report: null,
-        from: '2026-10-01', to: '2026-10-05', on: '2026-10-05', compare: false,
+        admin: true, query: {}, settings: { fiscalYearStartMonth: 4 }, totals: {}, report: null, years: {},
+        from: '2026-10-01', to: '2026-10-05', on: '2026-10-05', today: '2026-10-05', compare: false,
       }, { get: (target, key) => Reflect.has(target, key) ? Reflect.get(target, key) : [] }) : p.manifest.id === 'attendance' ? new Proxy({
         policy: { requireSignedScans: true, acceptLateSync: true, maxLateSyncHours: 24, clockSkewSeconds: 60 },
       }, { get: (target, key) => Reflect.has(target, key) ? Reflect.get(target, key) : [] }) : blank
