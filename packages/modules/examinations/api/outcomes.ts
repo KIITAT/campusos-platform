@@ -176,8 +176,8 @@ export async function mapExam(actor: Actor, input: unknown) {
     if (exam.everPublished || exam.publishedAt) throw frozen()
     const coIds = [...new Set(data.coIds)]
     if (coIds.length) {
-      const list = sql.join(coIds.map((c) => sql`${c}::uuid`), sql`, `)
-      const found = (await tx.execute(sql`select id, course_id from exam_course_outcomes where id in (${list})`)).rows as { id: string; course_id: string }[]
+      const ids = JSON.stringify(coIds)
+      const found = (await tx.execute(sql`select id, course_id from exam_course_outcomes where id = any(array(select jsonb_array_elements_text(${ids}::jsonb)::uuid))`)).rows as { id: string; course_id: string }[]
       if (found.length !== coIds.length) throw notFound('outcome')
       if (found.some((f) => f.course_id !== off.course_id)) throw new ExamError(400, 'invalid', 'an outcome of another course cannot be mapped to this exam')
     }
@@ -287,15 +287,15 @@ const levelOf = (attained: number, counted: number, s: ObeSettings): 0 | 1 | 2 |
 async function attainmentFor(tx: MarkTx, offeringIds: string[]): Promise<CoAttainment[]> {
   if (!offeringIds.length) return []
   const settings = await obeSettings(tx)
-  const list = sql.join(offeringIds.map((o) => sql`${o}::uuid`), sql`, `)
+  const ids = JSON.stringify(offeringIds)
   const pending = await tx.execute(sql`select 1 from exam_marks m join exams e on e.id = m.exam_id
-    where e.offering_id in (${list}) and e.published_at is not null and m.needs_recompute and exists (select 1 from exam_co_exams ce where ce.exam_id = e.id) limit 1`)
+    where e.offering_id = any(array(select jsonb_array_elements_text(${ids}::jsonb)::uuid)) and e.published_at is not null and m.needs_recompute and exists (select 1 from exam_co_exams ce where ce.exam_id = e.id) limit 1`)
   if (pending.rows.length) throw new ExamError(409, 'marks_recompute_required', 'A revised mark is awaiting re-finalisation.')
   const rows = (await tx.execute(sql`
     with es as (
       select e.offering_id, ce.co_id, e.id as exam_id, e.max_marks, e.weight_percent
         from exams e join exam_co_exams ce on ce.exam_id = e.id
-       where e.offering_id in (${list}) and e.published_at is not null),
+       where e.offering_id = any(array(select jsonb_array_elements_text(${ids}::jsonb)::uuid)) and e.published_at is not null),
     students as (
       select distinct es.offering_id, es.co_id, m.student_id from es join exam_marks m on m.exam_id = es.exam_id),
     scored as (
@@ -312,7 +312,7 @@ async function attainmentFor(tx: MarkTx, offeringIds: string[]): Promise<CoAttai
       from academic_offerings o
       join exam_course_outcomes co on co.course_id = o.course_id
       left join tally t on t.offering_id = o.id and t.co_id = co.id
-     where o.id in (${list})
+     where o.id = any(array(select jsonb_array_elements_text(${ids}::jsonb)::uuid))
      order by o.id, length(co.code), co.code`)).rows as { offering_id: string; co_id: string; code: string; statement: string; students: number; attained: number }[]
   return rows.map((r) => ({
     offeringId: r.offering_id,

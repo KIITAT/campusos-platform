@@ -269,3 +269,14 @@ test('thresholds belong to the administrator and must rise', async () => {
   await saveObeSettings(w.adm, { targetPercent: 96, level1: 50, level2: 60, level3: 70 })
   assert.equal((await offeringAttainment(w.adm, offeringId)).outcomes[0]!.level, 0)
 })
+
+test('a mapping is invisible to another institution', async () => {
+  const a = await world()
+  const b = await world()
+  const { courseId, offeringId } = await a.newCourse('I1')
+  const co = await saveCourseOutcome(a.adm, { courseId, code: 'CO1', statement: 'Explain the basics' })
+  const ex = await exam(a, offeringId, 'A', 100, [])
+  await mapExam(a.adm, { examId: ex.id, coIds: [co.id] })
+  assert.equal((await withTenant(a.id, (tx) => tx.execute(sql`select 1 from exam_co_exams`))).rows.length, 1)
+  assert.equal((await withTenant(b.id, (tx) => tx.execute(sql`select 1 from exam_co_exams`))).rows.length, 0)
+})
