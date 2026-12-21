@@ -1,0 +1,246 @@
+import { after, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { like, sql } from 'drizzle-orm'
+import { authDb, institutions, users } from '@campusos/db'
+import * as academic from '@campusos/module-academic/api'
+import { setSingleOfficer } from '@campusos/module-finance/api'
+import { awardScholarship, chargeStudent, createFeeItem, createScholarship, grantWaiver, issueInvoices, recordPayment, refundPayment, studentLedger, type Actor } from './api'
+import { pages } from './pages'
+
+// Loaded as a record so that, before the functions exist, the tests fail on
+// their assertions rather than the whole file failing to load.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const api = (await import('./api')) as Record<string, any>
+
+/**
+ * The student ledger's statement (KAN-22): one dated Dr/Cr row per money event
+ * with a running balance, whose last balance is the outstanding figure the
+ * page already shows (or the overpaid one, as Cr).
+ */
+
+let n = 0
+const SLUG = 'fees-statement-'
+
+interface Campus {
+  id: string
+  admin: Actor
+  admin2: Actor
+  clerk: Actor
+  s1: string
+  s2: string
+  termId: string
+  programId: string
+}
+
+async function campus(): Promise<Campus> {
+  const tag = `${SLUG}${++n}`
+  const [i] = await authDb
+    .insert(institutions)
+    .values({ slug: tag, name: 'Statement College', allowedEmailDomains: [`${tag}.test`] })
+    .returning({ id: institutions.id })
+  const id = i!.id
+  const people = await authDb
+    .insert(users)
+    .values([
+      { email: `adm@${tag}.test`, institutionId: id, role: 'institution_admin', name: 'Adm' },
+      { email: `adm2@${tag}.test`, institutionId: id, role: 'institution_admin', name: 'Adm Two' },
+      { email: `clerk@${tag}.test`, institutionId: id, role: 'accounts_staff', name: 'Clerk' },
+      { email: `s1@${tag}.test`, institutionId: id, role: 'student', name: 'One Student' },
+      { email: `s2@${tag}.test`, institutionId: id, role: 'student', name: 'Two Student' },
+    ])
+    .returning({ id: users.id })
+  const actor = (k: number, email: string, role: Actor['role']): Actor => ({ id: people[k]!.id, email, role, institutionId: id })
+  const admin = actor(0, `adm@${tag}.test`, 'institution_admin')
+  const dept = await academic.createDepartment(admin, { code: 'cse', name: 'CSE' })
+  const program = await academic.createProgram(admin, { departmentId: dept.id, code: 'btech', name: 'BTech', level: 'undergraduate', durationTerms: 8 })
+  const term = await academic.createTerm(admin, { code: 't1', name: 'Sem 1', startsOn: '2026-01-05', endsOn: '2026-05-30' })
+  const section = await academic.createSection(admin, { programId: program.id, label: 'a', admissionYear: 2026 })
+  for (const p of [people[3]!, people[4]!]) {
+    await academic.addSectionMember(admin, { sectionId: section.id, userId: p.id })
+    await academic.declareProgram(admin, { studentId: p.id, programId: program.id, declaredOn: '2025-07-01' })
+  }
+  await setSingleOfficer(admin, { enabled: true, reason: 'test fixture: one officer' })
+  return {
+    id,
+    admin,
+    admin2: actor(1, `adm2@${tag}.test`, 'institution_admin'),
+    clerk: actor(2, `clerk@${tag}.test`, 'accounts_staff'),
+    s1: people[3]!.id,
+    s2: people[4]!.id,
+    termId: term.id,
+    programId: program.id,
+  }
+}
+
+after(async () => {
+  await authDb.delete(institutions).where(like(institutions.slug, `${SLUG}%`))
+})
+
+const charge = (c: Campus, label: string, amount: string) =>
+  createFeeItem(c.admin, { programId: c.programId, termId: c.termId, label, amount })
+const pay = (c: Campus, amount: string, method = 'cash') =>
+  recordPayment(c.clerk, { studentId: c.s1, termId: c.termId, amount, method, allowAdvance: true })
+const statement = (c: Campus, who = c.s1) => api.feeLedgerStatement(c.admin, who, c.termId)
+
+/** Move a payment's date as the owner, past the amend guard (a recorded payment is only amended by an audited change). */
+const redate = (id: string, at: string) =>
+  authDb.transaction(async (tx) => {
+    await tx.execute(sql`set local session_replication_role = replica`)
+    await tx.execute(sql`update fee_payments set received_at = ${at}::timestamptz where id = ${id}`)
+  })
+
+test('the pure builder sorts by day, charges before payments, and runs the balance', () => {
+  const ev = (day: string, rank: number, id: string, net: number) => ({ day, at: `${day}T10:00:00Z`, rank, id, particulars: id, net })
+  const out = api.statementOf([
+    ev('2026-02-03', 2, 'p2', -3000),
+    ev('2026-02-03', 0, 'c2', 4000),
+    ev('2026-02-01', 2, 'p1', -1000),
+    ev('2026-02-01', 0, 'c1', 10000),
+  ])
+  assert.deepEqual(out.rows.map((r: { particulars: string }) => r.particulars), ['c1', 'p1', 'c2', 'p2'])
+  assert.deepEqual(out.rows.map((r: { balancePaise: number }) => r.balancePaise), [10000, 9000, 13000, 10000])
+  assert.deepEqual(out.rows.map((r: { drPaise: number | null }) => r.drPaise), [10000, null, 4000, null])
+  assert.deepEqual(out.rows.map((r: { crPaise: number | null }) => r.crPaise), [null, 1000, null, 3000])
+  assert.equal(out.closingPaise, 10000)
+  assert.equal(out.footer.drPaise, 14000)
+  assert.equal(out.footer.crPaise, 4000)
+  assert.match(out.rows[0].balance, /Dr$/)
+})
+
+test('an empty ledger has no rows and no footer', async () => {
+  const c = await campus()
+  const s = await statement(c, c.s2)
+  assert.deepEqual(s.rows, [])
+  assert.equal(s.footer, null)
+  assert.equal(s.closingPaise, 0)
+  assert.equal(s.reconciled, true)
+})
+
+test('a charge, then a part payment: the last balance is the outstanding figure, as Dr', async () => {
+  const c = await campus()
+  await charge(c, 'Tuition', '45000')
+  await issueInvoices(c.admin, { termId: c.termId })
+  const p = await pay(c, '20000')
+  await redate(p.id, new Date(Date.now() + 86_400_000).toISOString())
+
+  const s = await statement(c)
+  assert.equal(s.rows.length, 2)
+  assert.equal(s.rows[0].drPaise, 4_500_000)
+  assert.equal(s.rows[0].crPaise, null)
+  assert.equal(s.rows[1].crPaise, 2_000_000)
+  assert.match(s.rows[1].particulars, new RegExp(p.receiptNo))
+  assert.deepEqual(s.rows.map((r: { balancePaise: number }) => r.balancePaise), [4_500_000, 2_500_000])
+  const l = await studentLedger(c.admin, c.s1, c.termId)
+  assert.equal(s.closingPaise, l.outstandingPaise)
+  assert.equal(s.closingPaise, 2_500_000)
+  assert.equal(s.reconciled, true)
+  assert.match(s.rows[1].balance, /Dr$/)
+  assert.equal(s.footer.drPaise, 4_500_000)
+  assert.equal(s.footer.crPaise, 2_000_000)
+  assert.match(s.footer.balance, /Dr$/)
+})
+
+test('a payment on the day of the charge still comes after it', async () => {
+  const c = await campus()
+  await charge(c, 'Tuition', '45000')
+  await issueInvoices(c.admin, { termId: c.termId })
+  await pay(c, '1000')
+  const s = await statement(c)
+  assert.equal(s.rows[0].drPaise, 4_500_000)
+  assert.equal(s.rows[1].crPaise, 100_000)
+})
+
+test('an overpaid student closes as Cr, equal to the overpaid figure', async () => {
+  const c = await campus()
+  await charge(c, 'Tuition', '45000')
+  await issueInvoices(c.admin, { termId: c.termId })
+  await pay(c, '50000')
+  const s = await statement(c)
+  const l = await studentLedger(c.admin, c.s1, c.termId)
+  assert.equal(l.overpaidPaise, 500_000)
+  assert.equal(s.closingPaise, -l.overpaidPaise)
+  assert.match(s.rows.at(-1).balance, /Cr$/)
+  assert.match(s.footer.balance, /Cr$/)
+})
+
+test('a voided payment is left out, as the books leave it out', async () => {
+  const c = await campus()
+  await charge(c, 'Tuition', '45000')
+  await issueInvoices(c.admin, { termId: c.termId })
+  const p = await pay(c, '45000')
+  await api.voidPayment(c.admin, { paymentId: p.id, reason: 'entered against the wrong student' })
+  const s = await statement(c)
+  assert.equal(s.rows.length, 1)
+  assert.equal(s.closingPaise, 4_500_000)
+  assert.equal(s.closingPaise, (await studentLedger(c.admin, c.s1, c.termId)).outstandingPaise)
+})
+
+test('a waiver is a credit and the balance still equals what is owed', async () => {
+  const c = await campus()
+  const item = await charge(c, 'Tuition', '45000')
+  await issueInvoices(c.admin, { termId: c.termId })
+  await grantWaiver(c.admin, { studentId: c.s1, feeItemId: item.id, amount: '5000', reason: 'merit concession' })
+  await pay(c, '10000')
+  const s = await statement(c)
+  assert.ok(s.rows.some((r: { particulars: string; crPaise: number | null }) => /Waiver/.test(r.particulars) && r.crPaise === 500_000))
+  const l = await studentLedger(c.admin, c.s1, c.termId)
+  assert.equal(s.closingPaise, l.outstandingPaise)
+  assert.equal(s.closingPaise, 3_000_000)
+  assert.equal(s.reconciled, true)
+})
+
+test('a scholarship and a charge credit note are credits, and the books are still reproduced', async () => {
+  const c = await campus()
+  await charge(c, 'Tuition', '45000')
+  const rule = await createScholarship(c.admin, { code: 'MERIT', name: 'Merit', kind: 'merit', basis: 'fixed', amountPaise: '1000' })
+  await awardScholarship(c.admin, { scholarshipId: rule.id, studentId: c.s1, termId: c.termId })
+  const ch = await chargeStudent(c.clerk, { studentId: c.s1, termId: c.termId, label: 'Hostel, Sem 1', amount: '2000' })
+  await issueInvoices(c.admin, { termId: c.termId })
+  await api.issueChargeCredit({ ...c.admin, idempotencyKey: 'stmt-credit-0001' }, { chargeId: ch.id, amount: '400', reason: 'unused days, left early' })
+  const s = await statement(c)
+  const names = s.rows.map((r: { particulars: string }) => r.particulars)
+  assert.ok(names.includes('Scholarship'))
+  assert.ok(names.some((x: string) => x.startsWith('Credit note: Hostel')))
+  assert.equal(s.footer.drPaise, 4_700_000)
+  assert.equal(s.footer.crPaise, 100_000 + 40_000)
+  assert.equal(s.closingPaise, (await studentLedger(c.admin, c.s1, c.termId)).balancePaise)
+  assert.equal(s.reconciled, true)
+})
+
+test('a refund is a debit', async () => {
+  const c = await campus()
+  await charge(c, 'Tuition', '45000')
+  await issueInvoices(c.admin, { termId: c.termId })
+  const p = await pay(c, '50000')
+  await refundPayment({ ...c.admin2, idempotencyKey: 'stmt-refund-0001' }, { paymentId: p.id, amount: '5000', reason: 'overpaid in error' })
+  const s = await statement(c)
+  const refund = s.rows.at(-1)
+  assert.equal(refund.drPaise, 500_000)
+  assert.equal(s.closingPaise, 0)
+  assert.equal(s.closingPaise, (await studentLedger(c.admin, c.s1, c.termId)).balancePaise)
+})
+
+test('charges not yet invoiced are not rows, so the books figure is still reproduced', async () => {
+  const c = await campus()
+  await charge(c, 'Tuition', '45000')
+  const s = await statement(c)
+  assert.deepEqual(s.rows, [])
+  assert.equal(s.reconciled, true)
+  assert.equal((await studentLedger(c.admin, c.s1, c.termId)).notYetInvoicedPaise, 4_500_000)
+})
+
+test('the page carries the statement above the charges, in the fixed money columns', async () => {
+  const page = pages.find((p) => p.path === '/student')!
+  const sections = page.sections!({
+    statement: [],
+    statementFooter: null,
+    invoiced: true,
+  } as never)
+  const tables = sections.filter((s) => s.kind === 'table') as { title?: string; columns: { key: string; kind?: string }[]; footer?: string; fixedOrder?: boolean }[]
+  assert.equal(tables[0]!.title, 'Statement')
+  assert.equal(tables[0]!.fixedOrder, true)
+  assert.equal(tables[0]!.footer, 'statementFooter')
+  assert.deepEqual(tables[0]!.columns.map((c) => c.key), ['date', 'particulars', 'drPaise', 'crPaise', 'balance'])
+  assert.equal(tables[0]!.columns[2]!.kind, 'money')
+  assert.equal(tables[1]!.title, 'Charges')
+})
