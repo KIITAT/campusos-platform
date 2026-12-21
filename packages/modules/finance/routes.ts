@@ -283,7 +283,7 @@ export const specs: RouteSpec[] = [
   get('reports', '/reports/balance-sheet', 'The balance sheet on a day', (a, q) => api.balanceSheet(a, q)),
   get('reports', '/reports/cash', 'Receipts and payments, and the cash flow statement', (a, q) => api.cashMovements(a, q)),
   get('reports', '/reports/general-ledger', "An account's ledger for a period", (a, q) =>
-    api.generalLedger(a, { accountId: q.accountId ?? '', from: q.from, to: q.to, partyId: q.partyId, costCenter: q.costCenter })),
+    api.generalLedger(a, { accountId: q.accountId ?? '', from: q.from, to: q.to, partyId: q.partyId, costCenter: q.costCenter, fundId: q.fundId })),
   get('reports', '/reports/day-book', 'Every entry in a period', (a, q) => api.dayBook(a, q)),
   get('reports', '/reports/aging', 'Receivables or payables by age', (a, q) => api.aging(a, { side: side(q), on: q.on, partyId: q.partyId })),
   get('reports', '/reports/fund-statement', "A fund's statement: received, spent by head, and left", (a, q) =>
@@ -366,7 +366,7 @@ export const specs: RouteSpec[] = [
           return csv(tb.rows.map((row) => api.without(row, 'id', 'parentId')), `trial-balance-${tb.from}-${tb.to}`)
         }
         case 'general-ledger': {
-          const gl = await api.generalLedger(a, { accountId: q.accountId ?? '', from: q.from, to: q.to })
+          const gl = await api.generalLedger(a, { accountId: q.accountId ?? '', from: q.from, to: q.to, partyId: q.partyId, costCenter: q.costCenter, fundId: q.fundId })
           return csv(gl.lines.map((row) => api.without(row, 'id', 'entryId')), `ledger-${gl.account.code}-${gl.from}-${gl.to}`)
         }
       }

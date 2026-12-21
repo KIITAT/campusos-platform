@@ -1,6 +1,7 @@
 import * as z from 'zod'
 import type { PluginActor, PluginColumn, PluginField, PluginForm, PluginPage, PluginSection, PluginTable } from '@campusos/module-framework'
-import { FinanceError, getSettings, listAccounts, listCostCenters, listFunds, listParties } from '../api'
+import { formatPaise } from '@campusos/money'
+import { FinanceError, fiscalBounds, getSettings, listAccounts, listCostCenters, listFunds, listParties } from '../api'
 import { ADMIN, OFFICE, as } from './kit'
 
 export const ROOT = '/m/finance'
@@ -25,17 +26,22 @@ export function screen<Data extends Record<string, unknown>>(definition: Omit<Pl
   return { ...definition, sections: data => definition.sections(data as Data) }
 }
 
+/** The calendar day in the institution's time zone, so a report opened just after local midnight is already on the new day. */
+export function localDay(timeZone: string, now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now)
+  const date = Object.fromEntries(parts.map(part => [part.type, part.value]))
+  return `${date.year}-${date.month}-${date.day}`
+}
+
 export async function reportContext(actor: PluginActor, request: Request) {
   const query = Object.fromEntries(new URL(request.url).searchParams)
   const [settings, accounts, funds, costCenters] = await Promise.all([getSettings(as(actor)), listAccounts(as(actor)), listFunds(as(actor)), listCostCenters(as(actor))])
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: settings.timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date())
-  const date = Object.fromEntries(parts.map(part => [part.type, part.value]))
-  const today = `${date.year}-${date.month}-${date.day}`
+  const today = localDay(settings.timeZone)
   const from = z.iso.date().parse(query.from || `${today.slice(0, 8)}01`)
   const to = z.iso.date().parse(query.to || today)
   const on = z.iso.date().parse(query.on || today)
   if (from > to) throw new FinanceError(400, 'date_order', 'The start date must not be after the end date.')
-  return { query, from, to, on, settings, admin: ADMIN.includes(actor.role),
+  return { query, from, to, on, today, settings, admin: ADMIN.includes(actor.role),
     accountOptions: accounts.map(account => ({ value: account.id, label: `${account.code} · ${account.name}${account.isGroup ? ' (group)' : ''}` })),
     fundOptions: funds.map(fund => ({ value: fund.id, label: `${fund.code} · ${fund.name}` })),
     costCenterOptions: costCenters.map(center => ({ value: center.code, label: `${center.code} · ${center.name}` })),
@@ -47,6 +53,7 @@ export async function partyChoices(actor: PluginActor) {
 }
 
 type Period = { from: string; to: string; on: string; query: Record<string, string> }
+type Totals = Record<'debitPaise' | 'creditPaise' | 'closingDebitPaise' | 'closingCreditPaise', number>
 export const filters = (path: string, data: Period, extra: PluginField[] = [], point = false): PluginForm => ({
   kind: 'form', title: 'Report filters', submit: 'Update report', path, method: 'GET', roles: OFFICE,
   fields: [...(point ? [{ name: 'on', label: 'As of', kind: 'date' as const, value: data.on }] : [{ name: 'from', label: 'From', kind: 'date' as const, value: data.from }, { name: 'to', label: 'To', kind: 'date' as const, value: data.to }]), ...extra],
@@ -56,4 +63,42 @@ export const costFilter = (data: Period) => pick('costCenter', 'Cost centre', 'c
 export const csv = (report: string, query: Record<string, string>): PluginSection => ({ kind: 'links', links: [{ label: 'Download CSV', href: `/api/v1/modules/finance/reports/export.csv?${new URLSearchParams({ ...query, report })}` }] })
 export const treeColumns: PluginColumn[] = [{ key: 'code', label: 'Code', kind: 'code', indent: 'depth' }, { key: 'name', label: 'Account' }]
 export const withLedger = <Row extends { isGroup: boolean }>(rows: Row[]) => rows.map(row => ({ ...row, ledgerLabel: row.isGroup ? '' : 'View ledger' }))
-export const ledgerColumn = (data: Period): PluginColumn => ({ key: 'ledgerLabel', label: 'Ledger', href: `${ROOT}/reports/general-ledger?accountId={id}&from=${data.from}&to=${data.to}${data.query.costCenter ? `&costCenter=${encodeURIComponent(data.query.costCenter)}` : ''}` })
+// The drill-down carries the period and the fund and cost-centre filters, so the ledger opens on the same slice.
+export const ledgerColumn = (data: Period): PluginColumn => ({ key: 'ledgerLabel', label: 'Ledger', href: `${ROOT}/reports/general-ledger?accountId={id}&from=${data.from}&to=${data.to}${(['fundId', 'costCenter'] as const).map(key => data.query[key] ? `&${key}=${encodeURIComponent(data.query[key]!)}` : '').join('')}` })
+
+const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+const at = (year: number, month: number, date: number) => Date.UTC(year, month - 1, date)
+
+/** Period shortcuts for a report. Months and quarters follow the institution's financial year (April to March by default); "this" ones run to today, "last" ones are whole. */
+export function periodPresets(today: string, startMonth: number) {
+  const [y, m] = today.split('-').map(Number) as [number, number]
+  const fy = fiscalBounds(startMonth, today)
+  const lastFy = fiscalBounds(startMonth, day(at(fy.startYear, startMonth, 0)))
+  const quarterIndex = Math.floor((y * 12 + m - (fy.startYear * 12 + startMonth)) / 3)
+  const quarterStart = at(fy.startYear, startMonth + 3 * quarterIndex, 1)
+  return [
+    { label: 'This month', from: `${today.slice(0, 8)}01`, to: today },
+    { label: 'Last month', from: day(at(y, m - 1, 1)), to: day(at(y, m, 0)) },
+    { label: 'This quarter', from: day(quarterStart), to: today },
+    { label: 'This financial year', from: fy.startsOn, to: today },
+    { label: 'Last financial year', from: lastFy.startsOn, to: lastFy.endsOn },
+  ]
+}
+
+/** The shortcuts as a links section; each keeps the fund and cost-centre filters and marks the one that matches the period shown. */
+export const presetLinks = (path: string, data: Period & { today: string; settings: { fiscalYearStartMonth: number } }): PluginSection => ({
+  kind: 'links',
+  title: 'Period', // names the landmark, so it stays unique beside the CSV link's
+  links: periodPresets(data.today, data.settings.fiscalYearStartMonth).map(({ label, from, to }) => ({
+    label, active: from === data.from && to === data.to,
+    href: `${ROOT}${path}?${new URLSearchParams({ ...(data.query.fundId ? { fundId: data.query.fundId } : {}), ...(data.query.costCenter ? { costCenter: data.query.costCenter } : {}), from, to })}`,
+  })),
+})
+
+/** Debits against credits, in whole paise, for the period's movement and for closing. */
+export function balanceNote(totals: Totals): { kind: 'note'; tone: 'info' | 'warn'; text: string } {
+  const gaps = [['in the period movement', totals.debitPaise - totals.creditPaise], ['at closing', totals.closingDebitPaise - totals.closingCreditPaise]] as const
+  const off = gaps.filter(([, gap]) => gap !== 0)
+  if (!off.length) return { kind: 'note', tone: 'info', text: 'Balanced: total debits equal total credits, for the period movement and at closing.' }
+  return { kind: 'note', tone: 'warn', text: `Out of balance by ${off.map(([where, gap]) => `${formatPaise(Math.abs(gap))} ${where}`).join(' and ')}. Investigate before relying on this report.` }
+}

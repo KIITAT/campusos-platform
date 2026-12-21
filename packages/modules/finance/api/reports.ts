@@ -330,7 +330,7 @@ export const glPage = (req: Request, prefix: string) => readPage(req, prefix, { 
  */
 export async function generalLedger(
   actor: Actor,
-  input: { accountId: string; from?: string; to?: string; partyId?: string; costCenter?: string },
+  input: { accountId: string; from?: string; to?: string; partyId?: string; costCenter?: string; fundId?: string },
   page?: PageRequest,
 ) {
   const tenant = requireRead(actor)
@@ -348,7 +348,7 @@ export async function generalLedger(
       if (ids.length === 0) ids = [account.id]
     }
     const idList = sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)
-    const extra = sql`${input.partyId ? sql`and l.party_id = ${input.partyId}::uuid` : sql``} ${input.costCenter ? sql`and l.cost_center = ${input.costCenter}` : sql``}`
+    const extra = sql`${input.partyId ? sql`and l.party_id = ${input.partyId}::uuid` : sql``} ${input.costCenter ? sql`and l.cost_center = ${input.costCenter}` : sql``} ${input.fundId ? sql`and l.fund_id = ${input.fundId}::uuid` : sql``}`
     const inPeriod = sql`l.account_id in (${idList}) and e.posting_date between ${from}::date and ${to}::date ${extra}`
     const [open] = (
       await tx.execute(sql`
