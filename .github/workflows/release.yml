@@ -21,6 +21,11 @@ on:
         type: boolean
         required: false
         default: false
+      prerelease:
+        description: Publish as a pre-release (never GitHub "latest"); a tag containing "-" is one already
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -55,6 +60,7 @@ jobs:
         id: v
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           v="${INPUT_VERSION:-${GITHUB_REF_NAME#v}}"
           if ! [[ "$v" =~ ^[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
@@ -62,6 +68,10 @@ jobs:
             exit 1
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
+          # A pre-release is never GitHub "latest", so releases/latest below keeps
+          # returning the last full release and its index is still the one merged.
+          if [[ "$v" == *-* || "$INPUT_PRERELEASE" == true ]]; then pre=true; else pre=false; fi
+          echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
 
       # The previous index is fetched and merged, so publishing 0.2.0 does not
       # strip 0.1.0 out from under a host that pinned it.
@@ -160,6 +170,8 @@ jobs:
         with:
           tag_name: v${{ steps.v.outputs.version }}
           name: CampusOS ${{ steps.v.outputs.version }}
+          prerelease: ${{ steps.v.outputs.prerelease }}
+          make_latest: ${{ steps.v.outputs.prerelease == 'true' && 'false' || 'legacy' }}
           body: |
             Plugin archives for the CampusOS package repository.
 
