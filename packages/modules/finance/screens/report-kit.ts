@@ -41,6 +41,7 @@ export async function reportContext(actor: PluginActor, request: Request) {
   const to = z.iso.date().parse(query.to || today)
   const on = z.iso.date().parse(query.on || today)
   if (from > to) throw new FinanceError(400, 'date_order', 'The start date must not be after the end date.')
+  for (const key of ['fundId', 'partyId'] as const) z.uuid().optional().parse(query[key] || undefined) // a blank select is no filter
   return { query, from, to, on, today, settings, admin: ADMIN.includes(actor.role),
     accountOptions: accounts.map(account => ({ value: account.id, label: `${account.code} · ${account.name}${account.isGroup ? ' (group)' : ''}` })),
     fundOptions: funds.map(fund => ({ value: fund.id, label: `${fund.code} · ${fund.name}` })),
@@ -69,31 +70,42 @@ export const ledgerColumn = (data: Period): PluginColumn => ({ key: 'ledgerLabel
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 const at = (year: number, month: number, date: number) => Date.UTC(year, month - 1, date)
 
+type Years = { current?: { startsOn: string }; last?: { startsOn: string; endsOn: string } }
+
 /** Period shortcuts for a report. Months and quarters follow the institution's financial year (April to March by default); "this" ones run to today, "last" ones are whole. */
-export function periodPresets(today: string, startMonth: number) {
+export function periodPresets(today: string, startMonth: number, years: Years = {}) {
   const [y, m] = today.split('-').map(Number) as [number, number]
   const fy = fiscalBounds(startMonth, today)
   const lastFy = fiscalBounds(startMonth, day(at(fy.startYear, startMonth, 0)))
+  // The institution's own year rows win over the calendar grid: a hand-made long first year does not start in April.
   const quarterIndex = Math.floor((y * 12 + m - (fy.startYear * 12 + startMonth)) / 3)
   const quarterStart = at(fy.startYear, startMonth + 3 * quarterIndex, 1)
   return [
     { label: 'This month', from: `${today.slice(0, 8)}01`, to: today },
     { label: 'Last month', from: day(at(y, m - 1, 1)), to: day(at(y, m, 0)) },
     { label: 'This quarter', from: day(quarterStart), to: today },
-    { label: 'This financial year', from: fy.startsOn, to: today },
-    { label: 'Last financial year', from: lastFy.startsOn, to: lastFy.endsOn },
+    { label: 'This financial year', from: years.current?.startsOn ?? fy.startsOn, to: today },
+    { label: 'Last financial year', from: (years.last ?? lastFy).startsOn, to: (years.last ?? lastFy).endsOn },
   ]
 }
 
 /** The shortcuts as a links section; each keeps the fund and cost-centre filters and marks the one that matches the period shown. */
-export const presetLinks = (path: string, data: Period & { today: string; settings: { fiscalYearStartMonth: number } }): PluginSection => ({
-  kind: 'links',
-  title: 'Period', // names the landmark, so it stays unique beside the CSV link's
-  links: periodPresets(data.today, data.settings.fiscalYearStartMonth).map(({ label, from, to }) => ({
-    label, active: from === data.from && to === data.to,
-    href: `${ROOT}${path}?${new URLSearchParams({ ...(data.query.fundId ? { fundId: data.query.fundId } : {}), ...(data.query.costCenter ? { costCenter: data.query.costCenter } : {}), from, to })}`,
-  })),
-})
+export const presetLinks = (path: string, data: Period & { today: string; settings: { fiscalYearStartMonth: number }; years?: Years }): PluginSection => {
+  const presets = periodPresets(data.today, data.settings.fiscalYearStartMonth, data.years)
+  // Two presets can span the same dates (the first day of a quarter); only the first is current.
+  const current = presets.findIndex(({ from, to }) => from === data.from && to === data.to)
+  return {
+    kind: 'links',
+    title: 'Period', // names the landmark, so it stays unique beside the CSV link's
+    links: presets.map(({ label, from, to }, index) => ({
+      label, active: index === current,
+      href: `${ROOT}${path}?${new URLSearchParams({ ...(data.query.fundId ? { fundId: data.query.fundId } : {}), ...(data.query.costCenter ? { costCenter: data.query.costCenter } : {}), from, to })}`,
+    })),
+  }
+}
+
+/** A fund or cost-centre view takes only the lines that carry that tag (a receivable or bank line has none), so it need not balance. */
+export const sliceNote = (): { kind: 'note'; tone: 'info'; text: string } => ({ kind: 'note', tone: 'info', text: 'A fund or cost-centre slice need not balance; clear the filter to check the books.' })
 
 /** Debits against credits, in whole paise, for the period's movement and for closing. */
 export function balanceNote(totals: Totals): { kind: 'note'; tone: 'info' | 'warn'; text: string } {

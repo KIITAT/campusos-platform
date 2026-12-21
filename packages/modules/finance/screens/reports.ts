@@ -1,8 +1,8 @@
 import { formatPaise } from '@campusos/money'
-import { balanceSheet, cashMovements, dayBook, dayBookPage, generalLedger, glPage, incomeAndExpenditure, trialBalanceReport } from '../api'
+import { balanceSheet, cashMovements, dayBook, dayBookPage, generalLedger, fiscalYearsAround, glPage, incomeAndExpenditure, trialBalanceReport } from '../api'
 import { OFFICE, as } from './kit'
 import { extraReportLinks } from './extra-reports'
-import { ROOT, balanceNote, costFilter, csv, filters, fundFilter, ledgerColumn, money, partyChoices, pick, presetLinks, reportContext, reportLinks, reportTable, screen, treeColumns, values, withLedger } from './report-kit'
+import { ROOT, balanceNote, costFilter, csv, filters, fundFilter, ledgerColumn, money, partyChoices, pick, presetLinks, reportContext, reportLinks, reportTable, screen, sliceNote, treeColumns, values, withLedger } from './report-kit'
 
 export const reportPages = [
   screen({ path: '/reports', title: 'Financial reports', menu: 'Reports', roles: OFFICE, async load() { return {} }, sections: () => [{ kind: 'shortcuts', title: 'Statements and ledgers', items: reportLinks }, { kind: 'shortcuts', title: 'Parties, tax, stock and assets', items: extraReportLinks }] }),
@@ -11,12 +11,12 @@ export const reportPages = [
     async load(actor, request) {
       const data = await reportContext(actor, request)
       const report = await trialBalanceReport(as(actor), { from: data.from, to: data.to, fundId: data.query.fundId, costCenter: data.query.costCenter })
-      return { ...data, ...report, rows: withLedger(report.rows), totalsRow: { name: 'Period totals', debitPaise: report.totals.debitPaise, creditPaise: report.totals.creditPaise } }
+      return { ...data, ...report, years: await fiscalYearsAround(as(actor), data.today), rows: withLedger(report.rows), totalsRow: { name: 'Period totals', debitPaise: report.totals.debitPaise, creditPaise: report.totals.creditPaise } }
     },
     sections: data => [
       filters('/reports/trial-balance', data, [fundFilter(data), costFilter(data)]),
       presetLinks('/reports/trial-balance', data),
-      balanceNote(data.totals),
+      data.query.fundId || data.query.costCenter ? sliceNote() : balanceNote(data.totals),
       { kind: 'figures', figures: [
         { label: 'Opening debits', value: formatPaise(data.totals.openingDebitPaise ?? 0) }, { label: 'Opening credits', value: formatPaise(data.totals.openingCreditPaise ?? 0) },
         { label: 'Closing debits', value: formatPaise(data.totals.closingDebitPaise ?? 0) }, { label: 'Closing credits', value: formatPaise(data.totals.closingCreditPaise ?? 0) },

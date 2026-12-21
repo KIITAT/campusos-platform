@@ -1,11 +1,13 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { like } from 'drizzle-orm'
-import { authDb, institutions, users } from '@campusos/db'
+import { authDb, institutions, users, withTenant } from '@campusos/db'
 import type { PluginSection } from '@campusos/module-framework'
-import { createFund, generalLedger, listAccounts, postEntry, type Actor } from '../api'
+import { FinanceError, accountFor, createCostCenter, createFund, createParty, generalLedger, listAccounts, postEntry, saveInvoice, trialBalanceReport, type Actor } from '../api'
+import { fiscalYears } from '../schema'
+import { plugin } from '../plugin'
 import { pages } from '../pages'
-import { balanceNote, ledgerColumn, localDay, periodPresets, withLedger } from './report-kit'
+import { balanceNote, ledgerColumn, localDay, periodPresets, presetLinks, withLedger } from './report-kit'
 
 const SLUG = 'fin-tb-'
 let n = 0
@@ -99,7 +101,7 @@ test('the trial balance page shows Balanced, presets that keep the filters, and 
   const filtered = await page.load(b.staff, new Request(`https://college.test/m/finance/reports/trial-balance?${query}&costCenter=CC1`))
   const sections = page.sections(filtered) as PluginSection[]
   const note = (page.sections(data) as PluginSection[]).find(s => s.kind === 'note')
-  assert.ok(note && note.kind === 'note' && /^Balanced/.test(note.text))
+  assert.ok(note && note.kind === 'note' && /need not balance/.test(note.text), 'a fund view is not checked for balance')
   const plain = page.sections(data) as PluginSection[]
   assert.ok(plain.indexOf(note) < plain.findIndex(s => s.kind === 'table'), 'note above the table')
   const links = sections.find(s => s.kind === 'links' && s.links[0]?.label === 'This month')
@@ -117,4 +119,92 @@ test('the trial balance page shows Balanced, presets that keep the filters, and 
   const some = await generalLedger(b.staff, { accountId: cash.id, from: '2026-10-01', to: '2026-10-31', fundId: fund.id })
   assert.ok(all.closingPaise > some.closingPaise)
   assert.equal(some.closingPaise, 4_000)
+})
+
+const nowDay = (offset = 0) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
+const csvRoute = plugin.routes.find(r => r.method === 'GET' && r.path === '/reports/export.csv')!
+const glRoute = plugin.routes.find(r => r.method === 'GET' && r.path === '/reports/general-ledger')!
+const req = (path: string, params: Record<string, string>) => new Request(`https://college.test/api/v1/modules/finance${path}?${new URLSearchParams(params)}`)
+
+test('a fund view need not balance: an invoice with the fund on its income line only gives an info note, not a warning', async () => {
+  const b = await books()
+  const fund = await createFund(b.admin, { code: 'GRANT', name: 'Grant', kind: 'restricted' })
+  const customer = await createParty(b.staff, { code: 'C1', name: 'Customer', isCustomer: true })
+  const income = (await listAccounts(b.staff)).find(a => a.type === 'income' && !a.isGroup)!
+  await saveInvoice(b.staff, { kind: 'sales', partyId: customer.id, postingDate: nowDay(), lines: [{ description: 'Fee', qty: '1', rate: '1000', accountId: income.id }], fundId: fund.id, submit: true })
+  const page = pages.find(p => p.path === '/reports/trial-balance')!
+  const noteOf = async (query: Record<string, string>) => (page.sections(await page.load(b.staff, new Request(`https://college.test/x?${new URLSearchParams({ from: nowDay(-1), to: nowDay(1), ...query })}`))) as PluginSection[]).find(s => s.kind === 'note')
+  const whole = await noteOf({})
+  assert.ok(whole && whole.kind === 'note' && whole.tone === 'info' && /^Balanced/.test(whole.text))
+  const slice = await noteOf({ fundId: fund.id })
+  assert.ok(slice && slice.kind === 'note')
+  assert.equal(slice.tone, 'info')
+  assert.match(slice.text, /need not balance/)
+  const centre = await noteOf({ costCenter: 'CC1' })
+  assert.ok(centre && centre.kind === 'note' && centre.tone === 'info' && /need not balance/.test(centre.text))
+})
+
+test('when two presets cover the same dates, only the first is current', () => {
+  // On the first day of a quarter's first month, "this month" and "this quarter" are the same span.
+  const data = { from: '2026-10-01', to: '2026-10-15', on: '', today: '2026-10-15', query: {}, settings: { fiscalYearStartMonth: 4 } }
+  const links = (presetLinks('/reports/trial-balance', data) as Extract<PluginSection, { kind: 'links' }>).links
+  assert.equal(links[0]!.href, links[2]!.href)
+  assert.deepEqual(links.filter(l => l.active).map(l => l.label), ['This month'])
+})
+
+test('a bad fund or party id is a 400, not a 500', async () => {
+  const b = await books()
+  const refusedWith400 = (e: unknown) => e instanceof FinanceError && e.status === 400
+  const cash = await withTenant(b.staff.institutionId!, tx => accountFor(tx, b.staff.institutionId!, 'cash'))
+  await assert.rejects(trialBalanceReport(b.staff, { fundId: 'not-a-uuid' }), refusedWith400)
+  await assert.rejects(generalLedger(b.staff, { accountId: cash, fundId: 'not-a-uuid' }), refusedWith400)
+  await assert.rejects(generalLedger(b.staff, { accountId: cash, partyId: 'nope' }), refusedWith400)
+  await assert.rejects(glRoute.handler(b.staff, req('/reports/general-ledger', { accountId: cash, fundId: 'x' })), refusedWith400)
+  await assert.rejects(csvRoute.handler(b.staff, req('/reports/export.csv', { report: 'general-ledger', accountId: cash, partyId: 'x' })), refusedWith400)
+  await assert.rejects(csvRoute.handler(b.staff, req('/reports/export.csv', { report: 'trial-balance', fundId: 'x' })), refusedWith400)
+  // Other bad filters (a bad date) already refuse the page's load; a bad id does the same.
+  const page = pages.find(p => p.path === '/reports/general-ledger')!
+  await assert.rejects(page.load(b.staff, new Request('https://college.test/x?fundId=x')))
+  await assert.rejects(page.load(b.staff, new Request('https://college.test/x?partyId=x')))
+  // A blank select is "no filter", as a form sends it.
+  await page.load(b.staff, new Request('https://college.test/x?fundId=&partyId=&costCenter='))
+})
+
+test('the CSV export passes party, cost centre and fund through to the ledger', async () => {
+  const b = await books()
+  const fund = await createFund(b.admin, { code: 'GRANT', name: 'Grant', kind: 'restricted' })
+  await createCostCenter(b.admin, { code: 'CC1', name: 'Lab' })
+  const [p1, p2] = (await Promise.all(['A', 'B'].map(code => createParty(b.staff, { code, name: `Party ${code}`, isCustomer: true })))) as unknown as [{ id: string }, { id: string }]
+  const date = nowDay()
+  const post = (extra: Record<string, unknown>, partyId?: string) => postEntry(b.admin, { memo: 'csv', sourceModule: 'manual', sourceRef: `csv:${++n}`, postingDate: date, lines: [{ purpose: 'cash', debitPaise: 100, ...extra, partyId }, { purpose: 'fee_income', creditPaise: 100 }] })
+  await post({ fundId: fund.id }, p1.id)
+  await post({ costCenter: 'CC1' }, p2.id)
+  await post({})
+  const cash = await withTenant(b.staff.institutionId!, tx => accountFor(tx, b.staff.institutionId!, 'cash'))
+  const rows = async (extra: Record<string, string>) => {
+    const res = (await csvRoute.handler(b.staff, req('/reports/export.csv', { report: 'general-ledger', accountId: cash, from: date, to: date, ...extra }))) as Response
+    return (await res.text()).trim().split('\n').length - 1
+  }
+  assert.equal(await rows({}), 3)
+  assert.equal(await rows({ fundId: fund.id }), 1)
+  assert.equal(await rows({ costCenter: 'CC1' }), 1)
+  assert.equal(await rows({ partyId: p2.id }), 1)
+  assert.equal(await rows({ partyId: p1.id, fundId: fund.id }), 1)
+  assert.equal(await rows({ partyId: p1.id, costCenter: 'CC1' }), 0)
+})
+
+test('financial-year presets use a year entered by hand', async () => {
+  const b = await books()
+  // A long first year and the short one before it, neither on the April to March grid.
+  const years = [['Opening', nowDay(-600), nowDay(-301)], ['Long', nowDay(-300), nowDay(200)]] as const
+  await withTenant(b.staff.institutionId!, tx => tx.insert(fiscalYears).values(years.map(([label, startsOn, endsOn]) => ({ institutionId: b.staff.institutionId!, label, startsOn, endsOn }))))
+  const page = pages.find(p => p.path === '/reports/trial-balance')!
+  const data = await page.load(b.staff, new Request('https://college.test/x'))
+  const links = (page.sections(data) as PluginSection[]).find(s => s.kind === 'links' && s.links[0]?.label === 'This month')
+  assert.ok(links && links.kind === 'links')
+  const span = (label: string) => { const p = new URL(links.links.find(l => l.label === label)!.href, 'https://x.test').searchParams; return `${p.get('from')}..${p.get('to')}` }
+  assert.equal(span('This financial year'), `${nowDay(-300)}..${data.today as string}`)
+  assert.equal(span('Last financial year'), `${nowDay(-600)}..${nowDay(-301)}`)
+  // With no hand-made year, the April to March grid still applies.
+  assert.equal(periodPresets('2026-10-15', 4)[3]!.from, '2026-04-01')
 })
