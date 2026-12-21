@@ -142,10 +142,10 @@ test('only a student newly marked absent is told: not late, not on leave', async
   assert.deepEqual(told, [ids.s3, ids.s4].sort())
 })
 
-test('the sheet reports each student’s state, and absent means absent only', async () => {
+test('the sheet reports each student’s state; absent stays not present', async () => {
   await markDay(ct(), grid([[ids.s1, 'present'], [ids.s2, 'absent'], [ids.s3, 'late'], [ids.s4, 'leave']]))
   const v = await dailySheet(ct(), ids.section, today())
-  assert.deepEqual(v.absent, [ids.s2])
+  assert.deepEqual([...v.absent].sort(), [ids.s2, ids.s4].sort())
   assert.deepEqual(v.statuses, { [ids.s1]: 'present', [ids.s2]: 'absent', [ids.s3]: 'late', [ids.s4]: 'leave' })
 })
 
@@ -159,14 +159,18 @@ test('a late student counts as present in the summary', async () => {
   assert.deepEqual([d.held, d.present, d.excused, d.absent, d.percent], [1, 1, 0, 0, 100])
 })
 
-test('a student on leave is an excused absence, counted by the institution’s excused rule', async () => {
+test('on leave is a label: it grants no excuse, only an office excuse does (KAN-22)', async () => {
   await markDay(ct(), grid([[ids.s4, 'leave'], [ids.s2, 'absent']]))
-  let d = await daily(ids.s4)
+  for (const id of [ids.s4, ids.s2]) {
+    const d = await daily(id)
+    assert.deepEqual([d.held, d.present, d.excused, d.absent, d.percent], [1, 0, 0, 1, 0])
+  }
+  await withTenant(inst, (tx) =>
+    tx.execute(sql`insert into attendance_excuses (institution_id, student_id, kind, from_on, to_on, reason, granted_by)
+      values (${inst}, ${ids.s4}, 'medical', ${today()}::date, ${today()}::date, 'fever', ${ids.adm})`),
+  )
+  const d = await daily(ids.s4)
   assert.deepEqual([d.held, d.present, d.excused, d.absent, d.percent], [1, 0, 1, 0, 100])
-  assert.deepEqual([(await daily(ids.s2)).excused, (await daily(ids.s2)).absent, (await daily(ids.s2)).percent], [0, 1, 0])
-  await setAttendanceRules(admin(), { minimumPercent: 75, excusedCounts: false, timeZone: 'Asia/Kolkata' })
-  d = await daily(ids.s4)
-  assert.deepEqual([d.held, d.present, d.excused, d.absent, d.percent], [1, 0, 1, 0, 0])
 })
 
 test('a mark that predates the status column still reads by its present flag', async () => {
