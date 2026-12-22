@@ -246,6 +246,8 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
     balance: col(mapping.balance),
   }
   if (at.description < 0) throw new StatementError(`no column called "${mapping.description}" in that file`)
+  // Whether any amount says its own side: a minus, a plus, brackets or Dr/Cr.
+  const marked = at.amount >= 0 && rows.slice(headerAt + 1).some((r) => /^[-+(]|-$|[\d\s](dr|cr|d|c)\.?$|\)$/i.test(String(r[at.amount] ?? '').trim()))
   const out: StatementLine[] = []
   for (const [i, row] of rows.entries()) {
     if (i <= headerAt) continue
@@ -261,8 +263,15 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
     let in_ = 0
     if (at.amount >= 0) {
       const v = bankAmount(row[at.amount]) ?? 0
+      // Only these words set the side: a "Type" column also says "Card payment" or "Direct credit" (NEW-1761).
       const dc = at.drCr >= 0 ? norm(row[at.drCr] ?? '') : ''
-      const signed = dc.startsWith('d') ? -Math.abs(v) : dc.startsWith('c') ? Math.abs(v) : v
+      const word = dc.replace(/\.$/, '')
+      const debit = /^(d|dr|debit)$/.test(word)
+      if (!debit && !marked && v && /debit|withdr/.test(dc)) {
+        skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `type "${row[at.drCr]}" is not Dr or Cr, and amount "${row[at.amount]}" has no sign` })
+        continue
+      }
+      const signed = debit ? -Math.abs(v) : /^(c|cr|credit)$/.test(word) ? Math.abs(v) : v
       if (signed < 0) out_ = -signed
       else in_ = signed
     } else {
