@@ -44,7 +44,7 @@ import {
 } from './api'
 import { pages } from './pages'
 import { specs } from './routes'
-import { invoices, partyLedger, receipts, receiptLines, assetCategories, bankStatements, bankStatementLines, lines as glLines } from './schema'
+import { invoices, partyLedger, receipts, receiptLines, assetCategories, bankAccounts, bankStatements, bankStatementLines, lines as glLines } from './schema'
 import { object, type Data } from './screens/screen-kit'
 
 /** P2-30 cut 0: a decimal comma is refused (NEW-1569), and "today" is the institution's (NEW-1561). */
@@ -645,4 +645,169 @@ test('a camt.053 reversal entry is on the side it says (NEW-1817)', () => {
     assert.deepEqual([l.withdrawalPaise, l.depositPaise], expected, code + ' ' + reversal)
   }
   assert.throws(() => entry('', 'false'), /entry 1: it does not say whether it is a credit or a debit/)
+})
+
+// --- one candidate, and the balance decides (NEW-1860 to NEW-1866) ---------------------
+// Each layout is imported with no saved mapping, with one a person set, and with the one main saved.
+
+type Cols = Record<string, string>
+type Want = Record<string, number> | RegExp
+const csvOf = (header: string, rows: string[]) => [header, ...rows.map((r, i) => `0${i + 1}/10/2026,${r}`)].join('\n')
+
+async function layout(b: Awaited<ReturnType<typeof books>>, csv: string, how: 'none' | 'person' | 'main', columns: Cols | undefined, want: Want, label: string) {
+  const ba = (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: String(Math.floor(Math.random() * 1e9)).padStart(9, '1'), ifsc: 'SBIN0001234' })) as { id: string }
+  if (how === 'person') await setMapping(b.staff, { bankAccountId: ba.id, date: 'Date', description: 'Description', ...columns })
+  // main saved its own guess, which has no date order: written straight to the table.
+  if (how === 'main') await withTenant(b.id, (tx) => tx.update(bankAccounts).set({ csvMapping: { date: 'Date', description: 'Description', ...columns } }).where(eq(bankAccounts.id, ba.id)))
+  const run = importStatement(b.staff, { bankAccountId: ba.id, file: upload(csv) })
+  if (want instanceof RegExp) {
+    await assert.rejects(run, (e: Error) => want.test(e.message) || assert.fail(label + ' ' + how + ': ' + e.message), label + ' ' + how)
+    assert.equal((await statementLines(b.staff, { bankAccountId: ba.id })).length, 0, label)
+  } else {
+    await run.catch((e: Error) => assert.fail(label + ' ' + how + ': ' + e.message))
+    const lines = await statementLines(b.staff, { bankAccountId: ba.id })
+    assert.deepEqual(Object.fromEntries(lines.map((l) => [l.description, l.depositPaise - l.withdrawalPaise])), want, label + ' ' + how)
+  }
+}
+
+test('the usual bank layouts import without a question', async () => {
+  const b = await books()
+  const want = { a: -50000, b: 60000 }
+  const two = ['500.00,,9500.00', ',600.00,10100.00']
+  const cases: [string, string, string[], Cols][] = [
+    ['SBI', 'Txn Date,Value Date,Description,Ref No./Cheque No.,Debit,Credit,Balance', two.map((r, i) => `01/10/2026,${'ab'[i]},R,${r}`),
+      { date: 'Txn Date', valueDate: 'Value Date', reference: 'Ref No./Cheque No.', withdrawal: 'Debit', deposit: 'Credit', balance: 'Balance' }],
+    ['HDFC', 'Date,Narration,Chq./Ref.No.,Value Dt,Withdrawal Amt.,Deposit Amt.,Closing Balance', two.map((r, i) => `${'ab'[i]},R,01/10/2026,${r}`),
+      { description: 'Narration', reference: 'Chq./Ref.No.', valueDate: 'Value Dt', withdrawal: 'Withdrawal Amt.', deposit: 'Deposit Amt.', balance: 'Closing Balance' }],
+    ['ICICI', 'Value Date,Transaction Date,Cheque Number,Transaction Remarks,Withdrawal Amount (INR ),Deposit Amount (INR ),Balance (INR )', two.map((r, i) => `01/10/2026,R,${'ab'[i]},${r}`),
+      { date: 'Transaction Date', valueDate: 'Value Date', reference: 'Cheque Number', description: 'Transaction Remarks', withdrawal: 'Withdrawal Amount (INR )', deposit: 'Deposit Amount (INR )', balance: 'Balance (INR )' }],
+    ['Axis', 'Tran Date,CHQNO,PARTICULARS,DR,CR,BAL,SOL', two.map((r, i) => `R,${'ab'[i]},${r},1`),
+      { date: 'Tran Date', reference: 'CHQNO', description: 'PARTICULARS', withdrawal: 'DR', deposit: 'CR' }],
+    ['Kotak', 'Transaction Date,Value Date,Description,Chq / Ref No.,Amount,Dr / Cr,Balance,Dr / Cr', ['01/10/2026,a,R,500.00,DR,9500.00,CR', '01/10/2026,b,R,600.00,CR,10100.00,CR'],
+      { date: 'Transaction Date', valueDate: 'Value Date', reference: 'Chq / Ref No.', amount: 'Amount', drCr: 'Dr / Cr', balance: 'Balance' }],
+    ['Union', 'Date,Description,Withdrawal,Deposit,Balance', two.map((r, i) => `${'ab'[i]},${r}`), { withdrawal: 'Withdrawal', deposit: 'Deposit', balance: 'Balance' }],
+  ]
+  for (const [name, header, rows, columns] of cases) {
+    for (const how of ['none', 'person', 'main'] as const) await layout(b, csvOf(header, rows), how, columns, want, name)
+  }
+})
+
+test('the Dr/Cr column of the balance is never the side of the amount (NEW-1860)', async () => {
+  const b = await books()
+  const want = { a: -50000, b: 10000 }
+  const after = 'Date,Description,Type,Amount,Balance,Dr/Cr'
+  const rows = ['a,DR,500.00,900.00,CR', 'b,CR,100.00,1000.00,CR']
+  await layout(b, csvOf(after, rows), 'none', undefined, want, 'Type')
+  await layout(b, csvOf(after, rows), 'person', { amount: 'Amount', drCr: 'Type', balance: 'Balance' }, want, 'Type')
+  await layout(b, csvOf(after, rows), 'main', { amount: 'Amount', drCr: 'Type', balance: 'Balance' }, want, 'Type')
+  const words = csvOf('Date,Description,Transaction Type,Amount,Balance,Dr/Cr', ['a,Withdrawal,500.00,900.00,CR', 'b,Deposit,100.00,1000.00,CR'])
+  await layout(b, words, 'none', undefined, want, 'Transaction Type')
+  await layout(b, words, 'main', { amount: 'Amount', drCr: 'Dr/Cr', balance: 'Balance' }, want, 'Transaction Type')
+  // No column says the amount's side: left out by name.
+  const none = csvOf('Date,Description,Amount,Balance,Dr/Cr', ['a,500.00,900.00,CR', 'b,400.00,500.00,CR'])
+  await layout(b, none, 'none', undefined, /amount "500.00" has no sign/, 'balance mark only')
+  await layout(b, none, 'main', { amount: 'Amount', drCr: 'Dr/Cr', balance: 'Balance' }, /has no sign/, 'balance mark only')
+  // A person who set it is followed, and the balance then refuses the wrong side.
+  await layout(b, none, 'person', { amount: 'Amount', drCr: 'Dr/Cr', balance: 'Balance' }, /Row 3: the balance/, 'balance mark only')
+  const before = csvOf('Date,Description,Balance,Dr/Cr,Amount,Dr/Cr', ['a,900.00,CR,500.00,DR', 'b,1000.00,CR,100.00,CR'])
+  await layout(b, before, 'none', undefined, want, 'balance first')
+  await layout(b, before, 'person', { amount: 'Amount', drCr: 'Dr/Cr', balance: 'Balance' }, want, 'balance first')
+  await layout(b, before, 'main', { amount: 'Amount', drCr: 'Dr/Cr', balance: 'Balance' }, want, 'balance first')
+})
+
+test('a heading that names both sides is not taken as one of them (NEW-1861)', async () => {
+  const b = await books()
+  for (const h of ['Debit/Credit Amount', 'Withdrawal/Deposit', 'Amount (Debit/Credit)', 'Withdrawal (Dr)/Deposit (Cr)', 'Debits/Credits', 'Debit/Credit']) {
+    const bare = csvOf('Date,Description,' + h, ['a,500.00', 'b,600.00'])
+    await layout(b, bare, 'none', undefined, /names both money out and money in.*Amount/, h)
+    await layout(b, bare, 'main', { withdrawal: h }, /names both/, h)
+    await layout(b, bare, 'person', { amount: h }, /has no sign/, h)
+    await layout(b, csvOf('Date,Description,' + h, ['a,-500.00', 'b,+600.00']), 'person', { amount: h }, { a: -50000, b: 60000 }, h)
+  }
+})
+
+test('two columns for one role are named, and none is taken (R1)', async () => {
+  const b = await books()
+  const balances = csvOf('Date,Description,Withdrawal,Deposit,Available Balance,Ledger Balance', ['a,500.00,,1.00,9500.00'])
+  await layout(b, balances, 'none', undefined, /"Available Balance" and "Ledger Balance"/, 'two balances')
+  await layout(b, balances, 'main', { withdrawal: 'Withdrawal', deposit: 'Deposit', balance: 'Available Balance' }, /"Available Balance" and "Ledger Balance"/, 'two balances')
+  await layout(b, balances, 'person', { withdrawal: 'Withdrawal', deposit: 'Deposit', balance: 'Ledger Balance' }, { a: -50000 }, 'two balances')
+  await layout(b, csvOf('Date,Description,Amount,Withdrawal,Deposit', ['a,+5.00,5.00,']), 'none', undefined, /"Amount" and "Withdrawal"/, 'amount and two')
+  await layout(b, csvOf('Date,Description,Withdrawal,Debit Card,Deposit', ['a,5.00,1234,']), 'none', undefined, /"Withdrawal" and "Debit Card"/, 'two withdrawals')
+  await layout(b, csvOf('Date,Description,Amount,Dr/Cr,D/C', ['a,5.00,DR,CR']), 'none', undefined, /"Dr\/Cr" and "D\/C"/, 'two sides')
+  await layout(b, csvOf('Date,Description,Type,Amount,Dr/Cr', ['a,Deposit,5.00,DR']), 'none', undefined, /"Dr\/Cr" and "Type"/, 'two sides')
+  await layout(b, csvOf('Date,Description,Amount,Amount', ['a,+5.00,+6.00']), 'person', { amount: 'Amount' }, /two columns are headed "Amount"/, 'same heading')
+})
+
+test('a saved column that is not in the file, and a lone deposit column beside DR (NEW-1862, NEW-1863)', async () => {
+  const b = await books()
+  const file = csvOf('Date,Description,Withdrawal,Deposit', ['a,500.00,', 'b,,6.00'])
+  await layout(b, file, 'person', { withdrawal: 'Debit', deposit: 'Deposit' }, /no column called "Debit"/, 'missing')
+  await layout(b, file, 'person', { withdrawal: 'Withdrawal', deposit: 'Deposit', balance: 'Bal' }, /no column called "Bal"/, 'missing')
+  const marked = csvOf('Date,Description,Amount,Dr/Cr', ['a,500.00,DR', 'b,600.00,CR'])
+  await layout(b, marked, 'none', undefined, { a: -50000, b: 60000 }, 'marked')
+  await layout(b, marked, 'person', { deposit: 'Amount' }, /column "Dr\/Cr" says money out/, 'deposit only')
+  const ba = (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: '5550001112', ifsc: 'SBIN0001234' })) as { id: string }
+  await setMapping(b.staff, { bankAccountId: ba.id, date: 'Date', description: 'Description', deposit: 'Amount' })
+  const done = (await importStatement(b.staff, { bankAccountId: ba.id, file: upload(csvOf('Date,Description,Amount', ['a,500.00'])) })) as { notice: string }
+  assert.match(done.notice, /Every amount was read as money in/)
+})
+
+test('a lone minus in the withdrawal column is not money out (NEW-1864)', async () => {
+  const b = await books()
+  const H = 'Date,Description,Withdrawal,Deposit'
+  for (const rows of [['a,-500.00,', 'z,,1.00'], ['a,-500.00,', 'y,5.00 Dr,', 'z,,1.00'], ['a,-500.00,', 'y,-5.00,', 'x,abc,', 'z,,1.00']]) {
+    const r = await imported(b, csvOf(H, rows))
+    assert.equal(r.lines.a, undefined, rows.join())
+    assert.ok(r.skipped.some((s) => s.row === 2), rows.join())
+  }
+})
+
+test('the balance refuses a file whose sides contradict it (R2)', async () => {
+  const b = await books()
+  const H = 'Date,Description,Withdrawal,Deposit,Balance'
+  const swapped = { withdrawal: 'Deposit', deposit: 'Withdrawal', balance: 'Balance' }
+  const oldest = csvOf(H, ['a,500.00,,9500.00', 'b,,600.00,10100.00'])
+  const newest = [H, '02/10/2026,b,,600.00,10100.00', '01/10/2026,a,500.00,,9500.00'].join('\n')
+  const sameDay = [H, '01/10/2026,a,500.00,,9500.00', '01/10/2026,b,300.00,,9200.00', '01/10/2026,c,200.00,,9000.00'].join('\n')
+  const sameDayNewest = [H, '01/10/2026,c,200.00,,9000.00', '01/10/2026,b,300.00,,9200.00', '01/10/2026,a,500.00,,9500.00'].join('\n')
+  for (const csv of [oldest, newest, sameDay, sameDayNewest]) await layout(b, csv, 'person', swapped, /Row \d: the balance/, csv)
+  await layout(b, newest, 'none', undefined, { a: -50000, b: 60000 }, 'newest first')
+  for (const csv of [sameDay, sameDayNewest]) await layout(b, csv, 'none', undefined, { a: -50000, b: -30000, c: -20000 }, 'same day')
+  // A signed column of a card: purchases bare, refunds with a minus.
+  await layout(b, csvOf('Date,Description,Amount,Balance', ['a,-50.00,950.00', 'b,500.00,450.00']), 'none', undefined, /Row 3: the balance goes from 950.00 to 450.00/, 'card')
+  // An overdrawn balance carries its own mark.
+  await layout(b, csvOf(H + ',Dr/Cr', ['a,500.00,,500.00,DR', 'b,300.00,,800.00,DR']), 'none', undefined, { a: -50000, b: -30000 }, 'overdrawn')
+  // Owed shown as a plain figure: the person empties Balance.
+  const owed = csvOf(H, ['a,500.00,,500.00', 'b,300.00,,800.00'])
+  await layout(b, owed, 'none', undefined, /leave Balance empty/, 'owed')
+  await layout(b, owed, 'person', { withdrawal: 'Withdrawal', deposit: 'Deposit' }, { a: -50000, b: -30000 }, 'owed')
+  // A row left out in the middle still anchors the next one.
+  await layout(b, csvOf(H, ['a,,100.00,1100.00', 'x,abc,,900.00', 'c,50.00,,850.00']), 'none', undefined, { a: 10000, c: -5000 }, 'gap')
+  await layout(b, csvOf(H, ['a,,100.00,1100.00', 'x,abc,,900.00', 'c,,50.00,850.00']), 'none', undefined, /Row 4: the balance/, 'gap')
+})
+
+test('a guess is not saved, and the refusal uses the words of the page (NEW-1866)', async () => {
+  const b = await books()
+  const ba = (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: '5550001113', ifsc: 'SBIN0001234' })) as { id: string }
+  await assert.rejects(importStatement(b.staff, { bankAccountId: ba.id, file: upload(csvOf('Date,Description,Amount', ['a,500.00'])) }),
+    (e: Error) => /Date and Description/.test(e.message) && /"Dr Cr"/.test(e.message) && /Deposit.*Amount empty/.test(e.message))
+  await importStatement(b.staff, { bankAccountId: ba.id, file: upload(csvOf('Date,Description,Amount', ['a,+500.00'])) })
+  const [account] = await withTenant(b.id, (tx) => tx.select().from(bankAccounts).where(eq(bankAccounts.id, ba.id)))
+  assert.equal(account!.csvMapping, null)
+})
+
+test('a reversed entry is not matched by itself to a corrected line (NEW-1865)', async () => {
+  const b = await books()
+  const charges = await withTenant(b.id, (tx) => accountFor(tx, b.id, 'purchase_expense'))
+  const ba = (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: '5550001114', ifsc: 'SBIN0001234' })) as { id: string }
+  const today = new Date().toISOString().slice(0, 10)
+  const put = async (row: string) => (await importStatement(b.staff, { bankAccountId: ba.id, file: upload('Date,Description,Withdrawal,Deposit\n' + today + ',' + row) })) as { id: string; matched: number }
+  const wrong = await put('fee,,500.00')
+  const [line] = await statementLines(b.staff, { bankAccountId: ba.id })
+  const posted = (await postFromLine(b.staff, { lineId: line!.id, accountId: charges })) as { id: string }
+  await unmatchLine(b.staff, { lineId: line!.id })
+  await reverseEntry(b.admin, { entryId: posted.id, reason: 'wrong side' })
+  await deleteStatement(b.staff, { statementId: wrong.id })
+  assert.equal((await put('fee,500.00,')).matched, 0)
 })
