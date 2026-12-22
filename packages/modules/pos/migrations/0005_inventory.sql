@@ -85,6 +85,8 @@ CREATE TABLE public.pos_stock_count_lines (
   count_id uuid NOT NULL,
   finance_item_id uuid NOT NULL REFERENCES public.finance_items(id) ON DELETE RESTRICT,
   qty_milli bigint NOT NULL CHECK (qty_milli >= 0),
+  -- Counted less what the store will hold once everything queued before the count has posted (NEW-1453).
+  diff_milli bigint NOT NULL,
   UNIQUE (count_id, finance_item_id),
   FOREIGN KEY (institution_id, count_id) REFERENCES public.pos_stock_counts(institution_id, id)
 );

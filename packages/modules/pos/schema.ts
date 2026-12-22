@@ -129,6 +129,7 @@ export const posStockCountLines = pgTable('pos_stock_count_lines', {
   countId: uuid('count_id').notNull(),
   financeItemId: uuid('finance_item_id').notNull(),
   qtyMilli: bigint('qty_milli', { mode: 'number' }).notNull(),
+  diffMilli: bigint('diff_milli', { mode: 'number' }).notNull(),
 }, () => [tenantPolicy('pos_stock_count_lines')])
 
 export const posTableOrders = pgTable('pos_table_orders', {

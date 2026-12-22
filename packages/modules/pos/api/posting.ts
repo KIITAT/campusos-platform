@@ -6,7 +6,7 @@ import {
 } from '@campusos/module-finance/api'
 import { fail, need, needAt, one, outletById, outletHint, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
 import { financeLines } from './snapshot'
-import { restockRows } from './inventory'
+import { lockBins, restockRows } from './inventory'
 
 /** A test can fail the posting after the invoice is written, to prove nothing is left behind (D1522). */
 export const __testHooks: { afterInvoice: () => Promise<void> | void } = { afterInvoice: () => {} }
@@ -107,8 +107,10 @@ async function moveStore(sp: Tx, tenant: string, outlet: Outlet, date: string, m
   if (!store) throw new Stop('no_warehouse', 'give the outlet a store in POS setup first')
   const who = await userOf(sp, m.by)
   if (!who) throw new Stop('actor_missing', 'the user who recorded this cannot be read')
+  const ids = m.lines.map((l) => l.itemId)
+  await lockBins(sp, store, ids)
   const bins = await rows<{ d: string | null }>(sp, sql`select last_posting_date::text as d from finance_stock_bins where warehouse_id = ${store}
-    and item_id in (${sql.join(m.lines.map((l) => sql`${l.itemId}::uuid`), sql`, `)}) order by item_id for update`)
+    and item_id in (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`)
   const postingDate = bins.reduce((max, b) => (b.d && b.d > max ? b.d : max), date)
   if (postingDate > (await localToday(sp, tenant))) throw new Stop('stock_date_ahead', `an item in this store last moved on ${postingDate}`)
   const made = await stockEntryWithin(sp, actorOf(tenant, who), {
@@ -146,7 +148,16 @@ async function postWastageWithin(sp: Tx, tenant: string, outlet: Outlet, p: Post
 
 async function postCountWithin(sp: Tx, tenant: string, outlet: Outlet, p: Posting, date: string) {
   const c = (await one<{ by: string }>(sp, sql`select counted_by as by from pos_stock_counts where id = ${p.sourceId}`))!
-  const lines = await rows<StockLine>(sp, sql`select finance_item_id as "itemId", qty_milli::float8 as "qtyMilli" from pos_stock_count_lines where count_id = ${p.sourceId} order by finance_item_id`)
+  const diffs = await rows<{ itemId: string; diffMilli: number }>(sp, sql`select finance_item_id as "itemId", diff_milli::float8 as "diffMilli" from pos_stock_count_lines where count_id = ${p.sourceId} order by finance_item_id`)
+  // The store moves by the difference frozen at the count, so what posted or sold since is kept (NEW-1453).
+  await lockBins(sp, outlet.warehouseId, diffs.map((d) => d.itemId))
+  const lines: StockLine[] = []
+  for (const d of diffs) {
+    const held = Number((await one<{ q: string }>(sp, sql`select qty_milli as q from finance_stock_bins where item_id = ${d.itemId} and warehouse_id = ${outlet.warehouseId}`))?.q ?? 0)
+    const qtyMilli = held + Number(d.diffMilli)
+    if (qtyMilli < 0) throw new Stop('count_waits', 'earlier stock movements of this outlet must post first')
+    lines.push({ itemId: d.itemId, qtyMilli })
+  }
   return moveStore(sp, tenant, outlet, date, { kind: 'reconciliation', memo: 'POS stock count', by: c.by, lines })
 }
 

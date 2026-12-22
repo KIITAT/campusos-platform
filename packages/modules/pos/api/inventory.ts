@@ -122,6 +122,25 @@ export async function restockRows(tx: Tx, creditIds: SQL) {
     order by 1, 2`)
 }
 
+/** Lock a store's rows for these items, in the order every posting takes them. */
+export const lockBins = (tx: Tx, store: string | null, itemIds: string[]) => tx.execute(sql`select 1 from finance_stock_bins where warehouse_id = ${store}
+  and item_id in (${sql.join(itemIds.map((id) => sql`${id}::uuid`), sql`, `)}) order by item_id for update`)
+
+/** What the unposted postings will still move in a store, per item, in thousandths (NEW-1453). */
+async function queuedMoves(tx: Tx, store: string) {
+  const queued = (kind: string) => sql`select p.source_id from pos_postings p join pos_outlets o on o.id = p.outlet_id
+    where p.status <> 'posted' and p.source_kind = ${kind} and o.warehouse_id = ${store}`
+  const moves = await rows<{ itemId: string; qtyMilli: number }>(tx, sql`
+    select finance_item_id as "itemId", -qty_milli::float8 as "qtyMilli" from pos_bill_lines where finance_item_id is not null and bill_id in (${queued('bill')})
+    union all select l.finance_item_id, c.qty_milli::float8 from pos_credit_lines c join pos_bill_lines l on l.id = c.bill_line_id where l.finance_item_id is not null and c.credit_id in (${queued('credit')})
+    union all select finance_item_id, -qty_milli::float8 from pos_bill_consumption where bill_id in (${queued('consumption')})
+    union all select finance_item_id, -qty_milli::float8 from pos_wastage where id in (${queued('wastage')})
+    union all select finance_item_id, diff_milli::float8 from pos_stock_count_lines where count_id in (${queued('count')})`)
+  const total = new Map<string, number>()
+  for (const m of [...moves, ...(await restockRows(tx, queued('restock')))]) total.set(m.itemId, (total.get(m.itemId) ?? 0) + Number(m.qtyMilli))
+  return total
+}
+
 /** After the record commits: post it once, as a bill does; a failure leaves it in the queue. */
 async function send<T extends { postingId: string }>(actor: Actor, out: T) {
   try { return { ...out, postingState: await postNow(actor, out.postingId) } } catch { return { ...out, postingState: 'pending' } }
@@ -151,9 +170,15 @@ export async function countStock(actor: Actor, input: unknown) {
     if (!outlet.warehouseId) fail('no_warehouse')
     const id = (await one<{ id: string }>(tx, sql`insert into pos_stock_counts (institution_id, outlet_id, business_date, counted_by)
       values (${tenant}, ${outlet.id}, ${await businessDate(tx, tenant)}, ${actor.id}) returning id`))!.id
+    // Locked first: a posting under way finishes, and the next one waits until the difference is frozen.
+    const store = outlet.warehouseId!
+    await lockBins(tx, store, d.lines.map((l) => l.financeItemId))
+    const waiting = await queuedMoves(tx, store)
     for (const l of d.lines) {
       const milli = toStockMilli(l.qty, l.uom, (await stockItem(tx, l.financeItemId)).uom)
-      await tx.execute(sql`insert into pos_stock_count_lines (institution_id, count_id, finance_item_id, qty_milli) values (${tenant}, ${id}, ${l.financeItemId}, ${milli})`)
+      const held = Number((await one<{ q: string }>(tx, sql`select qty_milli as q from finance_stock_bins where item_id = ${l.financeItemId} and warehouse_id = ${store}`))?.q ?? 0)
+      await tx.execute(sql`insert into pos_stock_count_lines (institution_id, count_id, finance_item_id, qty_milli, diff_milli)
+        values (${tenant}, ${id}, ${l.financeItemId}, ${milli}, ${milli - held - (waiting.get(l.financeItemId) ?? 0)})`)
     }
     const postingId = await queue(tx, tenant, outlet, 'count', id)
     await writeAudit(tx, actor, 'pos.stock_counted', 'pos_stock_counts', id, null, { lines: d.lines.length })
