@@ -244,3 +244,10 @@ test('two registrations at once cannot both pass the maximum', async () => {
   assert.equal(ok.length, 1)
   assert.equal(refused.length, 1)
 })
+
+test('a reason over 300 characters is refused as input, not treated as none (NEW-1243)', async () => {
+  const { registerSchema } = await import('./api/schemas')
+  const ok = { offeringId: '00000000-0000-4000-8000-000000000000' }
+  assert.equal(registerSchema.safeParse({ ...ok, reason: 'x'.repeat(300) }).success, true)
+  assert.equal(registerSchema.safeParse({ ...ok, reason: 'x'.repeat(301) }).success, false)
+})

@@ -598,3 +598,91 @@ test('a discard and an upload of the same batch at once: one wins, the other ans
   assert.equal(results.filter((x) => x.status === 'fulfilled').length, 1)
   assert.equal(results.filter((x) => x.status === 'rejected' && errorCode(x.reason) === 'nad_batch_state').length, 1)
 })
+
+// --- review of cuts a to d (NEW-1240 to 1246, 1252, 1255) ----------------------------
+
+test('set-based reads take more ids than a statement has parameters (NEW-1240)', async () => {
+  const w = await world()
+  const ids = Array.from({ length: 70_000 }, () => randomUUID())
+  ids.push(w.students[0]!.id)
+  await withTenant(w.id, async (tx) => {
+    assert.equal((await ac.apaarIdsWithin(tx, ids)).size, 0)
+    assert.equal((await reg.cohortYearsOf(tx, ids)).size, 1)
+  })
+  const root = fileURLToPath(new URL('.', import.meta.url))
+  for (const f of readdirSync(join(root, 'api'))) assert.doesNotMatch(readFileSync(join(root, 'api', f), 'utf8'), /sql\.join\(\w*[iI]ds|in \(\$\{list\(/, f)
+})
+
+test('the facts list carries no sensitive field, and the hub counts past 200 (NEW-1241, 1252)', async () => {
+  const w = await world({ students: 205 })
+  await reg.saveStudentFacts(w.admin, { studentId: w.students[0]!.id, gender: 'F', religion: 'sikh' })
+  const list = await reg.listStudentFacts(w.admin)
+  for (const k of ['gender', 'religion', 'pwbd', 'nationality']) assert.ok(!(k in list[0]!), k)
+  assert.deepEqual(await reg.countStudentFacts(w.admin), { students: 205, recorded: 1 })
+})
+
+test('a rejected cancellation is sent again as C, backed off, and the administrators are told after the third (NEW-1242)', async () => {
+  const w = await world()
+  const cert = await certificate(w, w.students[0]!, 'CERT-2026-0009')
+  const send = async () => {
+    const b = await reg.buildBatch(w.admin, { kind: 'certificate', trial: false })
+    const ops = (await fileOf(w, b.id)).rows.map((r) => r.MRKS_REC_STATUS)
+    if (ops.length) await reg.markUploaded(w.admin, { batchId: b.id })
+    else await reg.discardBatch(w.admin, { batchId: b.id })
+    return { ...b, ops }
+  }
+  const answer = async (status: string) => {
+    const memo = new Map<string, unknown>()
+    await resultsSpec().row(asPlugin(w.admin), { line: 2, values: { kind: 'certificate', rroll: '', sem: '', cert_no: 'CERT-2026-0009', status, remarks: '' } }, memo)
+    await resultsSpec().finish?.(asPlugin(w.admin), memo)
+  }
+  const age = (days: number) => owner.query(`update regulator_nad_records set updated_at = now() - make_interval(days => $2) where institution_id = $1`, [w.id, days])
+  const alerts = async () => (await owner.query(`select 1 from notifications where institution_id = $1 and module_id = 'regulator'`, [w.id])).rows.length
+
+  assert.deepEqual((await send()).ops, ['O'])
+  await answer('accepted')
+  await cancelCertificate(cert)
+  assert.deepEqual((await send()).ops, ['C'])
+  await answer('rejected')
+  const early = await send()
+  assert.deepEqual(early.ops, [])
+  assert.deepEqual(early.blocked.map((b) => b.reason), ['cancellation_retry_later'])
+  await age(2)
+  assert.deepEqual((await send()).ops, ['C'])
+  await answer('rejected')
+  assert.equal(await alerts(), 0)
+  await age(3)
+  assert.deepEqual((await send()).ops, ['C'])
+  await answer('rejected')
+  assert.equal(await alerts(), 1)
+  await age(5)
+  assert.deepEqual((await send()).ops, ['C'], 'it stays queued')
+})
+
+test('a certificate batch takes no term, and a certificate whose programme code is gone is blocked (NEW-1245, 1246)', async () => {
+  const w = await world()
+  await certificate(w, w.students[0]!, 'CERT-2026-0001', { programCode: 'OLDCODE' })
+  await assert.rejects(reg.buildBatch(w.admin, { kind: 'certificate', termId: w.t1.id, trial: false }), (e) => errorCode(e) === 'invalid')
+  const b = await reg.buildBatch(w.admin, { kind: 'certificate', trial: false })
+  assert.equal(b.rowCount, 0)
+  assert.deepEqual(b.blocked.map((x) => x.reason), ['programme_missing'])
+})
+
+test('roll numbers that differ only by case are blocked, not a server error (NEW-1244)', async () => {
+  const w = await world()
+  await owner.query(`update academic_student_profiles set roll_no = case student_id when $1 then 'ab1' else 'AB1' end where student_id in ($1, $2)`, [w.students[0]!.id, w.students[1]!.id])
+  const b = await build(w)
+  assert.equal(b.rowCount, 1)
+  assert.deepEqual(b.blocked.map((x) => x.reason), ['duplicate_roll_no', 'duplicate_roll_no'])
+})
+
+test('a results file is audited with its counts (NEW-1255)', async () => {
+  const w = await world()
+  const b = await build(w)
+  await reg.markUploaded(w.admin, { batchId: b.id })
+  const memo = new Map<string, unknown>()
+  await resultsSpec().row(asPlugin(w.admin), { line: 2, values: { kind: 'marksheet', rroll: w.students[0]!.roll, sem: 'I', cert_no: '', status: 'accepted', remarks: '' } }, memo)
+  await resultsSpec().finish?.(asPlugin(w.admin), memo)
+  const r = await owner.query(`select detail from audit_log where institution_id = $1 and action = 'nad.result_imported'`, [w.id])
+  assert.deepEqual(r.rows.map((x) => x.detail), [{ accepted: 1, rejected: 0 }])
+})

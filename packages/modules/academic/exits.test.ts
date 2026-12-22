@@ -391,3 +391,15 @@ test('a second re-entry is refused once seven years have passed since the first 
     (e: unknown) => errorCode(e) === 'reentry_window_closed',
   )
 })
+
+test('an exit is not dated in the future, and a used exit award is not re-pointed (NEW-1250, 1251)', async () => {
+  const c = await campus()
+  const s = await scenario(c)
+  const args = { studentProgramId: s.decl.id, exitProgramId: s.diploma.id, reason: 'leaves after two years' }
+  await assert.rejects(ac.exitWithAward(c.admin, { ...args, endedOn: '2999-01-01' }), (e) => errorCode(e) === 'invalid')
+  await ac.exitWithAward(c.admin, args)
+  await assert.rejects(
+    ac.setProgramExit(c.admin, { programId: s.diploma.id, exitOfProgramId: null, exitAfterTerms: null }),
+    (e) => errorCode(e) === 'exit_in_use',
+  )
+})
