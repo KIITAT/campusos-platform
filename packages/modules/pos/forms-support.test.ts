@@ -18,10 +18,10 @@ export async function fields(actor: Actor, path: string, title: string, query = 
 }
 
 /** What the host posts when a form is submitted untouched: empty values are left out. */
-export const untouched = (byName: Record<string, Field>) => Object.fromEntries(Object.values(byName).flatMap((f) => {
+export const untouched = (byName: Record<string, Field>) => Object.fromEntries(Object.values(byName).flatMap((f): [string, string | string[]][] => {
   if (f.kind === 'checkbox') return [[f.name, f.value === 'true' ? 'true' : 'false']]
   if (f.kind === 'checkboxes') { const on = (f.value ?? '').split(',').filter(Boolean); return on.length ? [[f.name, on]] : [] }
   // A select preselects only a value that is among its options.
-  if (f.kind === 'select') return (f.options as { value: string }[] | undefined)?.some((o) => o.value === f.value) ? [[f.name, f.value]] : []
-  return f.value ? [[f.name, f.value]] : []
+  if (f.kind === 'select') return (f.options as { value: string }[] | undefined)?.some((o) => o.value === f.value) ? [[f.name, f.value!]] : []
+  return f.value ? [[f.name, f.value!]] : []
 }))
