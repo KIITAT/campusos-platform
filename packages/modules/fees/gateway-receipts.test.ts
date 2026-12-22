@@ -4,7 +4,7 @@ import { and, eq, like, sql } from 'drizzle-orm'
 import { auditLog, authDb, institutions, users, verifyChains, withTenant } from '@campusos/db'
 import * as academic from '@campusos/module-academic/api'
 import { closePeriod, createAccount, setSingleOfficer, trialBalance } from '@campusos/module-finance/api'
-import { feePayments } from './schema'
+import { feePayments, feeRefunds } from './schema'
 import {
   chargeStudent,
   createFeeItem,
@@ -97,6 +97,7 @@ test('a receipt with a clearing account debits it, not the bank, and the receiva
   const [row] = await withTenant(c.id, (tx) => tx.select().from(auditLog).where(and(eq(auditLog.entityId, p.id), eq(auditLog.action, 'fee.payment_recorded'))))
   assert.equal(row!.actorId, null)
   assert.equal(row!.actorEmail, null)
+  assert.equal((row!.detail as { clearingAccountId?: string }).clearingAccountId, c.clearing)
   assert.deepEqual((await verifyChains({ institutionId: c.id })).problems, [])
 })
 
@@ -152,6 +153,8 @@ test('postingDay moves the journal and the number, not the printed day', async (
   assert.equal(p.receivedAt.toISOString(), received.toISOString())
   const [e] = (await withTenant(c.id, (tx) => tx.execute(sql`select posting_date::text as day from finance_journal_entries where source_ref = ${'payment:' + p.id}`))).rows
   assert.equal((e as { day: string }).day, '2026-04-02')
+  const [log] = await withTenant(c.id, (tx) => tx.select().from(auditLog).where(and(eq(auditLog.entityId, p.id), eq(auditLog.action, 'fee.payment_recorded'))))
+  assert.equal((log!.detail as { postingDay?: string }).postingDay, '2026-04-02')
   assert.equal((await paymentForReceipt(c.admin, p.id)).receivedOn, '2026-03-20')
 })
 
@@ -195,4 +198,73 @@ test('the Void form leaves a gateway receipt out, and the statement page warns',
   const data = (await page.load!(c.admin as never, new Request(`https://x/m/fees/student?studentId=${c.studentId}&termId=${c.termId}`))) as { voidable: unknown[]; receipts: { value: string }[] }
   assert.deepEqual(data.voidable, [])
   assert.equal(data.receipts[0]!.value, p.id)
+})
+
+/** As `audit()` leaves a transaction: the app role, with a reason set. */
+const amend = (c: Campus, id: string, set: Partial<typeof feePayments.$inferInsert>) =>
+  withTenant(c.id, async (tx) => {
+    await tx.execute(sql`select set_config('app.audit_reason', 'an audited reason', true)`)
+    await tx.update(feePayments).set(set).where(eq(feePayments.id, id))
+  })
+const secondTerm = async (c: Campus) => (await academic.createTerm(c.admin, { code: 't2', name: 'Sem 2', startsOn: '2026-07-01', endsOn: '2026-11-30' })).id
+
+test('NEW-1870: the database freezes what a gateway receipt says, even for an audited change', async () => {
+  const c = await campus()
+  const p = await gateway(c)
+  const [other] = await authDb.insert(users).values({ email: `s2@${SLUG}${n}.test`, institutionId: c.id, role: 'student', name: 'Two Student' }).returning({ id: users.id })
+  const changes: Partial<typeof feePayments.$inferInsert>[] = [
+    { status: 'voided', voidedAt: new Date(), voidReason: 'voided by hand' },
+    { reference: 'pay_B2' },
+    { amountPaise: 1 },
+    { method: 'card' },
+    { receivedAt: new Date('2026-02-01T06:00:00Z') },
+    { studentId: other!.id },
+    { termId: await secondTerm(c) },
+  ]
+  for (const set of changes) {
+    await assert.rejects(amend(c, p.id, set), (e) => /fee_payment_gateway_fixed/.test(chain(e)), Object.keys(set).join())
+  }
+  // Reconciling and clearing a person still work.
+  await amend(c, p.id, { reconciledAt: new Date(), reconciledBy: c.admin.id })
+  await amend(c, p.id, { recordedBy: null, reconciledBy: null })
+})
+
+test('NEW-1871: a gateway refund id is recorded once in its clearing account, however it is typed', async () => {
+  const c = await campus()
+  const first = await gateway(c)
+  const second = await gateway(c, { reference: 'pay_A2' })
+  const refund = (paymentId: string, reference: string) => refundPayment(c.admin, { paymentId, amount: '1000', reason: 'refunded at the gateway', reference })
+  await refund(first.id, 'rfnd_1')
+  await assert.rejects(refund(first.id, 'RFND_1'), code('duplicate_refund_reference'))
+  await assert.rejects(refund(second.id, 'rfnd_1'), code('duplicate_refund_reference'))
+  await assert.rejects(refund(second.id, '  Rfnd_1  '), code('duplicate_refund_reference'))
+  // The index holds without the check, and whatever the writer says about the account.
+  await assert.rejects(
+    withTenant(c.id, (tx) => tx.insert(feeRefunds).values({ institutionId: c.id, paymentId: second.id, amountPaise: 100, method: 'upi', reference: ' RFND_1 ', reason: 'written directly' })),
+    (e) => /fee_refunds_clearing_reference/.test(chain(e)),
+  )
+  assert.equal(await balance(c, '1095'), 1_900_000)
+
+  // Another gateway account has its own ids; ordinary refunds may share a reference.
+  const spare = (await createAccount(c.admin as never, { code: '1096', name: 'Second gateway', type: 'asset', subtype: 'bank' })).id
+  const third = await gateway(c, { reference: 'pay_A3', clearingAccountId: spare })
+  await refund(third.id, 'rfnd_1')
+  for (const n of [1, 2]) {
+    const p = await recordPayment(c.clerk, { studentId: c.studentId, termId: c.termId, amount: '1000', method: 'upi', reference: `utr-${n}` })
+    await refund(p.id, 'same-text')
+  }
+})
+
+// Two terms, so no term lock makes them take turns.
+test('NEW-1871: two refunds with one id at the same moment record one', async () => {
+  const c = await campus()
+  const first = await gateway(c)
+  const second = await gateway(c, { reference: 'pay_A2', termId: await secondTerm(c) })
+  for (const reference of ['rfnd_1', 'rfnd_2', 'rfnd_3']) {
+    const both = await Promise.allSettled(
+      [first, second].map((p) => refundPayment(c.admin, { paymentId: p.id, amount: '1000', reason: 'refunded at the gateway', reference })),
+    )
+    assert.equal(both.filter((r) => r.status === 'fulfilled').length, 1)
+    code('duplicate_refund_reference')((both.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason)
+  }
 })
