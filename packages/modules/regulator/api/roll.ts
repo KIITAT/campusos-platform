@@ -54,7 +54,7 @@ export interface Certificate {
   studentId: string
   programId: string
   conferredOn: string
-  /** When the student finished: the end of their last passed term, not the day of the convocation (NEW-1601). */
+  /** When the student finished: the end of their last passed term (a doctorate: of the declaration), not the convocation (NEW-1601). */
   finishedOn: string
   /** The academic year they finished in (decision 2180). */
   year: number
@@ -74,9 +74,12 @@ export async function certificates(tx: Tx): Promise<Certificate[] | null> {
       from ceremony_certificates c
       join ceremony_candidates k on k.id = c.candidate_id
       join academic_student_programs d on d.id = k.student_program_id
+      join academic_programs pg on pg.id = d.program_id
       left join lateral (
         select t.starts_on, t.ends_on from academic_course_completions x join academic_terms t on t.id = x.term_id
          where x.student_id = c.student_id and x.passed and t.starts_on <= coalesce(d.ended_on, c.conferred_on)
+           -- A term still running at the convocation is a later programme's. A doctorate's coursework ends years early.
+           and t.ends_on <= c.conferred_on and pg.level <> 'doctoral'
          order by t.ends_on desc limit 1) last on true
      where c.docstatus = 'submitted'`)
   return r.rows as unknown as Certificate[]
