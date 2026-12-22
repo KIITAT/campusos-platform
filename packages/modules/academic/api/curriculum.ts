@@ -759,6 +759,10 @@ export async function exitWithAward(actor: Actor, input: unknown) {
     const endedOn = data.endedOn ?? todayIST()
     if (endedOn < decl.declaredOn) throw new AcademicError(400, 'invalid', 'the exit cannot be before the programme was declared')
     if (endedOn > todayIST()) throw new AcademicError(400, 'invalid', 'the exit cannot be dated in the future')
+    // A term belongs to the programme whose dates contain its last day (decision 2168): none would contain it (NEW-1251).
+    const stranded = await tx.execute(sql`select 1 from academic_course_completions c join academic_terms t on t.id = c.term_id
+      where c.student_id = ${decl.studentId} and c.source = 'internal' and t.ends_on >= ${endedOn}::date limit 1`)
+    if (stranded.rows.length) throw new AcademicError(400, 'invalid', 'the exit must be dated after the last term the student has completions in')
 
     if (await marksPending(tx, decl.studentId)) {
       throw new AcademicError(409, 'marks_recompute_required', 'A revised mark is awaiting re-finalisation.')
