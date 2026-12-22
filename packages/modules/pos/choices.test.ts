@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import { authDb } from '@campusos/db'
+import { createItem } from '@campusos/module-finance/api'
 import * as api from './api'
 import { fields, forms, untouched } from './forms-support.test'
 import { menu, order, pos, sell, till, type Actor } from './test-support.test'
@@ -82,7 +83,7 @@ test('menu forms list items, groups (linked or not), templates and finance items
   const o = await pos()
   const m = await menu(o)
   const spare = ((await api.saveGroup(o.admin, { name: 'Sauces' })) as { id: string }).id
-  const item = await one(sql`insert into finance_items (institution_id, code, name, uom) values (${o.id}, 'BUN', 'Bun', 'Nos') returning id`)
+  const { id: item } = await createItem(o.accounts, { code: 'BUN', name: 'Bun', uom: 'Nos', hsnSac: '1905' })
   const modifier = await fields(o.admin, '/menu', 'Save modifier')
   assert.deepEqual(values(modifier.groupId!).sort(), [m.group, spare].sort())
   const save = await fields(o.admin, '/menu', 'Save item')
@@ -93,7 +94,7 @@ test('menu forms list items, groups (linked or not), templates and finance items
   assert.equal(link.itemId!.value, m.burger)
   assert.deepEqual(values(link.groupIds!).sort(), [m.group, spare].sort())
   assert.equal(link.groupIds!.value, m.group)
-  // With every box cleared the host posts only the hidden field, and the links go.
+  // With every box cleared the host posts no groupIds at all, and the links go.
   await api.linkGroups(o.admin, untouched({ ...link, groupIds: { ...link.groupIds!, value: '' } }))
   assert.equal((await api.getMenu(o.admin)).items.find((i) => i.id === m.burger)!.groups.length, 0)
 })
@@ -136,6 +137,6 @@ test('tickets, bill lines, approvals, refunds, payments and registers are chosen
   assert.equal(range.registerId!.value, o.regB)
   assert.deepEqual(values(range.registerId!).sort(), [o.regA, o.regB].sort())
 
-  await authDb.execute(sql`update pos_postings set status = 'exception' where institution_id = ${o.id}`)
+  await authDb.execute(sql`update pos_postings set status = 'exception', posted_at = null where institution_id = ${o.id}`)
   for (const title of ['Retry', 'Retry on a date']) assert.ok(values((await fields(o.admin, '/postings', title)).postingId!).length > 0, title)
 })

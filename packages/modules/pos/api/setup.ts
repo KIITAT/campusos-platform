@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
-import { hasRole, ticked } from '@campusos/module-framework'
+import { hasRole, ticked, type Role } from '@campusos/module-framework'
 import { settingsWithin } from '@campusos/module-finance/api'
 import { ADMIN, STAFF, capOf, fail, need, one, outletOf, rows, run, tenantOf, writeAudit, type Actor, type Tx } from './core'
 import { withTenant } from '@campusos/db'
@@ -186,6 +186,17 @@ export async function saveStation(actor: Actor, input: unknown) {
     else id = (await one<{ id: string }>(tx, sql`insert into pos_stations (institution_id, outlet_id, code, name, active) values (${tenant}, ${outlet.id}, ${d.code}, ${d.name}, ${d.active}) returning id`))!.id
     await writeAudit(tx, actor, 'pos.outlet_saved', 'pos_stations', id!, null)
     return { id, notice: 'Station saved.' }
+  })
+}
+
+/** Who can be appointed: staff of the institution who are not administrators. */
+export async function staffChoices(actor: Actor) {
+  const tenant = tenantOf(actor)
+  return withTenant(tenant, async (tx) => {
+    if ((await capOf(tx, actor)) !== 'admin') fail('forbidden')
+    const people = await rows<{ id: string; name: string | null; email: string | null; role: Role }>(tx,
+      sql`select id, name, email, role from users where institution_id = ${tenant} and erased_at is null order by name, email`)
+    return people.filter((p) => hasRole(p.role, STAFF) && !hasRole(p.role, ADMIN))
   })
 }
 
