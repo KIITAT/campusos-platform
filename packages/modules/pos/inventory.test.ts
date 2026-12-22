@@ -234,3 +234,13 @@ test('a queue of short stock never starves a bill (NEW-1447)', async () => {
   await withTenant(r.o.id, (tx) => api.postPending(tx, r.o.id))
   assert.equal((await q<{ status: string }>(sql`select status from pos_postings where id = ${b.postingId}`))[0]!.status, 'posted')
 })
+
+test('a posting that has failed for days waits an hour and does not stop the queue (NEW-1452)', async () => {
+  const r = await ready()
+  await updateSettings(r.o.admin, { allowNegativeStock: false })
+  await api.recordWastage(r.o.managerA, { financeItemId: r.cup, qty: '1', reason: 'broken cup' })
+  await q(sql`update pos_postings set attempts = 31, next_try_at = now() - interval '1 minute' where institution_id = ${r.o.id}`)
+  await withTenant(r.o.id, (tx) => api.postPending(tx, r.o.id))
+  const [p] = await q<{ attempts: number; mins: number }>(sql`select attempts, round(extract(epoch from next_try_at - updated_at) / 60)::int as mins from pos_postings where institution_id = ${r.o.id}`)
+  assert.deepEqual([Number(p!.attempts), Number(p!.mins)], [32, 60])
+})
