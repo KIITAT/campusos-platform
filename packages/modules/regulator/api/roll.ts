@@ -75,17 +75,19 @@ export async function certificates(tx: Tx): Promise<Certificate[] | null> {
       join ceremony_candidates k on k.id = c.candidate_id
       join academic_student_programs d on d.id = k.student_program_id
       join academic_programs pg on pg.id = d.program_id
+      left join (select student_id, count(*) > 1 as many from academic_student_programs group by student_id) n on n.student_id = c.student_id
       left join lateral (
         select t.starts_on, t.ends_on from academic_course_completions x join academic_terms t on t.id = x.term_id
          where x.student_id = c.student_id and x.passed and t.starts_on <= coalesce(d.ended_on, c.conferred_on)
            -- A term still running at the convocation is a later programme's. A doctorate's coursework ends years early.
            and t.ends_on <= c.conferred_on and pg.level <> 'doctoral'
-         -- A term with a course of the certified declaration's own curriculum comes first; with none, the latest term.
-         -- shortcut: dated too early when the last term holds only open electives or equivalent courses, too late when a
-         -- course is listed in a later programme's curriculum too; open requirements only: the latest term. Needs
-         -- completions tied to a programme.
-         order by exists (select 1 from academic_requirements rq join academic_requirement_courses rc on rc.requirement_id = rq.id
-                           where rq.curriculum_id = d.curriculum_id and rc.course_id = x.course_id) desc, t.ends_on desc
+         -- With a second declaration, a term with a course of the certified curriculum comes first; else the latest term.
+         -- shortcut: with a second declaration, too early when the last term holds only open electives or equivalent
+         -- courses, too late when a later curriculum lists a course too. Needs completions tied to a programme.
+         -- shortcut: a course passed again for improvement dates the degree by the repeat (V-14).
+         -- shortcut: a backlog in a term starting after the declaration was ended is ignored (V-15).
+         order by (not coalesce(n.many, false) or exists (select 1 from academic_requirements rq join academic_requirement_courses rc on rc.requirement_id = rq.id
+                           where rq.curriculum_id = d.curriculum_id and rc.course_id = x.course_id)) desc, t.ends_on desc
          limit 1) last on true
      where c.docstatus = 'submitted'`)
   return r.rows as unknown as Certificate[]
