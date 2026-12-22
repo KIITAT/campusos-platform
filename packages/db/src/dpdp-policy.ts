@@ -244,6 +244,11 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   pos_receipt_emails: 'exclude',
   pos_idempotency_keys: 'exclude',
   pos_postings: 'exclude',
+  // A recipe is the menu's setup; a guest order holds a guest's name. Free-text reasons stay out.
+  pos_recipe_lines: 'exclude',
+  pos_table_orders: 'exclude',
+  pos_stock_counts: { only: ['id', 'business_date', 'created_at'] },
+  pos_wastage: { only: ['id', 'qty_milli', 'business_date', 'created_at'] },
 
   // chat (P2-28a): message text is disclosed only through the chat routes and the safeguarding export
   chat_settings: 'exclude',
