@@ -1,7 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm'
 import * as z from 'zod'
 import { withTenant } from '@campusos/db'
-import { businessDate, fail, need, needAt, one, outletHint, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
+import { businessDate, fail, idem, need, needAt, one, outletHint, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
 import { postNow } from './posting'
 
 // Finance units have no conversions, so these two pairs are the fixed table (D2359).
@@ -142,8 +142,17 @@ async function queuedMoves(tx: Tx, store: string) {
 }
 
 /** After the record commits: post it once, as a bill does; a failure leaves it in the queue. */
-async function send<T extends { postingId: string }>(actor: Actor, out: T) {
+async function send<T extends { postingId: string; replayed?: boolean }>(actor: Actor, out: T) {
+  // A repeat of the same Idempotency-Key: the first call sent it, and the job takes it from there.
+  if (out.replayed) return out
   try { return { ...out, postingState: await postNow(actor, out.postingId) } } catch { return { ...out, postingState: 'pending' } }
+}
+
+type Recorded = { id: string; postingId: string; notice: string; replayed?: boolean }
+/** What a repeated call reads back: the record the first one made (NEW-1456). */
+const recorded = (tx: Tx, kind: 'wastage' | 'count', notice: string) => async (id: string): Promise<Recorded | undefined> => {
+  const p = await one<{ id: string }>(tx, sql`select id from pos_postings where source_kind = ${kind} and source_id = ${id}`)
+  return p && { id, postingId: p.id, notice }
 }
 
 const queue = async (tx: Tx, tenant: string, outlet: Outlet, kind: 'wastage' | 'count', id: string) =>
@@ -154,13 +163,15 @@ export async function recordWastage(actor: Actor, input: unknown) {
     const { outlet } = await need(tx, actor, 'manager', d.outletId)
     if (!outlet.warehouseId) fail('no_warehouse')
     rejectCardNumber(d.reason)
-    const milli = toStockMilli(d.qty, d.uom, (await stockItem(tx, d.financeItemId)).uom)
-    if (milli < 1) fail('bad_state')
-    const id = (await one<{ id: string }>(tx, sql`insert into pos_wastage (institution_id, outlet_id, finance_item_id, qty_milli, reason, business_date, recorded_by)
-      values (${tenant}, ${outlet.id}, ${d.financeItemId}, ${milli}, ${d.reason}, ${await businessDate(tx, tenant)}, ${actor.id}) returning id`))!.id
-    const postingId = await queue(tx, tenant, outlet, 'wastage', id)
-    await writeAudit(tx, actor, 'pos.wastage_recorded', 'pos_wastage', id, d.reason)
-    return { id, postingId, notice: 'Wastage recorded.' }
+    return idem<Recorded>(tx, actor, 'wastage_record', d, async () => {
+      const milli = toStockMilli(d.qty, d.uom, (await stockItem(tx, d.financeItemId)).uom)
+      if (milli < 1) fail('bad_state')
+      const id = (await one<{ id: string }>(tx, sql`insert into pos_wastage (institution_id, outlet_id, finance_item_id, qty_milli, reason, business_date, recorded_by)
+        values (${tenant}, ${outlet.id}, ${d.financeItemId}, ${milli}, ${d.reason}, ${await businessDate(tx, tenant)}, ${actor.id}) returning id`))!.id
+      const postingId = await queue(tx, tenant, outlet, 'wastage', id)
+      await writeAudit(tx, actor, 'pos.wastage_recorded', 'pos_wastage', id, d.reason)
+      return { id, postingId, notice: 'Wastage recorded.' }
+    }, recorded(tx, 'wastage', 'Wastage recorded.'))
   }))
 }
 
@@ -168,21 +179,23 @@ export async function countStock(actor: Actor, input: unknown) {
   return send(actor, await run(actor, countSchemaStock, input, async (tx, d, tenant) => {
     const { outlet } = await need(tx, actor, 'manager', d.outletId)
     if (!outlet.warehouseId) fail('no_warehouse')
-    const id = (await one<{ id: string }>(tx, sql`insert into pos_stock_counts (institution_id, outlet_id, business_date, counted_by)
-      values (${tenant}, ${outlet.id}, ${await businessDate(tx, tenant)}, ${actor.id}) returning id`))!.id
-    // Locked first: a posting under way finishes, and the next one waits until the difference is frozen.
-    const store = outlet.warehouseId!
-    await lockBins(tx, store, d.lines.map((l) => l.financeItemId))
-    const waiting = await queuedMoves(tx, store)
-    for (const l of d.lines) {
-      const milli = toStockMilli(l.qty, l.uom, (await stockItem(tx, l.financeItemId)).uom)
-      const held = Number((await one<{ q: string }>(tx, sql`select qty_milli as q from finance_stock_bins where item_id = ${l.financeItemId} and warehouse_id = ${store}`))?.q ?? 0)
-      await tx.execute(sql`insert into pos_stock_count_lines (institution_id, count_id, finance_item_id, qty_milli, diff_milli)
-        values (${tenant}, ${id}, ${l.financeItemId}, ${milli}, ${milli - held - (waiting.get(l.financeItemId) ?? 0)})`)
-    }
-    const postingId = await queue(tx, tenant, outlet, 'count', id)
-    await writeAudit(tx, actor, 'pos.stock_counted', 'pos_stock_counts', id, null, { lines: d.lines.length })
-    return { id, postingId, notice: 'Count recorded.' }
+    return idem<Recorded>(tx, actor, 'stock_count', d, async () => {
+      const id = (await one<{ id: string }>(tx, sql`insert into pos_stock_counts (institution_id, outlet_id, business_date, counted_by)
+        values (${tenant}, ${outlet.id}, ${await businessDate(tx, tenant)}, ${actor.id}) returning id`))!.id
+      // Locked first: a posting under way finishes, and the next one waits until the difference is frozen.
+      const store = outlet.warehouseId!
+      await lockBins(tx, store, d.lines.map((l) => l.financeItemId))
+      const waiting = await queuedMoves(tx, store)
+      for (const l of d.lines) {
+        const milli = toStockMilli(l.qty, l.uom, (await stockItem(tx, l.financeItemId)).uom)
+        const held = Number((await one<{ q: string }>(tx, sql`select qty_milli as q from finance_stock_bins where item_id = ${l.financeItemId} and warehouse_id = ${store}`))?.q ?? 0)
+        await tx.execute(sql`insert into pos_stock_count_lines (institution_id, count_id, finance_item_id, qty_milli, diff_milli)
+          values (${tenant}, ${id}, ${l.financeItemId}, ${milli}, ${milli - held - (waiting.get(l.financeItemId) ?? 0)})`)
+      }
+      const postingId = await queue(tx, tenant, outlet, 'count', id)
+      await writeAudit(tx, actor, 'pos.stock_counted', 'pos_stock_counts', id, null, { lines: d.lines.length })
+      return { id, postingId, notice: 'Count recorded.' }
+    }, recorded(tx, 'count', 'Count recorded.'))
   }))
 }
 
