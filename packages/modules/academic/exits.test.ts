@@ -403,3 +403,20 @@ test('an exit is not dated in the future, and a used exit award is not re-pointe
     (e) => errorCode(e) === 'exit_in_use',
   )
 })
+
+test('an exit is not dated before the end of a term the student has completions in (NEW-1251)', async () => {
+  const c = await campus()
+  const s = await scenario(c)
+  const term = await ac.createTerm(c.admin, { code: 'ODD25', name: 'Odd 2025', startsOn: '2025-07-01', endsOn: '2025-12-15' })
+  const z = await ac.createCourse(c.admin, { departmentId: c.deptId, code: 'Z1', title: 'Course Z', credits: 4 })
+  await owner.query(
+    `insert into academic_course_completions (institution_id, student_id, course_id, term_id, credits, passed, source) values ($1,$2,$3,$4,4,true,'internal')`,
+    [c.id, c.student.id, z.id, term.id],
+  )
+  const args = { studentProgramId: s.decl.id, exitProgramId: s.diploma.id, reason: 'leaves after two years' }
+  // Within the term, and on its last day: the declaration would not contain that day, so the term would have no programme.
+  for (const endedOn of ['2025-08-01', '2025-12-15']) {
+    await assert.rejects(ac.exitWithAward(c.admin, { ...args, endedOn }), (e) => errorCode(e) === 'invalid', endedOn)
+  }
+  await ac.exitWithAward(c.admin, { ...args, endedOn: '2025-12-16' })
+})
