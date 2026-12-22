@@ -75,7 +75,8 @@ export async function saveOutlet(actor: Actor, input: unknown) {
     }
     // D2335: the price mode changes only between orders, and turning it on needs rounded invoices and whole-rupee prices.
     const was = d.id ? (await one<{ incl: boolean }>(tx, sql`select prices_include_tax as incl from pos_outlets where id = ${d.id}`))!.incl : false
-    if (d.id && was !== d.pricesIncludeTax && (await one(tx, sql`select 1 as x from pos_orders where outlet_id = ${d.id} and status in ('open','held','paying') limit 1`))) fail('bad_state')
+    if (d.id && was !== d.pricesIncludeTax && (await one(tx, sql`select 1 as x from pos_orders where outlet_id = ${d.id} and status in ('open','held','paying')
+      union all select 1 from pos_table_orders where outlet_id = ${d.id} and status = 'pending' limit 1`))) fail('bad_state')
     if (d.pricesIncludeTax && !was) {
       if (!(await settingsWithin(tx, tenant)).roundInvoices) fail('inclusive_needs_rounding')
       if (d.id && (await hasPaise(tx, d.id))) fail('whole_rupees')

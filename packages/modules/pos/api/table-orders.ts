@@ -12,12 +12,15 @@ export const newToken = () => randomBytes(16).toString('base64url')
 const TOKEN = /^[A-Za-z0-9_-]{22}$/
 const PENDING_PER_TABLE = 3
 
+/** A guest's text is printed on kitchen tickets: a control character could command the printer (NEW-1459). */
+const guestText = (max: number) => z.string().trim().max(max).regex(/^[^\u0000-\u001f\u007f-\u009f]*$/, 'no control characters')
+
 export const placeSchema = z.object({
   lines: z.array(z.object({
     itemId: z.uuid(), variantId: z.uuid().nullish(), modifierIds: z.array(z.uuid()).max(10).default([]),
-    qty: z.number().int().min(1).max(20), note: z.string().trim().max(80).nullish(),
+    qty: z.number().int().min(1).max(20), note: guestText(80).nullish(),
   })).min(1).max(20),
-  guestName: z.preprocess((v) => (v === '' || v === null ? undefined : v), z.string().trim().min(1).max(60).optional()),
+  guestName: z.preprocess((v) => (v === '' || v === null ? undefined : v), guestText(60).min(1).optional()),
 }).meta({ id: 'PosTablePlace' })
 
 type StagedLine = { itemId: string; variantId: string | null; modifierIds: string[]; qty: number; note: string | null; itemRev: number; unitRatePaise: number }
@@ -100,7 +103,8 @@ export async function listTableOrders(actor: Actor, input: unknown = {}) {
           from jsonb_array_elements(o.lines) with ordinality as x(l, n)
           left join pos_menu_items i on i.id::text = x.l->>'itemId' left join pos_variants v on v.id::text = x.l->>'variantId') as lines
       from pos_table_orders o join pos_tables t on t.id = o.table_id
-      where o.outlet_id = ${outlet.id} and o.status = ${d.status} order by o.created_at desc limit 50`)
+      where o.outlet_id = ${outlet.id} and o.status = ${d.status}
+      ${d.status === 'pending' ? sql`order by o.created_at` : sql`order by o.created_at desc limit 50`}`)
   })
 }
 
