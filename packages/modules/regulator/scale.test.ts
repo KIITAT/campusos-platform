@@ -1,0 +1,62 @@
+import { after, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { withTenant } from '@campusos/db'
+import * as reg from './api'
+import { cohortYearsOf } from './api/cohort'
+import { cleanup, closeOwner, college, owner, programme, type College } from './fixture'
+
+/** The returns at 30,000 students on record (NEW-1607): an id list must be looked up, never compared one by one. */
+
+const SLUG = 'reg-scale-'
+after(async () => {
+  await cleanup(SLUG)
+  await closeOwner()
+})
+
+async function seed(c: College): Promise<string[]> {
+  const p = await programme(c, 'BSC', 'undergraduate', 6)
+  await owner.query(`insert into regulator_program_facts (program_id, institution_id, nirf_type) values ($1,$2,'UG3')`, [p, c.id])
+  await owner.query(
+    `insert into users (id, email, institution_id, role, name)
+     select gen_random_uuid()::text, 'x' || k || '@' || $2 || '.test', $1::uuid, 'student', 'Student ' || k from generate_series(1, 30000) k`,
+    [c.id, c.tag],
+  )
+  const mine = `from users where institution_id = $1 and email like 'x%'`
+  await owner.query(`insert into academic_student_profiles (student_id, institution_id, category) select id, institution_id, 'obc' ${mine}`, [c.id])
+  await owner.query(
+    `insert into academic_student_programs (institution_id, student_id, program_id, declared_on)
+     select institution_id, id, $2, make_date(2022 + (row_number() over ())::int % 3, 7, 10) ${mine}`,
+    [c.id, p],
+  )
+  const term = (await owner.query(`insert into academic_terms (institution_id, code, name, starts_on, ends_on) values ($1,'S1','S1','2024-07-01','2024-12-15') returning id`, [c.id])).rows[0]!.id
+  const course = (await owner.query(`insert into academic_courses (institution_id, department_id, code, title, credits) values ($1,$2,'S1','S1',4) returning id`, [c.id, c.deptId])).rows[0]!.id
+  await owner.query(`insert into academic_course_completions (institution_id, student_id, course_id, term_id, credits, passed, source) select institution_id, id, $2, $3, 4, true, 'internal' ${mine}`, [c.id, course, term])
+  for (const t of ['users', 'academic_student_profiles', 'academic_student_programs', 'academic_course_completions']) await owner.query(`analyze ${t}`)
+  return (await owner.query(`select id ${mine}`, [c.id])).rows.map((r) => r.id as string)
+}
+
+const timed = async (label: string, run: () => Promise<unknown>) => {
+  const t = performance.now()
+  await run()
+  const ms = Math.round(performance.now() - t)
+  console.log(`${label}: ${ms} ms`)
+  return ms
+}
+
+test('the returns stay quick with 30,000 students on record (NEW-1607)', async () => {
+  const c = await college(SLUG)
+  await reg.saveSettings(c.admin, { stateCode: 'KA' })
+  const ids = await seed(c)
+  // One lookup of them all. Compared one by one this takes seconds here, and grows with the square of the number.
+  const lookup = await timed('cohortYearsOf', () => withTenant(c.id, (tx) => cohortYearsOf(tx, ids)))
+  // Generous bounds for a busy machine.
+  assert.ok(lookup < 2500, `cohortYearsOf took ${lookup} ms`)
+  for (const [name, run, limit] of [
+    ['aishe', () => reg.aisheReturn(c.admin, { surveyYear: 2024 }), 10_000],
+    ['nirf', () => reg.nirfReturn(c.admin, { rankingYear: 2026 }), 10_000],
+    ['naac', () => reg.naacReturn(c.admin, { lastYear: 2024 }), 15_000],
+  ] as const) {
+    const ms = await timed(name, run)
+    assert.ok(ms < limit, `${name} took ${ms} ms`)
+  }
+})
