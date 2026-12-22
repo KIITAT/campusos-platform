@@ -462,8 +462,7 @@ test('a count that posts while a sale of an item with no store row commits ends 
   await till(r.o, r.o.cashierA, r.o.regA)
   await r.recipe('item', r.tikka, [{ financeItemId: r.cup, qty: '2' }])
   __testHooks.afterInvoice = () => { throw new Error('power cut') }
-  let b: Awaited<ReturnType<typeof sellTikka>>
-  try { b = await sellTikka(r, 1) } finally { __testHooks.afterInvoice = () => {} }
+  try { await sellTikka(r, 1) } finally { __testHooks.afterInvoice = () => {} }
   await withTenant(r.o.id, async (tx) => api.postBill(tx, r.o.id, (await posting(r, 'bill')).id))
   // Without its adjustment account the count waits.
   const adjust = (at: string | null) => q(sql`update finance_accounts set archived_at = ${at}::timestamptz where institution_id = ${r.o.id} and code = '5420'`)
