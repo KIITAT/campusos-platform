@@ -410,10 +410,12 @@ const typed = (...rows: string[]) => ['Date,Type,Description,Amount', ...rows.ma
 test('a Type word that does not say the side never becomes a deposit (NEW-1810)', async () => {
   const b = await books()
   const words = await imported(b, typed('DBIT,a,500.00', 'DB,b,500.00', 'DD,c,500.00', 'DR-NEFT,d,500.00', 'CRDT,e,6.00', 'Cr.,f,7.00', 'Deposit,g,8.00', 'Direct credit,h,9.00', 'Dividend,i,10.00',
-    'Card payment,j,50.00', 'NEFT,k,50.00', 'Credit card payment,l,50.00', ',m,50.00', 'CR-NEFT,n,50.00', 'DD,o,500.00 Cr', 'DD,p,+500.00', 'NEFT,q,₹-500.00', 'Direct debit,r,₹-500.00'))
-  assert.deepEqual(words.lines, { a: -50000, b: -50000, e: 600, f: 700, g: 800, h: 900, i: 1000, o: 50000, p: 50000, q: -50000, r: -50000 })
+    'Card payment,j,50.00', 'NEFT,k,50.00', 'Credit card payment,l,50.00', ',m,50.00', 'CR-NEFT,n,50.00', 'DD,o,500.00 Cr', 'DD,p,+500.00'))
+  assert.deepEqual(words.lines, { a: -50000, b: -50000, e: 600, f: 700, g: 800, h: 900, i: 1000, o: 50000, p: 50000 })
   assert.deepEqual(words.skipped.map((s) => s.row), [4, 5, 11, 12, 13, 14, 15])
   assert.equal(words.skipped[0]!.error, 'type "DD" is not Dr or Cr, and amount "500.00" has no sign')
+  // A negative behind a currency mark is a sign like any other. It makes the column signed, so it is a file of its own.
+  assert.deepEqual((await imported(b, typed('NEFT,q,₹-500.00', 'Direct debit,r,₹-500.00'))).lines, { q: -50000, r: -50000 })
 })
 
 test('other cells of the amount column do not say the side of a debit (NEW-1810)', async () => {
