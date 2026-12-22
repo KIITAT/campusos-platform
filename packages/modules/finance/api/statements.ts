@@ -75,14 +75,15 @@ export function bankAmount(raw: unknown): number | null {
   }
   if (!/^\+?[\d.]/.test(s)) return null
   // "1.234,56": a comma for the decimal point, as SWIFT and much of Europe write.
-  if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(s) || /^\d+,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.')
+  // A lone "1.234" may be three decimals, so it is refused, not read as grouping (NEW-1599).
+  if (/^[1-9]\d{0,2}((\.\d{3})+,\d{1,2}|(\.\d{3}){2,})$/.test(s) || /^\d+,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.')
   // Any other comma is left for parseDecimal to judge: "+12,50" is refused, not read as 1250 (NEW-1598).
   const v = parseDecimal(s, 2)
   return v === null ? null : sign * v
 }
 
 /** A cell that says there is no amount: empty, dashes (Excel writes "₹ -" for zero), nil. */
-const blank = (raw: unknown) => /^([-–—]*|nil|na|n\/a)$/i.test(String(raw ?? '').replace(/[₹$€£\s]|INR|USD|EUR|GBP/gi, ''))
+const blank = (raw: unknown) => /^([-–—−*_.,0]*|nil|null|none|n\.?\/?a\.?)$/i.test(String(raw ?? '').replace(/[₹$€£\s]|INR|USD|EUR|GBP/gi, ''))
 
 const MONTHS: Record<string, number> = {
   jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
