@@ -88,3 +88,32 @@ test('anonymises inside the transaction', async () => {
     await client.query('ROLLBACK')
   }
 })
+
+// POS rows are seeded without their parents (replica role), and everything rolls back.
+test('anonymises the people the POS tables hold (NEW-1803)', async () => {
+  await client.query('BEGIN')
+  try {
+    await client.query('SET LOCAL session_replication_role = replica')
+    await client.query(`insert into pos_guests (institution_id, phone_norm, name, email) values ($1, '9876543210', 'Meera Iyer', 'meera@p111.test')`, [inst])
+    await client.query(
+      `insert into pos_orders (institution_id, outlet_id, channel, business_date, order_no, guest_name, guest_phone, guest_address, promised_at, created_by)
+       values ($1, gen_random_uuid(), 'delivery', current_date, 1, 'Meera Iyer', '98765 43210', '12 Lake Road', now(), $2)`,
+      [inst, userId],
+    )
+    await client.query(
+      `insert into pos_table_orders (institution_id, outlet_id, table_id, lines, guest_name, ref_hash) values ($1, gen_random_uuid(), gen_random_uuid(), '[{}]', 'Meera', repeat('a', 64))`,
+      [inst],
+    )
+    await client.query(`insert into pos_receipt_emails (institution_id, bill_id, address, requested_by) values ($1, gen_random_uuid(), 'meera@p111.test', $2)`, [inst, userId])
+    await client.query('SET LOCAL session_replication_role = origin')
+    await client.query(`SET LOCAL campusos.anonymise = 'staging'`)
+    await client.query(sql)
+    const one = async (table: string, cols: string) => (await client.query(`select ${cols} from ${table} where institution_id = $1`, [inst])).rows
+    assert.deepEqual(await one('pos_guests', 'phone_norm'), [])
+    assert.deepEqual(await one('pos_orders', 'guest_name, guest_phone, guest_address'), [{ guest_name: 'Guest', guest_phone: '9000000000', guest_address: 'Staging address' }])
+    assert.deepEqual(await one('pos_table_orders', 'guest_name'), [{ guest_name: null }])
+    assert.deepEqual(await one('pos_receipt_emails', 'address, status'), [{ address: null, status: 'failed' }])
+  } finally {
+    await client.query('ROLLBACK')
+  }
+})

@@ -346,9 +346,9 @@ test('wastage and a count repeated with one Idempotency-Key happen once (NEW-145
 
 const notice = async (p: Promise<unknown>) => ((await p) as { notice: string }).notice
 /** Poll until another backend waits for a lock, so a race is run in a known order. */
-async function blocked() {
+async function blocked(n = 1) {
   for (let i = 0; i < 200; i++) {
-    if ((await q(sql`select 1 from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`)).length) return
+    if ((await q(sql`select 1 from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`)).length >= n) return
     await new Promise((done) => setTimeout(done, 20))
   }
   throw new Error('nothing waits for a lock')
@@ -360,9 +360,9 @@ test('a cancelled stock entry has nothing to return (NEW-1462, NEW-1468)', async
   await r.recipe('item', r.tikka, [{ financeItemId: r.paneer, qty: '3' }])
   const b = await sellTikka(r, 1)
   await cancelStockEntry(r.o.admin, { stockEntryId: (await posting(r, 'consumption')).entry, reason: 'entered by mistake' })
-  __testHooks.afterInvoice = () => { throw new Error('power cut') }
-  try { await creditOf(r, b.billId, 1000, true) } finally { __testHooks.afterInvoice = () => {} }
-  // The restock is queued behind its credit: it will move nothing, so the count does not allow for it.
+  await creditOf(r, b.billId, 1000, true)
+  await q(sql`update pos_postings set status = 'pending', posted_at = null where institution_id = ${r.o.id} and source_kind = 'restock'`)
+  // The restock waits: it will move nothing, so the count does not allow for it.
   for (let i = 0; i < 3; i++) {
     await api.countStock(r.o.managerA, { lines: [{ financeItemId: r.paneer, qty: '4' }] })
     assert.equal(await bin(r, r.paneer), 4000)
@@ -436,4 +436,60 @@ test('with no food cost account a restock follows the sale after the item change
   await q(sql`update finance_items set expense_account_id = ${r.waste} where id = ${r.paneer}`)
   await creditOf(r, b.billId, 1000, true)
   assert.deepEqual([await debit(r, r.cogs), await debit(r, r.waste)], [0, 0])
+})
+
+test('two counts at once of an item with no store row do not add up (NEW-1801)', async () => {
+  const r = await ready()
+  const counts: Promise<unknown>[] = []
+  // Without its adjustment account a count waits, so the two post one after the other.
+  const adjust = (at: string | null) => q(sql`update finance_accounts set archived_at = ${at}::timestamptz where institution_id = ${r.o.id} and code = '5420'`)
+  await adjust(new Date().toISOString())
+  // Holding the items table stops both counts part way, so neither has committed when the other reads.
+  await authDb.transaction(async (tx) => {
+    await tx.execute(sql`lock table finance_items in access exclusive mode`)
+    for (let i = 0; i < 2; i++) counts.push(api.countStock(r.o.managerA, { lines: [{ financeItemId: r.cup, qty: '10' }] }))
+    await blocked(2)
+  })
+  await Promise.all(counts)
+  await adjust(null)
+  await postAll(r)
+  assert.equal(await bin(r, r.cup), 10000)
+})
+
+test('a count that posts while a sale of an item with no store row commits ends at what was counted (NEW-1801)', async () => {
+  const r = await ready()
+  await updateSettings(r.o.admin, { allowNegativeStock: true })
+  await till(r.o, r.o.cashierA, r.o.regA)
+  await r.recipe('item', r.tikka, [{ financeItemId: r.cup, qty: '2' }])
+  __testHooks.afterInvoice = () => { throw new Error('power cut') }
+  let b: Awaited<ReturnType<typeof sellTikka>>
+  try { b = await sellTikka(r, 1) } finally { __testHooks.afterInvoice = () => {} }
+  await withTenant(r.o.id, async (tx) => api.postBill(tx, r.o.id, (await posting(r, 'bill')).id))
+  // Without its adjustment account the count waits.
+  const adjust = (at: string | null) => q(sql`update finance_accounts set archived_at = ${at}::timestamptz where institution_id = ${r.o.id} and code = '5420'`)
+  await adjust(new Date().toISOString())
+  await api.countStock(r.o.managerA, { lines: [{ financeItemId: r.cup, qty: '10' }] })
+  await adjust(null)
+  const consumption = (await posting(r, 'consumption')).id
+  const count = (await posting(r, 'count')).id
+  let late: Promise<unknown> | undefined
+  // The sale's stock moves but is not committed while the count is posted.
+  await withTenant(r.o.id, async (tx) => {
+    await api.postBill(tx, r.o.id, consumption)
+    late = withTenant(r.o.id, (t) => api.postBill(t, r.o.id, count))
+    await blocked()
+  })
+  await late
+  await postAll(r)
+  assert.equal(await bin(r, r.cup), 10000)
+})
+
+test('a restock whose sale was cancelled afterwards is left out of the food cost report (NEW-1804)', async () => {
+  const r = await ready()
+  await till(r.o, r.o.cashierA, r.o.regA)
+  const b = await sellTikka(r, 2)
+  await creditOf(r, b.billId, 1000, true)
+  await cancelStockEntry(r.o.admin, { stockEntryId: (await posting(r, 'consumption')).entry, reason: 'entered by mistake' })
+  const report = (await api.foodCostReport(r.o.managerA, { from: await day(0), to: await day(0) })) as { total: { consumptionPaise: number; foodCostPct: number | null } }
+  assert.deepEqual([report.total.consumptionPaise, report.total.foodCostPct], [0, 0])
 })
