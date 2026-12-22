@@ -13,7 +13,7 @@ import {
 } from '../schema'
 import { FinanceError, named, requireConfigure, requireOperate, requireRead, type Actor, type Tx } from './core'
 import { daysBetween } from './numbers'
-import { postWithin } from './operations'
+import { isPosted, postWithin } from './operations'
 import { refuseControlAccounts } from './subledgers'
 import { listProblems, parseStatement, StatementError, type ColumnMapping } from './statements'
 
@@ -566,6 +566,7 @@ export async function applyRules(actor: Actor, input: unknown) {
         .orderBy(asc(bankStatementLines.txnDate), asc(bankStatementLines.seq))
         .for('update')
       let posted = 0
+      let once = 0
       for (const line of open) {
         const text = `${line.description} ${line.reference ?? ''}`.toLowerCase()
         const rule = rules.find(
@@ -574,10 +575,17 @@ export async function applyRules(actor: Actor, input: unknown) {
             (r.direction === 'any' || (r.direction === 'in') === line.depositPaise > 0),
         )
         if (!rule) continue
+        // A line posted once, then unmatched, keeps its source reference: posting it again is refused,
+        // and that would undo the whole run (NEW-1813).
+        if (await isPosted(tx, MODULE, `bank-line:${line.id}`)) {
+          once++
+          continue
+        }
         await postFromLineWithin(tx, actor, line, { accountId: rule.accountId, costCenter: rule.costCenter })
         posted++
       }
-      return { posted, notice: `${posted} line(s) posted by rule.` }
+      const left = once ? ` ${once} line(s) left: already posted from the statement once. Match them by hand or set them aside.` : ''
+      return { posted, notice: `${posted} line(s) posted by rule.${left}` }
     }),
   )
 }
