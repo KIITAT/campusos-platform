@@ -113,33 +113,50 @@ export async function consumeWithin(tx: Tx, tenant: string, outletId: string, bi
 }
 
 /** What a credit note puts back, per order line and item: the credited share of what that line used (D2363). */
-export async function restockRows(tx: Tx, creditIds: SQL) {
-  return rows<{ creditId: string; orderLineId: string; itemId: string; qtyMilli: number }>(tx, sql`with cr as (select id, bill_id from pos_credit_notes where id in (${creditIds})),
+const restockSql = (creditIds: SQL) => sql`with cr as (select id, bill_id from pos_credit_notes where id in (${creditIds})),
     billed as (select order_line_id, sum(qty_milli) as q from pos_bill_lines where bill_id in (select bill_id from cr) group by 1),
     back as (select cr.id as credit_id, cr.bill_id, bl.order_line_id, sum(cl.qty_milli) as q from cr join pos_credit_lines cl on cl.credit_id = cr.id join pos_bill_lines bl on bl.id = cl.bill_line_id group by 1, 2, 3)
     select back.credit_id as "creditId", c.order_line_id as "orderLineId", c.finance_item_id as "itemId", (c.qty_milli * back.q::bigint / billed.q::bigint)::float8 as "qtyMilli"
     from back join pos_bill_consumption c on c.bill_id = back.bill_id and c.order_line_id = back.order_line_id join billed on billed.order_line_id = back.order_line_id
-    order by 1, 2`)
-}
+    order by 1, 2`
+export const restockRows = (tx: Tx, creditIds: SQL) => rows<{ creditId: string; orderLineId: string; itemId: string; qtyMilli: number }>(tx, restockSql(creditIds))
 
 /** Lock a store's rows for these items, in the order every posting takes them. */
 export const lockBins = (tx: Tx, store: string | null, itemIds: string[]) => tx.execute(sql`select 1 from finance_stock_bins where warehouse_id = ${store}
   and item_id in (${sql.join(itemIds.map((id) => sql`${id}::uuid`), sql`, `)}) order by item_id for update`)
 
-/** What the unposted postings will still move in a store, per item, in thousandths (NEW-1453). */
-async function queuedMoves(tx: Tx, store: string) {
+/**
+ * What each item will hold once every unposted posting has posted (NEW-1453), and how many postings that waits for.
+ * One statement, so a posting cannot land between the queue and the store: an item with no store row has nothing
+ * to lock (NEW-1474).
+ */
+async function outlook(tx: Tx, store: string, itemIds: string[], except: string | null = null) {
   const queued = (kind: string) => sql`select p.source_id from pos_postings p join pos_outlets o on o.id = p.outlet_id
     where p.status <> 'posted' and p.source_kind = ${kind} and o.warehouse_id = ${store}`
-  const moves = await rows<{ itemId: string; qtyMilli: number }>(tx, sql`
-    select finance_item_id as "itemId", -qty_milli::float8 as "qtyMilli" from pos_bill_lines where finance_item_id is not null and bill_id in (${queued('bill')})
-    union all select l.finance_item_id, c.qty_milli::float8 from pos_credit_lines c join pos_bill_lines l on l.id = c.bill_line_id where l.finance_item_id is not null and c.credit_id in (${queued('credit')})
-    union all select finance_item_id, -qty_milli::float8 from pos_bill_consumption where bill_id in (${queued('consumption')})
-    union all select finance_item_id, -qty_milli::float8 from pos_wastage where id in (${queued('wastage')})
-    union all select finance_item_id, diff_milli::float8 from pos_stock_count_lines where count_id in (${queued('count')})`)
-  const total = new Map<string, number>()
-  for (const m of [...moves, ...(await restockRows(tx, queued('restock')))]) total.set(m.itemId, (total.get(m.itemId) ?? 0) + Number(m.qtyMilli))
-  return total
+  // A restock of consumption whose stock entry finance cancelled has nothing to put back (NEW-1462).
+  const restocks = sql`${queued('restock')} and not exists (select 1 from pos_credit_notes c
+    join pos_postings s on s.source_kind = 'consumption' and s.source_id = c.bill_id
+    join finance_stock_entries e on e.id = s.finance_stock_entry_id where c.id = p.source_id and e.docstatus = 'cancelled')`
+  const found = await rows<{ itemId: string; qtyMilli: number; posting: string | null }>(tx, sql`select * from (
+    select finance_item_id as "itemId", -qty_milli::float8 as "qtyMilli", 'bill:' || bill_id as posting from pos_bill_lines where finance_item_id is not null and bill_id in (${queued('bill')})
+    union all select l.finance_item_id, c.qty_milli::float8, 'credit:' || c.credit_id from pos_credit_lines c join pos_bill_lines l on l.id = c.bill_line_id where l.finance_item_id is not null and c.credit_id in (${queued('credit')})
+    union all select finance_item_id, -qty_milli::float8, 'consumption:' || bill_id from pos_bill_consumption where bill_id in (${queued('consumption')})
+    union all select finance_item_id, -qty_milli::float8, 'wastage:' || id from pos_wastage where id in (${queued('wastage')})
+    union all select finance_item_id, diff_milli::float8, 'count:' || count_id from pos_stock_count_lines where count_id in (${queued('count')})
+    union all select "itemId", "qtyMilli", 'restock:' || "creditId" from (${restockSql(restocks)}) r
+    union all select item_id, qty_milli::float8, null from finance_stock_bins where warehouse_id = ${store}
+  ) m where "itemId" in (${sql.join(itemIds.map((id) => sql`${id}::uuid`), sql`, `)})`)
+  const holds = new Map<string, number>()
+  const waiting = new Set<string>()
+  for (const m of found) {
+    holds.set(m.itemId, (holds.get(m.itemId) ?? 0) + Number(m.qtyMilli))
+    if (m.posting && m.posting !== except) waiting.add(m.posting)
+  }
+  return { holds, waiting: waiting.size }
 }
+
+const countNotice = (waiting: number) => waiting === 0 ? 'Count recorded.'
+  : `Count recorded. ${waiting} ${waiting === 1 ? 'posting for these items still waits' : 'postings for these items still wait'}; see Posting exceptions.`
 
 /** After the record commits: post it once, as a bill does; a failure leaves it in the queue. */
 async function send<T extends { postingId: string; replayed?: boolean }>(actor: Actor, out: T) {
@@ -150,9 +167,9 @@ async function send<T extends { postingId: string; replayed?: boolean }>(actor: 
 
 type Recorded = { id: string; postingId: string; notice: string; replayed?: boolean }
 /** What a repeated call reads back: the record the first one made (NEW-1456). */
-const recorded = (tx: Tx, kind: 'wastage' | 'count', notice: string) => async (id: string): Promise<Recorded | undefined> => {
+const recorded = (tx: Tx, kind: 'wastage' | 'count', notice: (id: string) => Promise<string>) => async (id: string): Promise<Recorded | undefined> => {
   const p = await one<{ id: string }>(tx, sql`select id from pos_postings where source_kind = ${kind} and source_id = ${id}`)
-  return p && { id, postingId: p.id, notice }
+  return p && { id, postingId: p.id, notice: await notice(id) }
 }
 
 const queue = async (tx: Tx, tenant: string, outlet: Outlet, kind: 'wastage' | 'count', id: string) =>
@@ -171,12 +188,15 @@ export async function recordWastage(actor: Actor, input: unknown) {
       const postingId = await queue(tx, tenant, outlet, 'wastage', id)
       await writeAudit(tx, actor, 'pos.wastage_recorded', 'pos_wastage', id, d.reason)
       return { id, postingId, notice: 'Wastage recorded.' }
-    }, recorded(tx, 'wastage', 'Wastage recorded.'))
+    }, recorded(tx, 'wastage', async () => 'Wastage recorded.'))
   }))
 }
 
+const deadlocked = (e: unknown) => ((e as { cause?: { code?: string } }).cause ?? (e as { code?: string })).code === '40P01'
+
 export async function countStock(actor: Actor, input: unknown) {
-  return send(actor, await run(actor, countSchemaStock, input, async (tx, d, tenant) => {
+  // The job holds the store rows of several postings in queue order, so a count can be the deadlock victim (NEW-1469).
+  const once = () => run(actor, countSchemaStock, input, async (tx, d, tenant) => {
     const { outlet } = await need(tx, actor, 'manager', d.outletId)
     if (!outlet.warehouseId) fail('no_warehouse')
     return idem<Recorded>(tx, actor, 'stock_count', d, async () => {
@@ -185,17 +205,23 @@ export async function countStock(actor: Actor, input: unknown) {
       // Locked first: a posting under way finishes, and the next one waits until the difference is frozen.
       const store = outlet.warehouseId!
       await lockBins(tx, store, d.lines.map((l) => l.financeItemId))
-      const waiting = await queuedMoves(tx, store)
+      const { holds, waiting } = await outlook(tx, store, d.lines.map((l) => l.financeItemId))
       for (const l of d.lines) {
         const milli = toStockMilli(l.qty, l.uom, (await stockItem(tx, l.financeItemId)).uom)
-        const held = Number((await one<{ q: string }>(tx, sql`select qty_milli as q from finance_stock_bins where item_id = ${l.financeItemId} and warehouse_id = ${store}`))?.q ?? 0)
         await tx.execute(sql`insert into pos_stock_count_lines (institution_id, count_id, finance_item_id, qty_milli, diff_milli)
-          values (${tenant}, ${id}, ${l.financeItemId}, ${milli}, ${milli - held - (waiting.get(l.financeItemId) ?? 0)})`)
+          values (${tenant}, ${id}, ${l.financeItemId}, ${milli}, ${milli - (holds.get(l.financeItemId) ?? 0)})`)
       }
       const postingId = await queue(tx, tenant, outlet, 'count', id)
       await writeAudit(tx, actor, 'pos.stock_counted', 'pos_stock_counts', id, null, { lines: d.lines.length })
-      return { id, postingId, notice: 'Count recorded.' }
-    }, recorded(tx, 'count', 'Count recorded.'))
+      return { id, postingId, notice: countNotice(waiting) }
+    }, recorded(tx, 'count', async (id) => {
+      const items = await rows<{ id: string }>(tx, sql`select finance_item_id as id from pos_stock_count_lines where count_id = ${id}`)
+      return countNotice((await outlook(tx, outlet.warehouseId!, items.map((i) => i.id), `count:${id}`)).waiting)
+    }))
+  })
+  return send(actor, await once().catch((e) => {
+    if (!deadlocked(e)) throw e
+    return once()
   }))
 }
 

@@ -133,15 +133,21 @@ async function postRestockWithin(sp: Tx, tenant: string, outlet: Outlet, p: Post
   const credit = (await one<{ number: string; issuedBy: string; entry: string | null }>(sp, sql`select c.number, c.issued_by as "issuedBy",
     (select finance_stock_entry_id from pos_postings where source_kind = 'consumption' and source_id = c.bill_id and status = 'posted') as entry from pos_credit_notes c where c.id = ${p.sourceId}`))!
   if (!credit.entry) throw new Stop('consumption_not_posted', 'the bill has not left the stores yet')
+  const sale = (await one<{ docstatus: string; accountId: string | null; debits: string[] }>(sp, sql`select e.docstatus, e.account_id as "accountId",
+    array(select distinct l.account_id::text from finance_journal_lines l where l.entry_id = e.entry_id and l.debit_paise > 0) as debits
+    from finance_stock_entries e where e.id = ${credit.entry}`))!
+  // Finance cancelled the sale's entry, so the goods are already back (NEW-1462).
+  if (sale.docstatus === 'cancelled') return { invoiceId: null, payments: [] as string[], stockEntryId: null }
   const back = new Map<string, number>()
   for (const r of await restockRows(sp, sql`select ${p.sourceId}::uuid`)) back.set(r.itemId, (back.get(r.itemId) ?? 0) + Number(r.qtyMilli))
   const left = await rows<{ itemId: string; qtyMilli: number; valuePaise: number }>(sp, sql`select item_id as "itemId", (-sum(qty_change_milli))::float8 as "qtyMilli", (-sum(value_change_paise))::float8 as "valuePaise"
     from finance_stock_ledger where voucher_type = 'stock_entry' and voucher_id = ${credit.entry} group by 1 order by 1`)
   const lines = left.filter((l) => back.get(l.itemId)).map((l) => ({ itemId: l.itemId, qtyMilli: back.get(l.itemId)!, rate: money(Math.round((Number(l.valuePaise) * 1000) / Number(l.qtyMilli))) }))
-  // The account the sale's entry named, whatever the outlet says now; none means each item's expense account.
-  // ponytail: an item moved to another expense account between sale and credit is credited to the new one.
-  const sale = (await one<{ accountId: string | null }>(sp, sql`select account_id as "accountId" from finance_stock_entries where id = ${credit.entry}`))!
-  return moveStore(sp, tenant, outlet, date, { kind: 'receipt', memo: `POS restock ${credit.number}`, by: credit.issuedBy, accountId: sale.accountId, itemExpense: true, lines })
+  // The account the sale's entry named or, with none, the one expense account its journal debited, whatever the
+  // outlet or the item says now.
+  // shortcut: a sale that debited several accounts is credited to each item's current one; finance keeps no account per item.
+  const accountId = sale.accountId ?? (sale.debits.length === 1 ? sale.debits[0] : null)
+  return moveStore(sp, tenant, outlet, date, { kind: 'receipt', memo: `POS restock ${credit.number}`, by: credit.issuedBy, accountId, itemExpense: true, lines })
 }
 
 async function postWastageWithin(sp: Tx, tenant: string, outlet: Outlet, p: Posting, date: string) {
