@@ -4,7 +4,7 @@ import * as ac from '@campusos/module-academic/api'
 import { withTenant } from '@campusos/db'
 import * as reg from './api'
 import { certificates } from './api/roll'
-import { certificate, cleanup, closeOwner, college, completions, declare, owner, programme, student, type College } from './fixture'
+import { certificate, cleanup, closeOwner, college, completions, curriculum, declare, owner, programme, student, type College } from './fixture'
 
 /**
  * Past years, counted after the students have left (NEW-1219, EI-3, EI-8 of the P3-01 review). Every declaration here
@@ -160,14 +160,16 @@ test('a graduate who went on to a higher programme here is dated by their own co
   const c = await college(SLUG)
   const bsc = await programme(c, 'BSC', 'undergraduate', 6)
   const msc = await programme(c, 'MSC', 'postgraduate', 4)
+  const own: string[] = []
   // The B.Sc. left active, ended on the convocation day, and ended after the M.Sc. began.
   for (const endedOn of [undefined, '2026-01-20', '2025-07-31']) {
     const id = await student(c, { programId: bsc, declaredOn: '2022-07-10', ...(endedOn ? { endedOn, status: 'completed' as const } : {}) })
-    await completions(c, [id], '2025-01-06', '2025-05-20')
+    own.push(await completions(c, [id], '2025-01-06', '2025-05-20'))
     await ac.declareProgram(c.admin as ac.Actor, { studentId: id, programId: msc, declaredOn: '2025-07-01', isPrimary: true })
     await completions(c, [id], '2025-07-07', '2025-12-15')
     await certificate(c, id, bsc, '2026-01-20')
   }
+  await curriculum(c, bsc, own)
   const t = table(await reg.naacReturn(c.admin, { lastYear: 2025 }), '5.2.1')
   assert.deepEqual(t.rows.slice(-2).map((r) => [r[0], r[1]]), [['2024-25', 3], ['2025-26', 0]])
 })
@@ -180,8 +182,8 @@ test('a minor or a diploma taken beside the degree does not cut its terms short 
   const id = await student(c, { programId: bsc, declaredOn: '2022-07-10' })
   await ac.declareProgram(c.admin as ac.Actor, { studentId: id, programId: minor, declaredOn: '2023-07-01', isPrimary: false })
   await ac.declareProgram(c.admin as ac.Actor, { studentId: id, programId: diploma, declaredOn: '2024-07-01', isPrimary: false })
-  await completions(c, [id], '2023-01-09', '2023-05-20')
-  await completions(c, [id], '2025-07-07', '2025-11-30')
+  const first = await completions(c, [id], '2023-01-09', '2023-05-20')
+  await curriculum(c, bsc, [first, await completions(c, [id], '2025-07-07', '2025-11-30')])
   await certificate(c, id, bsc, '2026-01-20')
   const t = table(await reg.naacReturn(c.admin, { lastYear: 2025 }), '5.2.1')
   assert.deepEqual(t.rows.slice(-2).map((r) => [r[0], r[1]]), [['2024-25', 0], ['2025-26', 1]])
@@ -195,7 +197,7 @@ test('a higher programme is told in academic order, school to doctorate (V-1)', 
     const lower = await programme(c, `LOW${i}`, from, 6)
     const higher = await programme(c, `HIGH${i}`, to, 4)
     const id = await student(c, { programId: lower, declaredOn: '2022-07-10' })
-    await completions(c, [id], '2025-01-06', '2025-05-20')
+    await curriculum(c, lower, [await completions(c, [id], '2025-01-06', '2025-05-20')])
     await ac.declareProgram(c.admin as ac.Actor, { studentId: id, programId: higher, declaredOn: '2025-07-01', isPrimary: true })
     await completions(c, [id], '2025-07-07', '2025-12-15')
     await certificate(c, id, lower, '2026-01-20')
@@ -203,4 +205,53 @@ test('a higher programme is told in academic order, school to doctorate (V-1)', 
   // Read at the certificates: the higher-education returns leave school programmes out.
   const done = await withTenant(c.id, certificates)
   assert.deepEqual(done!.map((x) => x.finishedOn), steps.map(() => '2025-05-20'))
+})
+
+/** The probe cases of the fix-round-2 verification (V-9, V-10): a degree is dated by the courses of its own curriculum. */
+test('a certificate is dated by the courses of its own curriculum, whatever else was declared (V-9, V-10)', async () => {
+  const c = await college(SLUG)
+  type Level = Parameters<typeof programme>[2]
+  type Term = [startsOn: string, endsOn: string, of: 'own' | 'other']
+  const spring: Term = ['2025-01-06', '2025-05-20', 'own']
+  const autumn = (of: 'own' | 'other'): Term => ['2025-07-07', '2025-12-15', of]
+  const cases: { name: string; level?: Level; other: Level; declared: string; left?: string; terms: Term[]; finished: string }[] = [
+    { name: 'M.Sc. declared a day after its term began', other: 'postgraduate', declared: '2025-07-08', terms: [spring, autumn('other')], finished: '2025-05-20' },
+    { name: 'M.Sc. declared a month after its term began', other: 'postgraduate', declared: '2025-08-10', terms: [spring, autumn('other')], finished: '2025-05-20' },
+    { name: 'M.Tech. declared beside the final year', other: 'postgraduate', declared: '2024-07-01', terms: [['2024-01-08', '2024-05-20', 'own'], ['2024-07-08', '2024-12-15', 'other'], spring], finished: '2025-05-20' },
+    { name: 'backlog passed during the M.Sc.', other: 'postgraduate', declared: '2025-07-01', terms: [spring, autumn('other'), autumn('own')], finished: '2025-12-15' },
+    { name: 'M.Sc. left after a month, then a backlog', other: 'postgraduate', declared: '2025-07-01', left: '2025-08-01', terms: [spring, autumn('own')], finished: '2025-12-15' },
+    { name: 'B.Sc. declared beside a two-year diploma', level: 'diploma', other: 'undergraduate', declared: '2022-07-15', terms: [spring, autumn('other')], finished: '2025-05-20' },
+    { name: 'B.Ed. after B.Sc.', other: 'undergraduate', declared: '2025-07-01', terms: [spring, autumn('other')], finished: '2025-05-20' },
+    { name: 'PG diploma after B.Sc.', other: 'diploma', declared: '2025-07-01', terms: [spring, autumn('other')], finished: '2025-05-20' },
+    { name: 'minor beside the degree, ending later', other: 'undergraduate', declared: '2023-07-01', terms: [spring, autumn('other')], finished: '2025-05-20' },
+  ]
+  const ids: string[] = []
+  for (const [i, x] of cases.entries()) {
+    const certified = await programme(c, `OWN${i}`, x.level ?? 'undergraduate', 6)
+    const other = await programme(c, `OTH${i}`, x.other, 4)
+    const id = await student(c, { programId: certified, declaredOn: '2022-07-10' })
+    const second = (await ac.declareProgram(c.admin as ac.Actor, { studentId: id, programId: other, declaredOn: x.declared, isPrimary: false })).id
+    if (x.left) await ac.endStudentProgram(c.admin as ac.Actor, { studentProgramId: second, status: 'withdrawn', endedOn: x.left })
+    const own: string[] = []
+    for (const [from, to, of] of x.terms) {
+      const course = await completions(c, [id], from, to)
+      if (of === 'own') own.push(course)
+    }
+    await curriculum(c, certified, own)
+    await certificate(c, id, certified, '2026-01-20')
+    ids.push(id)
+  }
+  const done = new Map((await withTenant(c.id, certificates))!.map((x) => [x.studentId, x.finishedOn]))
+  assert.deepEqual(cases.map((x, i) => [x.name, done.get(ids[i]!)]), cases.map((x) => [x.name, x.finished]))
+})
+
+test('a curriculum of open requirements only falls back to the last passed term (V-10)', async () => {
+  const c = await college(SLUG)
+  const p = await programme(c, 'OPEN', 'undergraduate', 6)
+  const id = await student(c, { programId: p, declaredOn: '2022-07-10' })
+  await completions(c, [id], '2025-01-06', '2025-05-20')
+  await completions(c, [id], '2025-07-07', '2025-12-15')
+  await curriculum(c, p, [])
+  await certificate(c, id, p, '2026-01-20')
+  assert.deepEqual((await withTenant(c.id, certificates))!.map((x) => x.finishedOn), ['2025-12-15'])
 })

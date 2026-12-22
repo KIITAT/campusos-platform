@@ -329,6 +329,7 @@ test('outcomes can be set up from the page alone: link, map an exam, change, unl
   await assert.rejects(async () => submit(w.fac, '/outcomes/exam-map', { examId: ex.id, coIDs: [coId] }))
   assert.equal((await view()).exams.length, 1)
   assert.ok(page.options('/outcomes/exam-map', 'coIds').includes('none'))
+  await assert.rejects(async () => submit(w.fac, '/outcomes/exam-map', { examId: ex.id, coIds: [coId, 'none'] }), /Tick either outcomes or None of them/)
   await submit(w.fac, '/outcomes/exam-map', { examId: ex.id, coIds: ['none'] })
   assert.equal((await view()).exams.length, 0)
   await submit(w.fac, '/outcomes/exam-map', { examId: ex.id, coIds: [coId] })

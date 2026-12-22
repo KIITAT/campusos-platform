@@ -89,8 +89,8 @@ export async function declare(c: College, studentId: string, programId: string, 
   return (await owner.query(`insert into academic_student_programs (institution_id, student_id, program_id, declared_on) values ($1,$2,$3,$4) returning id`, [c.id, studentId, programId, declaredOn])).rows[0]!.id as string
 }
 
-/** A term and a passed course in it, for one or more students. */
-export async function completions(c: College, studentIds: string[], startsOn: string, endsOn: string): Promise<void> {
+/** A term and a passed course in it, for one or more students. Answers the course, for a curriculum. */
+export async function completions(c: College, studentIds: string[], startsOn: string, endsOn: string): Promise<string> {
   const k = ++s
   const term = (await owner.query(`insert into academic_terms (institution_id, code, name, starts_on, ends_on) values ($1,$2,$2,$3,$4) returning id`, [c.id, `T${k}`, startsOn, endsOn])).rows[0]!.id
   const course = (await owner.query(`insert into academic_courses (institution_id, department_id, code, title, credits) values ($1,$2,$3,$3,4) returning id`, [c.id, c.deptId, `C${k}`])).rows[0]!.id
@@ -99,6 +99,18 @@ export async function completions(c: College, studentIds: string[], startsOn: st
      select $1, x, $2, $3, 4, true, 'internal' from unnest($4::text[]) x`,
     [c.id, course, term, studentIds],
   )
+  return course as string
+}
+
+/** A curriculum naming these courses, held by every declaration of the programme. No courses: an open requirement only. */
+export async function curriculum(c: College, programId: string, courseIds: string[]): Promise<void> {
+  const id = (await owner.query(`insert into academic_curricula (institution_id, program_id, catalog_year, total_credits) values ($1,$2,2022,4) returning id`, [c.id, programId])).rows[0]!.id
+  const req = (await owner.query(
+    `insert into academic_requirements (institution_id, curriculum_id, code, title, kind, min_credits) values ($1,$2,'R','R',$3,4) returning id`,
+    [c.id, id, courseIds.length ? 'core' : 'open'],
+  )).rows[0]!.id
+  await owner.query(`insert into academic_requirement_courses (institution_id, requirement_id, course_id) select $1, $2, x from unnest($3::uuid[]) x`, [c.id, req, courseIds])
+  await owner.query(`update academic_student_programs set curriculum_id = $2 where program_id = $1`, [programId, id])
 }
 
 /** A submitted certificate for the student's declaration of a programme, conferred at a ceremony held that day. */
