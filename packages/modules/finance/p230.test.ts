@@ -234,6 +234,10 @@ test('the import answer lists the rows left out and takes no closing balance aft
   assert.equal(imp.notice, '1 line(s) imported, 0 matched to the books. NOT imported: 1 row(s). Row 3: deposit "+12,50" is not an amount. Import only the corrected row(s), or delete this statement and import the corrected file.')
   const closing = await withTenant(b.id, async (tx) => (await tx.select().from(bankStatements).where(eq(bankStatements.bankAccountId, ba.id)))[0]!.closingPaise)
   assert.equal(closing, null)
+  // What the notice advises: the corrected row, imported on its own.
+  const fixed = HEAD + '\n02/10/2026,Bad,,12.50,512.50'
+  const again = (await importStatement(b.staff, { bankAccountId: ba.id, file: { name: 'fix.csv', type: 'text/csv', size: fixed.length, base64: Buffer.from(fixed).toString('base64') } })) as { lines: number }
+  assert.equal(again.lines, 1)
 })
 
 test('a typed exchange rate is stored as parsed, and a bad one is a 400 (NEW-1597)', async () => {
