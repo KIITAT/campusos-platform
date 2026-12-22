@@ -74,5 +74,7 @@ export const paths: Record<string, unknown> = {
   [`${base}/returns/aishe/csv`]: get('One AISHE table as CSV (audited)', [{ name: 'surveyYear', required: true, description: 'Survey year' }, { name: 'asOn', description: 'Reference date' }, { name: 'table', required: true, description: 'The table id' }]),
   [`${base}/returns/nirf`]: get('NIRF data capture tables for a ranking year (administrator)', [{ name: 'rankingYear', required: true, description: 'The ranking year, like 2026' }]),
   [`${base}/returns/nirf/csv`]: get('One NIRF table as CSV (audited)', [{ name: 'rankingYear', required: true, description: 'Ranking year' }, { name: 'table', required: true, description: 'The table id' }]),
+  [`${base}/returns/udise`]: get('UDISE+ student profile and teachers for an academic year (administrator)', [{ name: 'academicYear', required: true, description: 'The year the session starts in' }]),
+  [`${base}/returns/udise/csv`]: get('One UDISE+ table as CSV (audited)', [{ name: 'academicYear', required: true, description: 'Session start year' }, { name: 'table', required: true, description: 'The table id' }]),
   [`${base}/account-heads`]: post('Map a finance account to a NIRF expenditure head, or clear it', accountHeadSchema),
 }

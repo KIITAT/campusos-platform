@@ -30,4 +30,6 @@ export const routeRoles: Record<string, readonly Role[]> = {
   'GET /returns/aishe/csv': ADMIN,
   'GET /returns/nirf': ADMIN,
   'GET /returns/nirf/csv': ADMIN,
+  'GET /returns/udise': ADMIN,
+  'GET /returns/udise/csv': ADMIN,
 }
