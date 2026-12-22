@@ -134,3 +134,22 @@ test('exit awards are counted through the parent, by cohort, and join no intake 
   const si = table(r, 'sanctioned_intake')
   assert.equal(si.rows.find((x) => x[0] === 'UG4')![si.columns.indexOf('2024-25')], reg.GAP)
 })
+
+test('a doctorate is not dated by its coursework, nor a degree by a later programme’s term (NEW-1601)', async () => {
+  const c = await college(SLUG)
+  const phd = await programme(c, 'PHD', 'doctoral', 6)
+  const bsc = await programme(c, 'BSC', 'undergraduate', 6)
+  const msc = await programme(c, 'MSC', 'postgraduate', 4)
+  const doctor = await student(c, { programId: phd, declaredOn: '2020-07-10', endedOn: '2025-03-31', status: 'completed' })
+  await completions(c, [doctor], '2020-07-10', '2020-12-15')
+  await certificate(c, doctor, phd, '2025-05-20')
+  // The B.Sc. is left active when the M.Sc. is declared, and the convocation comes after the M.Sc.'s first term began.
+  const both = await student(c, { programId: bsc, declaredOn: '2022-07-10' })
+  await completions(c, [both], '2025-01-06', '2025-05-20')
+  await ac.declareProgram(c.admin as ac.Actor, { studentId: both, programId: msc, declaredOn: '2025-07-01' })
+  await completions(c, [both], '2025-07-07', '2025-12-15')
+  await certificate(c, both, bsc, '2025-11-20')
+
+  const t = table(await reg.naacReturn(c.admin, { lastYear: 2025 }), '5.2.1')
+  assert.deepEqual(t.rows.map((r) => [r[0], r[1]]), [['2021-22', 0], ['2022-23', 0], ['2023-24', 0], ['2024-25', 2], ['2025-26', 0]])
+})
