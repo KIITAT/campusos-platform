@@ -197,9 +197,10 @@ test('an unreadable row is named with its reason and never dropped silently (NEW
 test('a number cell of a spreadsheet keeps its value and its row number', () => {
   const sheet = '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Date</t></is></c><c r="B1" t="inlineStr"><is><t>Description</t></is></c><c r="C1" t="inlineStr"><is><t>Amount</t></is></c></row>'
     + '<row r="4"><c r="A4"><v>46296</v></c><c r="B4" t="inlineStr"><is><t>Float</t></is></c><c r="C4"><v>1180.5000000000002</v></c></row>'
-    + '<row r="9"><c r="A9"><v>46297</v></c><c r="B9" t="inlineStr"><is><t>Odd</t></is></c><c r="C9"><v>1.0055</v></c></row></sheetData></worksheet>'
+    + '<row r="9"><c r="A9"><v>46297</v></c><c r="B9" t="inlineStr"><is><t>Odd</t></is></c><c r="C9"><v>1.0055</v></c></row>'
+    + '<row r="10"><c r="A10"><v>46298</v></c><c r="B10" t="inlineStr"><is><t>Typed</t></is></c><c r="C10" t="n"><v>2360.0000000000005</v></c></row></sheetData></worksheet>'
   const p = parseStatement(zip('xl/worksheets/sheet1.xml', sheet), 'a.xlsx')
-  assert.deepEqual(p.lines.map((l) => l.depositPaise), [118050])
+  assert.deepEqual(p.lines.map((l) => l.depositPaise), [118050, 236000])
   assert.deepEqual(p.skipped, [{ row: 9, error: 'amount "1.0055" is not an amount' }])
 })
 
