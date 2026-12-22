@@ -115,7 +115,7 @@ test('captures: every constraint, and what was paid never changes', async () => 
   const c = await seeded(b)
   const a = attempt(b, c)
   await insert('payments_attempts', a)
-  const ok = capture(b, c, { attempt_id: a.id, student_id: b.student })
+  const ok = capture(b, c, { attempt_id: a.id, student_id: b.student, term_id: a.term_id })
   await insert('payments_captures', ok)
   // D2636: a payment added by the office has no attempt.
   await insert('payments_captures', capture(b, c))
@@ -149,7 +149,7 @@ test('captures: every constraint, and what was paid never changes', async () => 
     await refuses(authDb.execute(sql`update payments_captures set ${change} where id = ${ok.id}`), 'payments_capture_fixed')
   }
   // A capture names an attempt of its own connection.
-  await no({ connection_id: other.id, mode: 'test', attempt_id: a.id }, 'payments_captures_attempt_fk')
+  await no({ connection_id: other.id, mode: 'test', attempt_id: a.id, student_id: b.student, term_id: a.term_id }, 'payments_captures_attempt_fk')
   const index = await authDb.execute<{ n: number }>(sql`select count(*)::int as n from pg_indexes where indexname = 'payments_captures_attempt'`)
   assert.equal(index.rows[0]!.n, 1)
 })
@@ -189,6 +189,94 @@ test('NEW-1831: one gateway payment is stored once per institution, gateway and 
   await app(capture(other, await seeded(other), paid), other.inst)
 })
 
+/** Writes as the application role, as the module does. */
+const appRole = (b: Base) => ({
+  add: (table: string, row: Row) => withTenant(b.inst, (tx) => insert(table, row, tx)),
+  set: (table: string, id: unknown, change: ReturnType<typeof sql>) =>
+    withTenant(b.inst, (tx) => tx.execute(sql`update ${sql.identifier(table)} set ${change} where id = ${id}`)),
+})
+
+test('NEW-1834: a capture is for whoever its attempt names, and what was paid stays', async () => {
+  const b = await base()
+  const c = await seeded(b)
+  const { add, set } = appRole(b)
+  const a = attempt(b, c)
+  const subject = { student_id: b.student, term_id: a.term_id }
+  const invoiced = attempt(b, c, { kind: 'invoice', student_id: null, term_id: null, invoice_id: randomUUID() })
+  const again = attempt(b, c, { term_id: a.term_id, state: 'expired' })
+  for (const row of [a, invoiced, again]) await add('payments_attempts', row)
+
+  for (const wrong of [{ ...subject, student_id: b.parent }, { term_id: a.term_id }, { ...subject, term_id: randomUUID() }, { student_id: b.student }, { ...subject, invoice_id: randomUUID() }]) {
+    await refuses(add('payments_captures', capture(b, c, { attempt_id: a.id, ...wrong })), 'payments_captures_subject')
+  }
+  await refuses(add('payments_captures', capture(b, c, { attempt_id: invoiced.id })), 'payments_captures_subject')
+  await add('payments_captures', capture(b, c, { attempt_id: invoiced.id, invoice_id: invoiced.invoice_id }))
+
+  const linked = capture(b, c, { attempt_id: a.id, ...subject })
+  await add('payments_captures', linked)
+  const change = (what: ReturnType<typeof sql>, id: unknown = linked.id) => set('payments_captures', id, what)
+  for (const what of [sql`student_id = ${b.parent}`, sql`student_id = null`, sql`term_id = ${randomUUID()}`]) await refuses(change(what), 'payments_captures_subject')
+  for (const what of [sql`paid_at = now() - interval '1 year'`, sql`method = 'card'`, sql`attempt_id = null`, sql`attempt_id = ${again.id}`]) {
+    await refuses(change(what), 'payments_capture_fixed')
+  }
+
+  // D2636: the office corrects a payment it added, and links it to its attempt later, before or after the receipt.
+  for (const receipted of [false, true]) {
+    const office = capture(b, c, { student_id: b.parent, term_id: a.term_id })
+    await add('payments_captures', office)
+    await change(sql`student_id = ${b.student}`, office.id)
+    if (receipted) await change(sql`receipt_id = ${randomUUID()}`, office.id)
+    await refuses(change(sql`attempt_id = ${invoiced.id}`, office.id), 'payments_captures_subject')
+    await change(sql`attempt_id = ${a.id}`, office.id)
+  }
+  const receipted = capture(b, c, { ...subject, receipt_id: randomUUID() })
+  await add('payments_captures', receipted)
+  for (const what of [sql`student_id = ${b.parent}`, sql`term_id = ${randomUUID()}`, sql`invoice_id = ${randomUUID()}`]) {
+    await refuses(change(what, receipted.id), 'payments_capture_fixed')
+  }
+  await authDb.delete(institutions).where(inArray(institutions.id, [b.inst]))
+})
+
+test('NEW-1834: what an attempt asked for is fixed, and a later answer is never undone', async () => {
+  const b = await base()
+  const c = await seeded(b)
+  const spare = connection(b, { mode: 'live', state: 'stopped' })
+  await insert('payments_connections', spare)
+  const { add, set } = appRole(b)
+  const make = async (over: Row = {}) => {
+    const a = attempt(b, c, over)
+    await add('payments_attempts', a)
+    return { a, to: (what: ReturnType<typeof sql>) => set('payments_attempts', a.id, what), state: (s: string) => set('payments_attempts', a.id, sql`state = ${s}`) }
+  }
+
+  const one = await make()
+  await one.state('creating')
+  await one.to(sql`state = 'open', gateway_ref = 'gw-1', checkout_url = 'https://pay.example/1'`)
+  for (const what of [sql`connection_id = ${spare.id}`, sql`mode = 'test'`, sql`kind = 'invoice'`, sql`student_id = ${b.parent}`, sql`term_id = ${randomUUID()}`,
+    sql`invoice_id = ${randomUUID()}`, sql`amount = 1`, sql`currency = 'USD'`, sql`gateway_ref = 'gw-2'`, sql`gateway_ref = null`]) {
+    await refuses(one.to(what), 'payments_attempt_fixed')
+  }
+  for (const s of ['processing', 'paid', 'attention', 'paid']) await one.state(s)
+  for (const from of ['paid', 'attention']) {
+    await one.state(from)
+    for (const s of ['new', 'creating', 'open', 'processing', 'expired', 'failed']) await refuses(one.state(s), 'payments_attempt_state_back')
+  }
+  for (const [ended, other, late] of [['expired', 'failed', 'paid'], ['failed', 'expired', 'attention']] as const) {
+    const two = await make({ state: ended, gateway_ref: 'gw-3' })
+    await two.to(sql`state = ${ended}, next_check_at = now()`)
+    for (const s of ['new', 'creating', 'open', 'processing', other]) await refuses(two.state(s), 'payments_attempt_state_back')
+    await two.state(late)
+  }
+})
+
+test('NEW-1834: a gateway name is lower case, so one gateway cannot be two', async () => {
+  const b = await base()
+  for (const gateway of ['Razorpay', 'razor pay', 'razorpay ', '-razorpay', '']) {
+    await refuses(insert('payments_connections', connection(b, { gateway })), 'payments_connections_gateway')
+  }
+  await insert('payments_connections', connection(b, { gateway: 'campusos-fake-gateway' }))
+})
+
 test('each institution sees and writes its own rows, and the module can delete none', async () => {
   const a = await base()
   const other = await base()
@@ -218,7 +306,7 @@ test('export: no keys, token, gateway reference or link; erasure: who started it
   await authDb.execute(sql`update payments_connections set sealed = 'v1.sealed-planted', set_by = ${b.admin} where id = ${c.id}`)
   const a = attempt(b, c, { started_by: b.parent, gateway_ref: 'gw-planted', checkout_url: 'https://pay.example/url-planted', token: 'token-planted', state: 'open' })
   await insert('payments_attempts', a)
-  await insert('payments_captures', capture(b, c, { attempt_id: a.id, student_id: b.student, resolved_by: b.admin, resolved_at: new Date().toISOString(), resolution: 'refunded r_1' }))
+  await insert('payments_captures', capture(b, c, { attempt_id: a.id, student_id: b.student, term_id: a.term_id, resolved_by: b.admin, resolved_at: new Date().toISOString(), resolution: 'refunded r_1' }))
 
   const bundles = await Promise.all([b.student, b.parent, b.admin].map((id) => exportSubject(b.inst, id)))
   assert.doesNotMatch(JSON.stringify(bundles), /planted/)
