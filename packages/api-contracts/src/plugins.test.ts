@@ -30,6 +30,7 @@ import chat from '@campusos/module-chat/plugin'
 import crm from '@campusos/module-crm/plugin'
 import documents from '@campusos/module-documents/plugin'
 import pos from '@campusos/module-pos/plugin'
+import payments from '@campusos/module-payments/plugin'
 import helpdesk from '@campusos/module-helpdesk/plugin'
 import placement from '@campusos/module-placement/plugin'
 import projects from '@campusos/module-projects/plugin'
@@ -70,6 +71,7 @@ const PLUGINS: Plugin[] = [
   crm,
   documents,
   pos,
+  payments,
   helpdesk,
   placement,
   projects,

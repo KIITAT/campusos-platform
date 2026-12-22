@@ -46,3 +46,11 @@ SET LOCAL session_replication_role = replica;
 UPDATE public.audit_log SET detail = NULL, actor_email = NULL, reason = 'redacted for staging';
 UPDATE public.platform_audit_log SET detail = NULL, actor_email = NULL, reason = 'redacted for staging';
 SET LOCAL session_replication_role = origin;
+
+-- A copy must not be able to take money (P2-20, D2643): no gateway keys, every connection stopped.
+DO $$
+BEGIN
+  IF to_regclass('public.payments_connections') IS NOT NULL THEN
+    EXECUTE 'UPDATE public.payments_connections SET sealed = NULL, sealed_pending = NULL, settings_pending = NULL, state = ''stopped''';
+  END IF;
+END $$;

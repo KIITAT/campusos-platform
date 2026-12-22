@@ -49,6 +49,32 @@ export interface PluginActor extends ViewerScope {
    * refused and allows it (decision 196). Plugins never read the environment.
    */
   authzReportOnly?: boolean
+  /** The person came through a browser session and no Authorization header. Set by the host only (D2639): silence means no. */
+  browserSession?: boolean
+}
+
+/** What a public pay page may show for one token (P2-20). No name, number or e-mail. */
+export interface CheckoutView {
+  state: 'ready' | 'preparing' | 'checking' | 'paid' | 'not_paid' | 'expired' | 'office' | 'unavailable'
+  purpose: string
+  amount: number
+  currency: string
+  gateway: string
+  test: boolean
+  /** `ready` only; its host is already checked against the adapter's checkout hosts. */
+  url?: string
+  /** `paid` only. */
+  receiptNo?: string
+}
+
+/** A public checkout, keyed by a secret token. The host serves the page; the module answers these. */
+export interface PluginCheckout {
+  /** First visit creates the checkout. null: no such token in this institution. */
+  view(institutionId: string, token: string, origin: string): Promise<CheckoutView | null>
+  /** Ask the gateway, at most once every 10 seconds for one attempt; then the page calls view. */
+  check(institutionId: string, token: string): Promise<void>
+  /** Cut f: a gateway's webhook. */
+  notice?(institutionId: string, connectionId: string, headers: Headers, raw: Uint8Array): Promise<'ok' | 'refused' | 'unknown'>
 }
 
 export type PluginMethod = 'GET' | 'POST' | 'PUT' | 'DELETE'
@@ -107,6 +133,7 @@ export interface Plugin {
    */
   pages?: PluginPage[]
   jobs?: PluginJob[]
+  checkout?: PluginCheckout
 }
 
 /**
@@ -178,6 +205,10 @@ export function validatePlugin(plugin: Plugin): void {
     throw new Error(
       `${manifest.id}: apiBasePath must be /api/v1/modules/${manifest.id}`,
     )
+  }
+
+  if (plugin.checkout && (typeof plugin.checkout.view !== 'function' || typeof plugin.checkout.check !== 'function')) {
+    throw new Error(`${manifest.id}: checkout needs view and check`)
   }
 
   const seen = new Set<string>()
