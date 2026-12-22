@@ -3,11 +3,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { inspect } from 'node:util'
+import { execFile } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { inspect, promisify } from 'node:util'
 import { GatewayError, askPayment, askStatus, checkoutUrlAllowed, connect, paymentFault, type Captured, type Gateway } from './gateway'
 import { fakeGateway } from './testing/fake-gateway'
 
-const SECRET = 'planted-secret-9f3a'
+const SECRET = 'planted-secret-value'
 const values = { keyId: 'fk_test_Abc123', keySecret: SECRET }
 
 /** A server that answers with `handle`, and a connection whose https calls land on it. */
@@ -66,15 +68,24 @@ test('an endless body is cut off at 1 MB', { timeout: 20_000 }, async () => {
   await s.close()
 })
 
-test('8 seconds cover the answer and its body', { timeout: 30_000 }, async () => {
+test('8 seconds cover the answer and its body', { timeout: 30_000 }, async (t) => {
   const silent = await served(() => {})
   const trickle = await served((res) => { res.writeHead(200); res.write('{') })
+  t.after(() => Promise.all([silent.close(), trickle.close()]))
   const started = Date.now()
   await Promise.all([silent, trickle].map((s) => assert.rejects(s.conn.call('GET', '/a'), fails('unreachable'))))
   const took = Date.now() - started
   assert.ok(took >= 7_500 && took < 12_000, `took ${took} ms`)
-  await silent.close()
-  await trickle.close()
+})
+
+test('NEW-1833: the 8 seconds still cover the body when memory is cleaned up during the wait', { timeout: 40_000 }, async () => {
+  // Its own process: a call that hangs is killed there, and only that process needs --expose-gc.
+  const { stdout } = await promisify(execFile)(process.execPath, ['--expose-gc', '--import', 'tsx', 'testing/stalled-child.ts'],
+    { cwd: fileURLToPath(new URL('.', import.meta.url)), timeout: 25_000 })
+  const { ends, took, closed } = JSON.parse(stdout) as { ends: string[]; took: number; closed: number }
+  assert.deepEqual(ends, Array(5).fill('unreachable'))
+  assert.ok(took >= 7_500 && took < 12_000, `took ${took} ms`)
+  assert.equal(closed, 5, 'a stalled answer keeps its socket')
 })
 
 test('statuses, bodies that are not JSON, and what is logged', async (t) => {
