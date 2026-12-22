@@ -174,3 +174,33 @@ test('the job posts due rows and skips an exception with a future next try', asy
   assert.equal(n, 1)
   assert.equal((await q<{ status: string }>(o.id, sql`select status from pos_postings where id = ${second.postingId}`))[0]!.status, 'exception')
 })
+
+test('a posting that has failed 31 times or more stops neither the queue nor a manual retry (NEW-1452)', async () => {
+  const { o, m } = await ready()
+  const failing = () => { throw new Error('books unavailable') }
+  __testHooks.afterInvoice = failing
+  try {
+    const sale = async () => sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea }]))
+    const stuck = await sale()
+    const next = await sale()
+    const wear = (attempts: number) => authDb.execute(sql`update pos_postings set attempts = ${attempts}, next_try_at = now() - interval '1 minute' where id = ${stuck.postingId}`)
+    const row = async (id: string) => (await q<{ status: string; attempts: number; minutes: number }>(o.id, sql`select status, attempts, round(extract(epoch from next_try_at - now()) / 60)::int as minutes from pos_postings where id = ${id}`))[0]!
+
+    // The scheduled run: the worn-out row fails once more, the one behind it goes through.
+    await wear(31)
+    await authDb.execute(sql`update pos_postings set next_try_at = now() - interval '1 minute' where id = ${next.postingId}`)
+    let calls = 0
+    __testHooks.afterInvoice = () => { if (++calls === 1) failing() }
+    assert.equal(await withTenant(o.id, (tx) => api.postPending(tx, o.id)), 1)
+    assert.equal((await row(next.postingId)).status, 'posted')
+    assert.deepEqual(await row(stuck.postingId), { status: 'exception', attempts: 32, minutes: 60 })
+
+    __testHooks.afterInvoice = failing
+    await wear(40)
+    assert.equal(((await api.retryPosting(o.managerA, { postingId: stuck.postingId })) as { state: string }).state, 'exception')
+    __testHooks.afterInvoice = () => {}
+    assert.equal(((await api.retryPosting(o.managerA, { postingId: stuck.postingId })) as { state: string }).state, 'posted')
+  } finally {
+    __testHooks.afterInvoice = () => {}
+  }
+})
