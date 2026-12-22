@@ -160,8 +160,8 @@ export async function getMenu(actor: Actor, input: unknown = {}) {
   const tenant = tenantOf(actor)
   return withTenant(tenant, async (tx) => {
     const { outlet } = await need(tx, actor, 'any', z.object(outletHint).parse(input ?? {}).outletId)
-    const items = await rows<{ id: string; code: string; name: string; category: string; pricePaise: number; stationId: string; rev: number; position: number }>(tx,
-      sql`select id, code, name, category, price_paise::float8 as "pricePaise", station_id as "stationId", rev, position from pos_menu_items where outlet_id = ${outlet.id} and active order by position, name`)
+    const items = await rows<{ available: boolean; id: string; code: string; name: string; category: string; pricePaise: number; stationId: string; rev: number; position: number }>(tx,
+      sql`select available, id, code, name, category, price_paise::float8 as "pricePaise", station_id as "stationId", rev, position from pos_menu_items where outlet_id = ${outlet.id} and active order by position, name`)
     const variants = await rows<{ id: string; itemId: string; name: string; pricePaise: number; rev: number }>(tx, sql`select id, item_id as "itemId", name, price_paise::float8 as "pricePaise", rev from pos_variants where active and item_id in (select id from pos_menu_items where outlet_id = ${outlet.id}) order by price_paise, name`)
     const groups = await rows<{ id: string; name: string; minSelect: number; maxSelect: number; rev: number; itemId: string }>(tx,
       sql`select g.id, g.name, g.min_select as "minSelect", g.max_select as "maxSelect", g.rev, ig.item_id as "itemId" from pos_modifier_groups g join pos_item_groups ig on ig.group_id = g.id where g.outlet_id = ${outlet.id} and g.active order by g.name`)
@@ -186,6 +186,18 @@ export async function menuHistory(actor: Actor, input: unknown) {
     return rows<{ id: string; entity: string; entityId: string; rev: number; snapshot: unknown; changedAt: string }>(tx, sql`select id, entity, entity_id as "entityId", rev, snapshot, changed_at as "changedAt" from pos_menu_history
       where outlet_id = ${outlet.id} and (${d.entity ?? null}::text is null or entity = ${d.entity ?? null}) and (${d.id ?? null}::uuid is null or entity_id = ${d.id ?? null}::uuid)
       order by changed_at desc, id desc limit 50`)
+  })
+}
+
+export const availabilitySchema = z.object({ itemId: z.uuid(), available: z.preprocess(ticked, z.boolean()) }).meta({ id: 'PosItemAvailability' })
+
+/** "86": the item stops selling now, without a new revision or a history row (D2349). */
+export async function setAvailability(actor: Actor, input: unknown) {
+  return run(actor, availabilitySchema, input, async (tx, d) => {
+    await needAt(tx, actor, 'kitchen', 'pos_menu_items', d.itemId)
+    await tx.execute(sql`update pos_menu_items set available = ${d.available} where id = ${d.itemId}`)
+    await writeAudit(tx, actor, 'pos.item_availability', 'pos_menu_items', d.itemId, null, { available: d.available })
+    return { notice: d.available ? 'Item available.' : 'Item unavailable.' }
   })
 }
 

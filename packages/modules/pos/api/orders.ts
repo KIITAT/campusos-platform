@@ -79,13 +79,14 @@ export async function openOrder(actor: Actor, input: unknown) {
   })
 }
 
-type ItemRow = { id: string; name: string; pricePaise: number; stationId: string; taxTemplateId: string | null; hsnSac: string; financeItemId: string | null; rev: number }
+type ItemRow = { id: string; name: string; pricePaise: number; stationId: string; taxTemplateId: string | null; hsnSac: string; financeItemId: string | null; rev: number; available: boolean }
 type OrderLine = { id: string }
 
 async function freezeItem(tx: Tx, tenant: string, outletId: string, orderId: string, seq: number, actor: Actor, itemId: string, variantId: string | undefined, modifierIds: string[], qty: number, note: string | null, comboGroup: string | null, rateOverride?: number, comboId?: string, nameOverride?: string) {
-  const item = await one<ItemRow>(tx, sql`select id, name, price_paise::float8 as "pricePaise", station_id as "stationId", tax_template_id as "taxTemplateId", hsn_sac as "hsnSac", finance_item_id as "financeItemId", rev
+  const item = await one<ItemRow>(tx, sql`select id, name, price_paise::float8 as "pricePaise", station_id as "stationId", tax_template_id as "taxTemplateId", hsn_sac as "hsnSac", finance_item_id as "financeItemId", rev, available
     from pos_menu_items where id = ${itemId} and outlet_id = ${outletId} and active`)
   if (!item) return fail('no_such_record')
+  if (!item.available) fail('item_unavailable')
   const variants = await rows<{ id: string; name: string; pricePaise: number; financeItemId: string | null }>(tx, sql`select id, name, price_paise::float8 as "pricePaise", finance_item_id as "financeItemId" from pos_variants where item_id = ${itemId} and active`)
   const variant = variantId ? variants.find((v) => v.id === variantId) : undefined
   if (variantId && !variant) fail('no_such_record')

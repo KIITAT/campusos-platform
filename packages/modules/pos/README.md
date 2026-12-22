@@ -8,6 +8,7 @@ An optional module for a restaurant till (P2-24). It depends on `finance`.
 - **Orders.** Dine-in, takeaway and manual delivery. Every order write takes the row lock and the caller's `expectedVersion`; a stale version is `stale_order`. Lines freeze name, price, tax template, HSN or SAC and menu revision when added.
 - **Billing.** `checkout/begin` locks the order; `bill/issue` writes bill, lines, taxes and tenders in one transaction under a per-register counter row, so a number is never skipped. Issued documents are immutable (triggers).
 - **Prices and customers (P2-24c).** An outlet may price GST-inclusive (needs invoice rounding and whole-rupee prices); discounts per line and as a fixed amount, one approval rule for both; a B2B bill names a finance customer by GSTIN and still charges CGST and SGST. Bills issued from 0.4.0 are hash version 2.
+- **Kitchen (P2-24c).** A `kitchen` appointment sees only the kitchen feed (`GET /kds`), marks tickets ready, recalls them within ten minutes and marks items unavailable.
 - **Books.** Each bill posts once to finance as one sales invoice (with the POS number and a snapshot guard) and one receipt per tender, inline and then by the `pos.post-pending` job. A failure is an exception in the queue (`/m/pos/postings`), never a half posting. Credit notes post as a finance return; a refund posts as a payment on the receivable side, submitted by the approving manager.
 - **Loyalty.** Off by default. Separate loyalty and marketing consents; the balance is the sum of an append-only ledger; redemption is a discount before tax; a credit note reverses earned points in proportion.
 - **Privacy.** `dpdp_subject.erase_pos`, `dpdp_retention.purge_pos`, guest erase and export, and a 30-day receipt-address clear.
@@ -16,4 +17,4 @@ Rollback of migration `0000` (only on a database with no POS bills): the comment
 
 The internal `__testHooks.afterInvoice` hook in `api/posting.ts` lets tests pause or fail a posting between the invoice and its receipts.
 
-Not here (deferred, see plan P2-24 section 9): offline authority, ESC/POS, KDS, recipes, aggregators, cash on delivery, a points liability posting.
+Not here (deferred, see plan P2-24 section 9): offline authority, ESC/POS, recipes, aggregators, cash on delivery, a points liability posting.

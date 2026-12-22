@@ -12,13 +12,13 @@ const admin = [
   'POST /modifier/save', 'POST /item/groups', 'POST /combo/save', 'POST /posting/retry-on-date', 'POST /menu/copy',
 ]
 const staff = [
-  'GET /outlets', 'GET /outlet', 'GET /layout', 'GET /menu', 'GET /orders', 'GET /order', 'GET /kots', 'GET /bills', 'GET /bill', 'GET /approvals', 'GET /credits',
+  'GET /outlets', 'GET /outlet', 'GET /layout', 'GET /menu', 'GET /orders', 'GET /order', 'GET /kots', 'GET /kds', 'GET /bills', 'GET /bill', 'GET /approvals', 'GET /credits',
   'GET /session', 'GET /session/summary', 'GET /rollup', 'GET /postings', 'GET /reports/sales', 'GET /reports/items', 'GET /reports/tenders',
   'GET /reports/tax', 'GET /reports/discounts', 'GET /reports/pending-posting', 'GET /reports/series', 'GET /reports/loyalty',
   'GET /print/kot', 'GET /print/receipt', 'GET /print/estimate', 'GET /guest/lookup', 'GET /guest/export',
   'POST /order/open', 'POST /order/line/add', 'POST /order/line/update', 'POST /order/line/remove', 'POST /order/hold', 'POST /order/reopen',
   'POST /order/transfer', 'POST /order/cancel', 'POST /order/discount', 'POST /order/line/discount', 'POST /order/customer', 'POST /order/delivery', 'POST /order/guest', 'POST /order/loyalty',
-  'POST /guest/consent', 'POST /guest/erase', 'POST /kot/send', 'POST /kot/status', 'POST /checkout/begin', 'POST /checkout/abandon',
+  'POST /guest/consent', 'POST /guest/erase', 'POST /kot/send', 'POST /kot/status', 'POST /kot/recall', 'POST /item/availability', 'POST /checkout/begin', 'POST /checkout/abandon',
   'POST /bill/issue', 'POST /approval/request', 'POST /approval/decide', 'POST /credit/create', 'POST /refund/settle', 'POST /session/open',
   'POST /session/cash', 'POST /session/count', 'POST /session/close', 'POST /tender/match', 'POST /posting/retry',
 ]

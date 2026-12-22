@@ -56,6 +56,8 @@ export const MESSAGES = {
   whole_rupees: [400, 'prices must be whole rupees when they include GST'],
   discount_too_large: [400, "that discount is over the outlet's limit"],
   bad_gstin: [400, 'check the GSTIN'],
+  recall_window: [409, 'that ticket can no longer be recalled'],
+  item_unavailable: [409, 'that item is not available now'],
   choose_outlet: [409, 'choose an outlet first'],
   prefix_taken: [409, 'another outlet uses that bill prefix'],
   code_taken: [409, 'another outlet uses that code'],
@@ -90,16 +92,16 @@ export function rejectCardNumber(text: string | undefined) {
   if (text && looksLikeCard(text)) fail('reference_looks_like_card')
 }
 
-export type Cap = 'admin' | 'manager' | 'cashier' | 'office'
+export type Cap = 'admin' | 'manager' | 'cashier' | 'kitchen' | 'office'
 export type Outlet = {
   active: boolean; id: string; code: string; name: string; address: string | null; fssaiNo: string | null; seriesPrefix: string; taxProfile: string
   taxTemplateId: string | null; walkinPartyId: string | null; warehouseId: string | null; costCenter: string | null
   cashAccountId: string | null; upiAccountId: string | null; cardAccountId: string | null
   approvalThresholdPaise: number; maxDiscountBp: number; billFooter: string | null
-  pricesIncludeTax: boolean; loyaltyEnabled: boolean; earnPointsPer100Rupees: number; redeemValuePaise: number; minRedeemPoints: number; maxRedeemBp: number; pointsExpiryDays: number | null
+  pricesIncludeTax: boolean; kdsWarnMinutes: number; kdsLateMinutes: number; loyaltyEnabled: boolean; earnPointsPer100Rupees: number; redeemValuePaise: number; minRedeemPoints: number; maxRedeemBp: number; pointsExpiryDays: number | null
 }
 
-const OUTLET_COLUMNS = sql`prices_include_tax as "pricesIncludeTax", active, id, code, name, address, fssai_no as "fssaiNo", series_prefix as "seriesPrefix", tax_profile as "taxProfile",
+const OUTLET_COLUMNS = sql`prices_include_tax as "pricesIncludeTax", kds_warn_minutes as "kdsWarnMinutes", kds_late_minutes as "kdsLateMinutes", active, id, code, name, address, fssai_no as "fssaiNo", series_prefix as "seriesPrefix", tax_profile as "taxProfile",
   tax_template_id as "taxTemplateId", walkin_party_id as "walkinPartyId", warehouse_id as "warehouseId", cost_center as "costCenter",
   cash_account_id as "cashAccountId", upi_account_id as "upiAccountId", card_account_id as "cardAccountId",
   approval_threshold_paise::float8 as "approvalThresholdPaise", max_discount_bp as "maxDiscountBp", bill_footer as "billFooter",
@@ -180,7 +182,7 @@ export async function resolveOutlet(tx: Tx, actor: Actor, hint?: string | null):
 export async function capOf(tx: Tx, actor: Actor, outletId: string): Promise<Cap | null> {
   if (hasRole(actor.role, ADMIN)) return 'admin'
   if (!hasRole(actor.role, STAFF)) return null
-  const s = await one<{ capability: 'manager' | 'cashier' }>(tx, sql`select capability from pos_staff where user_id = ${actor.id} and outlet_id = ${outletId}`)
+  const s = await one<{ capability: 'manager' | 'cashier' | 'kitchen' }>(tx, sql`select capability from pos_staff where user_id = ${actor.id} and outlet_id = ${outletId}`)
   if (s) return s.capability
   return actor.role === 'accounts_staff' ? 'office' : null
 }
@@ -198,15 +200,15 @@ export async function gate(tx: Tx, actor: Actor): Promise<string> {
   return tenant
 }
 
-export type Need = 'cashier' | 'manager' | 'admin' | 'read' | 'any'
-const OK: Record<Need, Cap[]> = { cashier: ['cashier', 'manager', 'admin'], manager: ['manager', 'admin'], admin: ['admin'], read: ['manager', 'admin', 'office'], any: ['cashier', 'manager', 'admin', 'office'] }
+export type Need = 'kitchen' | 'cashier' | 'manager' | 'admin' | 'read' | 'any'
+const OK: Record<Need, Cap[]> = { kitchen: ['kitchen', 'cashier', 'manager', 'admin'], cashier: ['cashier', 'manager', 'admin'], manager: ['manager', 'admin'], admin: ['admin'], read: ['manager', 'admin', 'office'], any: ['cashier', 'manager', 'admin', 'office'] }
 
 type Granted = { tenant: string; cap: Cap; outlet: Outlet }
 
 function grant(tenant: string, cap: Cap | null, min: Need, outlet: Outlet): Granted {
   if (!cap) return fail('not_appointed')
   if (!OK[min].includes(cap)) {
-    if (cap === 'office' || min === 'admin') return fail('forbidden')
+    if (cap === 'office' || cap === 'kitchen' || min === 'admin') return fail('forbidden')
     if (min === 'manager') return fail('not_manager')
     return fail('forbidden')
   }

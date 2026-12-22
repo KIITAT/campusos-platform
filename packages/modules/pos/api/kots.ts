@@ -45,9 +45,41 @@ export async function sendKots(actor: Actor, input: unknown) {
   })
 }
 
+const feedSchema = z.object({ stationId: z.preprocess((v) => (v === '' ? undefined : v), z.uuid().optional()), ...outletHint })
+export const recallSchema = z.object({ kotId: z.uuid() }).meta({ id: 'PosKotRecall' })
+const lineAgg = sql`(select coalesce(jsonb_agg(jsonb_build_object('action', kl.action, 'qty', kl.qty, 'name', kl.name, 'detail', kl.detail) order by kl.name), '[]'::jsonb) from pos_kot_lines kl where kl.kot_id = k.id)`
+
+/** The kitchen screen's poll: open tickets of the last 12 hours, and those just made ready so one can be taken back (D2346). */
+export async function getKds(actor: Actor, input: unknown = {}) {
+  return run(actor, feedSchema, input ?? {}, async (tx, d) => {
+    const { outlet } = await need(tx, actor, 'kitchen', d.outletId)
+    const kots = await rows(tx, sql`select k.id, k.kot_no as "kotNo", k.kind, k.status, s.code as "stationCode", k.table_code as "tableCode", k.channel, k.order_no as "orderNo", k.register_code as "registerCode",
+        'till' as source, extract(epoch from now() - k.created_at)::int as "ageSeconds",
+        case when k.status = 'ready' then extract(epoch from now() - k.status_at)::int end as "readySeconds", ${lineAgg} as lines
+      from pos_kots k join pos_stations s on s.id = k.station_id
+      where k.outlet_id = ${outlet.id} and (${d.stationId ?? null}::uuid is null or k.station_id = ${d.stationId ?? null}::uuid)
+        and ((k.status = 'sent' and k.created_at > now() - interval '12 hours') or (k.status = 'ready' and k.status_at > now() - interval '10 minutes'))
+      order by k.created_at, k.kot_no limit 100`)
+    const stations = await rows(tx, sql`select id, code, name from pos_stations where outlet_id = ${outlet.id} and active order by code`)
+    return { kots, kdsWarnMinutes: outlet.kdsWarnMinutes, kdsLateMinutes: outlet.kdsLateMinutes, stations }
+  })
+}
+
+export async function recallKot(actor: Actor, input: unknown) {
+  return run(actor, recallSchema, input, async (tx, d) => {
+    await needAt(tx, actor, 'kitchen', 'pos_kots', d.kotId)
+    const k = await one<{ status: string; recent: boolean }>(tx, sql`select status, status_at >= now() - interval '600 seconds' as recent from pos_kots where id = ${d.kotId} for update`)
+    if (k!.status !== 'ready') fail('bad_state')
+    if (!k!.recent) fail('recall_window')
+    await tx.execute(sql`update pos_kots set status = 'sent', status_at = now() where id = ${d.kotId}`)
+    await writeAudit(tx, actor, 'pos.kot_recalled', 'pos_kots', d.kotId, null)
+    return { notice: 'Recalled.' }
+  })
+}
+
 export async function listKots(actor: Actor, input: unknown = {}) {
   return run(actor, listSchema, input ?? {}, async (tx, d) => {
-    const { outlet } = await need(tx, actor, 'cashier', d.outletId)
+    const { outlet } = await need(tx, actor, 'kitchen', d.outletId)
     return rows(tx, sql`select k.id, k.kot_no as "kotNo", k.kind, k.status, k.table_code as "tableCode", k.channel, k.order_no as "orderNo", k.register_code as "registerCode", s.code as "stationCode",
         extract(epoch from now() - k.created_at)::int as "ageSeconds",
         (select coalesce(jsonb_agg(jsonb_build_object('action', kl.action, 'qty', kl.qty, 'name', kl.name, 'detail', kl.detail) order by kl.name), '[]'::jsonb) from pos_kot_lines kl where kl.kot_id = k.id) as lines
@@ -59,7 +91,8 @@ export async function listKots(actor: Actor, input: unknown = {}) {
 
 export async function setKotStatus(actor: Actor, input: unknown) {
   return run(actor, kotStatusSchema, input, async (tx, d) => {
-    await needAt(tx, actor, 'cashier', 'pos_kots', d.kotId)
+    // Serving is the till's act; the kitchen only marks a ticket ready (D2345).
+    await needAt(tx, actor, d.status === 'served' ? 'cashier' : 'kitchen', 'pos_kots', d.kotId)
     const k = await one<{ status: string }>(tx, sql`select status from pos_kots where id = ${d.kotId} for update`)
     if (!k) fail('no_such_record')
     const rank: Record<string, number> = { sent: 0, ready: 1, served: 2 }

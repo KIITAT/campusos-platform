@@ -31,6 +31,8 @@ export const posOutlets = pgTable('pos_outlets', {
   maxRedeemBp: integer('max_redeem_bp').notNull().default(5000),
   pointsExpiryDays: integer('points_expiry_days'),
   pricesIncludeTax: boolean('prices_include_tax').notNull().default(false),
+  kdsWarnMinutes: integer('kds_warn_minutes').notNull().default(10),
+  kdsLateMinutes: integer('kds_late_minutes').notNull().default(20),
   active: boolean('active').notNull().default(true),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, () => [tenantPolicy('pos_outlets')])
