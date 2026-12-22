@@ -1,0 +1,205 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { sql } from 'drizzle-orm'
+import { authDb } from '@campusos/db'
+import { createItem, createStockEntry, createWarehouse, updateSettings } from '@campusos/module-finance/api'
+import * as api from './api'
+import { menu, order, pos, sell, till, type Actor } from './test-support.test'
+
+const is = (c: string) => (e: unknown) => (e as { code?: string }).code === c
+const q = async <T>(query: ReturnType<typeof sql>) => (await authDb.execute(query)).rows as T[]
+const idOf = async (p: Promise<unknown>) => ((await p) as { id: string }).id
+const day = async (offset: number) => (await q<{ d: string }>(sql`select ((now() at time zone 'Asia/Kolkata')::date + ${offset}::int)::text as d`))[0]!.d
+
+/** An outlet with a store, expense accounts, stock received yesterday and a Paneer Tikka recipe. */
+async function ready() {
+  const o = await pos()
+  const m = await menu(o)
+  const store = await idOf(createWarehouse(o.admin, { code: 'KST', name: 'Kitchen store' }))
+  const [cogs, waste] = (await q<{ id: string }>(sql`select id from finance_accounts where institution_id = ${o.id} and type = 'expense' and not is_group and purpose is null order by code limit 2`)).map((a) => a.id)
+  const outlet = { id: o.outletId, name: 'Test Cafe', code: 'CAFE', address: '1 Test Road', fsaiNo: '12345678901234', taxTemplateId: o.templateId }
+  await api.saveOutlet(o.admin, { ...outlet, warehouseId: store, cogsAccountId: cogs, wastageAccountId: waste })
+  const stock = async (code: string, uom: string, reorderLevel?: string) => idOf(createItem(o.admin, { code, name: code, uom, nature: 'stock', reorderLevel }))
+  const [rice, paneer, oil, cup, cheese] = [await stock('RICE', 'Kg', '5'), await stock('PANEER', 'Kg'), await stock('OIL', 'Ltr'), await stock('CUP', 'Nos'), await stock('CHEESE', 'Kg')]
+  const receive = async (lines: [string, string, string][], date?: string) => createStockEntry(o.admin, { kind: 'receipt', postingDate: date ?? (await day(-1)), submit: true, lines: lines.map(([itemId, qty, rate]) => ({ itemId, qty, rate, toWarehouseId: store })) })
+  await receive([[rice!, '20', '50'], [paneer!, '5', '300'], [oil!, '10', '150'], [cheese!, '2', '400']])
+  const tikka = await idOf(api.saveItem(o.admin, { code: 'PANEER-TIKKA', name: 'Paneer Tikka', category: 'Mains', pricePaise: 25000, stationId: o.kit }))
+  const recipe = (targetKind: 'item' | 'variant' | 'modifier', targetId: string, lines: { financeItemId: string; qty: string; uom?: string }[], who: Actor = o.managerA) =>
+    api.saveRecipe(who, { targetKind, targetId, lines })
+  await recipe('item', tikka, [{ financeItemId: paneer!, qty: '150', uom: 'g' }, { financeItemId: oil!, qty: '20', uom: 'ml' }])
+  return { o, m, store, cogs: cogs!, waste: waste!, rice: rice!, paneer: paneer!, oil: oil!, cup: cup!, cheese: cheese!, tikka, recipe, receive, outlet: { ...outlet, warehouseId: store, cogsAccountId: cogs, wastageAccountId: waste } }
+}
+type Ready = Awaited<ReturnType<typeof ready>>
+const bin = async (r: Ready, item: string) => Number((await q<{ q: string }>(sql`select qty_milli as q from finance_stock_bins where item_id = ${item} and warehouse_id = ${r.store}`))[0]?.q ?? 0)
+const debit = async (r: Ready, account: string) => Number((await q<{ d: string }>(sql`select coalesce(sum(debit_paise - credit_paise), 0) as d from finance_journal_lines where account_id = ${account} and institution_id = ${r.o.id}`))[0]!.d)
+const postings = async (r: Ready) => q<{ id: string; kind: string; status: string; code: string | null; entry: string | null }>(sql`select id, source_kind as kind, status, exception_code as code, finance_stock_entry_id as entry
+  from pos_postings where institution_id = ${r.o.id} order by created_at, id`)
+const posting = async (r: Ready, kind: string) => (await postings(r)).find((p) => p.kind === kind)!
+const consumed = async (r: Ready, billId: string) => Object.fromEntries((await q<{ code: string; q: string }>(sql`select i.code, sum(c.qty_milli) as q from pos_bill_consumption c join finance_items i on i.id = c.finance_item_id where c.bill_id = ${billId} group by i.code`)).map((x) => [x.code, Number(x.q)]))
+async function sellTikka(r: Ready, qty: number) {
+  return sell(r.o, r.o.cashierA, await order(r.o, r.o.cashierA, [{ itemId: r.tikka, qty }]))
+}
+async function creditOf(r: Ready, billId: string, qtyMilli: number, restock: boolean) {
+  const lines = (await q<{ id: string }>(sql`select id from pos_bill_lines where bill_id = ${billId} order by seq limit 1`)).map((l) => ({ billLineId: l.id, qtyMilli }))
+  const a = (await api.requestApproval(r.o.cashierA, { kind: 'credit', targetId: billId, reason: 'guest complaint', lines })) as { approvalId: string }
+  await api.decideApproval(r.o.managerA, { approvalId: a.approvalId, decision: 'approve' })
+  return api.createCredit(r.o.cashierA, { billId, lines, reason: 'guest complaint about the dish', approvalId: a.approvalId, refundMethod: 'cash', restock }) as Promise<{ creditId: string }>
+}
+
+test('a recipe converts units into the item own unit', async () => {
+  const r = await ready()
+  const got = (await api.getRecipe(r.o.managerA, { targetKind: 'item', targetId: r.tikka })) as { financeItemId: string; qtyMilli: number }[]
+  assert.deepEqual(Object.fromEntries(got.map((l) => [l.financeItemId, l.qtyMilli])), { [r.paneer]: 150, [r.oil]: 20 })
+  await assert.rejects(r.recipe('item', r.tikka, [{ financeItemId: r.paneer, qty: '1' }], r.o.cashierA), is('not_manager'))
+  await r.recipe('item', r.tikka, [])
+  assert.deepEqual(await api.getRecipe(r.o.managerA, { targetKind: 'item', targetId: r.tikka }), [])
+})
+
+test('a unit that cannot be converted is refused, and a recipe needs a store', async () => {
+  const r = await ready()
+  await assert.rejects(r.recipe('item', r.tikka, [{ financeItemId: r.rice, qty: '1', uom: 'Nos' }]), is('unit_mismatch'))
+  await assert.rejects(r.recipe('item', r.tikka, [{ financeItemId: r.cup, qty: '1', uom: 'g' }]), is('unit_mismatch'))
+  await q(sql`update pos_outlets set warehouse_id = null where id = ${r.o.outletId}`)
+  await assert.rejects(r.recipe('item', r.tikka, [{ financeItemId: r.rice, qty: '1' }]), is('no_warehouse'))
+})
+
+test('an item is sold from stock or by recipe, never both', async () => {
+  const r = await ready()
+  const item = { code: 'CUP', name: 'Cup', category: 'Drinks', pricePaise: 1000, stationId: r.o.kit }
+  const cup = await idOf(api.saveItem(r.o.admin, { ...item, financeItemId: r.cup }))
+  await assert.rejects(r.recipe('item', cup, [{ financeItemId: r.rice, qty: '1' }]), is('recipe_conflict'))
+  await assert.rejects(api.saveItem(r.o.admin, { id: r.tikka, code: 'PANEER-TIKKA', name: 'Paneer Tikka', category: 'Mains', pricePaise: 25000, stationId: r.o.kit, financeItemId: r.cup }), is('recipe_conflict'))
+  // A variant sold from stock under an item with a recipe would take stock twice.
+  await assert.rejects(api.saveVariant(r.o.admin, { itemId: r.tikka, name: 'Boxed', pricePaise: 1000, financeItemId: r.cup }), is('recipe_conflict'))
+  const stocked = await idOf(api.saveVariant(r.o.admin, { itemId: r.m.burger, name: 'Boxed', pricePaise: 1000, financeItemId: r.cup }))
+  await assert.rejects(r.recipe('item', r.m.burger, [{ financeItemId: r.rice, qty: '1' }]), is('recipe_conflict'))
+  await assert.rejects(r.recipe('variant', stocked, [{ financeItemId: r.rice, qty: '1' }]), is('recipe_conflict'))
+  await assert.rejects(r.recipe('variant', r.m.small, []).then(() => r.recipe('item', cup, [{ financeItemId: r.rice, qty: '1' }])), is('recipe_conflict'))
+})
+
+test('a bill freezes its consumption and posts it after the bill', async () => {
+  const r = await ready()
+  await till(r.o, r.o.cashierA, r.o.regA)
+  const b = await sellTikka(r, 2)
+  assert.deepEqual(await consumed(r, b.billId), { PANEER: 300, OIL: 40 })
+  assert.deepEqual((await postings(r)).map((p) => [p.kind, p.status]).sort(), [['bill', 'posted'], ['consumption', 'posted']])
+  assert.ok((await posting(r, 'consumption')).entry)
+  assert.equal(await bin(r, r.paneer), 4700)
+  assert.equal(await debit(r, r.cogs), 9600)
+  // The frozen rows do not move with the recipe.
+  await r.recipe('item', r.tikka, [{ financeItemId: r.paneer, qty: '1' }])
+  assert.deepEqual(await consumed(r, b.billId), { PANEER: 300, OIL: 40 })
+  await assert.rejects(q(sql`delete from pos_bill_consumption where bill_id = ${b.billId}`))
+})
+
+test('a variant recipe replaces the item recipe, modifiers add, and a combo uses its components', async () => {
+  const r = await ready()
+  await till(r.o, r.o.cashierA, r.o.regA)
+  await r.recipe('item', r.m.burger, [{ financeItemId: r.paneer, qty: '150', uom: 'g' }])
+  await r.recipe('variant', r.m.small, [{ financeItemId: r.paneer, qty: '80', uom: 'g' }])
+  await r.recipe('modifier', r.m.cheese, [{ financeItemId: r.cheese, qty: '30', uom: 'g' }, { financeItemId: r.paneer, qty: '10', uom: 'g' }])
+  const small = await sell(r.o, r.o.cashierA, await order(r.o, r.o.cashierA, [{ itemId: r.m.burger, variantId: r.m.small, modifierIds: [r.m.cheese] }]))
+  assert.deepEqual(await consumed(r, small.billId), { PANEER: 90, CHEESE: 30 })
+  // The combo sells the large burger, which has no recipe of its own.
+  const meal = await sell(r.o, r.o.cashierA, await order(r.o, r.o.cashierA, [{ comboId: r.m.combo, qty: 2 }]))
+  assert.deepEqual(await consumed(r, meal.billId), { PANEER: 300 })
+})
+
+test('a shortage never blocks the bill, a credit or the close, and posts after a receipt', async () => {
+  const r = await ready()
+  await updateSettings(r.o.admin, { allowNegativeStock: false })
+  const session = await till(r.o, r.o.cashierA, r.o.regA)
+  // The trading day is yesterday, so the receipt below is dated after the bill.
+  await q(sql`update pos_sessions set business_date = ${await day(-1)} where id = ${session.id}`)
+  await r.recipe('item', r.tikka, [{ financeItemId: r.paneer, qty: '3' }])
+  const b = await sellTikka(r, 2)
+  assert.equal((await posting(r, 'bill')).status, 'posted')
+  assert.equal((await posting(r, 'consumption')).status, 'exception')
+  assert.equal(await bin(r, r.paneer), 5000)
+  await creditOf(r, b.billId, 1000, true)
+  assert.equal((await posting(r, 'credit')).status, 'posted')
+  assert.deepEqual([(await posting(r, 'restock')).status, (await posting(r, 'restock')).code], ['exception', 'consumption_not_posted'])
+  const counted = (await api.countSession(r.o.cashierA, { sessionId: session.id, countedCashPaise: 0 })) as { expectedCashPaise: number }
+  assert.ok(counted.expectedCashPaise > 0)
+  await r.receive([[r.paneer, '5', '300']], await day(0))
+  await api.retryPosting(r.o.managerA, { postingId: (await posting(r, 'consumption')).id })
+  await api.retryPosting(r.o.managerA, { postingId: (await posting(r, 'restock')).id })
+  const after = await postings(r)
+  assert.deepEqual(after.filter((p) => p.status !== 'posted'), [])
+  const [entry] = await q<{ d: string }>(sql`select posting_date::text as d from finance_stock_entries where id = ${(await posting(r, 'consumption')).entry}`)
+  assert.equal(entry!.d, await day(0))
+  assert.equal(await bin(r, r.paneer), 10000 - 6000 + 3000)
+})
+
+test('a credit returns stock at the rate it left at, only when asked', async () => {
+  const r = await ready()
+  await till(r.o, r.o.cashierA, r.o.regA)
+  const b = await sellTikka(r, 2)
+  await creditOf(r, b.billId, 1000, false)
+  assert.equal((await postings(r)).filter((p) => p.kind === 'restock').length, 0)
+  assert.equal(await bin(r, r.paneer), 4700)
+  await creditOf(r, b.billId, 1000, true)
+  assert.equal((await posting(r, 'restock')).status, 'posted')
+  assert.deepEqual([await bin(r, r.paneer), await bin(r, r.oil)], [4850, 9980])
+  assert.equal(await debit(r, r.cogs), 9600)
+  const [value] = await q<{ v: string }>(sql`select sum(value_change_paise) as v from finance_stock_ledger where voucher_id = ${(await posting(r, 'restock')).entry}`)
+  assert.equal(Number(value!.v), 4800)
+})
+
+test('a credit must say whether the food goes back', async () => {
+  const r = await ready()
+  await assert.rejects(api.createCredit(r.o.managerA, { billId: r.tikka, lines: [{ billLineId: r.tikka, qtyMilli: 1 }], reason: 'guest complaint about the dish', approvalId: r.tikka, refundMethod: 'cash' }), (e) => (e as Error).name === 'ZodError')
+})
+
+test('wastage leaves the store and goes to its expense account', async () => {
+  const r = await ready()
+  await assert.rejects(api.recordWastage(r.o.cashierA, { financeItemId: r.rice, qty: '1', reason: 'spilt' }), is('not_manager'))
+  await api.recordWastage(r.o.managerA, { financeItemId: r.rice, qty: '500', uom: 'g', reason: 'spilt' })
+  assert.equal((await posting(r, 'wastage')).status, 'posted')
+  assert.equal(await bin(r, r.rice), 19500)
+  assert.equal(await debit(r, r.waste), 2500)
+  const rows = await api.wastageReport(r.o.managerA, { from: await day(0), to: await day(0) }) as { code: string; qtyMilli: number; reason: string; valuePaise: number }[]
+  assert.deepEqual(rows.map((x) => [x.code, x.qtyMilli, x.reason, x.valuePaise]), [['RICE', 500, 'spilt', 2500]])
+})
+
+test('a stock take sets the store to what was counted', async () => {
+  const r = await ready()
+  await assert.rejects(api.countStock(r.o.managerA, { lines: [{ financeItemId: r.rice, qty: '1' }, { financeItemId: r.rice, qty: '2' }] }), (e) => (e as Error).name === 'ZodError')
+  await api.countStock(r.o.managerA, { lines: [{ financeItemId: r.rice, qty: '12' }] })
+  assert.equal((await posting(r, 'count')).status, 'posted')
+  assert.equal(await bin(r, r.rice), 12000)
+})
+
+test('the food cost report sets consumption against net sales', async () => {
+  const r = await ready()
+  await till(r.o, r.o.cashierA, r.o.regA)
+  const b = await sellTikka(r, 2)
+  const range = { from: await day(0), to: await day(0) }
+  type Report = { items: { name: string; netSalesPaise: number; consumptionPaise: number; foodCostPct: number | null }[]; total: { netSalesPaise: number; consumptionPaise: number; foodCostPct: number | null } }
+  const full = (await api.foodCostReport(r.o.managerA, range)) as Report
+  assert.deepEqual(full.items.map((i) => [i.name, i.netSalesPaise, i.consumptionPaise, i.foodCostPct]), [['Paneer Tikka', 50000, 9600, 19.2]])
+  await creditOf(r, b.billId, 1000, true)
+  const net = (await api.foodCostReport(r.o.managerA, range)) as Report
+  assert.deepEqual([net.total.netSalesPaise, net.total.consumptionPaise, net.total.foodCostPct], [25000, 4800, 19.2])
+  const stock = (await api.stockReport(r.o.managerA, {})) as { code: string; qtyMilli: number; valuePaise: number; low: boolean }[]
+  assert.deepEqual(stock.find((s) => s.code === 'PANEER'), { ...stock.find((s) => s.code === 'PANEER')!, qtyMilli: 4850, valuePaise: 145500, low: false })
+})
+
+test('low stock is listed for the kitchen', async () => {
+  const r = await ready()
+  await api.appointStaff(r.o.admin, { userId: r.o.outsider.id, capability: 'kitchen' })
+  assert.deepEqual(await api.lowStock(r.o.outsider, {}), [])
+  await api.recordWastage(r.o.managerA, { financeItemId: r.rice, qty: '16', reason: 'spoiled sack' })
+  const low = (await api.lowStock(r.o.outsider, {})) as { code: string; qtyMilli: number }[]
+  assert.deepEqual(low.map((x) => [x.code, x.qtyMilli]), [['RICE', 4000]])
+})
+
+test('copying a menu copies the recipes', async () => {
+  const r = await ready()
+  await r.recipe('modifier', r.m.cheese, [{ financeItemId: r.cheese, qty: '30', uom: 'g' }])
+  await r.recipe('variant', r.m.small, [{ financeItemId: r.paneer, qty: '80', uom: 'g' }])
+  const city = await idOf(api.saveOutlet(r.o.admin, { name: 'City', code: 'CITY', seriesPrefix: 'CT', taxTemplateId: r.o.templateId }))
+  await api.copyMenu(r.o.admin, { fromOutletId: r.o.outletId, toOutletId: city })
+  const copied = await q<{ kind: string; n: number }>(sql`select target_kind as kind, count(*)::int as n from pos_recipe_lines where outlet_id = ${city} group by 1 order by 1`)
+  assert.deepEqual(copied, [{ kind: 'item', n: 2 }, { kind: 'modifier', n: 1 }, { kind: 'variant', n: 1 }])
+})
