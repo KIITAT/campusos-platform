@@ -46,7 +46,10 @@ export function addToGrid(cells: number[], category: string | null, gender: stri
   const g = genderIx(gender)
   const bump = (c: number) => cells[c * 4 + g]!++
   if (category === 'general') bump(0)
-  else if (category === 'ews') (bump(0), bump(1))
+  else if (category === 'ews') {
+    bump(0)
+    bump(1)
+  }
   else if (category === 'sc') bump(2)
   else if (category === 'st') bump(3)
   else if (category === 'obc') bump(4)

@@ -61,7 +61,6 @@ export async function nirfReturn(actor: Actor, input: { rankingYear: number }): 
     const progs: Prog[] = all.filter((p) => p.nirf_type).map((p) => ({ id: p.id, code: p.code, name: p.name, level: p.level, type: p.nirf_type!, exitOf: p.exit_of_program_id, exitAfter: p.exit_after_terms }))
     const unclassified = all.filter((p) => !p.nirf_type && p.level !== 'school')
     const typeOf = new Map(progs.map((p) => [p.id, p.type]))
-    const ofType = (t: NirfType) => progs.filter((p) => p.type === t)
 
     const intakeRows = (await tx.execute(sql`select program_id, academic_year, sanctioned from regulator_intakes`)).rows as { program_id: string; academic_year: number; sanctioned: number }[]
     const intake = (t: NirfType, year: number) => intakeRows.filter((r) => typeOf.get(r.program_id) === t && r.academic_year === year).reduce((a, r) => a + r.sanctioned, 0)
