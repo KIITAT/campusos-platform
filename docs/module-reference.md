@@ -37,7 +37,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Quizzes](#quizzes) | 0.19.0 | 7 | 22 | academic |
 | [Reports](#reports) | 0.13.0 | 5 | 10 | notices |
 | [Skills](#skills) | 0.7.0 | 5 | 12 | None |
-| [Timetable](#timetable) | 0.22.0 | 12 | 42 | academic |
+| [Timetable](#timetable) | 0.25.0 | 12 | 42 | academic |
 | [Transport](#transport) | 0.21.0 | 4 | 14 | None |
 
 <a id="academic"></a>
