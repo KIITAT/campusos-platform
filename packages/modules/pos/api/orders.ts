@@ -64,25 +64,33 @@ export async function openOrder(actor: Actor, input: unknown) {
       if (Number.isNaN(t.getTime()) || t.getTime() <= Date.now()) fail('bad_state')
       promised = t.toISOString()
     }
-    const date = session!.businessDate
-    const no = await nextCounter(tx, tenant, 'token', outlet.id, date)
-    try {
-      const made = await tx.transaction((sp) => one<{ id: string }>(sp, sql`insert into pos_orders (institution_id, outlet_id, opened_session_id, channel, table_id, covers, business_date, order_no,
-          guest_name, guest_phone, guest_address, promised_at, created_by, prices_include_tax)
-        values (${tenant}, ${outlet.id}, ${session!.id}, ${d.channel}, ${d.tableId ?? null}, ${d.covers ?? null}, ${date}, ${no},
-          ${d.guestName ?? null}, ${d.guestPhone ?? null}, ${d.guestAddress ?? null}, ${promised}, ${actor.id}, ${outlet.pricesIncludeTax}) returning id`))
-      return { id: made!.id, orderNo: no, version: 1 }
-    } catch (e) {
-      if (dupTable(e)) return fail('table_busy')
-      throw e
-    }
+    return insertOrder(tx, actor, tenant, outlet, session!, { ...d, promised })
   })
+}
+
+type NewOrder = { channel: string; tableId?: string; covers?: number; guestName?: string; guestPhone?: string; guestAddress?: string; promised?: string | null }
+
+/** The token number and the order row; the table's open-order index refuses a second one. */
+export async function insertOrder(tx: Tx, actor: Actor, tenant: string, outlet: Outlet, session: { id: string; businessDate: string }, d: NewOrder) {
+  const date = session.businessDate
+  const no = await nextCounter(tx, tenant, 'token', outlet.id, date)
+  try {
+    const made = await tx.transaction((sp) => one<{ id: string }>(sp, sql`insert into pos_orders (institution_id, outlet_id, opened_session_id, channel, table_id, covers, business_date, order_no,
+        guest_name, guest_phone, guest_address, promised_at, created_by, prices_include_tax)
+      values (${tenant}, ${outlet.id}, ${session.id}, ${d.channel}, ${d.tableId ?? null}, ${d.covers ?? null}, ${date}, ${no},
+        ${d.guestName ?? null}, ${d.guestPhone ?? null}, ${d.guestAddress ?? null}, ${d.promised ?? null}, ${actor.id}, ${outlet.pricesIncludeTax}) returning id`))
+    return { id: made!.id, orderNo: no, version: 1 }
+  } catch (e) {
+    if (dupTable(e)) return fail('table_busy')
+    throw e
+  }
 }
 
 type ItemRow = { id: string; name: string; pricePaise: number; stationId: string; taxTemplateId: string | null; hsnSac: string; financeItemId: string | null; rev: number; available: boolean }
 type OrderLine = { id: string }
 
-async function freezeItem(tx: Tx, tenant: string, outletId: string, orderId: string, seq: number, actor: Actor, itemId: string, variantId: string | undefined, modifierIds: string[], qty: number, note: string | null, comboGroup: string | null, rateOverride?: number, comboId?: string, nameOverride?: string) {
+/** One menu item as it sells now: the variant and modifier rules applied, and the unit rate. */
+export async function priceMenuLine(tx: Tx, outletId: string, itemId: string, variantId: string | undefined, modifierIds: string[], qty: number) {
   const item = await one<ItemRow>(tx, sql`select id, name, price_paise::float8 as "pricePaise", station_id as "stationId", tax_template_id as "taxTemplateId", hsn_sac as "hsnSac", finance_item_id as "financeItemId", rev, available
     from pos_menu_items where id = ${itemId} and outlet_id = ${outletId} and active`)
   if (!item) return fail('no_such_record')
@@ -97,7 +105,11 @@ async function freezeItem(tx: Tx, tenant: string, outletId: string, orderId: str
     const m = mods.find((x) => x.id === id)
     return m ? { groupId: m.groupId, modifierId: m.id, name: m.name, deltaPaise: m.deltaPaise } : { groupId: '', modifierId: id, name: '', deltaPaise: 0 }
   })
-  const priced = priceLine({ pricePaise: item.pricePaise, hasVariants: variants.length > 0 }, variant ?? null, rules, picked, qty)
+  return { item, variant, priced: priceLine({ pricePaise: item.pricePaise, hasVariants: variants.length > 0 }, variant ?? null, rules, picked, qty) }
+}
+
+async function freezeItem(tx: Tx, tenant: string, outletId: string, orderId: string, seq: number, actor: Actor, itemId: string, variantId: string | undefined, modifierIds: string[], qty: number, note: string | null, comboGroup: string | null, rateOverride?: number, comboId?: string, nameOverride?: string) {
+  const { item, variant, priced } = await priceMenuLine(tx, outletId, itemId, variantId, modifierIds, qty)
   const name = nameOverride ?? item.name + (variant ? ` ${variant.name}` : '')
   const made = await one<OrderLine>(tx, sql`insert into pos_order_lines (institution_id, order_id, seq, menu_item_id, variant_id, combo_id, combo_group, name, qty, unit_rate_paise, modifiers, note,
       station_id, tax_template_id, hsn_sac, finance_item_id, item_rev, created_by)
@@ -124,32 +136,42 @@ const nextSeq = async (tx: Tx, orderId: string) => Number((await one<{ n: number
 const activeCount = async (tx: Tx, orderId: string) => Number((await one<{ n: number }>(tx, sql`select count(*)::int as n from pos_order_lines where order_id = ${orderId} and status = 'active'`))!.n)
 
 export async function addLine(actor: Actor, input: unknown) {
-  return run(actor, addLineSchema, input, async (tx, d, tenant) => {
+  return run(actor, addLineSchema, input, async (tx, d) => {
     const { outlet } = await needAt(tx, actor, 'cashier', 'pos_orders', d.orderId)
-    rejectCardNumber(d.note)
     const o = await lockOrder(tx, d.orderId, d.expectedVersion)
-    if (o.status !== 'open') fail('bad_state')
-    if (!!d.itemId === !!d.comboId) fail('bad_state')
-    let seq = await nextSeq(tx, d.orderId)
-    const count = await activeCount(tx, d.orderId)
-    const ids: string[] = []
-    if (d.comboId) {
-      const c = await one<{ id: string; name: string; pricePaise: number }>(tx, sql`select id, name, price_paise::float8 as "pricePaise" from pos_combos where id = ${d.comboId} and outlet_id = ${outlet.id} and active`)
-      if (!c) fail('no_such_record')
-      const comps = await rows<{ itemId: string; variantId: string | null; qty: number; sharePaise: number; name: string }>(tx, sql`select cc.item_id as "itemId", cc.variant_id as "variantId", cc.qty, cc.share_paise::float8 as "sharePaise", i.name
-        from pos_combo_components cc join pos_menu_items i on i.id = cc.item_id where cc.combo_id = ${d.comboId} order by cc.id`)
-      const parts = expandCombo({ pricePaise: c!.pricePaise }, comps, d.qty)
-      if (count + parts.length > 100) fail('limit_reached')
-      const group = crypto.randomUUID()
-      for (const p of parts) ids.push(await freezeItem(tx, tenant, outlet.id, d.orderId, seq++, actor, p.itemId, p.variantId ?? undefined, [], p.qty, d.note ?? null, group, p.unitRatePaise, d.comboId, `${c!.name}: ${p.name}`))
-    } else {
-      if (count >= 100) fail('limit_reached')
-      ids.push(await freezeItem(tx, tenant, outlet.id, d.orderId, seq, actor, d.itemId!, d.variantId, d.modifierIds, d.qty, d.note ?? null, null))
-    }
-    await refreshLoyalty(tx, d.orderId, outlet)
+    const ids = await addLineWithin(tx, actor, outlet, o, d)
     const v = await bump(tx, d.orderId)
     return { id: d.orderId, lineIds: ids, version: v }
   })
+}
+
+type NewLine = { itemId?: string; variantId?: string; comboId?: string; qty: number; modifierIds: string[]; note?: string }
+
+/** The lines of one add on a locked order; the till and an accepted guest order share it. The caller bumps the version. */
+export async function addLineWithin(tx: Tx, actor: Actor, outlet: Outlet, o: { id: string; status: string }, d: NewLine, tableOrderId?: string) {
+  const tenant = tenantOf(actor)
+  rejectCardNumber(d.note)
+  if (o.status !== 'open') fail('bad_state')
+  if (!!d.itemId === !!d.comboId) fail('bad_state')
+  let seq = await nextSeq(tx, o.id)
+  const count = await activeCount(tx, o.id)
+  const ids: string[] = []
+  if (d.comboId) {
+    const c = await one<{ id: string; name: string; pricePaise: number }>(tx, sql`select id, name, price_paise::float8 as "pricePaise" from pos_combos where id = ${d.comboId} and outlet_id = ${outlet.id} and active`)
+    if (!c) fail('no_such_record')
+    const comps = await rows<{ itemId: string; variantId: string | null; qty: number; sharePaise: number; name: string }>(tx, sql`select cc.item_id as "itemId", cc.variant_id as "variantId", cc.qty, cc.share_paise::float8 as "sharePaise", i.name
+      from pos_combo_components cc join pos_menu_items i on i.id = cc.item_id where cc.combo_id = ${d.comboId} order by cc.id`)
+    const parts = expandCombo({ pricePaise: c!.pricePaise }, comps, d.qty)
+    if (count + parts.length > 100) fail('limit_reached')
+    const group = crypto.randomUUID()
+    for (const p of parts) ids.push(await freezeItem(tx, tenant, outlet.id, o.id, seq++, actor, p.itemId, p.variantId ?? undefined, [], p.qty, d.note ?? null, group, p.unitRatePaise, d.comboId, `${c!.name}: ${p.name}`))
+  } else {
+    if (count >= 100) fail('limit_reached')
+    ids.push(await freezeItem(tx, tenant, outlet.id, o.id, seq, actor, d.itemId!, d.variantId, d.modifierIds, d.qty, d.note ?? null, null))
+  }
+  if (tableOrderId) for (const id of ids) await tx.execute(sql`update pos_order_lines set table_order_id = ${tableOrderId} where id = ${id}`)
+  await refreshLoyalty(tx, o.id, outlet)
+  return ids
 }
 
 export async function updateLine(actor: Actor, input: unknown) {
