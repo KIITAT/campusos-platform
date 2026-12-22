@@ -16,7 +16,8 @@ export type Captured = { id: string; amount: number; currency: string; paidAt: D
 
 /** Thrown by an adapter or by `call`. The message is fixed text: no answer body, key or address. */
 export class GatewayError extends Error {
-  constructor(readonly kind: 'unreachable' | 'refused_keys' | 'too_many' | 'not_found' | 'bad_answer', readonly httpStatus?: number) {
+  constructor(readonly kind: 'unreachable' | 'refused_keys' | 'too_many' | 'not_found' | 'bad_answer', readonly httpStatus?: number,
+    readonly fault?: PaymentFault) {
     super(`payment gateway: ${kind.replace('_', ' ')}`)
   }
 }
@@ -40,6 +41,55 @@ export interface Gateway {
   readNotice?(c: Conn, headers: Headers, raw: Uint8Array): Promise<{ reference?: string; gatewayRef?: string } | null>
   /** A harmless read: are these keys accepted? */
   probe(c: Conn): Promise<void>
+}
+
+/** Why a payment an adapter returned cannot be stored, or is not the one that was asked for. */
+export type PaymentFault = 'id' | 'amount' | 'currency' | 'date' | 'method' | 'refunded' | 'other_payment'
+/** A returned payment that was refused. Money may be behind it: a person has to be told. */
+export type Refused = { fault: PaymentFault; received: unknown }
+
+// Printable, bounded, and never "." or "..", which in a path would ask for something else.
+const PAYMENT_ID = /^(?!\.+$)[\x21-\x7e]{1,200}$/
+
+/** null: the payment can be stored as it is. An unexpected amount or currency is not a fault: it is reported. */
+export function paymentFault(payment: unknown, askedId?: string): PaymentFault | null {
+  const p = (payment ?? {}) as Partial<Record<keyof Captured, unknown>>
+  if (typeof p.id !== 'string' || !PAYMENT_ID.test(p.id)) return 'id'
+  if (askedId !== undefined && p.id !== askedId) return 'other_payment'
+  if (!Number.isSafeInteger(p.amount) || (p.amount as number) <= 0) return 'amount'
+  if (typeof p.currency !== 'string' || !/^[A-Z]{3}$/.test(p.currency)) return 'currency'
+  // The years catch seconds read as milliseconds and the reverse; an invalid date has year NaN.
+  const year = p.paidAt instanceof Date ? p.paidAt.getUTCFullYear() : NaN
+  if (!(year >= 2000 && year <= 9999)) return 'date'
+  if (!['upi', 'card', 'bank_transfer', 'other'].includes(p.method as string)) return 'method'
+  return typeof p.refunded === 'boolean' ? null : 'refunded'
+}
+
+/**
+ * The only way the module asks about payments: callers never use `gateway.status` or `gateway.payment`.
+ * One bad entry does not hide the good ones beside it; it comes back in `refused`.
+ */
+export async function askStatus(gateway: Gateway, c: Conn, a: { reference: string; gatewayRef: string }) {
+  const answer = await gateway.status(c, a)
+  if (!Array.isArray(answer?.captured) || !['open', 'processing', 'closed'].includes(answer.state)) throw new GatewayError('bad_answer')
+  const captured: Captured[] = []
+  const refused: Refused[] = []
+  for (const p of answer.captured) {
+    const fault = paymentFault(p)
+    if (fault) refused.push({ fault, received: p })
+    else captured.push(p)
+  }
+  return { state: answer.state, captured, refused }
+}
+
+/** One payment by its id; null: not captured. A refused answer throws `bad_answer` with its `fault`. */
+export async function askPayment(gateway: Gateway, c: Conn, id: string): Promise<Captured | null> {
+  if (!PAYMENT_ID.test(id)) throw new GatewayError('not_found')
+  const p = await gateway.payment(c, id)
+  if (p === null) return null
+  const fault = paymentFault(p, id)
+  if (fault) throw new GatewayError('bad_answer', undefined, fault)
+  return p
 }
 
 const TIMEOUT_MS = 8_000
@@ -76,7 +126,7 @@ export function connect(gateway: Gateway, mode: Mode, values: Readonly<Record<st
     if (typeof v !== 'string' || !f.pattern[mode].test(v)) throw new GatewayError('refused_keys')
   }
   const origin = `https://${gateway.apiHosts[mode]}`
-  return {
+  const conn: Conn = {
     mode,
     values,
     async call(method, path, init) {
@@ -104,6 +154,8 @@ export function connect(gateway: Gateway, mode: Mode, values: Readonly<Record<st
       return { status, json }
     },
   }
+  // Not enumerable: logging a connection must not print the keys.
+  return Object.defineProperty(conn, 'values', { enumerable: false })
 }
 
 /** May a payer be sent to this address? Only https on a host the adapter lists, with no port or user. */

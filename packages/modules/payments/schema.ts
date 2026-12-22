@@ -59,6 +59,7 @@ export const paymentsCaptures = pgTable('payments_captures', {
   institutionId: uuid('institution_id').notNull(),
   connectionId: uuid('connection_id').notNull(),
   attemptId: uuid('attempt_id'),
+  gateway: text('gateway').notNull(),
   mode: text('mode').$type<'test' | 'live'>().notNull(),
   studentId: text('student_id'),
   termId: uuid('term_id'),

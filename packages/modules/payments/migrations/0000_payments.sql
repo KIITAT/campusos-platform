@@ -42,8 +42,10 @@ CREATE TABLE public.payments_connections (
   last_job_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT payments_connections_clearing CHECK (mode <> 'live' OR state NOT IN ('waiting', 'active') OR clearing_account_id IS NOT NULL),
-  -- The target of the composite keys below: a row cannot hang on another institution's connection.
-  CONSTRAINT payments_connections_tenant_id UNIQUE (institution_id, id)
+  -- The targets of the composite keys below: a row cannot hang on another institution's connection, or name a
+  -- mode or gateway that is not its connection's. So a connection that has been used keeps its mode.
+  CONSTRAINT payments_connections_tenant_mode UNIQUE (institution_id, id, mode),
+  CONSTRAINT payments_connections_tenant_gateway UNIQUE (institution_id, id, gateway, mode)
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX payments_connections_live ON public.payments_connections (institution_id, gateway) WHERE mode = 'live' AND state = 'active';
@@ -77,8 +79,8 @@ CREATE TABLE public.payments_attempts (
     WHEN 'fee' THEN student_id IS NOT NULL AND term_id IS NOT NULL AND invoice_id IS NULL
     WHEN 'invoice' THEN invoice_id IS NOT NULL AND student_id IS NULL AND term_id IS NULL END),
   CONSTRAINT payments_attempts_gateway_ref CHECK (state NOT IN ('open', 'processing') OR gateway_ref IS NOT NULL),
-  CONSTRAINT payments_attempts_connection_fk FOREIGN KEY (institution_id, connection_id) REFERENCES public.payments_connections(institution_id, id),
-  CONSTRAINT payments_attempts_tenant_id UNIQUE (institution_id, id)
+  CONSTRAINT payments_attempts_connection_fk FOREIGN KEY (institution_id, connection_id, mode) REFERENCES public.payments_connections(institution_id, id, mode),
+  CONSTRAINT payments_attempts_tenant_connection UNIQUE (institution_id, id, connection_id)
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX payments_attempts_one_open ON public.payments_attempts (institution_id, student_id, term_id)
@@ -91,6 +93,7 @@ CREATE TABLE public.payments_captures (
   institution_id uuid NOT NULL REFERENCES public.institutions(id) ON DELETE CASCADE,
   connection_id uuid NOT NULL,
   attempt_id uuid,
+  gateway text NOT NULL,
   mode text NOT NULL CONSTRAINT payments_captures_mode CHECK (mode IN ('test', 'live')),
   student_id text CONSTRAINT payments_captures_student_fk REFERENCES public.users(id),
   term_id uuid,
@@ -110,17 +113,22 @@ CREATE TABLE public.payments_captures (
   -- D2614: test money never reaches the books.
   CONSTRAINT payments_captures_test_receipt CHECK (mode <> 'test' OR receipt_id IS NULL),
   CONSTRAINT payments_captures_resolved CHECK ((resolved_at IS NULL) = (resolution IS NULL)),
-  CONSTRAINT payments_captures_payment UNIQUE (connection_id, gateway_payment_id),
-  CONSTRAINT payments_captures_connection_fk FOREIGN KEY (institution_id, connection_id) REFERENCES public.payments_connections(institution_id, id),
-  CONSTRAINT payments_captures_attempt_fk FOREIGN KEY (institution_id, attempt_id) REFERENCES public.payments_attempts(institution_id, id)
+  -- Not per connection: the same merchant entered again as a new connection must not get a second receipt.
+  CONSTRAINT payments_captures_payment UNIQUE (institution_id, gateway, mode, gateway_payment_id),
+  CONSTRAINT payments_captures_connection_fk FOREIGN KEY (institution_id, connection_id, gateway, mode) REFERENCES public.payments_connections(institution_id, id, gateway, mode),
+  CONSTRAINT payments_captures_attempt_fk FOREIGN KEY (institution_id, attempt_id, connection_id) REFERENCES public.payments_attempts(institution_id, id, connection_id)
 );
 --> statement-breakpoint
 CREATE INDEX payments_captures_waiting ON public.payments_captures (institution_id) WHERE receipt_id IS NULL AND resolved_at IS NULL;
 --> statement-breakpoint
+CREATE INDEX payments_captures_attempt ON public.payments_captures (attempt_id);
+--> statement-breakpoint
 CREATE FUNCTION public.payments_capture_fixed() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
-  IF (NEW.amount, NEW.currency, NEW.gateway_payment_id, NEW.connection_id, NEW.mode)
-     IS DISTINCT FROM (OLD.amount, OLD.currency, OLD.gateway_payment_id, OLD.connection_id, OLD.mode) THEN
+  IF (NEW.amount, NEW.currency, NEW.gateway_payment_id, NEW.connection_id, NEW.gateway, NEW.mode)
+     IS DISTINCT FROM (OLD.amount, OLD.currency, OLD.gateway_payment_id, OLD.connection_id, OLD.gateway, OLD.mode)
+     -- A gateway receipt is never voided (D2625), so an emptied or swapped one could only mean a second posting.
+     OR (OLD.receipt_id IS NOT NULL AND NEW.receipt_id IS DISTINCT FROM OLD.receipt_id) THEN
     RAISE EXCEPTION 'what was paid never changes' USING ERRCODE = 'check_violation', CONSTRAINT = 'payments_capture_fixed';
   END IF;
   RETURN NEW;
