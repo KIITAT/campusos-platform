@@ -10,6 +10,11 @@ import {
   addCurrency,
   applyAdvances,
   bankAmount,
+  deleteStatement,
+  postFromLine,
+  reverseEntry,
+  statementLines,
+  unmatchLine,
   createBankAccount,
   importStatement,
   parseCamt053,
@@ -36,7 +41,7 @@ import {
 } from './api'
 import { pages } from './pages'
 import { specs } from './routes'
-import { invoices, partyLedger, receipts, receiptLines, assetCategories, bankStatements } from './schema'
+import { invoices, partyLedger, receipts, receiptLines, assetCategories, bankStatements, bankStatementLines } from './schema'
 import { object, type Data } from './screens/screen-kit'
 
 /** P2-30 cut 0: a decimal comma is refused (NEW-1569), and "today" is the institution's (NEW-1561). */
@@ -231,7 +236,7 @@ test('the import answer lists the rows left out and takes no closing balance aft
   const imp = (await importStatement(b.staff, { bankAccountId: ba.id, file: { name: 'oct.csv', type: 'text/csv', size: csv.length, base64: Buffer.from(csv).toString('base64') } })) as { lines: number; notice: string; skipped: unknown[] }
   assert.equal(imp.lines, 1)
   assert.deepEqual(imp.skipped, [{ row: 3, error: 'deposit "+12,50" is not an amount' }])
-  assert.equal(imp.notice, '1 line(s) imported, 0 matched to the books. NOT imported: 1 row(s). Row 3: deposit "+12,50" is not an amount. Import only the corrected row(s), or delete this statement and import the corrected file.')
+  assert.equal(imp.notice, '1 line(s) imported, 0 matched to the books. NOT imported: 1 row(s). Row 3: deposit "+12,50" is not an amount. Delete this statement and import the corrected file; if any of its lines is already matched or posted, import only the corrected row(s).')
   const closing = await withTenant(b.id, async (tx) => (await tx.select().from(bankStatements).where(eq(bankStatements.bankAccountId, ba.id)))[0]!.closingPaise)
   assert.equal(closing, null)
   // What the notice advises: the corrected row, imported on its own.
@@ -272,4 +277,120 @@ test('an asset category residual outside 0 to 100 percent is a 400 (NEW-1597)', 
     await assert.rejects(createAssetCategory(b.admin, { name: 'Furniture', method: 'slm', lifeYears: '5', residualPercent }), refused('bad_number'), residualPercent)
   }
   await createAssetCategory(b.admin, { name: 'Furniture', method: 'slm', lifeYears: '5', residualPercent: '5' })
+})
+
+const upload = (csv: string, name = 'oct.csv') => ({ name, type: 'text/csv', size: csv.length, base64: Buffer.from(csv).toString('base64') })
+const read = (csv: string) => parseStatement(Buffer.from(csv), 'oct.csv')
+const money = (csv: string) => read(csv).lines.map((l) => [l.withdrawalPaise, l.depositPaise])
+
+test('a lone three-decimal cell is refused, a placeholder is no amount (NEW-1599, NEW-1760)', () => {
+  for (const bad of ['1.234', '0.500', '180.505']) assert.equal(bankAmount(bad), null, bad)
+  for (const [raw, paise] of [['1.234,56', 123456], ['1.234.567', 123456700], ['1.234,5', 123450]] as const) assert.equal(bankAmount(raw), paise, raw)
+  for (const none of ['NULL', 'N.A.', 'None', '.', '*', '_', '−', '0,000', '000,000.00', '0.000']) {
+    assert.deepEqual(money(HEAD + '\n01/10/2026,Row,' + (none.includes(',') ? `"${none}"` : none) + ',500.00,'), [[0, 50000]], none)
+  }
+})
+
+test('only D, Dr, Debit, C, Cr and Credit in a Type column set the side (NEW-1761)', () => {
+  assert.deepEqual(money('Date,Description,Amount,Dr/Cr\n01/10/2026,a,500.00,DR\n02/10/2026,b,600.00,cr.'), [[50000, 0], [0, 60000]])
+  assert.deepEqual(money('Date,Type,Description,Amount\n01/10/2026,Dr.,a,5\n02/10/2026,CREDIT,b,6\n03/10/2026,Debit,c,7\n04/10/2026,D,d,8'), [[500, 0], [0, 600], [700, 0], [800, 0]])
+  assert.deepEqual(money('Date,Type,Description,Amount\n01/10/2026,NEFT,a,500.00 Dr\n02/10/2026,NEFT,b,500.00 Cr'), [[50000, 0], [0, 50000]])
+  assert.deepEqual(money('Date,Type,Description,Amount\n01/10/2026,Card payment,a,-50.00\n02/10/2026,Cheque,b,-60.00\n03/10/2026,Direct credit,c,900.00\n04/10/2026,Direct debit,d,-5'), [[5000, 0], [6000, 0], [0, 90000], [500, 0]])
+  // No amount in the file says its side, so a debit by another name is not guessed.
+  const p = read('Date,Type,Description,Amount\n01/10/2026,Direct debit,a,5\n02/10/2026,Deposit,b,6')
+  assert.deepEqual(p.lines.map((l) => l.depositPaise), [600])
+  assert.deepEqual(p.skipped, [{ row: 2, error: 'type "Direct debit" is not Dr or Cr, and amount "5" has no sign' }])
+})
+
+test('a row whose date cannot be read is named when it holds an amount (NEW-1765)', () => {
+  const p = read(HEAD + '\n01/10/2026,Good,,5.00,\n10/13/2026,American,,6.00,\n01 October 2026,Long,7.00,,\nTotal,,7.00,11.00,\nPage 1 of 2,,,,')
+  assert.equal(p.lines.length, 1)
+  assert.deepEqual(p.skipped, [{ row: 3, error: 'date "10/13/2026" is not a date' }, { row: 4, error: 'date "01 October 2026" is not a date' }])
+})
+
+test('a CSV row with more cells than the header is refused (NEW-1767)', () => {
+  const p = read(HEAD + '\n01/10/2026,Good,,5.00,5.00\n02/10/2026,Shifted,,1,180.00,1180.00\n03/10/2026,Blank balance,,1,180.00,')
+  assert.deepEqual(p.lines.map((l) => l.description), ['Good'])
+  assert.deepEqual(p.skipped!.map((s) => s.row), [3, 4])
+  assert.match(p.skipped![0]!.error, /more cells than the header/)
+  // A bank that ends every line with a comma.
+  assert.deepEqual(money(HEAD + '\n01/10/2026,a,,5.00,5.00,\n02/10/2026,b,,6.00,11.00,'), [[0, 500], [0, 600]])
+})
+
+test('an MT940 decimal point is read right or the file is refused by name (NEW-1766)', () => {
+  const mt = (amount: string, open = '1000,') => parseMt940(':20:S\n:60F:C261001INR' + open + '\n:61:2610011001C' + amount + 'NTRFNONREF\n-')
+  assert.equal(mt('1180.50').lines[0]!.depositPaise, 118050)
+  assert.equal(mt('1180,', '1000.50').openingPaise, 100050)
+  for (const bad of ['1.180,50', '1,180.00']) assert.throws(() => mt(bad), /could not be read: 2610011001C/, bad)
+  assert.throws(() => mt('1180,', '1.000,50'), /balance could not be read: C261001INR1\.000,50/)
+})
+
+test('what was passed over is said in the notes (NEW-1768)', () => {
+  assert.deepEqual(read(HEAD + '\n01/10/2026,a,,5.00,nonsense').notes, ['Row 2: balance "nonsense" could not be read and is left empty.'])
+  const mt = parseMt940(':20:S\n:60F:C261001INR1,180,00\n:61:2610011001C0,00NTRFNONREF\n:61:2610011001C5,00NTRFNONREF\n-')
+  assert.deepEqual([mt.lines.length, mt.openingPaise], [1, null])
+  assert.deepEqual(mt.notes, ['A balance could not be read and is left empty: C261001INR1,180,00.', '1 entry(ies) of zero amount left out.'])
+  const entry = (amt: string) => '<Ntry><Amt Ccy="INR">' + amt + '</Amt><CdtDbtInd>CRDT</CdtDbtInd><BookgDt><Dt>2026-10-01</Dt></BookgDt></Ntry>'
+  const camt = parseCamt053('<BkToCstmrStmt><Stmt><Bal><Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp><Amt>x</Amt></Bal>' + entry('0.00') + entry('5.00') + '</Stmt><Stmt>' + entry('6.00') + '</Stmt></BkToCstmrStmt>')
+  assert.deepEqual(camt.lines.map((l) => l.depositPaise), [500])
+  assert.deepEqual(camt.notes, [
+    'NOT imported: 1 more statement(s) in this file; only the first was read.',
+    'A balance could not be read and is left empty: x.',
+    '1 entry(ies) of zero amount left out.',
+  ])
+})
+
+test('the notice keeps its advice within what the screen shows (NEW-1764)', async () => {
+  const b = await books()
+  const ba = (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: '1234567890', ifsc: 'SBIN0001234' })) as { id: string }
+  const long = 'x'.repeat(400)
+  const csv = [HEAD, `01/10/2026,Good,,5.00,${long}`, ...Array.from({ length: 7 }, () => `02/10/2026,Bad,,${long},`), ...Array.from({ length: 5 }, () => `03/10/2026,Ok,,1.00,${long}`)].join('\n')
+  const imp = (await importStatement(b.staff, { bankAccountId: ba.id, file: upload(csv) })) as { notice: string; notes: string[] }
+  assert.ok(imp.notice.length < 1000, String(imp.notice.length))
+  assert.match(imp.notice, /Delete this statement and import the corrected file; if any of its lines is already matched or posted, import only the corrected row\(s\)\./)
+  assert.match(imp.notice, /And 2 more\./)
+  assert.equal(imp.notes.length, 6)
+})
+
+test('a typed rate with a comma and no point is refused (NEW-1763)', async () => {
+  const b = await books()
+  await addCurrency(b.admin, { code: 'USD', name: 'US dollar', minorUnits: 2 })
+  const party = await createParty(b.staff, { code: 'BUYER', name: 'Buyer', isCustomer: true })
+  const invoice = (exchangeRate: string) => saveInvoice(b.staff, { kind: 'sales', partyId: party.id, currency: 'USD', exchangeRate, lines: [{ description: 'Hire', rate: '10' }] })
+  await assert.rejects(invoice('83,250'), refused('bad_rate'))
+  await invoice('1,083.25')
+})
+
+test('a statement with a matched or posted line is not deleted (NEW-1762)', async () => {
+  const b = await books()
+  const ba = (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: '1234567890', ifsc: 'SBIN0001234' })) as { id: string }
+  const charges = await withTenant(b.id, (tx) => accountFor(tx, b.id, 'purchase_expense'))
+  const imp = (await importStatement(b.staff, { bankAccountId: ba.id, file: upload(HEAD + '\n01/10/2026,Charges,11.80,,') })) as { id: string }
+  const remove = () => deleteStatement(b.staff, { statementId: imp.id })
+  const kept = (e: unknown) => {
+    assert.ok(e instanceof FinanceError, String(e))
+    assert.deepEqual([e.status, e.code], [409, 'finance_bank_statement_matched'])
+    assert.match(e.message, /matched or posted/)
+    return true
+  }
+  const [line] = await statementLines(b.staff, { bankAccountId: ba.id })
+  const posted = (await postFromLine(b.staff, { lineId: line!.id, accountId: charges })) as { id: string }
+  await assert.rejects(remove(), kept)
+  const [matched] = await statementLines(b.staff, { bankAccountId: ba.id })
+  await unmatchLine(b.staff, { lineId: line!.id })
+  // Unmatched, but its entry is still in the books: a fresh import could post it twice.
+  await assert.rejects(remove(), kept)
+  await reverseEntry(b.admin, { entryId: posted.id, reason: 'posted in error' })
+
+  // A match still in flight holds the line: the delete waits for it and then refuses.
+  let racing!: Promise<unknown>
+  await withTenant(b.id, async (tx) => {
+    await tx.update(bankStatementLines).set({ status: 'matched', matchedLineId: matched!.matchedLineId, matchedAt: new Date() }).where(eq(bankStatementLines.id, line!.id))
+    racing = assert.rejects(remove(), kept)
+    await new Promise((done) => setTimeout(done, 300))
+  })
+  await racing
+  await unmatchLine(b.staff, { lineId: line!.id })
+  await remove()
+  assert.equal((await statementLines(b.staff, { bankAccountId: ba.id })).length, 0)
 })
