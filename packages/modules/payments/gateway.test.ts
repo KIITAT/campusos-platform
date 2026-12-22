@@ -100,7 +100,7 @@ test('statuses, bodies that are not JSON, and what is logged', async (t) => {
   assert.equal(lines.at(-1), `payments: ${fakeGateway.id} answered 400 BAD_REQUEST_ERROR`)
   next = [400, JSON.stringify({ code: SECRET })]
   await get()
-  assert.equal(lines.at(-1), `payments: ${fakeGateway.id} answered 400`)
+  assert.equal(lines.at(-1), `payments: ${fakeGateway.id} answered 400 unrecognised`)
   next = [401, 'nope']
   await assert.rejects(get(), fails('refused_keys'))
   next = [403, '']
@@ -113,6 +113,26 @@ test('statuses, bodies that are not JSON, and what is logged', async (t) => {
   await assert.rejects(get(), fails('bad_answer'))
   assert.ok(!lines.join('\n').includes(SECRET) && !lines.join('\n').includes('private'))
   await s.close()
+})
+
+test('NEW-1836: an error code reaches the log only in a safe form', async (t) => {
+  const lines: string[] = []
+  t.mock.method(console, 'warn', (...a: unknown[]) => lines.push(a.join(' ')))
+  let code: unknown
+  const s = await served((res) => res.writeHead(400).end(JSON.stringify({ error: { code } })))
+  t.after(s.close)
+  const logged = async (c: unknown) => {
+    code = c
+    await s.conn.call('GET', '/a')
+    return lines.at(-1)!.replace(`payments: ${fakeGateway.id} answered 400`, '')
+  }
+  const encoded = (text: string, as: 'base64' | 'hex') => Buffer.from(text).toString(as).replace(/=+$/, '')
+  for (const unsafe of [encoded(`${values.keyId}:${SECRET}`, 'base64'), encoded(SECRET, 'base64'), encoded(SECRET, 'hex'), SECRET.toUpperCase(),
+    'PLANTED', 'Secret', '9876543210', 'call_9876543210', 'asha.rao', 'x'.repeat(41), 'two words']) {
+    assert.equal(await logged(unsafe), ' unrecognised', unsafe)
+  }
+  for (const safe of ['BAD_REQUEST_ERROR', 'card_declined']) assert.equal(await logged(safe), ` ${safe}`)
+  assert.equal(await logged(undefined), '')
 })
 
 test('a key that breaks a header does not reach the error', async () => {
