@@ -80,6 +80,15 @@ export async function certificates(tx: Tx): Promise<Certificate[] | null> {
          where x.student_id = c.student_id and x.passed and t.starts_on <= coalesce(d.ended_on, c.conferred_on)
            -- A term still running at the convocation is a later programme's. A doctorate's coursework ends years early.
            and t.ends_on <= c.conferred_on and pg.level <> 'doctoral'
+           -- Terms of a higher programme joined afterwards are that programme's; a minor or second degree runs beside.
+           -- Ranked by name: the enum has school last, so it would sort above doctoral.
+           -- shortcut: a same-level follow-on (B.Sc. then B.Ed.) left open is not told apart; needs completions tied to a programme.
+           and not exists (select 1 from academic_student_programs nx join academic_programs np on np.id = nx.program_id
+             where nx.student_id = c.student_id
+               and array_position(array['school','certificate','diploma','undergraduate','postgraduate','doctoral'], np.level::text)
+                 > array_position(array['school','certificate','diploma','undergraduate','postgraduate','doctoral'], pg.level::text)
+               and nx.declared_on > d.declared_on and nx.declared_on <= t.starts_on
+               and (nx.ended_on is null or nx.ended_on > nx.declared_on))
          order by t.ends_on desc limit 1) last on true
      where c.docstatus = 'submitted'`)
   return r.rows as unknown as Certificate[]
