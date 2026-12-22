@@ -70,5 +70,9 @@ export const paths: Record<string, unknown> = {
   [`${base}/nad/batches/close`]: post('Close an uploaded batch without a NAD status file, with a reason of 10 to 300 characters', closeBatchSchema),
   [`${base}/nad/batches/file`]: get('The NAD CSV exactly as built (audited)', [{ name: 'batchId', required: true, description: 'The batch id' }]),
   [`${base}/nad/batches/blocked`]: get('The students left out of a batch, each with the first reason', [{ name: 'batchId', required: true, description: 'The batch id' }]),
+  [`${base}/returns/aishe`]: get('AISHE DCF-1 tables for a survey year (administrator)', [{ name: 'surveyYear', required: true, description: 'The year the survey starts in, like 2024 for 2024-25' }, { name: 'asOn', description: 'Reference date, default 30 September' }]),
+  [`${base}/returns/aishe/csv`]: get('One AISHE table as CSV (audited)', [{ name: 'surveyYear', required: true, description: 'Survey year' }, { name: 'asOn', description: 'Reference date' }, { name: 'table', required: true, description: 'The table id' }]),
+  [`${base}/returns/nirf`]: get('NIRF data capture tables for a ranking year (administrator)', [{ name: 'rankingYear', required: true, description: 'The ranking year, like 2026' }]),
+  [`${base}/returns/nirf/csv`]: get('One NIRF table as CSV (audited)', [{ name: 'rankingYear', required: true, description: 'Ranking year' }, { name: 'table', required: true, description: 'The table id' }]),
   [`${base}/account-heads`]: post('Map a finance account to a NIRF expenditure head, or clear it', accountHeadSchema),
 }

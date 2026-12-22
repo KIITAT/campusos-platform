@@ -1,6 +1,7 @@
 import type { PluginField, PluginPage } from '@campusos/module-framework'
 import { listStructure } from '@campusos/module-academic/api'
-import { batchBlocked, getSettings, listBatches, listProgrammes, listRecords, listStudentFacts, studentFacts, type Actor } from './api'
+import { returnPage } from './return-pages'
+import { aisheReturn, nirfReturn, batchBlocked, getSettings, listBatches, listProgrammes, listRecords, listStudentFacts, studentFacts, type Actor } from './api'
 
 const ADMIN = ['institution_admin', 'super_admin'] as const
 
@@ -24,7 +25,12 @@ const factFields: PluginField[] = [
   { name: 'bpl', label: 'Below the poverty line', kind: 'select', options: YES_NO, optional: true },
 ]
 
+const NOTE = 'Built from the records when you open it; a cell the system cannot fill says "not held in CampusOS" and every table ends with a list of those gaps. Each download is recorded.'
+
 export const pages: PluginPage[] = [
+  returnPage({ path: '/aishe', title: 'AISHE return', menu: 'AISHE', name: 'aishe', yearParam: 'surveyYear', note: 'AISHE DCF-1 (University Form) 2024-25 blocks. Enter the figures on the AISHE web form; add &asOn=YYYY-MM-DD to change the reference date (default 30 September). ' + NOTE, defaultYear: () => new Date().getUTCFullYear() - 1, build: (a, y, req) => aisheReturn(a, { surveyYear: y, asOn: new URL(req.url).searchParams.get('asOn') || undefined }), extraParams: ['asOn'] }),
+  returnPage({ path: '/nirf', title: 'NIRF return', menu: 'NIRF', name: 'nirf', yearParam: 'rankingYear', note: 'NIRF data capture (Overall template), ranking year as chosen. ' + NOTE, defaultYear: () => new Date().getUTCFullYear(), build: (a, y) => nirfReturn(a, { rankingYear: y }) }),
+
   {
     path: '/',
     title: 'Government returns',

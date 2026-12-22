@@ -1,6 +1,9 @@
 import { jsonBody, param, requiredParam, type PluginRoute } from '@campusos/module-framework'
+import { optionalParam, returnRoutes, yearParam } from './returns-routes'
 import {
+  aisheReturn,
   batchBlocked,
+  nirfReturn,
   batchFile,
   buildBatch,
   closeBatch,
@@ -64,5 +67,9 @@ export const routes: PluginRoute[] = [
   post('/nad/batches/close', closeBatch),
   { method: 'GET', path: '/nad/batches', handler: (a) => listBatches(a as Actor) },
   file,
+  ...returnRoutes([
+    { name: 'aishe', build: (a, req) => { const surveyYear = yearParam(req, 'surveyYear'); return { year: surveyYear, run: () => aisheReturn(a, { surveyYear, asOn: optionalParam(req, 'asOn') }) } } },
+    { name: 'nirf', build: (a, req) => { const rankingYear = yearParam(req, 'rankingYear'); return { year: rankingYear, run: () => nirfReturn(a, { rankingYear }) } } },
+  ]),
   { method: 'GET', path: '/nad/batches/blocked', handler: (a, req) => batchBlocked(a as Actor, requiredParam(req, 'batchId')) },
 ]

@@ -26,4 +26,8 @@ export const routeRoles: Record<string, readonly Role[]> = {
   'GET /nad/batches': ADMIN,
   'GET /nad/batches/file': ADMIN,
   'GET /nad/batches/blocked': ADMIN,
+  'GET /returns/aishe': ADMIN,
+  'GET /returns/aishe/csv': ADMIN,
+  'GET /returns/nirf': ADMIN,
+  'GET /returns/nirf/csv': ADMIN,
 }
