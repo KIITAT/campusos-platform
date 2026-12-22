@@ -13,7 +13,7 @@ const TOKEN = /^[A-Za-z0-9_-]{22}$/
 const PENDING_PER_TABLE = 3
 
 /** A guest's text is printed on kitchen tickets: a control character could command the printer (NEW-1459). */
-const guestText = (max: number) => z.string().trim().max(max).regex(/^[^\u0000-\u001f\u007f-\u009f]*$/, 'no control characters')
+const guestText = (max: number) => z.string().trim().max(max).regex(/^\P{Cc}*$/u, 'no control characters')
 
 export const placeSchema = z.object({
   lines: z.array(z.object({
