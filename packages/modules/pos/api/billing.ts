@@ -7,6 +7,7 @@ import { nextCounter, seriesNumber } from './counters'
 import { billOrder, buildBill, frozenLines, snapshotHash, type BillDraft } from './snapshot'
 import { sessionAt, sessionIdOf } from './sessions'
 import { withinFixedLimit } from './discounts'
+import { consumeWithin } from './inventory'
 
 const version = z.coerce.number().int().min(1)
 export const beginSchema = z.object({ orderId: z.uuid(), expectedVersion: version }).meta({ id: 'PosCheckoutBegin' })
@@ -62,7 +63,7 @@ export async function abandonCheckout(actor: Actor, input: unknown) {
   })
 }
 
-type IssueResult = { id: string; billId: string; number: string; totalPaise: number; changePaise: number; postingId: string; postingState?: string }
+type IssueResult = { id: string; billId: string; number: string; totalPaise: number; changePaise: number; postingId: string; consumptionPostingId?: string | null; postingState?: string }
 
 export async function issueBill(actor: Actor, input: unknown) {
   const out = await run(actor, issueSchema, input, async (tx, d, tenant) => {
@@ -79,6 +80,8 @@ export async function issueBill(actor: Actor, input: unknown) {
   try {
     const { postNow } = await import('./posting')
     const state = await postNow(actor, out.postingId)
+    // Stock never decides the sale's answer: a shortage waits in the queue (D2362).
+    if (state === 'posted' && out.consumptionPostingId) await postNow(actor, out.consumptionPostingId).catch(() => {})
     return { ...out, postingState: state }
   } catch {
     return { ...out, postingState: 'pending' }
@@ -159,9 +162,10 @@ async function issueWithin(tx: Tx, tenant: string, actor: Actor, outlet: Awaited
   await tx.execute(sql`update pos_orders set status = 'billed' where id = ${d.orderId}`)
   await tx.execute(sql`update pos_checkouts set status = 'completed', closed_at = now() where id = ${d.checkoutId}`)
   const posting = (await one<{ id: string }>(tx, sql`insert into pos_postings (institution_id, outlet_id, source_kind, source_id) values (${tenant}, ${outlet.id}, 'bill', ${bill.id}) returning id`))!
+  const consumptionPostingId = await consumeWithin(tx, tenant, outlet.id, bill.id, d.orderId)
   await writeAudit(tx, actor, 'pos.bill_issued', 'pos_bills', bill.id, null, { number, totalPaise: draft.totalPaise, channel: o.channel })
   const change = ts.reduce((n, t) => n + t.changePaise, 0)
-  return { id: bill.id, billId: bill.id, number, totalPaise: draft.totalPaise, changePaise: change, postingId: posting.id }
+  return { id: bill.id, billId: bill.id, number, totalPaise: draft.totalPaise, changePaise: change, postingId: posting.id, consumptionPostingId }
 }
 
 /** The outlet's limit on a fixed amount, and D2340: the manual total over the threshold needs a used approval that covers it. */

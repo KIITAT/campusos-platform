@@ -1,9 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { sql } from 'drizzle-orm'
-import { authDb } from '@campusos/db'
-import { createItem, createStockEntry, createWarehouse, updateSettings } from '@campusos/module-finance/api'
+import { authDb, withTenant } from '@campusos/db'
+import { createAccount, createItem, createStockEntry, createWarehouse, updateSettings } from '@campusos/module-finance/api'
 import * as api from './api'
+import { __testHooks } from './api/posting'
 import { menu, order, pos, sell, till, type Actor } from './test-support.test'
 
 const is = (c: string) => (e: unknown) => (e as { code?: string }).code === c
@@ -16,7 +17,8 @@ async function ready() {
   const o = await pos()
   const m = await menu(o)
   const store = await idOf(createWarehouse(o.admin, { code: 'KST', name: 'Kitchen store' }))
-  const [cogs, waste] = (await q<{ id: string }>(sql`select id from finance_accounts where institution_id = ${o.id} and type = 'expense' and not is_group and purpose is null order by code limit 2`)).map((a) => a.id)
+  const cogs = await idOf(createAccount(o.admin, { code: '5901', name: 'Food cost', type: 'expense' }))
+  const waste = await idOf(createAccount(o.admin, { code: '5902', name: 'Wastage', type: 'expense' }))
   const outlet = { id: o.outletId, name: 'Test Cafe', code: 'CAFE', address: '1 Test Road', fsaiNo: '12345678901234', taxTemplateId: o.templateId }
   await api.saveOutlet(o.admin, { ...outlet, warehouseId: store, cogsAccountId: cogs, wastageAccountId: waste })
   const stock = async (code: string, uom: string, reorderLevel?: string) => idOf(createItem(o.admin, { code, name: code, uom, nature: 'stock', reorderLevel }))
@@ -27,7 +29,7 @@ async function ready() {
   const recipe = (targetKind: 'item' | 'variant' | 'modifier', targetId: string, lines: { financeItemId: string; qty: string; uom?: string }[], who: Actor = o.managerA) =>
     api.saveRecipe(who, { targetKind, targetId, lines })
   await recipe('item', tikka, [{ financeItemId: paneer!, qty: '150', uom: 'g' }, { financeItemId: oil!, qty: '20', uom: 'ml' }])
-  return { o, m, store, cogs: cogs!, waste: waste!, rice: rice!, paneer: paneer!, oil: oil!, cup: cup!, cheese: cheese!, tikka, recipe, receive, outlet: { ...outlet, warehouseId: store, cogsAccountId: cogs, wastageAccountId: waste } }
+  return { o, m, store, cogs, waste, rice: rice!, paneer: paneer!, oil: oil!, cup: cup!, cheese: cheese!, tikka, recipe, receive, outlet: { ...outlet, warehouseId: store, cogsAccountId: cogs, wastageAccountId: waste } }
 }
 type Ready = Awaited<ReturnType<typeof ready>>
 const bin = async (r: Ready, item: string) => Number((await q<{ q: string }>(sql`select qty_milli as q from finance_stock_bins where item_id = ${item} and warehouse_id = ${r.store}`))[0]?.q ?? 0)
@@ -141,7 +143,8 @@ test('a credit returns stock at the rate it left at, only when asked', async () 
   await creditOf(r, b.billId, 1000, true)
   assert.equal((await posting(r, 'restock')).status, 'posted')
   assert.deepEqual([await bin(r, r.paneer), await bin(r, r.oil)], [4850, 9980])
-  assert.equal(await debit(r, r.cogs), 9600)
+  // What came back is credited to the account it was charged to.
+  assert.equal(await debit(r, r.cogs), 4800)
   const [value] = await q<{ v: string }>(sql`select sum(value_change_paise) as v from finance_stock_ledger where voucher_id = ${(await posting(r, 'restock')).entry}`)
   assert.equal(Number(value!.v), 4800)
 })
@@ -202,4 +205,18 @@ test('copying a menu copies the recipes', async () => {
   await api.copyMenu(r.o.admin, { fromOutletId: r.o.outletId, toOutletId: city })
   const copied = await q<{ kind: string; n: number }>(sql`select target_kind as kind, count(*)::int as n from pos_recipe_lines where outlet_id = ${city} group by 1 order by 1`)
   assert.deepEqual(copied, [{ kind: 'item', n: 2 }, { kind: 'modifier', n: 1 }, { kind: 'variant', n: 1 }])
+})
+
+test('a queue of short stock never starves a bill (NEW-1447)', async () => {
+  const r = await ready()
+  await updateSettings(r.o.admin, { allowNegativeStock: false })
+  await till(r.o, r.o.cashierA, r.o.regA)
+  // More failing stock postings than one run takes, all older than the bill.
+  for (let i = 0; i < 25; i++) await api.recordWastage(r.o.managerA, { financeItemId: r.cup, qty: '1', reason: 'broken cup' })
+  __testHooks.afterInvoice = () => { throw new Error('power cut') }
+  let b: Awaited<ReturnType<typeof sellTikka>>
+  try { b = await sellTikka(r, 1) } finally { __testHooks.afterInvoice = () => {} }
+  await q(sql`update pos_postings set next_try_at = now() - interval '1 minute' where institution_id = ${r.o.id} and status <> 'posted'`)
+  await withTenant(r.o.id, (tx) => api.postPending(tx, r.o.id))
+  assert.equal((await q<{ status: string }>(sql`select status from pos_postings where id = ${b.postingId}`))[0]!.status, 'posted')
 })

@@ -32,7 +32,7 @@ test('a B2B buyer from another state is charged CGST and SGST, and a credit with
   const lines = got.lines.map((l) => ({ billLineId: l.id as string, qtyMilli: Number(l.qtyMilli) }))
   const asked = (await api.requestApproval(o.cashierA, { kind: 'credit', targetId: sold.billId, reason: 'wrong order served', lines })) as { approvalId: string }
   await api.decideApproval(o.managerA, { approvalId: asked.approvalId, decision: 'approve' })
-  const credit = (await api.createCredit(o.cashierA, { billId: sold.billId, lines, reason: 'wrong order served', approvalId: asked.approvalId, refundMethod: 'cash' })) as { creditId: string; refundId: string }
+  const credit = (await api.createCredit(o.cashierA, { billId: sold.billId, lines, reason: 'wrong order served', approvalId: asked.approvalId, refundMethod: 'cash', restock: false })) as { creditId: string; refundId: string }
   const states = await q<{ status: string }>(sql`select status from pos_postings where source_id in (${credit.creditId}, ${credit.refundId}) order by source_kind`)
   assert.deepEqual(states.map((s) => s.status), ['posted', 'posted'])
   const [owed] = await q<{ n: number }>(sql`select coalesce(sum(amount_paise), 0)::int as n from finance_party_ledger where party_id = ${party!.id}`)

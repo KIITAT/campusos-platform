@@ -16,10 +16,12 @@ export const creditSchema = z.object({
   approvalId: z.uuid(),
   refundMethod: z.enum(['cash', 'upi', 'card']),
   reference: z.preprocess((v) => (v === '' ? undefined : v), z.string().trim().max(40).optional()),
+  // No default: the cashier says whether the food came back (D2363).
+  restock: z.preprocess((v) => (v === 'true' ? true : v === 'false' ? false : v), z.boolean()),
 }).meta({ id: 'PosCreditCreate' })
 export const settleSchema = z.object({ refundId: z.uuid(), reference: z.string().trim().max(40) }).meta({ id: 'PosRefundSettle' })
 
-type Out = { id: string; creditId: string; number: string; totalPaise: number; refundId: string; creditPostingId: string; refundPostingId: string | null }
+type Out = { id: string; creditId: string; number: string; totalPaise: number; refundId: string; creditPostingId: string; refundPostingId: string | null; restockPostingId?: string | null }
 
 export async function createCredit(actor: Actor, input: unknown) {
   const out = await run(actor, creditSchema, input, async (tx, d, tenant) => {
@@ -34,6 +36,7 @@ export async function createCredit(actor: Actor, input: unknown) {
   try {
     await postNow(actor, out.creditPostingId)
     if (out.refundPostingId) await postNow(actor, out.refundPostingId)
+    if (out.restockPostingId) await postNow(actor, out.restockPostingId)
   } catch { /* the queue and the job take it from here */ }
   return out
 }
@@ -78,9 +81,9 @@ async function creditWithin(tx: Tx, tenant: string, actor: Actor, outlet: Outlet
   try {
     creditId = await tx.transaction(async (sp) => {
       const c = (await one<{ id: string }>(sp, sql`insert into pos_credit_notes (institution_id, outlet_id, bill_id, register_id, session_id, number, series_scope, seq, business_date, issued_by, approval_id, reason,
-          net_paise, tax_paise, rounding_paise, total_paise, snapshot_hash)
+          net_paise, tax_paise, rounding_paise, total_paise, snapshot_hash, restock)
         values (${tenant}, ${outlet.id}, ${d.billId}, ${bill.registerId}, ${session?.id ?? null}, ${number}, ${fy}, ${seq}, ${date}, ${actor.id}, ${d.approvalId}, ${d.reason},
-          ${net}, ${tax}, ${rounding}, ${total}, ${sha256(JSON.stringify({ number, date, net, tax, rounding, total, lines: d.lines }))}) returning id`))!
+          ${net}, ${tax}, ${rounding}, ${total}, ${sha256(JSON.stringify({ number, date, net, tax, rounding, total, lines: d.lines }))}, ${d.restock}) returning id`))!
       for (const w of wanted) {
         const lineNet = Number(calc.lines[wanted.indexOf(w)]!.amountPaise)
         await sp.execute(sql`insert into pos_credit_lines (institution_id, credit_id, bill_line_id, qty_milli, taxable_paise) values (${tenant}, ${c.id}, ${w.f.id}, ${w.qtyMilli}, ${lineNet})`)
@@ -110,8 +113,10 @@ async function creditWithin(tx: Tx, tenant: string, actor: Actor, outlet: Outlet
   }
   const cp = (await one<{ id: string }>(tx, sql`insert into pos_postings (institution_id, outlet_id, source_kind, source_id) values (${tenant}, ${outlet.id}, 'credit', ${creditId}) returning id`))!
   const rp = cash ? (await one<{ id: string }>(tx, sql`insert into pos_postings (institution_id, outlet_id, source_kind, source_id) values (${tenant}, ${outlet.id}, 'refund', ${refund.id}) returning id`))!.id : null
+  const used = d.restock ? await one(tx, sql`select 1 as x from pos_bill_consumption where bill_id = ${d.billId} limit 1`) : null
+  const restockPostingId = used ? (await one<{ id: string }>(tx, sql`insert into pos_postings (institution_id, outlet_id, source_kind, source_id) values (${tenant}, ${outlet.id}, 'restock', ${creditId}) returning id`))!.id : null
   await writeAudit(tx, actor, 'pos.credit_issued', 'pos_credit_notes', creditId, d.reason, { number, totalPaise: total })
-  return { id: creditId, creditId, number, totalPaise: total, refundId: refund.id, creditPostingId: cp.id, refundPostingId: rp }
+  return { id: creditId, creditId, number, totalPaise: total, refundId: refund.id, creditPostingId: cp.id, refundPostingId: rp, restockPostingId }
 }
 
 export async function settleRefund(actor: Actor, input: unknown) {

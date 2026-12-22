@@ -22,7 +22,7 @@ const approved = async (o: Awaited<ReturnType<typeof pos>>, billId: string, line
   return r.approvalId
 }
 const credit = (o: Awaited<ReturnType<typeof pos>>, who: typeof o.cashierA, billId: string, lines: { billLineId: string; qtyMilli: number }[], approvalId: string, method: 'cash' | 'upi' | 'card' = 'cash', extra: Record<string, unknown> = {}) =>
-  api.createCredit(who, { billId, lines, reason: 'guest complaint about the tea', approvalId, refundMethod: method, ...extra }) as Promise<{ creditId: string; number: string; refundId: string; totalPaise: number }>
+  api.createCredit(who, { billId, lines, reason: 'guest complaint about the tea', approvalId, refundMethod: method, restock: false, ...extra }) as Promise<{ creditId: string; number: string; refundId: string; totalPaise: number }>
 
 test('a full credit returns tax, income and the receipt and the books balance', async () => {
   const { o, m } = await ready()
