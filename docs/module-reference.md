@@ -30,6 +30,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Mentoring](#mentoring) | 0.53.0 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.25.0 | 4 | 14 | academic |
 | [Parent Portal](#parents) | 0.53.0 | 4 | 13 | academic |
+| [Online payments](#payments) | 0.1.0 | 0 | 0 | finance, notices |
 | [Placement](#placement) | 0.22.0 | 8 | 15 | academic, notices |
 | [Restaurant POS](#pos) | 0.1.1 | 10 | 72 | finance |
 | [Projects and timesheets](#projects) | 0.10.0 | 6 | 27 | finance |
@@ -1569,6 +1570,24 @@ Source: `campusos-platform/packages/modules/parents/`.
 | `POST /api/v1/modules/parents/guardians/withdraw` | Withdraw a guardian invitation, and the access it gave | `invitationId`, `reason` |
 | `GET /api/v1/modules/parents/children` | This parent’s claims, verified or not | See runtime OpenAPI schema |
 | `GET /api/v1/modules/parents/child` | One child, across whichever modules the institution has enabled | See runtime OpenAPI schema |
+
+<a id="payments"></a>
+## Online payments
+
+Take payments through the institution's own gateway account: the money goes from the payer to the gateway to the institution's bank.
+
+Module roles: `super_admin`, `institution_admin`, `accounts_staff`, `student`, `parent`.
+Source: `campusos-platform/packages/modules/payments/`.
+
+### Screens
+
+| Path | Page | Roles |
+|---|---|---|
+
+### Operations
+
+| Method and path | Operation | Body fields / query parameters |
+|---|---|---|
 
 <a id="placement"></a>
 ## Placement
