@@ -250,7 +250,7 @@ test('NEW-1871: a gateway refund id is recorded once in its clearing account, ho
   const third = await gateway(c, { reference: 'pay_A3', clearingAccountId: spare })
   await refund(third.id, 'rfnd_1')
   for (const n of [1, 2]) {
-    const p = await recordPayment(c.clerk, { studentId: c.studentId, termId: c.termId, amount: '1000', method: 'upi', reference: `utr-${n}` })
+    const p = await recordPayment(c.clerk, { studentId: c.studentId, termId: c.termId, amount: '1000', method: 'upi', reference: `utr-${n}`, allowAdvance: true })
     await refund(p.id, 'same-text')
   }
 })

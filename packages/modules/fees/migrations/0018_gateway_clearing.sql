@@ -1,10 +1,14 @@
 -- P2-20 cut a (NEW-1701, NEW-1713): money taken by a payment gateway is not in the bank yet. Such a receipt names a
 -- clearing account, which its journal entry debits instead of the bank. The gateway's payment id is its reference
--- and is receipted once, and the account never changes.
+-- and is receipted once, and the account never changes. Nor does what the receipt says (NEW-1870), and the gateway's refund
+-- id is recorded once per clearing account, however it is typed (NEW-1871): each refund carries its receipt's account,
+-- filled by the database, so that a unique index can hold it.
 --
--- The column is nullable and no existing payment has it. 0017 belongs to P2-34 (offline slips); the two are independent.
+-- Both columns are nullable and no existing payment or refund has one. 0017 belongs to P2-34 (offline slips); the two are independent.
 -- Rollback, while no payment has a clearing account (SELECT count(*) FROM fee_payments WHERE clearing_account_id IS NOT NULL
--- is 0; otherwise restore the backup): run the fee_payments_guard_amend function from 0013 again, then
+-- is 0; otherwise restore the backup): run the fee_payments_guard_amend function from 0013 and the
+-- fee_refunds_within_payment function from 0002 again, then
+--   ALTER TABLE public.fee_refunds DROP COLUMN IF EXISTS clearing_account_id;  -- takes fee_refunds_clearing_reference with it
 --   DROP INDEX IF EXISTS public.fee_payments_clearing_reference;
 --   ALTER TABLE public.fee_payments DROP COLUMN IF EXISTS clearing_account_id;  -- takes fee_payments_clearing with it
 SET LOCAL lock_timeout = '5s';
@@ -14,11 +18,11 @@ SET LOCAL statement_timeout = 0;
 --> statement-breakpoint
 DO $$
 BEGIN
-  IF to_regclass('public.finance_accounts') IS NULL OR to_regclass('public.fee_payments') IS NULL THEN
-    RAISE EXCEPTION 'gateway clearing needs finance_accounts and fee_payments';
+  IF to_regclass('public.finance_accounts') IS NULL OR to_regclass('public.fee_payments') IS NULL OR to_regclass('public.fee_refunds') IS NULL THEN
+    RAISE EXCEPTION 'gateway clearing needs finance_accounts, fee_payments and fee_refunds';
   END IF;
-  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'fee_payments' AND column_name = 'clearing_account_id') THEN
-    RAISE EXCEPTION 'fee_payments.clearing_account_id already exists';
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name IN ('fee_payments', 'fee_refunds') AND column_name = 'clearing_account_id') THEN
+    RAISE EXCEPTION 'clearing_account_id already exists';
   END IF;
 END $$;
 --> statement-breakpoint
@@ -31,7 +35,41 @@ CREATE UNIQUE INDEX fee_payments_clearing_reference ON public.fee_payments (inst
   WHERE clearing_account_id IS NOT NULL AND status = 'live';
 --> statement-breakpoint
 
--- Same body as 0013 apart from the clearing account, which no reason can change.
+ALTER TABLE public.fee_refunds ADD COLUMN clearing_account_id uuid;
+--> statement-breakpoint
+CREATE UNIQUE INDEX fee_refunds_clearing_reference ON public.fee_refunds (institution_id, clearing_account_id, upper(btrim(reference)))
+  WHERE clearing_account_id IS NOT NULL;
+--> statement-breakpoint
+
+-- Same body as 0002 apart from the clearing account, taken from the receipt whatever the writer says.
+CREATE OR REPLACE FUNCTION fee_refunds_within_payment() RETURNS trigger AS $$
+DECLARE
+  paid bigint;
+  back bigint;
+BEGIN
+  SELECT p.amount_paise, p.clearing_account_id INTO paid, NEW.clearing_account_id
+    FROM fee_payments p WHERE p.id = NEW.payment_id FOR UPDATE;
+
+  IF paid IS NULL THEN
+    RAISE EXCEPTION 'refund refers to a payment that does not exist'
+      USING ERRCODE = 'foreign_key_violation';
+  END IF;
+
+  SELECT COALESCE(sum(r.amount_paise), 0) INTO back
+    FROM fee_refunds r WHERE r.payment_id = NEW.payment_id AND r.id <> NEW.id;
+
+  IF back + NEW.amount_paise > paid THEN
+    RAISE EXCEPTION 'refunds of % would exceed the payment of %', back + NEW.amount_paise, paid
+      USING ERRCODE = 'check_violation',
+            HINT = 'refund against the payment the money actually came in on';
+  END IF;
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+--> statement-breakpoint
+
+-- Same body as 0013 apart from the clearing account and what a gateway receipt says, which no reason can change.
 CREATE OR REPLACE FUNCTION fee_payments_guard_amend() RETURNS trigger AS $$
 DECLARE
   reason text;
@@ -45,6 +83,20 @@ BEGIN
   IF NEW.clearing_account_id IS DISTINCT FROM OLD.clearing_account_id THEN
     RAISE EXCEPTION 'the account a receipt''s money went to never changes'
       USING ERRCODE = 'check_violation', CONSTRAINT = 'fee_payment_clearing_fixed';
+  END IF;
+
+  -- The gateway has the money under these facts: no reason changes them (NEW-1870).
+  IF OLD.clearing_account_id IS NOT NULL AND (
+       NEW.status IS DISTINCT FROM OLD.status
+       OR NEW.reference IS DISTINCT FROM OLD.reference
+       OR NEW.amount_paise IS DISTINCT FROM OLD.amount_paise
+       OR NEW.method IS DISTINCT FROM OLD.method
+       OR NEW.received_at IS DISTINCT FROM OLD.received_at
+       OR NEW.student_id IS DISTINCT FROM OLD.student_id
+       OR NEW.term_id IS DISTINCT FROM OLD.term_id)
+  THEN
+    RAISE EXCEPTION 'a gateway receipt cannot be voided or changed'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'fee_payment_gateway_fixed';
   END IF;
 
   -- Voided or returned is final. Only the person columns an ON DELETE SET NULL

@@ -392,6 +392,8 @@ export const feeRefunds = pgTable(
     amountPaise: paise('amount_paise').notNull(),
     method: paymentMethodEnum().notNull(),
     reference: text(),
+    /** The receipt's clearing account, filled by the database (0018). Never written here. */
+    clearingAccountId: uuid('clearing_account_id'),
     reason: text().notNull(),
     refundedAt: timestamp('refunded_at', { withTimezone: true }).notNull().defaultNow(),
     refundedBy: text('refunded_by').references(() => users.id, { onDelete: 'set null' }),
@@ -399,6 +401,9 @@ export const feeRefunds = pgTable(
   },
   (t) => [
     index('fee_refunds_payment').on(t.paymentId),
+    uniqueIndex('fee_refunds_clearing_reference')
+      .on(t.institutionId, t.clearingAccountId, sql`upper(btrim(reference))`)
+      .where(sql`clearing_account_id IS NOT NULL`),
     check('fee_refunds_amount', sql`amount_paise > 0`),
     check('fee_refunds_reason', sql`length(trim(reason)) >= 5`),
     tenantPolicy('fee_refunds'),

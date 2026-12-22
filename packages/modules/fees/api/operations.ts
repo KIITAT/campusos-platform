@@ -708,6 +708,8 @@ export async function recordPaymentWithin(tx: Tx, tenant: string, actor: { id: s
       reference,
       drawerIfsc: ifsc,
       drawerAccount: account,
+      ...(data.clearingAccountId && { clearingAccountId: data.clearingAccountId }),
+      ...(data.postingDay && { postingDay: data.postingDay }),
     },
   })
 
@@ -1055,10 +1057,11 @@ async function refundWithin(tx: Tx, tenant: string, actor: Actor, data: RefundIn
     }
     if (!data.reference) throw new FeeError(400, 'refund_reference_required', "give the gateway's refund id as the reference")
     const [seenRefund] = await tx
-      .select({ id: feeRefunds.id })
+      .select({ receiptNo: feePayments.receiptNo })
       .from(feeRefunds)
-      .where(and(eq(feeRefunds.paymentId, payment.id), eq(feeRefunds.reference, data.reference)))
-    if (seenRefund) throw new FeeError(409, 'duplicate_refund_reference', `refund ${data.reference} is already recorded against receipt ${payment.receiptNo}`)
+      .innerJoin(feePayments, eq(feePayments.id, feeRefunds.paymentId))
+      .where(and(eq(feeRefunds.clearingAccountId, clearing), sql`upper(btrim(${feeRefunds.reference})) = upper(btrim(${data.reference}))`))
+    if (seenRefund) throw new FeeError(409, 'duplicate_refund_reference', `refund ${data.reference} is already recorded against receipt ${seenRefund.receiptNo}`)
   }
 
   const [sums] = await tx
@@ -1088,18 +1091,27 @@ async function refundWithin(tx: Tx, tenant: string, actor: Actor, data: RefundIn
     }
   }
 
-  const [row] = await tx
-    .insert(feeRefunds)
-    .values({
-      institutionId: tenant,
-      paymentId: payment.id,
-      amountPaise: data.amount,
-      method: data.method ?? payment.method,
-      reference: data.reference ?? null,
-      reason: data.reason,
-      refundedBy: actor.id,
-    })
-    .returning()
+  let row: typeof feeRefunds.$inferSelect | undefined
+  try {
+    ;[row] = await tx
+      .insert(feeRefunds)
+      .values({
+        institutionId: tenant,
+        paymentId: payment.id,
+        amountPaise: data.amount,
+        method: data.method ?? payment.method,
+        reference: data.reference ?? null,
+        reason: data.reason,
+        refundedBy: actor.id,
+      })
+      .returning()
+  } catch (e) {
+    // The same id against another receipt, at the same moment.
+    if (constraintOf(e) === 'fee_refunds_clearing_reference') {
+      throw new FeeError(409, 'duplicate_refund_reference', `refund ${data.reference} has just been recorded by another request`)
+    }
+    throw e
+  }
 
   await audit(tx, {
     institutionId: tenant,

@@ -311,7 +311,7 @@ export async function statementView(actor: Actor, page = statementPage(new Reque
       if (e instanceof FeeError && e.code === 'no_statement_account') return { account: null, message: e.message }
       throw e
     }
-    const gateway = (await tx.execute(sql`select 1 from fee_payments where clearing_account_id is not null limit 1`)).rows.length > 0
+    const gateway = (await tx.execute(sql`select 1 from fee_payments where clearing_account_id is not null and status = 'live' limit 1`)).rows.length > 0
     const unmatched = sql`s.bank_account_id = ${bank.id} and s.status = 'unmatched' and s.deposit_paise > 0`
     const search = searchAny(page.q, [sql`s.description`, sql`coalesce(s.reference, '')`])
     const where = search ? sql`${unmatched} and ${search}` : unmatched
