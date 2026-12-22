@@ -13,7 +13,7 @@ const TOKEN = /^[A-Za-z0-9_-]{22}$/
 const PENDING_PER_TABLE = 3
 
 /** A guest's text is printed on kitchen tickets: a control character could command the printer (NEW-1459). */
-const guestText = (max: number) => z.string().trim().max(max).regex(/^\P{Cc}*$/u, 'no control characters')
+const guestText = (max: number) => z.string().trim().max(max).regex(/^[^\p{Cc}\p{Cs}]*$/u, 'no control characters')
 
 export const placeSchema = z.object({
   lines: z.array(z.object({
@@ -63,6 +63,8 @@ async function place(tx: Tx, token: string, input: unknown): Promise<{ ref: stri
   const t = await tableOf(tx, token)
   if (!t) return fail('qr_off')
   rejectCardNumber(d.guestName)
+  // A save of the price mode waits for this order, and then sees it (NEW-1474).
+  await tx.execute(sql`select 1 from pos_outlets where id = ${t.outletId} for share`)
   // One guest order at a time per table, so the cap cannot be passed by two phones at once.
   await tx.execute(sql`select 1 from pos_tables where id = ${t.id} for update`)
   const waiting = await one<{ n: number }>(tx, sql`select count(*)::int as n from pos_table_orders where table_id = ${t.id} and status = 'pending'`)
