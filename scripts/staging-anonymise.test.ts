@@ -89,8 +89,10 @@ test('anonymises inside the transaction', async () => {
   }
 })
 
-// POS rows are seeded without their parents (replica role), and everything rolls back.
+// POS rows are seeded without their parents (replica role) and committed first: a foreign key is rechecked when the
+// transaction that inserted a row updates it. The anonymiser rolls back; the seed is deleted afterwards.
 test('anonymises the people the POS tables hold (NEW-1803)', async () => {
+  const seeded = ['pos_guests', 'pos_orders', 'pos_table_orders', 'pos_receipt_emails']
   await client.query('BEGIN')
   try {
     await client.query('SET LOCAL session_replication_role = replica')
@@ -105,7 +107,8 @@ test('anonymises the people the POS tables hold (NEW-1803)', async () => {
       [inst],
     )
     await client.query(`insert into pos_receipt_emails (institution_id, bill_id, address, requested_by) values ($1, gen_random_uuid(), 'meera@p111.test', $2)`, [inst, userId])
-    await client.query('SET LOCAL session_replication_role = origin')
+    await client.query('COMMIT')
+    await client.query('BEGIN')
     await client.query(`SET LOCAL campusos.anonymise = 'staging'`)
     await client.query(sql)
     const one = async (table: string, cols: string) => (await client.query(`select ${cols} from ${table} where institution_id = $1`, [inst])).rows
@@ -115,5 +118,9 @@ test('anonymises the people the POS tables hold (NEW-1803)', async () => {
     assert.deepEqual(await one('pos_receipt_emails', 'address, status'), [{ address: null, status: 'failed' }])
   } finally {
     await client.query('ROLLBACK')
+    await client.query('BEGIN')
+    await client.query('SET LOCAL session_replication_role = replica')
+    for (const t of seeded) await client.query(`delete from ${t} where institution_id = $1`, [inst])
+    await client.query('COMMIT')
   }
 })
