@@ -104,6 +104,8 @@ export function rateUnits(rate: string | number): bigint {
 
 /** A typed rate as the plain decimal that is stored, or a 400. The column is numeric(20,10). */
 export function cleanRate(rate: string): string {
+  // "83,250" is a decimal comma far more likely than a rate of eighty-three thousand (NEW-1763).
+  if (rate.includes(',') && !rate.includes('.')) throw new FinanceError(400, 'bad_rate', `not an exchange rate: ${rate}`)
   const units = rateUnits(rate)
   const one = TEN ** BigInt(RATE_PLACES)
   if (units >= one * one) throw new FinanceError(400, 'bad_rate', `not an exchange rate: ${rate}`)
