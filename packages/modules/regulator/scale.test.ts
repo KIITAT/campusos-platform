@@ -39,7 +39,7 @@ async function seed(c: College): Promise<string[]> {
   const course = (await owner.query(`insert into academic_courses (institution_id, department_id, code, title, credits) values ($1,$2,'S1','S1',4) returning id`, [c.id, c.deptId])).rows[0]!.id
   await owner.query(`insert into academic_course_completions (institution_id, student_id, course_id, term_id, credits, passed, source) select institution_id, id, $2, $3, 4, true, 'internal' ${mine}`, [c.id, course, term])
   // Everyone's degree certificate, on a curriculum that names the course (V-8).
-  await curriculum(c, p, [course])
+  await curriculum(c, p, [course as string])
   const ceremony = (await owner.query(`insert into ceremony_events (institution_id, name, held_on, status) values ($1,'C','2025-01-20','open') returning id`, [c.id])).rows[0]!.id
   await owner.query(
     `insert into ceremony_candidates (institution_id, ceremony_id, student_id, student_program_id, program_code, program_name, credits_earned, eligible, audited_at)
