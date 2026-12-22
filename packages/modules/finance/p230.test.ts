@@ -532,6 +532,9 @@ test('the side table: a Dr/Cr column (NEW-1815, NEW-1818)', async () => {
   const words = ['NEFT', '', 'NEFT DR', 'Direct debit']
   const got = await sides(b, 'Date,Type,Description,Amount', ['DR,anchor,-1.00'], words.map((w) => ({ key: w, cells: (d) => w + ',' + d + ',500' })))
   assert.deepEqual(got, { NEFT: 'in', '': 'in', 'NEFT DR': 'left', 'Direct debit': 'left' })
+  // A debit word beside a bare amount shows that bare amounts of this file can be debits, whatever another row's minus says.
+  const mixed = await imported(b, typed('DR,a,500', 'Cheque deposit,b,-600', 'NEFT,c,500'))
+  assert.deepEqual([mixed.lines, mixed.skipped.map((s) => s.row)], [{ a: -50000 }, [3, 4]])
 })
 
 test('the side table: one amount column and no side column (NEW-1816, NEW-1818)', async () => {
@@ -631,6 +634,8 @@ test('the figures under an HDFC statement summary are not rows of the statement 
   // Between the transactions such a cell is still named.
   const r = await imported(b, HEAD + '\n01/10/2026,a,5.00,,\n31.12,b,6.00,,\n02/10/2026,c,7.00,,')
   assert.deepEqual(r.skipped.map((s) => s.row), [3])
+  // A file whose dates cannot be read at all still says why.
+  assert.throws(() => read(HEAD + '\n31.12,a,5.00,,'), /Row 2: date "31.12" is not a date/)
 })
 
 test('a camt.053 reversal entry is on the side it says (NEW-1817)', () => {

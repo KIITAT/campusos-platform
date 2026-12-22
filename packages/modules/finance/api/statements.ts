@@ -283,7 +283,9 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
   const lastDated = dated.length ? rows.lastIndexOf(dated[dated.length - 1]!) : -1
   const trailing = dated.every((r) => r.length === dated[0]!.length && r.slice(header.length).every((c) => c === ''))
   // A column that writes money out as negative: what has no sign in it came in.
-  const signed = at.amount >= 0 && dated.some((r) => (bankAmount(r[at.amount]) ?? 0) < 0)
+  // Not where a debit word stands beside a bare amount: there a bare amount can be a debit.
+  const bareDebit = (r: string[]) => at.drCr >= 0 && OUT_WORD.test(norm(r[at.drCr] ?? '').replace(/\.$/, '')) && !ownSign(r[at.amount]) && !!bankAmount(r[at.amount])
+  const signed = at.amount >= 0 && dated.some((r) => (bankAmount(r[at.amount]) ?? 0) < 0) && !dated.some(bareDebit)
   // A column that writes every withdrawal with a minus says the side; one minus among plain figures may be a reversal.
   const minusOut = at.withdrawal >= 0 && dated.every((r) => (bankAmount(r[at.withdrawal]) ?? 0) <= 0)
   if (at.amount >= 0) {
@@ -312,7 +314,7 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
     if (i <= headerAt) continue
     const date = dateOf(row)
     if (!date) {
-      if (i > lastDated && figure(row)) continue
+      if (lastDated >= 0 && i > lastDated && figure(row)) continue
       // A date written another way starts with a day, a month or a weekday (NEW-1765); "Total 1 rows" does not (NEW-1811).
       const written = (row[at.date] ?? '').trim()
       if (/\d/.test(written) && DATE_START.test(written) && cells.some(([, c]) => bankAmount(row[c]))) skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `date "${clip(written)}" is not a date` })
