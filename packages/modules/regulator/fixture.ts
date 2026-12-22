@@ -1,6 +1,4 @@
 import { createRequire } from 'node:module'
-import { like } from 'drizzle-orm'
-import { authDb, institutions, users } from '@campusos/db'
 import * as ac from '@campusos/module-academic/api'
 import type { Actor } from './api'
 
@@ -13,7 +11,7 @@ export const owner = new Pool({ connectionString: process.env.MIGRATION_DATABASE
 let n = 0
 
 export const cleanup = async (slug: string) => {
-  await authDb.delete(institutions).where(like(institutions.slug, `${slug}%`))
+  await owner.query('delete from institutions where slug like $1', [`${slug}%`])
 }
 export const closeOwner = () => owner.end()
 
@@ -26,18 +24,15 @@ export interface College {
   deptId: string
 }
 
+// The owner pool, not the app's auth connection: module code may not name it, fixtures included.
+const insertUser = async (institutionId: string, email: string, role: string, name: string): Promise<string> =>
+  (await owner.query(`insert into users (id, email, institution_id, role, name) values (gen_random_uuid()::text, $1, $2, $3, $4) returning id`, [email, institutionId, role, name])).rows[0]!.id as string
+
 export async function college(slug: string): Promise<College> {
   const tag = `${slug}${++n}-${Date.now()}`
-  const [i] = await authDb.insert(institutions).values({ slug: tag, name: 'Returns College', allowedEmailDomains: [`${tag}.test`] }).returning({ id: institutions.id })
-  const id = i!.id
-  const people = await authDb
-    .insert(users)
-    .values([
-      { email: `adm@${tag}.test`, institutionId: id, role: 'institution_admin', name: 'Registrar' },
-      { email: `fac@${tag}.test`, institutionId: id, role: 'faculty', name: 'Lecturer' },
-      { email: `stu@${tag}.test`, institutionId: id, role: 'student', name: 'Own Student' },
-    ])
-    .returning({ id: users.id })
+  const id = (await owner.query(`insert into institutions (slug, name, allowed_email_domains) values ($1, 'Returns College', $2) returning id`, [tag, [`${tag}.test`]])).rows[0]!.id as string
+  const person = async (mail: string, role: string, name: string) => (await insertUser(id, `${mail}@${tag}.test`, role, name))
+  const people = [{ id: await person('adm', 'institution_admin', 'Registrar') }, { id: await person('fac', 'faculty', 'Lecturer') }, { id: await person('stu', 'student', 'Own Student') }]
   const admin = { id: people[0]!.id, role: 'institution_admin', institutionId: id } as Actor
   const dept = await ac.createDepartment(admin as ac.Actor, { code: 'CSE', name: 'Computing' })
   return {
@@ -73,11 +68,7 @@ let s = 0
 /** A student with a profile (category), facts and one primary declaration, all set as the owner. */
 export async function student(c: College, spec: StudentSpec): Promise<string> {
   const k = ++s
-  const [u] = await authDb
-    .insert(users)
-    .values({ email: `s${k}@${c.tag}.test`, institutionId: c.id, role: 'student', name: spec.name ?? `Student ${k}` })
-    .returning({ id: users.id })
-  const id = u!.id
+  const id = await insertUser(c.id, `s${k}@${c.tag}.test`, 'student', spec.name ?? `Student ${k}`)
   await owner.query(`insert into academic_student_profiles (student_id, institution_id, category, roll_no, registration_no) values ($1,$2,$3,$4,$5)`, [
     id, c.id, spec.category ?? null, spec.roll ?? `R${k}`, spec.registration ?? `REG${k}`,
   ])
