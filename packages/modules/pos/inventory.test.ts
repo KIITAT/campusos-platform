@@ -38,6 +38,12 @@ const postings = async (r: Ready) => q<{ id: string; kind: string; status: strin
   from pos_postings where institution_id = ${r.o.id} order by created_at, id`)
 const posting = async (r: Ready, kind: string) => (await postings(r)).find((p) => p.kind === kind)!
 const consumed = async (r: Ready, billId: string) => Object.fromEntries((await q<{ code: string; q: string }>(sql`select i.code, sum(c.qty_milli) as q from pos_bill_consumption c join finance_items i on i.id = c.finance_item_id where c.bill_id = ${billId} group by i.code`)).map((x) => [x.code, Number(x.q)]))
+/** The money side of the newest posting of a kind, less its stock account: [account, debit minus credit]. */
+async function lineSums(r: Ready, kind: string) {
+  const entry = (await postings(r)).filter((p) => p.kind === kind).at(-1)!.entry
+  return (await q<{ a: string; v: string }>(sql`select l.account_id as a, sum(l.debit_paise - l.credit_paise) as v from finance_journal_lines l join finance_journal_entries e on e.id = l.entry_id
+    join finance_accounts x on x.id = l.account_id where e.source_ref = ${'stock_entry:' + entry} and x.type = 'expense' group by 1 order by 1`)).map((x) => [x.a, Number(x.v)] as const)
+}
 async function sellTikka(r: Ready, qty: number) {
   return sell(r.o, r.o.cashierA, await order(r.o, r.o.cashierA, [{ itemId: r.tikka, qty }]))
 }
@@ -289,4 +295,24 @@ test('a count includes a bill and a credit that have not reached the books (NEW-
   await api.countStock(r.o.managerA, { lines: [{ financeItemId: r.cup, qty: '98' }] })
   await postAll(r)
   assert.equal(await bin(r, r.cup), 98000)
+})
+
+test('a restock credits the account the sale debited (NEW-1454)', async () => {
+  const r = await ready()
+  await till(r.o, r.o.cashierA, r.o.regA)
+  // With no food cost account, an issue debits each item's own expense account.
+  await api.saveOutlet(r.o.admin, { ...r.outlet, cogsAccountId: undefined })
+  const b = await sellTikka(r, 2)
+  const sold = await lineSums(r, 'consumption')
+  assert.equal(sold.length, 1)
+  await api.saveOutlet(r.o.admin, r.outlet)
+  await creditOf(r, b.billId, 2000, true)
+  assert.deepEqual(await lineSums(r, 'restock'), sold.map(([account, paise]) => [account, -paise!]))
+
+  // The account set at the sale is kept when the outlet's changes before the credit.
+  const second = await sellTikka(r, 1)
+  await api.saveOutlet(r.o.admin, { ...r.outlet, cogsAccountId: r.waste })
+  await creditOf(r, second.billId, 1000, true)
+  assert.equal(await debit(r, r.cogs), 0)
+  assert.equal(await debit(r, r.waste), 0)
 })

@@ -267,3 +267,15 @@ test('only the seam skips the storekeeper check', async () => {
   await assert.rejects(createStockEntry(s.faculty, { ...s.issue, submit: true }), (e) => (e as FinanceError).status === 403)
   assert.equal(await s.held(), 10000)
 })
+
+test('a receipt through the seam credits stock adjustments unless the items\' expense accounts are asked for (NEW-1454)', async () => {
+  const s = await stores()
+  const receipt = { kind: 'receipt' as const, memo: 'POS restock X', lines: [{ itemId: s.item, qty: '1', rate: '50', toWarehouseId: s.warehouse }] }
+  const credited = async (itemExpense?: boolean) => {
+    const made = await withTenant(s.id, (tx) => stockEntryWithin(tx, s.faculty, receipt, { trustedStores: true, itemExpense }))
+    return withTenant(s.id, async (tx) => (await tx.execute(sql`select a.code, l.credit_paise::int as c from finance_journal_lines l join finance_journal_entries e on e.id = l.entry_id
+      join finance_accounts a on a.id = l.account_id where e.source_ref = ${'stock_entry:' + made.id} and l.credit_paise > 0`)).rows)
+  }
+  assert.deepEqual(await credited(), [{ code: '5420', c: 5000 }])
+  assert.deepEqual(await credited(true), [{ code: '5400', c: 5000 }])
+})
