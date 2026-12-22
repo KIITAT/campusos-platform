@@ -42,7 +42,7 @@ export function parseRupeesToPaise(input: unknown): number | null {
 
   const bare = input.trim().replace(/[₹\s]/g, '')
   // Written again in finance's parseDecimal on purpose: a module imports no new host name (D2511).
-  if (bare.includes(',') && !/^\d{1,3}(,\d{2,3})*,\d{3}(\.\d*)?$/.test(bare)) return null
+  if (bare.includes(',') && !/^[1-9]\d{0,2}(,\d{2,3})*,\d{3}(\.\d*)?$/.test(bare)) return null
   const cleaned = bare.replace(/,/g, '')
   if (!/^\d{1,15}(\.\d{1,2})?$/.test(cleaned)) return null
 

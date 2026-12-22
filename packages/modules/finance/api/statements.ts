@@ -21,7 +21,14 @@ export interface StatementLine {
   balancePaise?: number | null
 }
 
+/** A row of the file that was not imported, by the number the file or sheet gives it. */
+export interface RowProblem {
+  row: number
+  error: string
+}
+
 export interface ParsedStatement {
+  skipped?: RowProblem[]
   format: 'csv' | 'xlsx' | 'mt940' | 'camt053'
   lines: StatementLine[]
   openingPaise?: number | null
@@ -34,11 +41,19 @@ export interface ParsedStatement {
 
 export class StatementError extends Error {}
 
+/** The row's number in the file, kept beside the row because blank rows are dropped. */
+const rowNumbers = new WeakMap<string[], number>()
+
+/** The first few, so the message fits what a screen shows. */
+export const listProblems = (p: RowProblem[]) =>
+  p.slice(0, 5).map((x) => `Row ${x.row}: ${x.error}.`).join(' ') + (p.length > 5 ? ` And ${p.length - 5} more.` : '')
+
 // --- amounts and dates --------------------------------------------------------------
 
 /**
  * An amount as banks write it: "1,23,456.78", "(500.00)", "500.00 Dr",
- * "-500", "1.234,56" from a European bank. Paise, signed; null for an empty cell.
+ * "-500", "500-", "1.234,56" from a European bank. Paise, signed; null for an empty
+ * cell and for one that cannot be read (see `blank`).
  */
 export function bankAmount(raw: unknown): number | null {
   if (raw === null || raw === undefined) return null
@@ -54,16 +69,20 @@ export function bankAmount(raw: unknown): number | null {
     s = s.replace(/\s*(dr|d)\.?$/i, '')
   } else s = s.replace(/\s*(cr|c)\.?$/i, '')
   s = s.replace(/[₹$€£\s]|INR|USD|EUR|GBP/gi, '')
-  if (s.startsWith('-')) {
+  if (s.startsWith('-') || s.endsWith('-')) {
     sign = -sign
-    s = s.slice(1)
+    s = s.startsWith('-') ? s.slice(1) : s.slice(0, -1)
   }
+  if (!/^\+?[\d.]/.test(s)) return null
   // "1.234,56": a comma for the decimal point, as SWIFT and much of Europe write.
   if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(s) || /^\d+,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.')
-  s = s.replace(/,/g, '')
+  // Any other comma is left for parseDecimal to judge: "+12,50" is refused, not read as 1250 (NEW-1598).
   const v = parseDecimal(s, 2)
   return v === null ? null : sign * v
 }
+
+/** A cell that says there is no amount: empty, dashes (Excel writes "₹ -" for zero), nil. */
+const blank = (raw: unknown) => /^([-–—]*|nil|na|n\/a)$/i.test(String(raw ?? '').replace(/[₹$€£\s]|INR|USD|EUR|GBP/gi, ''))
 
 const MONTHS: Record<string, number> = {
   jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
@@ -115,6 +134,7 @@ export function parseCsv(text: string): string[][] {
   let row: string[] = []
   let cell = ''
   let quoted = false
+  let line = 0
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!
     if (quoted) {
@@ -132,13 +152,20 @@ export function parseCsv(text: string): string[][] {
     } else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && text[i + 1] === '\n') i++
       row.push(cell.trim())
-      if (row.some((c) => c !== '')) rows.push(row)
+      line++
+      if (row.some((c) => c !== '')) {
+        rowNumbers.set(row, line)
+        rows.push(row)
+      }
       row = []
       cell = ''
     } else cell += ch
   }
   row.push(cell.trim())
-  if (row.some((c) => c !== '')) rows.push(row)
+  if (row.some((c) => c !== '')) {
+    rowNumbers.set(row, line + 1)
+    rows.push(row)
+  }
   return rows
 }
 
@@ -195,8 +222,12 @@ export function guessMapping(rows: string[][]): { headerAt: number; mapping: Col
   return null
 }
 
-/** Rows read by a mapping into statement lines. Rows that are not transactions (totals, notes) are skipped. */
-export function linesFromGrid(rows: string[][], mapping: ColumnMapping): StatementLine[] {
+/**
+ * Rows read by a mapping into statement lines. Rows that are not transactions
+ * (totals, notes) are passed over; a dated row whose amount cannot be read is
+ * left out whole and named in `skipped`.
+ */
+export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped: RowProblem[] = []): StatementLine[] {
   const norm = (s: string) => s.trim().toLowerCase()
   const headerAt = rows.findIndex((r) => r.some((c) => norm(c) === norm(mapping.date)))
   if (headerAt < 0) throw new StatementError(`no column called "${mapping.date}" in that file`)
@@ -215,9 +246,16 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping): Stateme
   }
   if (at.description < 0) throw new StatementError(`no column called "${mapping.description}" in that file`)
   const out: StatementLine[] = []
-  for (const row of rows.slice(headerAt + 1)) {
+  for (const [i, row] of rows.entries()) {
+    if (i <= headerAt) continue
     const date = bankDate(row[at.date], mapping.dateOrder)
     if (!date) continue
+    const cells = at.amount >= 0 ? ([['amount', at.amount]] as const) : ([['withdrawal', at.withdrawal], ['deposit', at.deposit]] as const)
+    const bad = cells.find(([, c]) => !blank(row[c]) && bankAmount(row[c]) === null)
+    if (bad) {
+      skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `${bad[0]} "${row[bad[1]]}" is not an amount` })
+      continue
+    }
     let out_ = 0
     let in_ = 0
     if (at.amount >= 0) {
@@ -303,6 +341,13 @@ const colIndex = (ref: string) => {
   return n - 1
 }
 
+/** "1180.5000000000002" is how a sheet may store 1180.5. Anything further from two places stays as written. */
+const plainNumber = (v: string) => {
+  const n = Number(v)
+  const two = Math.round(n * 100) / 100
+  return /[.eE]/.test(v) && Math.abs(n - two) <= Math.abs(n) * 1e-14 ? String(two) : v
+}
+
 /** The first sheet of a workbook, as rows of cells. */
 export function xlsxRows(buf: Buffer): string[][] {
   const files = unzip(buf)
@@ -326,11 +371,14 @@ export function xlsxRows(buf: Buffer): string[][] {
       let value = ''
       if (type === 's' && v !== undefined) value = shared[Number(v)] ?? ''
       else if (type === 'inlineStr') value = unescapeXml((/<t[^>]*>([\s\S]*?)<\/t>/.exec(c)?.[1] ?? '').replace(/<[^>]+>/g, ''))
-      else if (v !== undefined) value = unescapeXml(v)
+      else if (v !== undefined) value = type ? unescapeXml(v) : plainNumber(v)
       row[colIndex(ref)] = value.trim()
     }
     for (let i = 0; i < row.length; i++) row[i] ??= ''
-    if (row.some((x) => x !== '')) rows.push(row)
+    if (row.some((x) => x !== '')) {
+      rowNumbers.set(row, Number(/^<row[^>]*?\sr="(\d+)"/.exec(r)?.[1] ?? rows.length + 1))
+      rows.push(row)
+    }
   }
   return rows
 }
@@ -351,10 +399,12 @@ export function parseMt940(text: string): ParsedStatement {
     }
   }
   if (!fields.some(([t]) => t === '61')) throw new StatementError('no statement lines (:61:) in that MT940 file')
+  const swift = (v: string) => parseDecimal(v.replace(',', '.'), 2)
   const balance = (v: string) => {
     const m = /^([CD])(\d{6})([A-Z]{3})([\d,]+)/.exec(v.trim())
     if (!m) return null
-    const amount = bankAmount(m[4]!) ?? 0
+    const amount = swift(m[4]!)
+    if (amount === null) return null
     return { date: bankDate(m[2]!.replace(/^(\d{2})(\d{2})(\d{2})$/, '20$1-$2-$3')), paise: m[1] === 'D' ? -amount : amount }
   }
   const lines: StatementLine[] = []
@@ -370,7 +420,8 @@ export function parseMt940(text: string): ParsedStatement {
     if (!m) throw new StatementError(`a statement line could not be read: ${first}`)
     const [, yymmdd, , mark, , amount, , rest] = m
     const date = bankDate(yymmdd!.replace(/^(\d{2})(\d{2})(\d{2})$/, '20$1-$2-$3'))!
-    const v = bankAmount(amount!) ?? 0
+    const v = swift(amount!)
+    if (v === null) throw new StatementError(`a statement line could not be read: ${first}`)
     // RC and RD are reversals: a reversed credit takes money out.
     const out = mark === 'D' || mark === 'RC'
     const [customerRef, bankRef] = (rest ?? '').split('//')
@@ -397,6 +448,8 @@ const tag = (xml: string, name: string): string | null => {
 const tags = (xml: string, name: string): string[] =>
   xml.match(new RegExp(`<(?:\\w+:)?${name}(?:\\s[^>]*)?>[\\s\\S]*?</(?:\\w+:)?${name}>`, 'g')) ?? []
 
+const camtAmount = (v: string | null) => parseDecimal((v ?? '').replace(/(\.\d\d)0+$/, '$1'), 2)
+
 /** ISO 20022 camt.053: a bank-to-customer statement, entries in <Ntry>, balances in <Bal>. */
 export function parseCamt053(text: string): ParsedStatement {
   const stmt = tag(text, 'Stmt')
@@ -405,14 +458,16 @@ export function parseCamt053(text: string): ParsedStatement {
   let closing: number | null = null
   for (const bal of tags(stmt, 'Bal')) {
     const code = tag(tag(bal, 'Tp') ?? '', 'Cd')
-    const amt = bankAmount(unescapeXml(tag(bal, 'Amt') ?? '')) ?? 0
+    const amt = camtAmount(tag(bal, 'Amt'))
+    if (amt === null) continue
     const signed = tag(bal, 'CdtDbtInd') === 'DBIT' ? -amt : amt
     if (code === 'OPBD' || code === 'PRCD') opening ??= signed
     if (code === 'CLBD') closing = signed
   }
   const lines: StatementLine[] = []
-  for (const e of tags(stmt, 'Ntry')) {
-    const amt = bankAmount(tag(e, 'Amt') ?? '') ?? 0
+  for (const [i, e] of tags(stmt, 'Ntry').entries()) {
+    const amt = camtAmount(tag(e, 'Amt'))
+    if (amt === null) throw new StatementError(`entry ${i + 1}: amount "${tag(e, 'Amt') ?? ''}" is not an amount`)
     const debit = tag(e, 'CdtDbtInd') === 'DBIT'
     const reversal = tag(e, 'RvslInd') === 'true'
     const out = debit !== reversal
@@ -447,11 +502,12 @@ export function parseCamt053(text: string): ParsedStatement {
 /** Read a statement file, working out its format from its contents. */
 export function parseStatement(bytes: Buffer, fileName: string, mapping?: ColumnMapping | null): ParsedStatement {
   let parsed: ParsedStatement
+  const skipped: RowProblem[] = []
   if (bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) {
     const rows = xlsxRows(bytes)
     const m = mapping ?? guessMapping(rows)?.mapping
     if (!m) throw new StatementError('could not find the date, narration and amount columns; set the columns for this bank first')
-    parsed = { format: 'xlsx', lines: linesFromGrid(rows, m), mapping: m }
+    parsed = { format: 'xlsx', lines: linesFromGrid(rows, m, skipped), mapping: m }
   } else if (bytes.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]))) {
     throw new StatementError('that is an old .xls workbook; save it as .xlsx or .csv and import that')
   } else {
@@ -462,10 +518,13 @@ export function parseStatement(bytes: Buffer, fileName: string, mapping?: Column
       const rows = parseCsv(text)
       const m = mapping ?? guessMapping(rows)?.mapping
       if (!m) throw new StatementError('could not find the date, narration and amount columns; set the columns for this bank first')
-      parsed = { format: 'csv', lines: linesFromGrid(rows, m), mapping: m }
+      parsed = { format: 'csv', lines: linesFromGrid(rows, m, skipped), mapping: m }
     }
   }
-  if (parsed.lines.length === 0) throw new StatementError(`no transactions found in ${fileName}`)
+  if (parsed.lines.length === 0) {
+    throw new StatementError(`no transactions found in ${fileName}${skipped.length ? `. ${listProblems(skipped)}` : ''}`)
+  }
+  parsed.skipped = skipped
   const dates = parsed.lines.map((l) => l.txnDate).sort()
   parsed.fromDate = dates[0]
   parsed.toDate = dates[dates.length - 1]

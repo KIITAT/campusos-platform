@@ -48,7 +48,7 @@ export function parseDecimal(input: unknown, places: number): number | null {
   if (typeof input !== 'string') return null
   const bare = input.replace(/[\s₹$€£]/g, '').replace(/^\+/, '')
   // The same rule as @campusos/money, written twice on purpose (D2511).
-  if (bare.includes(',') && !/^-?\d{1,3}(,\d{2,3})*,\d{3}(\.\d*)?$/.test(bare)) return null
+  if (bare.includes(',') && !/^-?[1-9]\d{0,2}(,\d{2,3})*,\d{3}(\.\d*)?$/.test(bare)) return null
   const clean = bare.replace(/,/g, '')
   const m = /^(-?)(\d*)(?:\.(\d*))?$/.exec(clean)
   if (!m || (m[2] === '' && (m[3] ?? '') === '')) return null
@@ -100,6 +100,14 @@ export function rateUnits(rate: string | number): bigint {
     return v
   }
   return BigInt(scaled)
+}
+
+/** A typed rate as the plain decimal that is stored, or a 400. The column is numeric(20,10). */
+export function cleanRate(rate: string): string {
+  const units = rateUnits(rate)
+  const one = TEN ** BigInt(RATE_PLACES)
+  if (units >= one * one) throw new FinanceError(400, 'bad_rate', `not an exchange rate: ${rate}`)
+  return `${units / one}.${String(units % one).padStart(RATE_PLACES, '0')}`
 }
 
 /**

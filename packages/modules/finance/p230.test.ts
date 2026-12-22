@@ -188,7 +188,7 @@ test('an unreadable row is named with its reason and never dropped silently (NEW
     { row: 5, error: 'deposit "+12,50" is not an amount' },
     { row: 7, error: 'withdrawal "12,34,56" is not an amount' },
   ])
-  assert.throws(() => parseStatement(Buffer.from(HEAD + '\n01/10/2026,Bad,,abc,'), 'bad.csv'), /row 2: deposit "abc" is not an amount/)
+  assert.throws(() => parseStatement(Buffer.from(HEAD + '\n01/10/2026,Bad,,abc,'), 'bad.csv'), /Row 2: deposit "abc" is not an amount/)
   const signed = parseStatement(Buffer.from('Date;Description;Amount\n01.12.2026;Gutschrift;+12,50\n02.12.2026;Lastschrift;12,50-'), 'de.csv')
   assert.deepEqual(signed.lines.map((l) => [l.withdrawalPaise, l.depositPaise]), [[1250, 0]])
   assert.deepEqual(signed.skipped, [{ row: 2, error: 'amount "+12,50" is not an amount' }])
@@ -197,10 +197,10 @@ test('an unreadable row is named with its reason and never dropped silently (NEW
 test('a number cell of a spreadsheet keeps its value and its row number', () => {
   const sheet = '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Date</t></is></c><c r="B1" t="inlineStr"><is><t>Description</t></is></c><c r="C1" t="inlineStr"><is><t>Amount</t></is></c></row>'
     + '<row r="4"><c r="A4"><v>46296</v></c><c r="B4" t="inlineStr"><is><t>Float</t></is></c><c r="C4"><v>1180.5000000000002</v></c></row>'
-    + '<row r="9"><c r="A9"><v>46297</v></c><c r="B9" t="inlineStr"><is><t>Odd</t></is></c><c r="C9"><v>1.005</v></c></row></sheetData></worksheet>'
+    + '<row r="9"><c r="A9"><v>46297</v></c><c r="B9" t="inlineStr"><is><t>Odd</t></is></c><c r="C9"><v>1.0055</v></c></row></sheetData></worksheet>'
   const p = parseStatement(zip('xl/worksheets/sheet1.xml', sheet), 'a.xlsx')
   assert.deepEqual(p.lines.map((l) => l.depositPaise), [118050])
-  assert.deepEqual(p.skipped, [{ row: 9, error: 'amount "1.005" is not an amount' }])
+  assert.deepEqual(p.skipped, [{ row: 9, error: 'amount "1.0055" is not an amount' }])
 })
 
 /** One stored file in a zip: all that the workbook reader needs. */

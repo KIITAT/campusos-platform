@@ -77,6 +77,8 @@ export async function createAssetCategory(actor: Actor, input: unknown) {
       const life = number(data.lifeYears)
       const rate = number(data.ratePercent)
       const residual = number(data.residualPercent)
+      // Before the insert: the check would answer 500, and a huge number overflows the column first.
+      if (residual !== null && (residual < 0 || residual > 10000)) throw new FinanceError(400, 'bad_number', 'residual value is from 0 to 100 percent')
       if (data.method === 'slm' && (!life || life <= 0)) throw new FinanceError(400, 'finance_asset_categories_basis', 'straight line needs a life in years')
       if (data.method === 'wdv' && (!rate || rate <= 0)) throw new FinanceError(400, 'finance_asset_categories_basis', 'written down value needs a rate')
       const [row] = await tx

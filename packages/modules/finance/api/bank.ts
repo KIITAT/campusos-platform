@@ -15,7 +15,7 @@ import { FinanceError, named, requireConfigure, requireOperate, requireRead, typ
 import { daysBetween } from './numbers'
 import { postWithin } from './operations'
 import { refuseControlAccounts } from './subledgers'
-import { parseStatement, StatementError, type ColumnMapping } from './statements'
+import { listProblems, parseStatement, StatementError, type ColumnMapping } from './statements'
 
 /**
  * Bank accounts, their statements, and reconciling the two.
@@ -174,6 +174,7 @@ export async function importStatement(actor: Actor, input: unknown) {
         if (e instanceof StatementError) throw new FinanceError(400, 'bad_statement', e.message)
         throw e
       }
+      const skipped = parsed.skipped ?? []
       const [st] = await tx
         .insert(bankStatements)
         .values({
@@ -185,7 +186,8 @@ export async function importStatement(actor: Actor, input: unknown) {
           fromDate: parsed.fromDate ?? null,
           toDate: parsed.toDate ?? null,
           openingPaise: parsed.openingPaise ?? null,
-          closingPaise: parsed.closingPaise ?? (parsed.lines.at(-1)?.balancePaise ?? null),
+          // After a row left out, the last line read may not be the last of the statement.
+          closingPaise: parsed.closingPaise ?? (skipped.length ? null : (parsed.lines.at(-1)?.balancePaise ?? null)),
           lineCount: parsed.lines.length,
           importedBy: actor.id,
         })
@@ -214,7 +216,12 @@ export async function importStatement(actor: Actor, input: unknown) {
         id: st!.id,
         lines: parsed.lines.length,
         matched,
-        notice: `${parsed.lines.length} line(s) imported, ${matched} matched to the books.`,
+        skipped,
+        notice:
+          `${parsed.lines.length} line(s) imported, ${matched} matched to the books.` +
+          (skipped.length
+            ? ` NOT imported: ${skipped.length} row(s). ${listProblems(skipped)} Import only the corrected row(s), or delete this statement and import the corrected file.`
+            : ''),
         next: `/m/finance/bank-account?id=${bank.id}`,
       }
     }),

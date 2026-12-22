@@ -38,7 +38,7 @@ import {
   type Actor,
   type Tx,
 } from './core'
-import { addDays, bpOf, divRound, extend, formatQty, mulDiv, parseDecimal, parseQty, toBase } from './numbers'
+import { cleanRate, addDays, bpOf, divRound, extend, formatQty, mulDiv, parseDecimal, parseQty, toBase } from './numbers'
 import { accountFor, postWithin, reverseWithin } from './operations'
 import { partyWithin, unapplyAdvances } from './parties'
 import { assertApproved, approvalsFor, minorUnitsOf, nextNumber, rateOn } from './setup'
@@ -303,7 +303,7 @@ export async function computeInvoice(
   const postingDate = draft.postingDate ?? (await localToday(tx, institutionId))
   const currency = draft.currency ?? party.currency ?? settings.baseCurrency
   const foreign = currency !== settings.baseCurrency
-  const exchangeRate = foreign ? (draft.exchangeRate ?? (await rateOn(tx, institutionId, currency, postingDate))) : '1'
+  const exchangeRate = foreign ? (draft.exchangeRate ? cleanRate(draft.exchangeRate) : await rateOn(tx, institutionId, currency, postingDate)) : '1'
   const fcMinor = await minorUnitsOf(tx, institutionId, currency)
   const baseMinor = await minorUnitsOf(tx, institutionId, settings.baseCurrency)
   const base = (fc: number) => (foreign ? toBase(fc, exchangeRate, fcMinor, baseMinor) : fc)
