@@ -246,6 +246,7 @@ export const routes: PluginRoute[] = [
   {
     method: 'POST',
     path: '/payments',
+    offline: true,
     handler: async (actor, req) => recordPayment(actor as Actor, await jsonBody(req)),
   },
   {

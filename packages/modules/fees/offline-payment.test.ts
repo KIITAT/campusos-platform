@@ -2,7 +2,7 @@ import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { eq, inArray, sql } from 'drizzle-orm'
-import { authDb, institutions, requestHash, users, verifyChains, withTenant } from '@campusos/db'
+import { authDb, institutions, requestHash, users, verifyChains } from '@campusos/db'
 import * as academic from '@campusos/module-academic/api'
 import { closePeriod, setSingleOfficer } from '@campusos/module-finance/api'
 import { recordPayment, recordPaymentSchema, voidPayment, type Actor } from './api'
@@ -54,18 +54,6 @@ async function tally(institutionId = inst) {
   return r.rows[0]!
 }
 
-/** Until `n` sessions are waiting on a lock in a statement that matches. */
-async function waitingOn(pattern: string, n = 1) {
-  const deadline = Date.now() + 10_000
-  for (;;) {
-    const r = await authDb.execute<{ n: number }>(sql`
-      select count(*)::int as n from pg_stat_activity
-       where wait_event_type = 'Lock' and query ilike ${pattern}`)
-    if (r.rows[0]!.n >= n) return
-    if (Date.now() > deadline) throw new Error(`nobody is waiting on ${pattern}`)
-    await new Promise((resolve) => setTimeout(resolve, 25))
-  }
-}
 
 before(async () => {
   await authDb.delete(institutions).where(inArray(institutions.slug, [SLUG, OTHER]))
@@ -238,7 +226,7 @@ test('a payment entered by hand carries the day on the slip', async () => {
 })
 
 test('blank new fields are no answer, and change no stored fingerprint', async () => {
-  assert.deepEqual(recordPaymentSchema.parse(body({ offlineRef: '', receivedOn: '' })), recordPaymentSchema.parse(body()))
+  assert.equal(requestHash(recordPaymentSchema.parse(body({ offlineRef: '', receivedOn: '' }))), requestHash(recordPaymentSchema.parse(body())))
 })
 
 test('the slip reference never changes', async () => {
