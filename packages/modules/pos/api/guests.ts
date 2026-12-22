@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { ticked } from '@campusos/module-framework'
-import { bump, fail, lockOrder, need, one, run, writeAudit, type Actor, type Tx } from './core'
+import { bump, fail, lockOrder, need, needAt, one, outletHint, run, writeAudit, type Actor, type Tx } from './core'
 
 const version = z.coerce.number().int().min(1)
 const optText = (max: number) => z.preprocess((v) => (v === '' ? undefined : v), z.string().trim().max(max).optional())
@@ -15,9 +15,9 @@ export function normalizePhone(input: string): string | null {
   return /^[6-9][0-9]{9}$/.test(d) ? d : null
 }
 
-export const lookupSchema = z.object({ phone: z.string().trim().min(1).max(20) })
+export const lookupSchema = z.object({ phone: z.string().trim().min(1).max(20), ...outletHint })
 export const attachSchema = z.object({ orderId: z.uuid(), expectedVersion: version, phone: z.string().trim().min(1).max(20), name: optText(60), email: optText(254) }).meta({ id: 'PosAttachGuest' })
-export const consentSchema = z.object({ guestId: z.uuid(), purpose: z.enum(['loyalty', 'marketing']), granted: z.preprocess(ticked, z.boolean()) }).meta({ id: 'PosGuestConsent' })
+export const consentSchema = z.object({ guestId: z.uuid(), purpose: z.enum(['loyalty', 'marketing']), granted: z.preprocess(ticked, z.boolean()), ...outletHint }).meta({ id: 'PosGuestConsent' })
 export const redeemSchema = z.object({ orderId: z.uuid(), expectedVersion: version, points: z.coerce.number().int().min(1).max(1_000_000) }).meta({ id: 'PosRedeem' })
 
 export async function balanceOf(tx: Tx, guestId: string) {
@@ -29,7 +29,7 @@ const GUEST = sql`id, name, phone_norm as phone, loyalty_consent as "loyaltyCons
 
 export async function lookupGuest(actor: Actor, input: unknown) {
   return run(actor, lookupSchema, input, async (tx, d) => {
-    await need(tx, actor, 'cashier')
+    await need(tx, actor, 'cashier', d.outletId)
     const phone = normalizePhone(d.phone)
     if (!phone) fail('bad_phone')
     const g = await one<GuestRow>(tx, sql`select ${GUEST} from pos_guests where phone_norm = ${phone}`)
@@ -40,7 +40,7 @@ export async function lookupGuest(actor: Actor, input: unknown) {
 
 export async function attachGuest(actor: Actor, input: unknown) {
   return run(actor, attachSchema, input, async (tx, d, tenant) => {
-    await need(tx, actor, 'cashier')
+    await needAt(tx, actor, 'cashier', 'pos_orders', d.orderId)
     const phone = normalizePhone(d.phone)
     if (!phone) fail('bad_phone')
     const o = await lockOrder(tx, d.orderId, d.expectedVersion)
@@ -60,7 +60,7 @@ export async function attachGuest(actor: Actor, input: unknown) {
 
 export async function recordConsent(actor: Actor, input: unknown) {
   return run(actor, consentSchema, input, async (tx, d) => {
-    await need(tx, actor, 'cashier')
+    await need(tx, actor, 'cashier', d.outletId)
     const g = await one(tx, sql`select 1 as x from pos_guests where id = ${d.guestId} for update`)
     if (!g) fail('no_such_record')
     if (d.purpose === 'loyalty') await tx.execute(sql`update pos_guests set loyalty_consent = ${d.granted}, loyalty_consent_at = now(), loyalty_consent_by = ${actor.id} where id = ${d.guestId}`)
@@ -72,7 +72,7 @@ export async function recordConsent(actor: Actor, input: unknown) {
 
 export async function requestRedemption(actor: Actor, input: unknown) {
   return run(actor, redeemSchema, input, async (tx, d) => {
-    const { outlet } = await need(tx, actor, 'cashier')
+    const { outlet } = await needAt(tx, actor, 'cashier', 'pos_orders', d.orderId)
     const o = await lockOrder(tx, d.orderId, d.expectedVersion)
     if (o.status !== 'open') fail('bad_state')
     if (!outlet.loyaltyEnabled || !o.guestId) fail('bad_state')

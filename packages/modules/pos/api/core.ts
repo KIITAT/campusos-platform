@@ -52,6 +52,9 @@ export const MESSAGES = {
   period_closed: [409, 'that accounting period is closed'],
   insufficient_points: [409, 'not enough points'],
   bad_phone: [400, 'enter a 10-digit mobile number'],
+  choose_outlet: [409, 'choose an outlet first'],
+  prefix_taken: [409, 'another outlet uses that bill prefix'],
+  code_taken: [409, 'another outlet uses that code'],
 } as const satisfies Record<string, readonly [Code, string]>
 
 export type PosCode = keyof typeof MESSAGES
@@ -85,14 +88,14 @@ export function rejectCardNumber(text: string | undefined) {
 
 export type Cap = 'admin' | 'manager' | 'cashier' | 'office'
 export type Outlet = {
-  id: string; code: string; name: string; address: string | null; fssaiNo: string | null; seriesPrefix: string; taxProfile: string
+  active: boolean; id: string; code: string; name: string; address: string | null; fssaiNo: string | null; seriesPrefix: string; taxProfile: string
   taxTemplateId: string | null; walkinPartyId: string | null; warehouseId: string | null; costCenter: string | null
   cashAccountId: string | null; upiAccountId: string | null; cardAccountId: string | null
   approvalThresholdPaise: number; maxDiscountBp: number; billFooter: string | null
   loyaltyEnabled: boolean; earnPointsPer100Rupees: number; redeemValuePaise: number; minRedeemPoints: number; maxRedeemBp: number; pointsExpiryDays: number | null
 }
 
-const OUTLET_COLUMNS = sql`id, code, name, address, fssai_no as "fssaiNo", series_prefix as "seriesPrefix", tax_profile as "taxProfile",
+const OUTLET_COLUMNS = sql`active, id, code, name, address, fssai_no as "fssaiNo", series_prefix as "seriesPrefix", tax_profile as "taxProfile",
   tax_template_id as "taxTemplateId", walkin_party_id as "walkinPartyId", warehouse_id as "warehouseId", cost_center as "costCenter",
   cash_account_id as "cashAccountId", upi_account_id as "upiAccountId", card_account_id as "cardAccountId",
   approval_threshold_paise::float8 as "approvalThresholdPaise", max_discount_bp as "maxDiscountBp", bill_footer as "billFooter",
@@ -109,45 +112,117 @@ export const tenantOf = (actor: Actor): string => {
   return actor.institutionId!
 }
 
+/** The optional outlet a list or create call names (D2331); calls on a record use the record's own outlet. */
+export const outletHint = { outletId: z.preprocess((v) => (v === '' ? undefined : v), z.uuid().optional()) }
+
 /** Validate, then run in the actor's tenant transaction. A malformed id or body is a 400 from zod, never a database error. */
 export async function run<S extends z.ZodType, R>(actor: Actor, schema: S, input: unknown, fn: (tx: Tx, data: z.infer<S>, tenant: string) => Promise<R>): Promise<R> {
   const tenant = tenantOf(actor)
   if (!hasRole(actor.role, STAFF)) fail('forbidden')
   return withTenant(tenant, async (tx) => {
     // Who you are comes before what you sent: a stranger learns nothing from a validation message.
-    if (!(await capOf(tx, actor))) fail('not_appointed')
+    if (!(await appointedAnywhere(tx, actor))) fail('not_appointed')
     return fn(tx, schema.parse(input), tenant)
   })
 }
 
-export async function outletOf(tx: Tx): Promise<Outlet | null> {
-  return (await one<Outlet>(tx, sql`select ${OUTLET_COLUMNS} from pos_outlets where active limit 1`)) ?? null
+export async function outletById(tx: Tx, id: string): Promise<Outlet | null> {
+  return (await one<Outlet>(tx, sql`select ${OUTLET_COLUMNS} from pos_outlets where id = ${id}`)) ?? null
+}
+
+/** The outlet of a record the call names, else no_such_record. `table` is a literal of this module. */
+export async function outletIdOf(tx: Tx, table: string, id: string): Promise<string> {
+  const r = await one<{ outletId: string }>(tx, sql`select outlet_id as "outletId" from ${sql.raw(table)} where id = ${id}`)
+  return r ? r.outletId : fail('no_such_record')
+}
+
+/** The active outlets the actor may act at: all of them for an administrator or the accounts office, else those they are appointed to. */
+export async function outletsOf(tx: Tx, actor: Actor) {
+  const wide = hasRole(actor.role, ADMIN) || actor.role === 'accounts_staff'
+  return rows<{ id: string; code: string; name: string }>(tx, wide
+    ? sql`select id, code, name from pos_outlets where active order by code`
+    : sql`select o.id, o.code, o.name from pos_outlets o join pos_staff s on s.outlet_id = o.id where o.active and s.user_id = ${actor.id} order by o.code`)
+}
+
+/** D2329: the named outlet, else that of the actor's open session, else the only one they may act at. */
+export async function resolveOutlet(tx: Tx, actor: Actor, hint?: string | null): Promise<Outlet> {
+  if (hint) {
+    const o = await outletById(tx, hint)
+    return o && o.active ? o : fail('no_such_record')
+  }
+  const s = await one<{ outletId: string }>(tx, sql`select outlet_id as "outletId" from pos_sessions where opened_by = ${actor.id} and status in ('open','counting') limit 1`)
+  if (s) return (await outletById(tx, s.outletId))!
+  const all = await outletsOf(tx, actor)
+  if (all.length === 0) return fail('no_outlet')
+  if (all.length > 1) return fail('choose_outlet')
+  return (await outletById(tx, all[0]!.id))!
 }
 
 /** What the actor is at this outlet: an administrator, an appointed manager or cashier, or the accounts office (read only). */
-export async function capOf(tx: Tx, actor: Actor): Promise<Cap | null> {
+export async function capOf(tx: Tx, actor: Actor, outletId: string): Promise<Cap | null> {
   if (hasRole(actor.role, ADMIN)) return 'admin'
   if (!hasRole(actor.role, STAFF)) return null
-  const s = await one<{ capability: 'manager' | 'cashier' }>(tx, sql`select capability from pos_staff where user_id = ${actor.id}`)
+  const s = await one<{ capability: 'manager' | 'cashier' }>(tx, sql`select capability from pos_staff where user_id = ${actor.id} and outlet_id = ${outletId}`)
   if (s) return s.capability
   return actor.role === 'accounts_staff' ? 'office' : null
+}
+
+/** Who may come in at all: an administrator, the accounts office, or anyone appointed at some outlet. */
+export async function appointedAnywhere(tx: Tx, actor: Actor): Promise<boolean> {
+  if (hasRole(actor.role, ADMIN)) return true
+  if (!hasRole(actor.role, STAFF)) return false
+  return actor.role === 'accounts_staff' || !!(await one(tx, sql`select 1 as x from pos_staff where user_id = ${actor.id} limit 1`))
+}
+
+export async function gate(tx: Tx, actor: Actor): Promise<string> {
+  const tenant = tenantOf(actor)
+  if (!(await appointedAnywhere(tx, actor))) fail(hasRole(actor.role, STAFF) ? 'not_appointed' : 'forbidden')
+  return tenant
 }
 
 export type Need = 'cashier' | 'manager' | 'admin' | 'read' | 'any'
 const OK: Record<Need, Cap[]> = { cashier: ['cashier', 'manager', 'admin'], manager: ['manager', 'admin'], admin: ['admin'], read: ['manager', 'admin', 'office'], any: ['cashier', 'manager', 'admin', 'office'] }
 
-export async function need(tx: Tx, actor: Actor, min: Need): Promise<{ tenant: string; cap: Cap; outlet: Outlet }> {
-  const tenant = tenantOf(actor)
-  const cap = await capOf(tx, actor)
-  if (!cap) return fail(hasRole(actor.role, STAFF) ? 'not_appointed' : 'forbidden')
+type Granted = { tenant: string; cap: Cap; outlet: Outlet }
+
+function grant(tenant: string, cap: Cap | null, min: Need, outlet: Outlet): Granted {
+  if (!cap) return fail('not_appointed')
   if (!OK[min].includes(cap)) {
     if (cap === 'office' || min === 'admin') return fail('forbidden')
     if (min === 'manager') return fail('not_manager')
     return fail('forbidden')
   }
-  const outlet = await outletOf(tx)
-  if (!outlet) return fail('no_outlet')
   return { tenant, cap, outlet }
+}
+
+/** For list and create calls: the outlet the caller names or the one that resolves (D2329). */
+export async function need(tx: Tx, actor: Actor, min: Need, hint?: string | null): Promise<Granted> {
+  const tenant = await gate(tx, actor)
+  const outlet = await resolveOutlet(tx, actor, hint)
+  return grant(tenant, await capOf(tx, actor, outlet.id), min, outlet)
+}
+
+/** For a call on a record: the capability at the record's outlet, even a closed one (D2331). */
+export async function needAt(tx: Tx, actor: Actor, min: Need, table: string, id: string): Promise<Granted> {
+  const tenant = await gate(tx, actor)
+  const outlet = (await outletById(tx, await outletIdOf(tx, table, id)))!
+  return grant(tenant, await capOf(tx, actor, outlet.id), min, outlet)
+}
+
+/** A report names one outlet, or `all` for an administrator or the accounts office (D2333). */
+export const scopeHint = { outletId: z.preprocess((v) => (v === '' ? undefined : v), z.union([z.uuid(), z.literal('all')]).optional()) }
+
+export async function resolveScope(tx: Tx, actor: Actor, outletId: string | undefined, min: Need = 'read') {
+  await gate(tx, actor)
+  if (outletId !== 'all') {
+    const { outlet } = await need(tx, actor, min, outletId)
+    return { all: false, outlets: [{ id: outlet.id, code: outlet.code }] }
+  }
+  if (!hasRole(actor.role, ADMIN) && actor.role !== 'accounts_staff') fail('forbidden')
+  // An appointed accounts user holds that capability at the outlet, so only the unappointed ones are 'office' everywhere.
+  const outlets = await rows<{ id: string; code: string }>(tx, sql`select id, code from pos_outlets order by code`)
+  for (const o of outlets) if (!OK[min].includes((await capOf(tx, actor, o.id))!)) fail('forbidden')
+  return { all: true, outlets }
 }
 
 export const isManager = (cap: Cap) => cap === 'manager' || cap === 'admin'

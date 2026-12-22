@@ -2,10 +2,10 @@ import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { withTenant } from '@campusos/db'
 import { fiscalShort } from '@campusos/module-finance/api'
-import { bump, fail, idem, isManager, lockOrder, need, one, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Tx } from './core'
+import { bump, fail, idem, isManager, lockOrder, need, needAt, one, outletHint, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Tx } from './core'
 import { nextCounter, seriesNumber } from './counters'
 import { buildBill, frozenLines, snapshotHash } from './snapshot'
-import { sessionIdOf } from './sessions'
+import { sessionAt, sessionIdOf } from './sessions'
 
 const version = z.coerce.number().int().min(1)
 export const beginSchema = z.object({ orderId: z.uuid(), expectedVersion: version }).meta({ id: 'PosCheckoutBegin' })
@@ -21,8 +21,8 @@ export function validateTenderReference(reference: string) {
 
 export async function beginCheckout(actor: Actor, input: unknown) {
   return run(actor, beginSchema, input, async (tx, d, tenant) => {
-    const { outlet } = await need(tx, actor, 'cashier')
-    const session = await sessionIdOf(tx, actor)
+    const { outlet } = await needAt(tx, actor, 'cashier', 'pos_orders', d.orderId)
+    const session = await sessionAt(tx, actor, outlet.id)
     if (!session) fail('no_session')
     return idem(tx, actor, 'checkout_begin', d, async () => {
       const o = await lockOrder(tx, d.orderId, d.expectedVersion)
@@ -45,7 +45,7 @@ export async function beginCheckout(actor: Actor, input: unknown) {
 
 export async function abandonCheckout(actor: Actor, input: unknown) {
   return run(actor, abandonSchema, input, async (tx, d) => {
-    await need(tx, actor, 'cashier')
+    await needAt(tx, actor, 'cashier', 'pos_checkouts', d.checkoutId)
     rejectCardNumber(d.reason)
     const c = await one<{ orderId: string; status: string }>(tx, sql`select order_id as "orderId", status from pos_checkouts where id = ${d.checkoutId}`)
     if (!c) fail('no_such_record')
@@ -64,7 +64,7 @@ type IssueResult = { id: string; billId: string; number: string; totalPaise: num
 
 export async function issueBill(actor: Actor, input: unknown) {
   const out = await run(actor, issueSchema, input, async (tx, d, tenant) => {
-    const { outlet } = await need(tx, actor, 'cashier')
+    const { outlet } = await needAt(tx, actor, 'cashier', 'pos_orders', d.orderId)
     return idem<IssueResult>(tx, actor, 'bill_issue', d, () => issueWithin(tx, tenant, actor, outlet, d), async (id) => {
       const b = await one<IssueResult>(tx, sql`select b.id, b.id as "billId", b.number, b.total_paise::float8 as "totalPaise",
           coalesce((select sum(change_paise) from pos_tenders t where t.bill_id = b.id), 0)::float8 as "changePaise", p.id as "postingId", p.status as "postingState"
@@ -84,7 +84,7 @@ export async function issueBill(actor: Actor, input: unknown) {
 }
 
 async function issueWithin(tx: Tx, tenant: string, actor: Actor, outlet: Awaited<ReturnType<typeof need>>['outlet'], d: z.infer<typeof issueSchema>): Promise<IssueResult> {
-  const session = await sessionIdOf(tx, actor)
+  const session = await sessionAt(tx, actor, outlet.id)
   const o = await lockOrder(tx, d.orderId, d.expectedVersion)
   const c = await one<{ id: string; orderId: string; orderVersion: number; sessionId: string; status: string; total: number; registerId: string }>(tx,
     sql`select id, order_id as "orderId", order_version as "orderVersion", session_id as "sessionId", status, total_paise::float8 as total, register_id as "registerId" from pos_checkouts where id = ${d.checkoutId} for update`)
@@ -174,18 +174,19 @@ export const listBillsSchema = z.object({
   registerId: z.preprocess((v) => (v === '' ? undefined : v), z.uuid().optional()),
   channel: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['dine_in', 'takeaway', 'delivery']).optional()),
   before: z.preprocess((v) => (v === '' ? undefined : v), z.string().max(80).optional()),
+  ...outletHint,
 })
 
 /** Managers, administrators and the accounts office see all bills; a cashier sees the bills of their own open session. */
 export async function listBills(actor: Actor, input: unknown = {}) {
   return run(actor, listBillsSchema, input ?? {}, async (tx, d) => {
-    const { cap } = await need(tx, actor, 'any')
+    const { cap, outlet } = await need(tx, actor, 'any', d.outletId)
     const own = !(isManager(cap) || cap === 'office') ? ((await sessionIdOf(tx, actor))?.id ?? '00000000-0000-0000-0000-000000000000') : null
     const cursor = d.before ? d.before.split('|') : null
     const page = await rows(tx, sql`select b.id, b.number, b.business_date::text as "businessDate", b.issued_at as "issuedAt", b.channel, b.order_no as "orderNo", b.total_paise::float8 as "totalPaise", r.code as "registerCode",
         p.status as "postingStatus", coalesce((select sum(c.total_paise) from pos_credit_notes c where c.bill_id = b.id), 0)::float8 as "creditedPaise"
       from pos_bills b join pos_registers r on r.id = b.register_id left join pos_postings p on p.source_kind = 'bill' and p.source_id = b.id
-      where (${own}::uuid is null or b.session_id = ${own}::uuid)
+      where b.outlet_id = ${outlet.id} and (${own}::uuid is null or b.session_id = ${own}::uuid)
         and (${d.q ?? null}::text is null or b.number like ${(d.q ?? '') + '%'} or b.order_no::text = ${d.q ?? ''})
         and (${d.from ?? null}::date is null or b.business_date >= ${d.from ?? null}::date) and (${d.to ?? null}::date is null or b.business_date <= ${d.to ?? null}::date)
         and (${d.registerId ?? null}::uuid is null or b.register_id = ${d.registerId ?? null}::uuid) and (${d.channel ?? null}::text is null or b.channel = ${d.channel ?? null})
@@ -202,7 +203,7 @@ export async function getBill(actor: Actor, billId: string) {
   const tenant = tenantOf(actor)
   if (!z.uuid().safeParse(billId).success) fail('no_such_record')
   return withTenant(tenant, async (tx) => {
-    const { cap } = await need(tx, actor, 'any')
+    const { cap } = await needAt(tx, actor, 'any', 'pos_bills', billId)
     const bill = await one<Record<string, unknown>>(tx, sql`select b.id, b.number, b.business_date::text as "businessDate", b.issued_at as "issuedAt", b.channel, b.order_no as "orderNo", b.table_code as "tableCode",
         b.issuer_name as "issuerName", b.issuer_gstin as "issuerGstin", b.issuer_address as "issuerAddress", b.fssai_no as "fssaiNo", b.discount_bp as "discountBp", b.discount_paise::float8 as "discountPaise",
         b.net_paise::float8 as "netPaise", b.tax_paise::float8 as "taxPaise", b.rounding_paise::float8 as "roundingPaise", b.total_paise::float8 as "totalPaise", b.session_id as "sessionId", r.code as "registerCode",

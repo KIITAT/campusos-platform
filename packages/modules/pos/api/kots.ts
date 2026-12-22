@@ -1,19 +1,19 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
-import { bump, fail, lockOrder, need, one, rows, run, writeAudit, type Actor } from './core'
+import { bump, fail, lockOrder, need, needAt, one, outletHint, rows, run, writeAudit, type Actor } from './core'
 import { nextCounter } from './counters'
-import { sessionIdOf } from './sessions'
+import { sessionAt } from './sessions'
 
 const version = z.coerce.number().int().min(1)
 export const sendSchema = z.object({ orderId: z.uuid(), expectedVersion: version }).meta({ id: 'PosSendKots' })
 export const kotStatusSchema = z.object({ kotId: z.uuid(), status: z.enum(['ready', 'served']) }).meta({ id: 'PosKotStatus' })
-const listSchema = z.object({ status: z.enum(['sent', 'ready', 'served']).optional(), sinceMinutes: z.coerce.number().int().min(1).max(1440).default(240) })
+const listSchema = z.object({ status: z.enum(['sent', 'ready', 'served']).optional(), sinceMinutes: z.coerce.number().int().min(1).max(1440).default(240), ...outletHint })
 
 type L = { id: string; stationId: string; name: string; qty: number; detail: string | null }
 
 export async function sendKots(actor: Actor, input: unknown) {
   return run(actor, sendSchema, input, async (tx, d, tenant) => {
-    const { outlet } = await need(tx, actor, 'cashier')
+    const { outlet } = await needAt(tx, actor, 'cashier', 'pos_orders', d.orderId)
     const o = await lockOrder(tx, d.orderId, d.expectedVersion)
     if (o.status !== 'open') fail('bad_state')
     const cols = sql`l.id, l.station_id as "stationId", l.name, l.qty,
@@ -22,7 +22,7 @@ export async function sendKots(actor: Actor, input: unknown) {
     const cancels = await rows<L>(tx, sql`select ${cols} from pos_order_lines l where l.order_id = ${d.orderId} and l.status = 'void' and l.kot_sent and not l.cancel_sent order by l.seq`)
     if (adds.length === 0 && cancels.length === 0) fail('empty_order')
     const ctx = await one<{ tableCode: string | null; registerCode: string | null }>(tx, sql`select (select code from pos_tables where id = ${o.tableId}) as "tableCode",
-      (select r.code from pos_registers r where r.id = (select register_id from pos_sessions where id = coalesce(${(await sessionIdOf(tx, actor))?.id ?? null}::uuid, ${o.openedSessionId}::uuid))) as "registerCode"`)
+      (select r.code from pos_registers r where r.id = (select register_id from pos_sessions where id = coalesce(${(await sessionAt(tx, actor, outlet.id))?.id ?? null}::uuid, ${o.openedSessionId}::uuid))) as "registerCode"`)
     const made: { id: string; kotNo: number; stationCode: string; kind: string }[] = []
     for (const [kind, action, set] of [['new', 'add', adds], ['amend', 'cancel', cancels]] as const) {
       const stations = [...new Set(set.map((l) => l.stationId))]
@@ -47,19 +47,19 @@ export async function sendKots(actor: Actor, input: unknown) {
 
 export async function listKots(actor: Actor, input: unknown = {}) {
   return run(actor, listSchema, input ?? {}, async (tx, d) => {
-    await need(tx, actor, 'cashier')
+    const { outlet } = await need(tx, actor, 'cashier', d.outletId)
     return rows(tx, sql`select k.id, k.kot_no as "kotNo", k.kind, k.status, k.table_code as "tableCode", k.channel, k.order_no as "orderNo", k.register_code as "registerCode", s.code as "stationCode",
         extract(epoch from now() - k.created_at)::int as "ageSeconds",
         (select coalesce(jsonb_agg(jsonb_build_object('action', kl.action, 'qty', kl.qty, 'name', kl.name, 'detail', kl.detail) order by kl.name), '[]'::jsonb) from pos_kot_lines kl where kl.kot_id = k.id) as lines
       from pos_kots k join pos_stations s on s.id = k.station_id
-      where k.created_at > now() - make_interval(mins => ${d.sinceMinutes}) and (${d.status ?? null}::text is null or k.status = ${d.status ?? null})
+      where k.outlet_id = ${outlet.id} and k.created_at > now() - make_interval(mins => ${d.sinceMinutes}) and (${d.status ?? null}::text is null or k.status = ${d.status ?? null})
       order by k.created_at desc, k.kot_no desc limit 200`)
   })
 }
 
 export async function setKotStatus(actor: Actor, input: unknown) {
   return run(actor, kotStatusSchema, input, async (tx, d) => {
-    await need(tx, actor, 'cashier')
+    await needAt(tx, actor, 'cashier', 'pos_kots', d.kotId)
     const k = await one<{ status: string }>(tx, sql`select status from pos_kots where id = ${d.kotId} for update`)
     if (!k) fail('no_such_record')
     const rank: Record<string, number> = { sent: 0, ready: 1, served: 2 }

@@ -9,10 +9,10 @@ import { ADMIN, STAFF, type Role } from '@campusos/module-framework'
 const admin = [
   'GET /menu/history', 'GET /staff', 'POST /outlet/save', 'POST /register/save', 'POST /staff/appoint', 'POST /staff/remove',
   'POST /floor/save', 'POST /table/save', 'POST /station/save', 'POST /item/save', 'POST /variant/save', 'POST /group/save',
-  'POST /modifier/save', 'POST /item/groups', 'POST /combo/save', 'POST /posting/retry-on-date',
+  'POST /modifier/save', 'POST /item/groups', 'POST /combo/save', 'POST /posting/retry-on-date', 'POST /menu/copy',
 ]
 const staff = [
-  'GET /outlet', 'GET /layout', 'GET /menu', 'GET /orders', 'GET /order', 'GET /kots', 'GET /bills', 'GET /bill', 'GET /approvals', 'GET /credits',
+  'GET /outlets', 'GET /outlet', 'GET /layout', 'GET /menu', 'GET /orders', 'GET /order', 'GET /kots', 'GET /bills', 'GET /bill', 'GET /approvals', 'GET /credits',
   'GET /session', 'GET /session/summary', 'GET /rollup', 'GET /postings', 'GET /reports/sales', 'GET /reports/items', 'GET /reports/tenders',
   'GET /reports/tax', 'GET /reports/discounts', 'GET /reports/pending-posting', 'GET /reports/series', 'GET /reports/loyalty',
   'GET /print/kot', 'GET /print/receipt', 'GET /print/estimate', 'GET /guest/lookup', 'GET /guest/export',

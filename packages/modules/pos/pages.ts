@@ -13,17 +13,29 @@ const range = (request: Request) => {
 const options = (rows: { id: string; label: string }[]) => rows.map((r) => ({ value: r.id, label: r.label }))
 const status = (key = 'status') => ({ key, label: 'Status', kind: 'status' as const })
 
+/** Several outlets: the one a page shows, and the choice between them. With one outlet nothing is added. */
+async function at(actor: Parameters<typeof api.listOutlets>[0], request: Request) {
+  const list = await api.listOutlets(actor).catch(() => [])
+  const many = list.length > 1
+  return { many, outletId: when(request).get('outletId') || (many ? list[0]!.id : undefined), outlets: list, outletOptions: options(list.map((o) => ({ id: o.id, label: o.name }))) }
+}
+const picker = (path: string, data: Record<string, unknown>): PluginSection[] =>
+  data.many ? [{ ...form('Show outlet', path, [select('outletId', 'Outlet', 'outletOptions')]), method: 'GET' as const } as PluginSection] : []
+const inOutlet = (data: Record<string, unknown>) => (data.outletId ? [hidden('outletId', String(data.outletId))] : [])
+
 export const pages: PluginPage[] = [
   screen({
     path: '/', title: 'Today', menu: 'Today', roles: [...STAFF],
     load: async (actor, request) => {
-      const rollup = await api.rollup(actor, { date: when(request).get('date') ?? undefined })
-      return { rollup, registers: rollup.registers }
+      const here = await at(actor, request)
+      const rollup = await api.rollup(actor, { date: when(request).get('date') ?? undefined, outletId: here.outletId })
+      return { ...here, rollup, registers: rollup.registers }
     },
     sections: (data) => {
       const r = data.rollup as { date?: string; outlet?: Record<string, number> }
       const out = r.outlet ?? {}
       return [
+        ...picker('/', data),
         { kind: 'shortcuts', items: [{ label: 'Open the till', href: '/m/pos/till', description: 'Take orders and payments' }, { label: 'Register', href: '/m/pos/session', description: 'Open, count and close the drawer' }] },
         { kind: 'figures', title: `Trading day ${r.date ?? ''}`, figures: [{ label: 'Bills', value: String(out.bills ?? 0) }, { label: 'Net of credits (paise)', value: String(out.totalPaise ?? 0) }, { label: 'Credits (paise)', value: String(out.creditsTotalPaise ?? 0) }] },
         table('Registers', 'registers', [{ key: 'code', label: 'Register' }, { key: 'bills', label: 'Bills' }, { key: 'totalPaise', label: 'Net of credits', kind: 'money' }, { key: 'variancePaise', label: 'Cash difference', kind: 'money' }, status('state')]),
@@ -37,52 +49,60 @@ export const pages: PluginPage[] = [
   }),
   screen({
     path: '/setup', title: 'POS setup', menu: 'POS setup', roles: [...ADMIN],
-    load: async (actor) => {
-      const o = await api.getOutlet(actor).catch(() => null)
-      const layout = o ? await api.getLayout(actor) : { floors: [], tables: [], stations: [] }
-      const staff = o ? await api.listStaff(actor) : []
-      return { outlet: o?.outlet ?? null, registers: o?.registers ?? [], floors: layout.floors, tables: layout.tables, stations: layout.stations, staff, floorOptions: options(layout.floors.map((f) => ({ id: f.id as string, label: f.name as string }))) }
+    load: async (actor, request) => {
+      const here = await at(actor, request)
+      const o = await api.getOutlet(actor, { outletId: here.outletId }).catch(() => null)
+      const layout = o ? await api.getLayout(actor, { outletId: here.outletId }) : { floors: [], tables: [], stations: [] }
+      const staff = o ? await api.listStaff(actor, { outletId: here.outletId }) : []
+      return { ...here, outlet: o?.outlet ?? null, registers: o?.registers ?? [], floors: layout.floors, tables: layout.tables, stations: layout.stations, staff, floorOptions: options(layout.floors.map((f) => ({ id: f.id as string, label: f.name as string }))) }
     },
     sections: (data) => {
       const o = data.outlet as Record<string, unknown> | null
       const v = (k: string) => (o?.[k] === null || o?.[k] === undefined ? undefined : String(o[k]))
       const f = (name: string, label: string, kind?: Parameters<typeof field>[2], optional = false) => ({ ...field(name, label, kind, optional), ...(v(name) ? { value: v(name) } : {}) })
+      const extra = inOutlet(data)
       return [
+        ...picker('/setup', data),
+        table('Outlets', 'outlets', [{ key: 'code', label: 'Code' }, { key: 'name', label: 'Name' }]),
         form('Save outlet', '/outlet/save', [
           ...(o ? [hidden('id', String(o.id))] : []), f('name', 'Outlet name'), f('code', 'Code (2 to 8 capitals or digits)'), f('address', 'Address', 'text', true), f('fsaiNo', 'FSSAI number (14 digits)', 'text', true),
           f('seriesPrefix', 'Bill prefix (1 or 2 characters)'), f('taxTemplateId', 'Finance tax template id'), f('warehouseId', 'Finance warehouse id', 'text', true), f('costCenter', 'Cost centre code', 'text', true),
           f('cashAccountId', 'Cash account id', 'text', true), f('upiAccountId', 'UPI account id', 'text', true), f('cardAccountId', 'Card account id', 'text', true),
           f('approvalThresholdPaise', 'Discount approval threshold (paise)', 'number', true), f('maxDiscountBp', 'Largest discount (basis points)', 'number', true), f('billFooter', 'Bill footer', 'text', true),
-          { name: 'loyaltyEnabled', label: 'Loyalty points on', kind: 'checkbox', optional: true }, f('earnPointsPer100Rupees', 'Points per 100 rupees', 'number', true), f('redeemValuePaise', 'Paise per point', 'number', true),
+          f('loyaltyEnabled', 'Loyalty points on', 'checkbox', true), f('earnPointsPer100Rupees', 'Points per 100 rupees', 'number', true), f('redeemValuePaise', 'Paise per point', 'number', true),
           f('minRedeemPoints', 'Smallest redemption (points)', 'number', true), f('maxRedeemBp', 'Largest redemption (basis points of the bill)', 'number', true), f('pointsExpiryDays', 'Points expire after idle days', 'number', true),
         ], ADMIN),
+        ...(o ? [form('Add outlet', '/outlet/save', [field('name', 'Outlet name'), field('code', 'Code (2 to 8 capitals or digits)'), field('seriesPrefix', 'Bill prefix (1 or 2 characters)'), field('taxTemplateId', 'Finance tax template id'), field('address', 'Address', 'text', true), field('fsaiNo', 'FSSAI number (14 digits)', 'text', true)], ADMIN)] : []),
         table('Registers', 'registers', [{ key: 'code', label: 'Code' }, { key: 'name', label: 'Name' }, { key: 'seriesCode', label: 'Series' }, { key: 'active', label: 'Active', kind: 'bool' }]),
-        form('Save register', '/register/save', [hidden('registerId', ''), field('code', 'Code'), field('name', 'Name'), field('seriesCode', 'Series character')], ADMIN),
+        form('Save register', '/register/save', [hidden('registerId', ''), ...extra, field('code', 'Code'), field('name', 'Name'), field('seriesCode', 'Series character')], ADMIN),
         table('Staff', 'staff', [{ key: 'name', label: 'Name' }, { key: 'email', label: 'E-mail' }, { key: 'capability', label: 'Role at the outlet' }]),
-        form('Appoint staff', '/staff/appoint', [field('userId', 'User id'), select('capability', 'Role at the outlet', choice(['cashier', 'manager']))], ADMIN),
-        form('Remove appointment', '/staff/remove', [field('userId', 'User id')], ADMIN),
+        form('Appoint staff', '/staff/appoint', [...extra, field('userId', 'User id'), select('capability', 'Role at the outlet', choice(['cashier', 'manager']))], ADMIN),
+        form('Remove appointment', '/staff/remove', [...extra, field('userId', 'User id')], ADMIN),
         table('Tables', 'tables', [{ key: 'code', label: 'Table' }, { key: 'seats', label: 'Seats' }, { key: 'active', label: 'Active', kind: 'bool' }]),
-        form('Save floor', '/floor/save', [field('name', 'Floor name')], ADMIN),
+        form('Save floor', '/floor/save', [...extra, field('name', 'Floor name')], ADMIN),
         form('Save table', '/table/save', [select('floorId', 'Floor', 'floorOptions'), field('code', 'Table code'), field('seats', 'Seats', 'number', true)], ADMIN),
         table('Stations', 'stations', [{ key: 'code', label: 'Code' }, { key: 'name', label: 'Name' }, { key: 'active', label: 'Active', kind: 'bool' }]),
-        form('Save station', '/station/save', [field('code', 'Code'), field('name', 'Name')], ADMIN),
+        form('Save station', '/station/save', [...extra, field('code', 'Code'), field('name', 'Name')], ADMIN),
       ]
     },
   }),
   screen({
     path: '/menu', title: 'Menu', menu: 'Menu', roles: [...ADMIN],
-    load: async (actor) => {
-      const m = await api.getMenu(actor)
+    load: async (actor, request) => {
+      const here = await at(actor, request)
+      const m = await api.getMenu(actor, { outletId: here.outletId })
       const flat = m.items.flatMap((i) => i.variants.map((v) => ({ ...v, item: i.name })))
-      return { items: m.items, variants: flat, combos: m.combos, groups: m.items.flatMap((i) => i.groups), history: await api.menuHistory(actor, {}),
-        itemOptions: options(m.items.map((i) => ({ id: i.id, label: i.name }))), stationOptions: options((await api.getLayout(actor)).stations.map((s) => ({ id: s.id as string, label: s.name as string }))) }
+      return { ...here, items: m.items, variants: flat, combos: m.combos, groups: m.items.flatMap((i) => i.groups), history: await api.menuHistory(actor, { outletId: here.outletId }),
+        itemOptions: options(m.items.map((i) => ({ id: i.id, label: i.name }))), stationOptions: options((await api.getLayout(actor, { outletId: here.outletId })).stations.map((s) => ({ id: s.id as string, label: s.name as string }))) }
     },
-    sections: () => [
+    sections: (data) => [
+      ...picker('/menu', data),
+      ...(data.many ? [form('Copy a menu into an outlet that has none', '/menu/copy', [select('fromOutletId', 'From', 'outletOptions'), select('toOutletId', 'To', 'outletOptions')], ADMIN)] : []),
       table('Items', 'items', [{ key: 'code', label: 'Code' }, { key: 'name', label: 'Item' }, { key: 'category', label: 'Category' }, { key: 'pricePaise', label: 'Price', kind: 'money' }, { key: 'rev', label: 'Revision' }]),
       form('Save item', '/item/save', [field('code', 'Code'), field('name', 'Name'), field('category', 'Category'), field('pricePaise', 'Price (paise, before tax)', 'number'), select('stationId', 'Station', 'stationOptions'), field('hsnSac', 'HSN or SAC', 'text', true), field('taxTemplateId', 'Tax template id', 'text', true), field('financeItemId', 'Finance item id', 'text', true)], ADMIN),
       table('Variants', 'variants', [{ key: 'item', label: 'Item' }, { key: 'name', label: 'Variant' }, { key: 'pricePaise', label: 'Price', kind: 'money' }]),
       form('Save variant', '/variant/save', [select('itemId', 'Item', 'itemOptions'), field('name', 'Name'), field('pricePaise', 'Price (paise)', 'number')], ADMIN),
-      form('Save modifier group', '/group/save', [field('name', 'Name'), field('minSelect', 'Fewest to choose', 'number', true), field('maxSelect', 'Most to choose', 'number', true)], ADMIN),
+      form('Save modifier group', '/group/save', [...inOutlet(data), field('name', 'Name'), field('minSelect', 'Fewest to choose', 'number', true), field('maxSelect', 'Most to choose', 'number', true)], ADMIN),
       form('Save modifier', '/modifier/save', [field('groupId', 'Group id'), field('name', 'Name'), field('deltaPaise', 'Extra price (paise)', 'number', true)], ADMIN),
       form('Link groups to an item', '/item/groups', [select('itemId', 'Item', 'itemOptions'), field('groupIds', 'Group ids, one per line', 'textarea', true)], ADMIN),
       table('Combos', 'combos', [{ key: 'code', label: 'Code' }, { key: 'name', label: 'Combo' }, { key: 'pricePaise', label: 'Price', kind: 'money' }]),
@@ -91,8 +111,12 @@ export const pages: PluginPage[] = [
   }),
   screen({
     path: '/orders', title: 'Orders and kitchen', menu: 'Orders', roles: [...STAFF],
-    load: async (actor) => ({ orders: await api.listOrders(actor, {}), kots: await api.listKots(actor, {}) }),
-    sections: () => [
+    load: async (actor, request) => {
+      const here = await at(actor, request)
+      return { ...here, orders: await api.listOrders(actor, { outletId: here.outletId }), kots: await api.listKots(actor, { outletId: here.outletId }) }
+    },
+    sections: (data) => [
+      ...picker('/orders', data),
       table('Open orders', 'orders', [{ key: 'orderNo', label: 'Token' }, { key: 'tableCode', label: 'Table' }, { key: 'channel', label: 'Channel' }, { key: 'registerCode', label: 'Opened on' }, { key: 'checkoutRegisterCode', label: 'Paying on' },
         { key: 'lineCount', label: 'Lines' }, { key: 'previewPaise', label: 'Before tax', kind: 'money' }, { ...status(), alertWhen: 'paymentUnknown' }]),
       table('Kitchen tickets', 'kots', [{ key: 'kotNo', label: 'KOT' }, { key: 'stationCode', label: 'Station' }, { key: 'tableCode', label: 'Table' }, { key: 'kind', label: 'Kind' }, status()]),
@@ -103,14 +127,16 @@ export const pages: PluginPage[] = [
     path: '/bills', title: 'Bills', menu: 'Bills', roles: [...STAFF],
     load: async (actor, request) => {
       const p = when(request)
-      const list = await api.listBills(actor, { q: p.get('q') ?? undefined, from: p.get('from') ?? undefined, to: p.get('to') ?? undefined, registerId: p.get('registerId') ?? undefined })
+      const here = await at(actor, request)
+      const list = await api.listBills(actor, { outletId: here.outletId, q: p.get('q') ?? undefined, from: p.get('from') ?? undefined, to: p.get('to') ?? undefined, registerId: p.get('registerId') ?? undefined })
       const id = p.get('billId')
       const detail = id ? await api.getBill(actor, id) : null
-      return { bills: list.items, detail: detail ? { ...detail, billLines: detail.lines } : null, posted: (detail?.bill.postingStatus as string | undefined) === 'posted', billId: id ?? '', tenders: detail?.tenders ?? [], credits: detail?.credits ?? [], lines: detail?.lines ?? [] }
+      return { ...here, bills: list.items, detail: detail ? { ...detail, billLines: detail.lines } : null, posted: (detail?.bill.postingStatus as string | undefined) === 'posted', billId: id ?? '', tenders: detail?.tenders ?? [], credits: detail?.credits ?? [], lines: detail?.lines ?? [] }
     },
     sections: (data) => {
       const id = data.billId as string
       return [
+        ...picker('/bills', data),
         { ...form('Search bills', '/bills', [field('q', 'Bill number starts with', 'text', true), field('from', 'From', 'date', true), field('to', 'To', 'date', true)]), method: 'GET' as const },
         table('Bills', 'bills', [{ key: 'number', label: 'Number', kind: 'code', href: '/m/pos/bills?billId={id}' }, { key: 'businessDate', label: 'Date', kind: 'date' }, { key: 'channel', label: 'Channel' }, { key: 'totalPaise', label: 'Total', kind: 'money' },
           { key: 'registerCode', label: 'Register' }, { key: 'postingStatus', label: 'Books', kind: 'status' }, { key: 'creditedPaise', label: 'Credited', kind: 'money' }]),
@@ -128,13 +154,15 @@ export const pages: PluginPage[] = [
   }),
   screen({
     path: '/session', title: 'Register', menu: 'Register', roles: [...STAFF],
-    load: async (actor) => {
-      const s = await api.getSession(actor, {})
-      const roll = await api.rollup(actor, {}).catch(() => ({ registers: [] as unknown[] }))
-      const reg = await api.getOutlet(actor)
-      return { session: s.session, current: s.session ? [s.session] : [], rollupRows: roll.registers, registerOptions: options(reg.registers.map((r) => ({ id: r.id, label: r.name }))), sessionId: (s.session as { id?: string } | null)?.id ?? '' }
+    load: async (actor, request) => {
+      const here = await at(actor, request)
+      const s = await api.getSession(actor, { outletId: here.outletId })
+      const roll = await api.rollup(actor, { outletId: here.outletId }).catch(() => ({ registers: [] as unknown[] }))
+      const reg = await api.getOutlet(actor, { outletId: here.outletId })
+      return { ...here, session: s.session, current: s.session ? [s.session] : [], rollupRows: roll.registers, registerOptions: options(reg.registers.map((r) => ({ id: r.id, label: r.name }))), sessionId: (s.session as { id?: string } | null)?.id ?? '' }
     },
     sections: (data) => [
+      ...picker('/session', data),
       table('Your register', 'current', [{ key: 'registerCode', label: 'Register' }, { key: 'businessDate', label: 'Trading day', kind: 'date' }, { key: 'openingFloatPaise', label: 'Opening float', kind: 'money' }, status()]),
       form('Open register', '/session/open', [select('registerId', 'Register', 'registerOptions'), field('openingFloatPaise', 'Opening float (paise)', 'number', true)]),
       form('Cash in', '/session/cash', [hidden('sessionId', String(data.sessionId)), hidden('kind', 'pay_in'), field('amountPaise', 'Amount (paise)', 'number'), field('reason', 'Reason')]),
@@ -148,8 +176,12 @@ export const pages: PluginPage[] = [
   }),
   screen({
     path: '/approvals', title: 'Approvals', menu: undefined, roles: [...STAFF],
-    load: async (actor) => ({ approvals: await api.listApprovals(actor, { status: 'pending' }) }),
-    sections: () => [
+    load: async (actor, request) => {
+      const here = await at(actor, request)
+      return { ...here, approvals: await api.listApprovals(actor, { status: 'pending', outletId: here.outletId }) }
+    },
+    sections: (data) => [
+      ...picker('/approvals', data),
       table('Waiting for a manager', 'approvals', [{ key: 'kind', label: 'Kind' }, { key: 'amountPaise', label: 'Amount', kind: 'money' }, { key: 'reason', label: 'Reason' }, { key: 'requestedAt', label: 'Asked', kind: 'when' }, { key: 'id', label: 'Id', kind: 'code' }]),
       form('Approve', '/approval/decide', [field('approvalId', 'Approval id'), hidden('decision', 'approve'), field('note', 'Note', 'text', true)]),
       form('Reject', '/approval/decide', [field('approvalId', 'Approval id'), hidden('decision', 'reject'), field('note', 'Note', 'text', true)]),
@@ -157,8 +189,12 @@ export const pages: PluginPage[] = [
   }),
   screen({
     path: '/postings', title: 'Posting queue', menu: undefined, roles: [...STAFF],
-    load: async (actor) => ({ postings: await api.listPostings(actor, {}) }),
-    sections: () => [
+    load: async (actor, request) => {
+      const here = await at(actor, request)
+      return { ...here, postings: await api.listPostings(actor, { outletId: here.outletId }) }
+    },
+    sections: (data) => [
+      ...picker('/postings', data),
       table('Not yet in the books', 'postings', [{ key: 'number', label: 'Document', kind: 'code' }, { key: 'sourceKind', label: 'Kind' }, status(), { key: 'exceptionCode', label: 'Reason' }, { key: 'attempts', label: 'Tries' }, { key: 'nextTryAt', label: 'Next try', kind: 'when' }, { key: 'id', label: 'Id', kind: 'code' }]),
       form('Retry', '/posting/retry', [field('postingId', 'Posting id')]),
       form('Retry on a date', '/posting/retry-on-date', [field('postingId', 'Posting id'), field('date', 'Post on', 'date'), field('reason', 'Reason (10 to 300 characters)', 'textarea')], ADMIN),
@@ -167,10 +203,12 @@ export const pages: PluginPage[] = [
   screen({
     path: '/reports', title: 'POS reports', menu: 'POS reports', roles: [...STAFF],
     load: async (actor, request) => {
-      const r = range(request)
-      return { ...r, sales: await api.salesReport(actor, r), items: await api.itemsReport(actor, r), tenders: (await api.tendersReport(actor, r)).methods, tax: await api.taxReport(actor, r), series: await api.seriesReport(actor, { registerId: r.registerId }), loyalty: [await api.loyaltyReport(actor, { from: r.from, to: r.to })] }
+      const here = await at(actor, request)
+      const r = { ...range(request), outletId: here.outletId }
+      return { ...here, ...r, sales: await api.salesReport(actor, r), items: await api.itemsReport(actor, r), tenders: (await api.tendersReport(actor, r)).methods, tax: await api.taxReport(actor, r), series: await api.seriesReport(actor, { registerId: r.registerId, outletId: r.outletId }), loyalty: [await api.loyaltyReport(actor, { from: r.from, to: r.to, outletId: r.outletId })] }
     },
-    sections: () => [
+    sections: (data) => [
+      ...picker('/reports', data),
       { ...form('Date range', '/reports', [field('from', 'From', 'date', true), field('to', 'To', 'date', true), field('registerId', 'Register id', 'text', true)]), method: 'GET' as const },
       table('Sales', 'sales', [{ key: 'date', label: 'Date', kind: 'date' }, { key: 'channel', label: 'Channel' }, { key: 'register', label: 'Register' }, { key: 'bills', label: 'Bills' }, { key: 'totalPaise', label: 'Total', kind: 'money' }, { key: 'creditPaise', label: 'Credits', kind: 'money' }, { key: 'netOfCreditsPaise', label: 'Net of credits', kind: 'money' }]),
       table('Items', 'items', [{ key: 'name', label: 'Item' }, { key: 'qtyMilli', label: 'Quantity (thousandths)' }, { key: 'netPaise', label: 'Value', kind: 'money' }]),

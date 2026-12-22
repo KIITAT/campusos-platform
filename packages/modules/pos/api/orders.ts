@@ -1,11 +1,11 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { withTenant } from '@campusos/db'
-import { bump, fail, lockOrder, need, one, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
+import { bump, fail, lockOrder, need, needAt, one, outletHint, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
 import { consumeApproval, discountAmount } from './approvals'
 import { nextCounter } from './counters'
 import { expandCombo, priceLine, type GroupRule, type Picked } from './pricing'
-import { sessionIdOf } from './sessions'
+import { sessionAt } from './sessions'
 
 const optId = z.preprocess((v) => (v === '' ? undefined : v), z.uuid().optional())
 const text = (max: number) => z.preprocess((v) => (v === '' ? undefined : v), z.string().trim().max(max).optional())
@@ -20,6 +20,7 @@ export const openOrderSchema = z.object({
   guestPhone: text(15),
   guestAddress: text(200),
   promisedAt: text(40),
+  ...outletHint,
 }).meta({ id: 'PosOpenOrder' })
 export const addLineSchema = z.object({
   ...base,
@@ -41,12 +42,12 @@ const dupTable = (e: unknown) => (e as { cause?: { code?: string } }).cause?.cod
 
 export async function openOrder(actor: Actor, input: unknown) {
   return run(actor, openOrderSchema, input, async (tx, d, tenant) => {
-    const { outlet } = await need(tx, actor, 'cashier')
-    const session = await sessionIdOf(tx, actor)
+    const { outlet } = await need(tx, actor, 'cashier', d.outletId)
+    const session = await sessionAt(tx, actor, outlet.id)
     if (!session) fail('no_session')
     if (d.channel === 'dine_in') {
       if (!d.tableId) fail('bad_state')
-      if (!(await one(tx, sql`select 1 as x from pos_tables where id = ${d.tableId} and active`))) fail('no_such_record')
+      if (!(await one(tx, sql`select 1 as x from pos_tables where id = ${d.tableId} and outlet_id = ${outlet.id} and active`))) fail('no_such_record')
     } else if (d.tableId) fail('bad_state')
     let promised: string | null = null
     if (d.channel === 'delivery') {
@@ -73,9 +74,9 @@ export async function openOrder(actor: Actor, input: unknown) {
 type ItemRow = { id: string; name: string; pricePaise: number; stationId: string; taxTemplateId: string | null; hsnSac: string; financeItemId: string | null; rev: number }
 type OrderLine = { id: string }
 
-async function freezeItem(tx: Tx, tenant: string, orderId: string, seq: number, actor: Actor, itemId: string, variantId: string | undefined, modifierIds: string[], qty: number, note: string | null, comboGroup: string | null, rateOverride?: number, comboId?: string, nameOverride?: string) {
+async function freezeItem(tx: Tx, tenant: string, outletId: string, orderId: string, seq: number, actor: Actor, itemId: string, variantId: string | undefined, modifierIds: string[], qty: number, note: string | null, comboGroup: string | null, rateOverride?: number, comboId?: string, nameOverride?: string) {
   const item = await one<ItemRow>(tx, sql`select id, name, price_paise::float8 as "pricePaise", station_id as "stationId", tax_template_id as "taxTemplateId", hsn_sac as "hsnSac", finance_item_id as "financeItemId", rev
-    from pos_menu_items where id = ${itemId} and active`)
+    from pos_menu_items where id = ${itemId} and outlet_id = ${outletId} and active`)
   if (!item) return fail('no_such_record')
   const variants = await rows<{ id: string; name: string; pricePaise: number; financeItemId: string | null }>(tx, sql`select id, name, price_paise::float8 as "pricePaise", finance_item_id as "financeItemId" from pos_variants where item_id = ${itemId} and active`)
   const variant = variantId ? variants.find((v) => v.id === variantId) : undefined
@@ -115,7 +116,7 @@ const activeCount = async (tx: Tx, orderId: string) => Number((await one<{ n: nu
 
 export async function addLine(actor: Actor, input: unknown) {
   return run(actor, addLineSchema, input, async (tx, d, tenant) => {
-    const { outlet } = await need(tx, actor, 'cashier')
+    const { outlet } = await needAt(tx, actor, 'cashier', 'pos_orders', d.orderId)
     rejectCardNumber(d.note)
     const o = await lockOrder(tx, d.orderId, d.expectedVersion)
     if (o.status !== 'open') fail('bad_state')
@@ -124,17 +125,17 @@ export async function addLine(actor: Actor, input: unknown) {
     const count = await activeCount(tx, d.orderId)
     const ids: string[] = []
     if (d.comboId) {
-      const c = await one<{ id: string; name: string; pricePaise: number }>(tx, sql`select id, name, price_paise::float8 as "pricePaise" from pos_combos where id = ${d.comboId} and active`)
+      const c = await one<{ id: string; name: string; pricePaise: number }>(tx, sql`select id, name, price_paise::float8 as "pricePaise" from pos_combos where id = ${d.comboId} and outlet_id = ${outlet.id} and active`)
       if (!c) fail('no_such_record')
       const comps = await rows<{ itemId: string; variantId: string | null; qty: number; sharePaise: number; name: string }>(tx, sql`select cc.item_id as "itemId", cc.variant_id as "variantId", cc.qty, cc.share_paise::float8 as "sharePaise", i.name
         from pos_combo_components cc join pos_menu_items i on i.id = cc.item_id where cc.combo_id = ${d.comboId} order by cc.id`)
       const parts = expandCombo({ pricePaise: c!.pricePaise }, comps, d.qty)
       if (count + parts.length > 100) fail('limit_reached')
       const group = crypto.randomUUID()
-      for (const p of parts) ids.push(await freezeItem(tx, tenant, d.orderId, seq++, actor, p.itemId, p.variantId ?? undefined, [], p.qty, d.note ?? null, group, p.unitRatePaise, d.comboId, `${c!.name}: ${p.name}`))
+      for (const p of parts) ids.push(await freezeItem(tx, tenant, outlet.id, d.orderId, seq++, actor, p.itemId, p.variantId ?? undefined, [], p.qty, d.note ?? null, group, p.unitRatePaise, d.comboId, `${c!.name}: ${p.name}`))
     } else {
       if (count >= 100) fail('limit_reached')
-      ids.push(await freezeItem(tx, tenant, d.orderId, seq, actor, d.itemId!, d.variantId, d.modifierIds, d.qty, d.note ?? null, null))
+      ids.push(await freezeItem(tx, tenant, outlet.id, d.orderId, seq, actor, d.itemId!, d.variantId, d.modifierIds, d.qty, d.note ?? null, null))
     }
     await refreshLoyalty(tx, d.orderId, outlet)
     const v = await bump(tx, d.orderId)
@@ -144,7 +145,7 @@ export async function addLine(actor: Actor, input: unknown) {
 
 export async function updateLine(actor: Actor, input: unknown) {
   return run(actor, updateLineSchema, input, async (tx, d) => {
-    const { outlet } = await need(tx, actor, 'cashier')
+    const { outlet } = await needAt(tx, actor, 'cashier', 'pos_orders', d.orderId)
     rejectCardNumber(d.note)
     const o = await lockOrder(tx, d.orderId, d.expectedVersion)
     if (o.status !== 'open') fail('bad_state')
@@ -159,7 +160,7 @@ export async function updateLine(actor: Actor, input: unknown) {
 
 export async function removeLine(actor: Actor, input: unknown) {
   return run(actor, removeLineSchema, input, async (tx, d) => {
-    const { outlet } = await need(tx, actor, 'cashier')
+    const { outlet } = await needAt(tx, actor, 'cashier', 'pos_orders', d.orderId)
     const o = await lockOrder(tx, d.orderId, d.expectedVersion)
     if (o.status !== 'open') fail('bad_state')
     const l = await one<{ kotSent: boolean; status: string }>(tx, sql`select kot_sent as "kotSent", status from pos_order_lines where id = ${d.lineId} and order_id = ${d.orderId} for update`)
@@ -173,7 +174,7 @@ export async function removeLine(actor: Actor, input: unknown) {
 
 async function move(actor: Actor, input: unknown, from: string[], to: string) {
   return run(actor, versionOnly, input, async (tx, d) => {
-    await need(tx, actor, 'cashier')
+    await needAt(tx, actor, 'cashier', 'pos_orders', d.orderId)
     const o = await lockOrder(tx, d.orderId, d.expectedVersion)
     if (!from.includes(o.status)) fail('bad_state')
     await tx.execute(sql`update pos_orders set status = ${to} where id = ${d.orderId}`)
@@ -185,10 +186,10 @@ export const reopenOrder = (actor: Actor, input: unknown) => move(actor, input, 
 
 export async function transferOrder(actor: Actor, input: unknown) {
   return run(actor, transferSchema, input, async (tx, d) => {
-    await need(tx, actor, 'cashier')
+    const { outlet } = await needAt(tx, actor, 'cashier', 'pos_orders', d.orderId)
     const o = await lockOrder(tx, d.orderId, d.expectedVersion)
     if (!['open', 'held'].includes(o.status) || o.channel !== 'dine_in') fail('bad_state')
-    if (!(await one(tx, sql`select 1 as x from pos_tables where id = ${d.tableId} and active`))) fail('no_such_record')
+    if (!(await one(tx, sql`select 1 as x from pos_tables where id = ${d.tableId} and outlet_id = ${outlet.id} and active`))) fail('no_such_record')
     try {
       await tx.transaction((sp) => sp.execute(sql`update pos_orders set table_id = ${d.tableId} where id = ${d.orderId}`))
     } catch (e) {
@@ -201,7 +202,7 @@ export async function transferOrder(actor: Actor, input: unknown) {
 
 export async function cancelOrder(actor: Actor, input: unknown) {
   return run(actor, cancelSchema, input, async (tx, d) => {
-    await need(tx, actor, 'cashier')
+    await needAt(tx, actor, 'cashier', 'pos_orders', d.orderId)
     rejectCardNumber(d.reason)
     const o = await lockOrder(tx, d.orderId, d.expectedVersion)
     if (!['open', 'held'].includes(o.status)) fail('bad_state')
@@ -221,7 +222,7 @@ export async function cancelOrder(actor: Actor, input: unknown) {
 
 export async function applyDiscount(actor: Actor, input: unknown) {
   return run(actor, discountSchema, input, async (tx, d) => {
-    const { outlet } = await need(tx, actor, 'cashier')
+    const { outlet } = await needAt(tx, actor, 'cashier', 'pos_orders', d.orderId)
     const o = await lockOrder(tx, d.orderId, d.expectedVersion)
     if (o.status !== 'open') fail('bad_state')
     if (d.discountBp === 0) {
@@ -244,7 +245,7 @@ export async function applyDiscount(actor: Actor, input: unknown) {
 
 export async function setDelivery(actor: Actor, input: unknown) {
   return run(actor, deliverySchema, input, async (tx, d) => {
-    await need(tx, actor, 'cashier')
+    await needAt(tx, actor, 'cashier', 'pos_orders', d.orderId)
     const o = await lockOrder(tx, d.orderId, d.expectedVersion)
     if (o.channel !== 'delivery') fail('bad_state')
     if (d.state === 'handed_off' && o.status !== 'billed') fail('bad_state')
@@ -260,10 +261,10 @@ export async function setDelivery(actor: Actor, input: unknown) {
   })
 }
 
-const listSchema = z.object({ status: z.enum(['open', 'held', 'paying']).optional(), registerId: optId })
+const listSchema = z.object({ status: z.enum(['open', 'held', 'paying']).optional(), registerId: optId, ...outletHint })
 export async function listOrders(actor: Actor, input: unknown = {}) {
   return run(actor, listSchema, input ?? {}, async (tx, d) => {
-    await need(tx, actor, 'cashier')
+    const { outlet } = await need(tx, actor, 'cashier', d.outletId)
     return rows(tx, sql`select o.id, o.order_no as "orderNo", o.status, o.channel, o.version, t.code as "tableCode", o.discount_bp as "discountBp",
         (select count(*)::int from pos_order_lines l where l.order_id = o.id and l.status = 'active') as "lineCount",
         round((select coalesce(sum(l.qty * l.unit_rate_paise), 0) from pos_order_lines l where l.order_id = o.id and l.status = 'active') * (10000 - o.discount_bp) / 10000.0)::float8 as "previewPaise",
@@ -272,7 +273,7 @@ export async function listOrders(actor: Actor, input: unknown = {}) {
       from pos_orders o left join pos_tables t on t.id = o.table_id
       left join pos_sessions s on s.id = o.opened_session_id left join pos_registers r on r.id = s.register_id
       left join pos_checkouts c on c.order_id = o.id and c.status = 'pending' left join pos_registers cr on cr.id = c.register_id
-      where o.status in ('open','held','paying') and (${d.status ?? null}::text is null or o.status = ${d.status ?? null})
+      where o.outlet_id = ${outlet.id} and o.status in ('open','held','paying') and (${d.status ?? null}::text is null or o.status = ${d.status ?? null})
         and (${d.registerId ?? null}::uuid is null or s.register_id = ${d.registerId ?? null}::uuid)
       order by o.created_at desc limit 200`)
   })
@@ -282,8 +283,7 @@ export async function getOrder(actor: Actor, orderId: string) {
   const tenant = tenantOf(actor)
   if (!z.uuid().safeParse(orderId).success) fail('no_such_record')
   return withTenant(tenant, async (tx) => {
-    const { cap } = await need(tx, actor, 'cashier')
-    void cap
+    await needAt(tx, actor, 'cashier', 'pos_orders', orderId)
     const order = await one<Record<string, unknown>>(tx, sql`select o.id, o.order_no as "orderNo", o.status, o.channel, o.version, o.table_id as "tableId", t.code as "tableCode", o.discount_bp as "discountBp",
         o.discount_kind as "discountKind", o.loyalty_points as "loyaltyPoints", o.business_date::text as "businessDate", o.delivery_state as "deliveryState", o.promised_at as "promisedAt",
         g.name as "guestProfileName", o.guest_id as "guestId", o.guest_name as "guestName"

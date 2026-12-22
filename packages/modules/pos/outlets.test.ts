@@ -75,10 +75,10 @@ test('a cashier of one outlet cannot act on another outlet\'s records', async ()
   await till(o, o.cashierA, o.regA)
   const sent = (await api.sendKots(o.cashierB, { orderId: ord.id, expectedVersion: ord.version })) as { version: number; kots: { id: string }[] }
   const at = { orderId: ord.id, expectedVersion: sent.version }
-  for (const p of [api.addLine(o.cashierA, { ...at, itemId: o.soup }), api.holdOrder(o.cashierA, at), api.sendKots(o.cashierA, at), api.beginCheckout(o.cashierA, at),
-    api.getOrder(o.cashierA, ord.id), api.setKotStatus(o.cashierA, { kotId: sent.kots[0]!.id, status: 'ready' }), api.printKot(o.cashierA, { kotId: sent.kots[0]!.id }),
-    api.printEstimate(o.cashierA, { orderId: ord.id }), api.cancelOrder(o.cashierA, { ...at, reason: 'wrong table' })]) {
-    await assert.rejects(p, is('not_appointed'))
+  for (const p of [() => api.addLine(o.cashierA, { ...at, itemId: o.soup }), () => api.holdOrder(o.cashierA, at), () => api.sendKots(o.cashierA, at), () => api.beginCheckout(o.cashierA, at),
+    () => api.getOrder(o.cashierA, ord.id), () => api.setKotStatus(o.cashierA, { kotId: sent.kots[0]!.id, status: 'ready' }), () => api.printKot(o.cashierA, { kotId: sent.kots[0]!.id }),
+    () => api.printEstimate(o.cashierA, { orderId: ord.id }), () => api.cancelOrder(o.cashierA, { ...at, reason: 'wrong table' })]) {
+    await assert.rejects(p(), is('not_appointed'))
   }
   await assert.rejects(api.openSession(o.cashierA, { registerId: o.creg }), is('not_appointed'))
 })

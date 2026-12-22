@@ -4,7 +4,7 @@ import { withTenant } from '@campusos/db'
 import {
   FinanceError, accountFor, makeReturnWithin, refusal, returnSchema, saveDraftWithin, savePaymentWithin, submitPaymentWithin, submitWithin, paymentSchema,
 } from '@campusos/module-finance/api'
-import { fail, need, one, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
+import { fail, need, needAt, one, outletById, outletHint, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
 import { financeLines } from './snapshot'
 
 /** A test can fail the posting after the invoice is written, to prove nothing is left behind (D1522). */
@@ -92,11 +92,10 @@ async function postRefundWithin(sp: Tx, tenant: string, outlet: Outlet, p: Posti
 
 /** One posting, once: the row lock makes a second caller wait and then see `posted` (D1522). */
 export async function postBill(tx: Tx, tenant: string, postingId: string, opts: { onDate?: string } = {}): Promise<string> {
-  const p = await one<Posting & { override: string | null }>(tx, sql`select id, source_kind as "sourceKind", source_id as "sourceId", status, attempts, post_date_override::text as override, finance_invoice_id as "invoiceId" from pos_postings where id = ${postingId} for update`)
+  const p = await one<Posting & { override: string | null; outletId: string }>(tx, sql`select outlet_id as "outletId", id, source_kind as "sourceKind", source_id as "sourceId", status, attempts, post_date_override::text as override, finance_invoice_id as "invoiceId" from pos_postings where id = ${postingId} for update`)
   if (!p) return fail('no_such_record')
   if (p.status === 'posted') return 'posted'
-  const outlet = (await one<Outlet>(tx, sql`select id, code, name, address, fssai_no as "fssaiNo", series_prefix as "seriesPrefix", tax_profile as "taxProfile", tax_template_id as "taxTemplateId", walkin_party_id as "walkinPartyId", warehouse_id as "warehouseId",
-      cost_center as "costCenter", cash_account_id as "cashAccountId", upi_account_id as "upiAccountId", card_account_id as "cardAccountId" from pos_outlets limit 1`))!
+  const outlet = (await outletById(tx, p.outletId))!
   const businessDate = (await one<{ d: string }>(tx, sql`select (case ${p.sourceKind}
       when 'bill' then (select business_date from pos_bills where id = ${p.sourceId}) when 'credit' then (select business_date from pos_credit_notes where id = ${p.sourceId})
       else (select c.business_date from pos_refunds r join pos_credit_notes c on c.id = r.credit_id where r.id = ${p.sourceId}) end)::text as d`))!.d
@@ -141,7 +140,7 @@ export const redateSchema = z.object({ postingId: z.uuid(), date: z.string().reg
 
 export async function retryPosting(actor: Actor, input: unknown) {
   return run(actor, retrySchema, input, async (tx, d, tenant) => {
-    await need(tx, actor, 'read')
+    await needAt(tx, actor, 'read', 'pos_postings', d.postingId)
     const state = await postBill(tx, tenant, d.postingId)
     await writeAudit(tx, actor, 'pos.posting_retried', 'pos_postings', d.postingId, null, { state })
     return { id: d.postingId, state, notice: state === 'posted' ? 'Posted.' : 'Still waiting; see the exception.' }
@@ -150,7 +149,7 @@ export async function retryPosting(actor: Actor, input: unknown) {
 
 export async function retryOnDate(actor: Actor, input: unknown) {
   return run(actor, redateSchema, input, async (tx, d, tenant) => {
-    await need(tx, actor, 'admin')
+    await needAt(tx, actor, 'admin', 'pos_postings', d.postingId)
     rejectCardNumber(d.reason)
     const today = (await one<{ d: string }>(tx, sql`select (now() at time zone coalesce((select time_zone from finance_settings limit 1), 'Asia/Kolkata'))::date::text as d`))!.d
     if (d.date > today) fail('bad_state')
@@ -161,15 +160,15 @@ export async function retryOnDate(actor: Actor, input: unknown) {
   })
 }
 
-export const listPostingsSchema = z.object({ status: z.enum(['pending', 'exception']).optional() })
+export const listPostingsSchema = z.object({ status: z.enum(['pending', 'exception']).optional(), ...outletHint })
 export async function listPostings(actor: Actor, input: unknown = {}) {
   return run(actor, listPostingsSchema, input ?? {}, async (tx, d) => {
-    await need(tx, actor, 'read')
+    const { outlet } = await need(tx, actor, 'read', d.outletId)
     return rows(tx, sql`select p.id, p.source_kind as "sourceKind", p.status, p.exception_code as "exceptionCode", p.exception_message as "exceptionMessage", p.attempts, p.next_try_at as "nextTryAt",
         extract(epoch from now() - p.created_at)::int as "ageSeconds",
         coalesce(b.number, c.number, rc.number) as number
       from pos_postings p left join pos_bills b on p.source_kind = 'bill' and b.id = p.source_id left join pos_credit_notes c on p.source_kind = 'credit' and c.id = p.source_id
         left join pos_refunds r on p.source_kind = 'refund' and r.id = p.source_id left join pos_credit_notes rc on rc.id = r.credit_id
-      where p.status <> 'posted' and (${d.status ?? null}::text is null or p.status = ${d.status ?? null}) order by p.created_at, p.id limit 200`)
+      where p.outlet_id = ${outlet.id} and p.status <> 'posted' and (${d.status ?? null}::text is null or p.status = ${d.status ?? null}) order by p.created_at, p.id limit 200`)
   })
 }

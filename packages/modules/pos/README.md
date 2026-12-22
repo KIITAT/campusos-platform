@@ -2,8 +2,9 @@
 
 An optional module for a restaurant till (P2-24). It depends on `finance`.
 
-- **People.** No new core role. An administrator appoints a STAFF user as `cashier` or `manager` for the outlet (`pos_staff`). An administrator counts as a manager; a manager counts as a cashier; the accounts office may read reports and the posting queue and retry postings.
-- **Registers.** One outlet, up to eight registers. Each register has its own bill and credit-note series (`PSA-2627-000001`, `PSAC-2627-000001`), its own session and drawer, and closes its own day. A credit uses the bill's series even when another till issues it. `GET /rollup` gives the outlet day.
+- **People.** No new core role. An administrator appoints a STAFF user as `cashier` or `manager` at an outlet (`pos_staff`). An administrator counts as a manager; a manager counts as a cashier; the accounts office may read reports and the posting queue and retry postings.
+- **Several outlets (P2-24c).** Up to 20 active outlets, each with its own registers, staff, floors, stations, menu, bill prefix and walk-in party; guests and points are tenant-wide. A call on a record uses the record's outlet; a list or create call takes `outletId`, else the outlet of the open session, else the only one the person may act at (`choose_outlet` otherwise). `POST /menu/copy` starts a second outlet's menu.
+- **Registers.** Up to eight registers per outlet. Each register has its own bill and credit-note series (`PSA-2627-000001`, `PSAC-2627-000001`), its own session and drawer, and closes its own day. A credit uses the bill's series even when another till issues it. `GET /rollup` gives the outlet day.
 - **Orders.** Dine-in, takeaway and manual delivery. Every order write takes the row lock and the caller's `expectedVersion`; a stale version is `stale_order`. Lines freeze name, price, tax template, HSN or SAC and menu revision when added.
 - **Billing.** `checkout/begin` locks the order; `bill/issue` writes bill, lines, taxes and tenders in one transaction under a per-register counter row, so a number is never skipped. Issued documents are immutable (triggers).
 - **Books.** Each bill posts once to finance as one sales invoice (with the POS number and a snapshot guard) and one receipt per tender, inline and then by the `pos.post-pending` job. A failure is an exception in the queue (`/m/pos/postings`), never a half posting. Credit notes post as a finance return; a refund posts as a payment on the receivable side, submitted by the approving manager.
@@ -14,4 +15,4 @@ Rollback of migration `0000` (only on a database with no POS bills): the comment
 
 The internal `__testHooks.afterInvoice` hook in `api/posting.ts` lets tests pause or fail a posting between the invoice and its receipts.
 
-Not here (deferred, see plan P2-24 section 9): offline authority, ESC/POS, KDS, multi-outlet, recipes, aggregators, tax-inclusive menus, per-line and fixed discounts, cash on delivery, a points liability posting.
+Not here (deferred, see plan P2-24 section 9): offline authority, ESC/POS, KDS, recipes, aggregators, tax-inclusive menus, per-line and fixed discounts, cash on delivery, a points liability posting.

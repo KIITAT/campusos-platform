@@ -13,8 +13,8 @@ const code = (e: unknown) => (e as { code?: string }).code
 const key = (r: { method: string; path: string }) => `${r.method} ${r.path}`
 const bare = (path: string) => `https://cafe.test/api/v1/modules/pos${path}`
 
-test('route-roles list equals the routes and there are 72', () => {
-  assert.equal(specs.length, 72)
+test('route-roles list equals the routes and there are 74', () => {
+  assert.equal(specs.length, 74)
   assert.deepEqual(Object.keys(routeRoles).sort(), specs.map(key).sort())
 })
 

@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
-import { fail, isManager, need, one, rows, run, writeAudit, type Actor, type Tx } from './core'
+import { fail, isManager, needAt, one, rows, run, writeAudit, type Actor, type Tx } from './core'
 import { sessionIdOf } from './sessions'
 
 export const emailSchema = z.object({
@@ -11,7 +11,7 @@ export const emailSchema = z.object({
 /** An optional per-bill request (D1530). The address is cleared 30 days later by the retention hook; the audit trail never holds it. */
 export async function queueReceiptEmail(actor: Actor, input: unknown) {
   return run(actor, emailSchema, input, async (tx, d, tenant) => {
-    const { cap } = await need(tx, actor, 'cashier')
+    const { cap } = await needAt(tx, actor, 'cashier', 'pos_bills', d.billId)
     const b = await one<{ sessionId: string; registerId: string }>(tx, sql`select session_id as "sessionId", register_id as "registerId" from pos_bills where id = ${d.billId}`)
     if (!b) return fail('no_such_record')
     if (!isManager(cap) && (await sessionIdOf(tx, actor))?.id !== b.sessionId) fail('forbidden')

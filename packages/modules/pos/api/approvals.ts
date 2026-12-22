@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
-import { fail, hasAdmin, lineList, isManager, need, one, rejectCardNumber, rows, run, sha256, writeAudit, type Actor, type Tx } from './core'
+import { fail, hasAdmin, lineList, isManager, need, needAt, one, outletHint, rejectCardNumber, rows, run, sha256, writeAudit, type Actor, type Tx } from './core'
 
 const lineSchema = z.object({ billLineId: z.uuid(), qtyMilli: z.coerce.number().int().min(1).max(99_000) })
 export const requestSchema = z.object({
@@ -30,23 +30,21 @@ export async function discountAmount(tx: Tx, orderId: string, discountBp: number
 
 export async function requestApproval(actor: Actor, input: unknown) {
   return run(actor, requestSchema, input, async (tx, d, tenant) => {
-    const { outlet } = await need(tx, actor, 'cashier')
+    const { outlet } = await needAt(tx, actor, 'cashier', d.kind === 'credit' ? 'pos_bills' : 'pos_orders', d.targetId)
     rejectCardNumber(d.reason)
     let amount = 0
     if (d.kind === 'discount') {
       if (!d.discountBp || d.discountBp > outlet.maxDiscountBp) fail('bad_state')
-      if (!(await one(tx, sql`select 1 as x from pos_orders where id = ${d.targetId}`))) fail('no_such_record')
       amount = await discountAmount(tx, d.targetId, d.discountBp!)
       if (outlet.approvalThresholdPaise > 0 && amount <= outlet.approvalThresholdPaise) return { approvalId: null, needed: false }
     } else if (d.kind === 'credit') {
       if (!d.lines?.length) fail('bad_state')
-      if (!(await one(tx, sql`select 1 as x from pos_bills where id = ${d.targetId}`))) fail('no_such_record')
       for (const l of d.lines!) {
         const bl = await one<{ q: number; t: number }>(tx, sql`select qty_milli as q, taxable_paise::float8 as t from pos_bill_lines where id = ${l.billLineId} and bill_id = ${d.targetId}`)
         if (!bl) fail('no_such_record')
         amount += Math.round((Number(bl!.t) * l.qtyMilli) / bl!.q)
       }
-    } else if (!(await one(tx, sql`select 1 as x from pos_orders where id = ${d.targetId}`))) fail('no_such_record')
+    }
     const b: Binding = { kind: d.kind, targetId: d.targetId, discountBp: d.discountBp ?? null, lines: d.lines ?? null }
     const made = await one<{ id: string }>(tx, sql`insert into pos_approvals (institution_id, outlet_id, kind, target_id, binding, binding_hash, amount_paise, reason, requested_by)
       values (${tenant}, ${outlet.id}, ${d.kind}, ${d.targetId}, ${JSON.stringify(bindingOf(b))}::jsonb, ${bindingHash(b)}, ${amount}, ${d.reason}, ${actor.id}) returning id`)
@@ -57,7 +55,7 @@ export async function requestApproval(actor: Actor, input: unknown) {
 
 export async function decideApproval(actor: Actor, input: unknown) {
   return run(actor, decideSchema, input, async (tx, d) => {
-    await need(tx, actor, 'manager')
+    await needAt(tx, actor, 'manager', 'pos_approvals', d.approvalId)
     rejectCardNumber(d.note)
     const a = await one<{ status: string; requestedBy: string }>(tx, sql`select status, requested_by as "requestedBy" from pos_approvals where id = ${d.approvalId} for update`)
     if (!a) fail('no_such_record')
@@ -71,25 +69,25 @@ export async function decideApproval(actor: Actor, input: unknown) {
 
 /** Single use, 24 hours, bound to what it was asked for, decided by someone who is still a manager (D1517). */
 export async function consumeApproval(tx: Tx, actor: Actor, approvalId: string, expected: Binding, discountPaise?: number) {
-  const a = await one<{ status: string; kind: string; targetId: string; hash: string; decidedBy: string | null; fresh: boolean; amount: number }>(tx,
-    sql`select status, kind, target_id as "targetId", binding_hash as hash, decided_by as "decidedBy", (requested_at > now() - interval '24 hours') as fresh, amount_paise::float8 as amount
+  const a = await one<{ outletId: string; status: string; kind: string; targetId: string; hash: string; decidedBy: string | null; fresh: boolean; amount: number }>(tx,
+    sql`select outlet_id as "outletId", status, kind, target_id as "targetId", binding_hash as hash, decided_by as "decidedBy", (requested_at > now() - interval '24 hours') as fresh, amount_paise::float8 as amount
       from pos_approvals where id = ${approvalId} for update`)
   if (!a) return fail('approval_expired')
   if (a.status !== 'approved' || !a.fresh || a.kind !== expected.kind || a.targetId !== expected.targetId || a.hash !== bindingHash(expected)) return fail('approval_expired')
   if (discountPaise !== undefined && discountPaise > a.amount) return fail('approval_expired')
-  const by = await one<{ role: string; capability: string | null }>(tx, sql`select u.role, (select capability from pos_staff s where s.user_id = u.id) as capability from users u where u.id = ${a.decidedBy}`)
+  const by = await one<{ role: string; capability: string | null }>(tx, sql`select u.role, (select capability from pos_staff s where s.user_id = u.id and s.outlet_id = ${a.outletId}) as capability from users u where u.id = ${a.decidedBy}`)
   if (!by || !(hasAdmin(by.role) || by.capability === 'manager')) return fail('approval_expired')
   if (expected.kind === 'credit' && a.decidedBy === actor.id) return fail('same_person')
   await tx.execute(sql`update pos_approvals set status = 'used', used_at = now() where id = ${approvalId}`)
   return { decidedBy: a.decidedBy! }
 }
 
-export const listSchema = z.object({ status: z.enum(['pending', 'approved', 'rejected', 'used']).optional() })
+export const listSchema = z.object({ status: z.enum(['pending', 'approved', 'rejected', 'used']).optional(), ...outletHint })
 export async function listApprovals(actor: Actor, input: unknown = {}) {
   return run(actor, listSchema, input ?? {}, async (tx, d) => {
-    const { cap } = await need(tx, actor, 'cashier')
+    const { cap, outlet } = await need(tx, actor, 'cashier', d.outletId)
     return rows<{ id: string; kind: string; targetId: string; amountPaise: number; reason: string; status: string; requestedBy: string; requestedAt: string }>(tx,
       sql`select id, kind, target_id as "targetId", amount_paise::float8 as "amountPaise", reason, status, requested_by as "requestedBy", requested_at as "requestedAt" from pos_approvals
-        where (${d.status ?? null}::text is null or status = ${d.status ?? null}) and (${isManager(cap)} or requested_by = ${actor.id}) order by requested_at desc limit 100`)
+        where outlet_id = ${outlet.id} and (${d.status ?? null}::text is null or status = ${d.status ?? null}) and (${isManager(cap)} or requested_by = ${actor.id}) order by requested_at desc limit 100`)
   })
 }

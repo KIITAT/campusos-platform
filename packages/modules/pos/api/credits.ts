@@ -1,12 +1,12 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { computeInvoice, fiscalShort, localToday } from '@campusos/module-finance/api'
-import { fail, idem, lineList, isManager, need, one, rejectCardNumber, rows, run, sha256, writeAudit, type Actor, type Outlet, type Tx } from './core'
+import { fail, idem, lineList, isManager, need, needAt, one, outletHint, rejectCardNumber, rows, run, sha256, writeAudit, type Actor, type Outlet, type Tx } from './core'
 import { consumeApproval } from './approvals'
 import { validateTenderReference } from './billing'
 import { nextCounter, seriesNumber } from './counters'
 import { financeLines } from './snapshot'
-import { sessionIdOf } from './sessions'
+import { sessionAt, sessionIdOf } from './sessions'
 import { postNow } from './posting'
 
 export const creditSchema = z.object({
@@ -23,7 +23,7 @@ type Out = { id: string; creditId: string; number: string; totalPaise: number; r
 
 export async function createCredit(actor: Actor, input: unknown) {
   const out = await run(actor, creditSchema, input, async (tx, d, tenant) => {
-    const { outlet } = await need(tx, actor, 'cashier')
+    const { outlet } = await needAt(tx, actor, 'cashier', 'pos_bills', d.billId)
     rejectCardNumber(d.reason)
     return idem<Out>(tx, actor, 'credit_create', d, () => creditWithin(tx, tenant, actor, outlet, d), async (id) =>
       (await one<Out>(tx, sql`select c.id, c.id as "creditId", c.number, c.total_paise::float8 as "totalPaise", r.id as "refundId", p.id as "creditPostingId",
@@ -48,7 +48,7 @@ async function creditWithin(tx: Tx, tenant: string, actor: Actor, outlet: Outlet
   await consumeApproval(tx, actor, d.approvalId, { kind: 'credit', targetId: d.billId, lines: d.lines })
   const methods = (await rows<{ method: string }>(tx, sql`select distinct method from pos_tenders where bill_id = ${d.billId}`)).map((r) => r.method)
   if (!methods.includes(d.refundMethod)) return fail('refund_method')
-  const session = await sessionIdOf(tx, actor)
+  const session = await sessionAt(tx, actor, outlet.id)
   if (d.refundMethod === 'cash' && !session) return fail('no_session')
   const date = session?.businessDate ?? (await localToday(tx, tenant))
 
@@ -59,9 +59,8 @@ async function creditWithin(tx: Tx, tenant: string, actor: Actor, outlet: Outlet
     if (!f) return fail('no_such_record') as never
     return { f, qtyMilli: l.qtyMilli }
   })
-  const settingsParty = (await one<{ id: string | null }>(tx, sql`select walkin_party_id as id from pos_outlets limit 1`))!.id!
   const calc = await computeInvoice(tx, tenant, {
-    kind: 'sales', isReturn: true, returnAgainst: posting.invoiceId, partyId: settingsParty, postingDate: date,
+    kind: 'sales', isReturn: true, returnAgainst: posting.invoiceId, partyId: outlet.walkinPartyId!, postingDate: date,
     updateStock: outlet.warehouseId !== null, warehouseId: outlet.warehouseId,
     lines: financeLines(wanted.map((w) => ({ seq: Number(w.f.seq), name: w.f.name, detail: w.f.detail, hsnSac: w.f.hsnSac, qtyMilli: w.qtyMilli, ratePaise: Number(w.f.ratePaise), discountBp: Number(w.f.discountBp), taxTemplateId: w.f.taxTemplateId, financeItemId: w.f.financeItemId })), outlet),
   })
@@ -117,7 +116,7 @@ async function creditWithin(tx: Tx, tenant: string, actor: Actor, outlet: Outlet
 
 export async function settleRefund(actor: Actor, input: unknown) {
   const out = await run(actor, settleSchema, input, async (tx, d, tenant) => {
-    const { outlet } = await need(tx, actor, 'manager')
+    const { outlet } = await needAt(tx, actor, 'manager', 'pos_refunds', d.refundId)
     validateTenderReference(d.reference)
     const r = await one<{ status: string; approver: string }>(tx, sql`select r.status, a.decided_by as approver
       from pos_refunds r join pos_credit_notes c on c.id = r.credit_id join pos_approvals a on a.id = c.approval_id
@@ -134,13 +133,13 @@ export async function settleRefund(actor: Actor, input: unknown) {
   return out
 }
 
-export const listCreditsSchema = z.object({ billId: z.preprocess((v) => (v === '' ? undefined : v), z.uuid().optional()) })
+export const listCreditsSchema = z.object({ billId: z.preprocess((v) => (v === '' ? undefined : v), z.uuid().optional()), ...outletHint })
 export async function listCredits(actor: Actor, input: unknown = {}) {
   return run(actor, listCreditsSchema, input ?? {}, async (tx, d) => {
-    const { cap } = await need(tx, actor, 'any')
+    const { cap, outlet } = await need(tx, actor, 'any', d.outletId)
     const own = !(isManager(cap) || cap === 'office') ? ((await sessionIdOf(tx, actor))?.id ?? '00000000-0000-0000-0000-000000000000') : null
     return rows(tx, sql`select c.id, c.number, c.bill_id as "billId", c.total_paise::float8 as "totalPaise", c.reason, c.issued_at as "issuedAt", r.status as "refundStatus", r.method as "refundMethod", r.id as "refundId", p.status as "postingStatus"
       from pos_credit_notes c join pos_bills b on b.id = c.bill_id left join pos_refunds r on r.credit_id = c.id left join pos_postings p on p.source_kind = 'credit' and p.source_id = c.id
-      where (${own}::uuid is null or b.session_id = ${own}::uuid) and (${d.billId ?? null}::uuid is null or c.bill_id = ${d.billId ?? null}::uuid) order by c.issued_at desc limit 100`)
+      where c.outlet_id = ${outlet.id} and (${own}::uuid is null or b.session_id = ${own}::uuid) and (${d.billId ?? null}::uuid is null or c.bill_id = ${d.billId ?? null}::uuid) order by c.issued_at desc limit 100`)
   })
 }

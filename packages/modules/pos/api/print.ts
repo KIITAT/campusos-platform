@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
-import { fail, isManager, need, one, rows, run, writeAudit, type Actor, type Tx } from './core'
+import { fail, isManager, needAt, one, rows, run, writeAudit, type Actor, type Tx } from './core'
 import { buildBill, frozenLines } from './snapshot'
 import { sessionIdOf } from './sessions'
 
@@ -26,7 +26,7 @@ const last4 = (r: string | null) => (r ? r.slice(-4) : null)
 
 export async function printReceipt(actor: Actor, input: unknown) {
   return run(actor, billIdSchema, input, async (tx, d, tenant) => {
-    const { cap, outlet } = await need(tx, actor, 'cashier')
+    const { cap, outlet } = await needAt(tx, actor, 'cashier', 'pos_bills', d.billId)
     const b = await one<Record<string, unknown>>(tx, sql`select b.id, b.number, b.issued_at as "issuedAt", b.channel, b.order_no as "orderNo", b.table_code as "tableCode", b.session_id as "sessionId", b.issuer_name as "issuerName",
         b.issuer_gstin as gstin, b.issuer_address as address, b.fssai_no as fssai, b.issuer_state_code as "stateCode", b.discount_paise::float8 as "discountPaise", b.rounding_paise::float8 as "roundingPaise",
         b.total_paise::float8 as "totalPaise", b.bill_footer as footer from pos_bills b where b.id = ${d.billId}`)
@@ -53,7 +53,7 @@ export async function printReceipt(actor: Actor, input: unknown) {
 
 export async function printKot(actor: Actor, input: unknown) {
   return run(actor, kotIdSchema, input, async (tx, d, tenant) => {
-    await need(tx, actor, 'cashier')
+    await needAt(tx, actor, 'cashier', 'pos_kots', d.kotId)
     const k = await one<Record<string, unknown>>(tx, sql`select k.id, k.kot_no as "kotNo", k.kind, k.table_code as "tableCode", k.channel, k.order_no as "orderNo", k.register_code as "registerCode", s.code as "stationCode", k.created_at as "createdAt"
       from pos_kots k join pos_stations s on s.id = k.station_id where k.id = ${d.kotId}`)
     if (!k) return fail('no_such_record')
@@ -65,7 +65,7 @@ export async function printKot(actor: Actor, input: unknown) {
 
 export async function printEstimate(actor: Actor, input: unknown) {
   return run(actor, orderIdSchema, input, async (tx, d, tenant) => {
-    const { cap, outlet } = await need(tx, actor, 'cashier')
+    const { cap, outlet } = await needAt(tx, actor, 'cashier', 'pos_orders', d.orderId)
     const o = await one<{ id: string; orderNo: number; channel: string; tableCode: string | null; discountBp: number; sessionId: string | null; businessDate: string }>(tx, sql`select o.id, o.order_no as "orderNo", o.channel, t.code as "tableCode", o.discount_bp as "discountBp", o.opened_session_id as "sessionId", o.business_date::text as "businessDate"
       from pos_orders o left join pos_tables t on t.id = o.table_id where o.id = ${d.orderId}`)
     if (!o) return fail('no_such_record')

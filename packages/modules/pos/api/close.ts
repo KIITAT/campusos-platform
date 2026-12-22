@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
-import { fail, isManager, need, one, rejectCardNumber, rows, run, writeAudit, type Actor, type Tx } from './core'
+import { fail, isManager, needAt, one, resolveScope, scopeHint, rejectCardNumber, rows, run, writeAudit, type Actor, type Tx } from './core'
 import { expectedCash } from './sessions'
 
 export const countSchema = z.object({ sessionId: z.uuid(), countedCashPaise: z.coerce.number().int().min(0).max(1_000_000_000) }).meta({ id: 'PosSessionCount' })
@@ -29,7 +29,7 @@ export async function warningsOf(tx: Tx, sessionId: string) {
 
 export async function countSession(actor: Actor, input: unknown) {
   return run(actor, countSchema, input, async (tx, d) => {
-    const { cap } = await need(tx, actor, 'cashier')
+    const { cap } = await needAt(tx, actor, 'cashier', 'pos_sessions', d.sessionId)
     const s = await session(tx, d.sessionId)
     if (s.openedBy !== actor.id && !isManager(cap)) fail('forbidden')
     if (s.status !== 'open') fail('bad_state')
@@ -44,7 +44,7 @@ export async function countSession(actor: Actor, input: unknown) {
 
 export async function closeSession(actor: Actor, input: unknown) {
   return run(actor, closeSchema, input, async (tx, d) => {
-    const { cap } = await need(tx, actor, 'cashier')
+    const { cap } = await needAt(tx, actor, 'cashier', 'pos_sessions', d.sessionId)
     const s = await session(tx, d.sessionId)
     if (s.status !== 'counting') fail('count_first')
     if (await pendingCheckout(tx, d.sessionId)) fail('checkout_pending')
@@ -68,7 +68,7 @@ export async function closeSession(actor: Actor, input: unknown) {
 export const summarySchema = z.object({ sessionId: z.uuid() })
 export async function sessionSummary(actor: Actor, input: unknown) {
   return run(actor, summarySchema, input, async (tx, d) => {
-    const { cap } = await need(tx, actor, 'any')
+    const { cap } = await needAt(tx, actor, 'any', 'pos_sessions', d.sessionId)
     const s = await one<Record<string, unknown>>(tx, sql`select s.id, s.status, s.opened_by as "openedBy", s.business_date::text as "businessDate", r.code as "registerCode", s.opening_float_paise::float8 as "openingFloatPaise",
         s.counted_cash_paise::float8 as "countedCashPaise", s.expected_cash_paise::float8 as "expectedCashPaise", s.variance_paise::float8 as "variancePaise", s.close_warnings as "closeWarnings"
       from pos_sessions s join pos_registers r on r.id = s.register_id where s.id = ${d.sessionId}`)
@@ -83,12 +83,15 @@ export async function sessionSummary(actor: Actor, input: unknown) {
   })
 }
 
-export const rollupSchema = z.object({ date: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()) })
+export const rollupSchema = z.object({ date: z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()), ...scopeHint })
 export async function rollup(actor: Actor, input: unknown = {}) {
   return run(actor, rollupSchema, input ?? {}, async (tx, d) => {
-    await need(tx, actor, 'read')
+    const { outlets, all } = await resolveScope(tx, actor, d.outletId)
     const date = d.date ?? (await one<{ d: string }>(tx, sql`select (now() at time zone coalesce((select time_zone from finance_settings limit 1), 'Asia/Kolkata'))::date::text as d`))!.d
-    const regs = await rows<{ registerId: string; code: string; name: string }>(tx, sql`select id as "registerId", code, name from pos_registers order by code`)
+    const regs: { registerId: string; code: string; name: string; outlet?: string }[] = []
+    for (const o of outlets) {
+      for (const r of await rows<{ registerId: string; code: string; name: string }>(tx, sql`select id as "registerId", code, name from pos_registers where outlet_id = ${o.id} order by code`)) regs.push(all ? { ...r, outlet: o.code } : r)
+    }
     const out: Record<string, unknown>[] = []
     for (const r of regs) {
       const x = await one<Record<string, number | string | null>>(tx, sql`select
@@ -114,7 +117,7 @@ export async function rollup(actor: Actor, input: unknown = {}) {
 
 export async function matchTender(actor: Actor, input: unknown) {
   return run(actor, matchSchema, input, async (tx, d) => {
-    await need(tx, actor, 'manager')
+    await needAt(tx, actor, 'manager', 'pos_tenders', d.tenderId)
     rejectCardNumber(d.note)
     const t = await one<{ method: string }>(tx, sql`select method from pos_tenders where id = ${d.tenderId} for update`)
     if (!t) fail('no_such_record')
