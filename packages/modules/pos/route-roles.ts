@@ -17,7 +17,7 @@ const staff = [
   'GET /reports/tax', 'GET /reports/discounts', 'GET /reports/pending-posting', 'GET /reports/series', 'GET /reports/loyalty',
   'GET /print/kot', 'GET /print/receipt', 'GET /print/estimate', 'GET /guest/lookup', 'GET /guest/export',
   'POST /order/open', 'POST /order/line/add', 'POST /order/line/update', 'POST /order/line/remove', 'POST /order/hold', 'POST /order/reopen',
-  'POST /order/transfer', 'POST /order/cancel', 'POST /order/discount', 'POST /order/delivery', 'POST /order/guest', 'POST /order/loyalty',
+  'POST /order/transfer', 'POST /order/cancel', 'POST /order/discount', 'POST /order/line/discount', 'POST /order/customer', 'POST /order/delivery', 'POST /order/guest', 'POST /order/loyalty',
   'POST /guest/consent', 'POST /guest/erase', 'POST /kot/send', 'POST /kot/status', 'POST /checkout/begin', 'POST /checkout/abandon',
   'POST /bill/issue', 'POST /approval/request', 'POST /approval/decide', 'POST /credit/create', 'POST /refund/settle', 'POST /session/open',
   'POST /session/cash', 'POST /session/count', 'POST /session/close', 'POST /tender/match', 'POST /posting/retry',

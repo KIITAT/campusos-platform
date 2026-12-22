@@ -45,6 +45,8 @@ export const specs: RouteSpec[] = [
   listed('/print/estimate', 'Print data for an order estimate (not a tax invoice)', api.printEstimate, 'orderId'),
   listed('/guest/lookup', 'Find a guest by phone', api.lookupGuest, 'phone', 'outletId'),
   listed('/guest/export', 'Export one guest\'s data', api.exportGuest, 'id', 'outletId'),
+  post('/order/line/discount', 'Discount one line of an order', api.lineDiscountSchema, api.discountLine),
+  post('/order/customer', 'Name the business the bill is for', api.customerSchema, api.setCustomer),
   post('/outlet/save', 'Create or update an outlet', api.outletSchema, api.saveOutlet),
   post('/menu/copy', 'Copy one outlet\'s menu into another that has none', api.copyMenuSchema, api.copyMenu),
   post('/register/save', 'Create or update a register', api.registerSchema, api.saveRegister),

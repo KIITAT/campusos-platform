@@ -1,6 +1,6 @@
 {
   "name": "@campusos/module-pos",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -21,6 +21,7 @@
   "dependencies": {
     "@campusos/db": "workspace:*",
     "@campusos/module-finance": "workspace:*",
+    "@campusos/money": "workspace:*",
     "@campusos/module-framework": "workspace:*",
     "drizzle-orm": "^0.45.2",
     "zod": "^4.4.3"

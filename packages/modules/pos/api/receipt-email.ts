@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { fail, isManager, needAt, one, rows, run, writeAudit, type Actor, type Tx } from './core'
 import { sessionIdOf } from './sessions'
+import { receiptLines } from './print'
 
 export const emailSchema = z.object({
   billId: z.uuid(),
@@ -31,12 +32,12 @@ export async function receiptEmailBody(tx: Tx, tenant: string, requestId: string
   void tenant
   const r = await one<{ address: string | null; billId: string }>(tx, sql`select address, bill_id as "billId" from pos_receipt_emails where id = ${requestId}`)
   if (!r || !r.address) return fail('no_such_record')
-  const b = (await one<{ number: string; total: number; name: string; date: string; footer: string | null }>(tx, sql`select number, total_paise::float8 as total, issuer_name as name, business_date::text as date, bill_footer as footer from pos_bills where id = ${r.billId}`))!
-  const lines = await rows<{ name: string; qtyMilli: number; amount: number }>(tx, sql`select name, qty_milli as "qtyMilli", taxable_paise::float8 as amount from pos_bill_lines where bill_id = ${r.billId} order by seq`)
+  const b = (await one<{ number: string; total: number; name: string; date: string; footer: string | null; hashVersion: number }>(tx, sql`select number, total_paise::float8 as total, issuer_name as name, business_date::text as date, bill_footer as footer, hash_version as "hashVersion" from pos_bills where id = ${r.billId}`))!
+  const lines = await receiptLines(tx, r.billId, Number(b.hashVersion))
   const taxes = await rows<{ component: string; rateBp: number; tax: number }>(tx, sql`select component, rate_bp as "rateBp", tax_paise::float8 as tax from pos_bill_taxes where bill_id = ${r.billId} order by component`)
   const text = [
     b.name, `Bill ${b.number}  ${b.date}`, '',
-    ...lines.map((l) => `${Number(l.qtyMilli) / 1000} x ${l.name}  ${money(Number(l.amount))}`),
+    ...lines.map((l) => `${l.qty} x ${l.name}  ${money(Number(l.amountPaise))}`),
     '', ...taxes.map((t) => `${t.component} ${t.rateBp / 100}%  ${money(Number(t.tax))}`), `Total  ${money(Number(b.total))}`, '', b.footer ?? 'Thank you.',
   ].join('\n')
   return { to: r.address, subject: `Receipt ${b.number}`, text }

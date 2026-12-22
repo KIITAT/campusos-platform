@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { ticked } from '@campusos/module-framework'
 import { bump, fail, lockOrder, need, needAt, one, outletHint, run, writeAudit, type Actor, type Tx } from './core'
+import { netOfLineDiscounts } from './discounts'
 
 const version = z.coerce.number().int().min(1)
 const optText = (max: number) => z.preprocess((v) => (v === '' ? undefined : v), z.string().trim().max(max).optional())
@@ -50,7 +51,7 @@ export async function attachGuest(actor: Actor, input: unknown) {
     let g = await one<{ id: string }>(tx, sql`select id from pos_guests where phone_norm = ${phone}`)
     if (!g) g = await one<{ id: string }>(tx, sql`insert into pos_guests (institution_id, phone_norm, name, email) values (${tenant}, ${phone}, ${d.name ?? null}, ${email}) returning id`)
     if (g!.id !== o.guestId && o.discountKind === 'loyalty') {
-      await tx.execute(sql`update pos_orders set guest_id = ${g!.id}, discount_kind = null, discount_bp = 0, loyalty_points = 0 where id = ${d.orderId}`)
+      await tx.execute(sql`update pos_orders set guest_id = ${g!.id}, discount_kind = null, discount_bp = 0, discount_amount_paise = 0, loyalty_points = 0 where id = ${d.orderId}`)
     } else {
       await tx.execute(sql`update pos_orders set guest_id = ${g!.id} where id = ${d.orderId}`)
     }
@@ -80,11 +81,12 @@ export async function requestRedemption(actor: Actor, input: unknown) {
     if (!g || !g.loyaltyConsent) fail('bad_state')
     if (d.points < outlet.minRedeemPoints) fail('bad_state')
     if (d.points > (await balanceOf(tx, o.guestId!))) fail('insufficient_points')
-    const gross = Number((await one<{ g: number }>(tx, sql`select coalesce(sum(qty * unit_rate_paise), 0)::float8 as g from pos_order_lines where order_id = ${d.orderId} and status = 'active'`))!.g)
+    const gross = await netOfLineDiscounts(tx, d.orderId)
     if (gross <= 0) fail('empty_order')
     const bp = Math.floor((d.points * outlet.redeemValuePaise * 10000) / gross)
     if (bp < 1 || bp > outlet.maxRedeemBp) fail('bad_state')
-    await tx.execute(sql`update pos_orders set discount_kind = 'loyalty', loyalty_points = ${d.points}, discount_bp = ${bp}, discount_approval_id = null where id = ${d.orderId}`)
+    await tx.execute(sql`update pos_orders set discount_kind = 'loyalty', loyalty_points = ${d.points}, discount_bp = ${bp}, discount_amount_paise = 0,
+      discount_approval_id = case when exists (select 1 from pos_order_lines l where l.order_id = ${d.orderId} and l.status = 'active' and l.discount_bp > 0) then discount_approval_id end where id = ${d.orderId}`)
     return { id: d.orderId, discountBp: bp, version: await bump(tx, d.orderId) }
   })
 }

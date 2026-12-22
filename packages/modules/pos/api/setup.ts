@@ -33,6 +33,7 @@ export const outletSchema = z.object({
   maxRedeemBp: z.coerce.number().int().min(0).max(10000).default(5000),
   pointsExpiryDays: z.preprocess((v) => (v === '' || v === null ? undefined : v), z.coerce.number().int().min(30).max(3650).optional()),
   active: z.preprocess(ticked, z.boolean()).default(true),
+  pricesIncludeTax: z.preprocess(ticked, z.boolean()).default(false),
 }).meta({ id: 'PosOutlet' })
 
 const LIMITS = { outlets: 20, registers: 8, items: 200, groups: 40, tables: 60 }
@@ -64,13 +65,20 @@ export async function saveOutlet(actor: Actor, input: unknown) {
     if (d.active && !(await one(tx, sql`select 1 as x from pos_outlets where id = ${self} and active`))) {
       if ((await one<{ n: number }>(tx, sql`select count(*)::int as n from pos_outlets where active`))!.n >= LIMITS.outlets) fail('limit_reached')
     }
+    // D2335: the price mode changes only between orders, and turning it on needs rounded invoices and whole-rupee prices.
+    const was = d.id ? (await one<{ incl: boolean }>(tx, sql`select prices_include_tax as incl from pos_outlets where id = ${d.id}`))!.incl : false
+    if (d.id && was !== d.pricesIncludeTax && (await one(tx, sql`select 1 as x from pos_orders where outlet_id = ${d.id} and status in ('open','held','paying') limit 1`))) fail('bad_state')
+    if (d.pricesIncludeTax && !was) {
+      if (!(await settingsWithin(tx, tenant)).roundInvoices) fail('inclusive_needs_rounding')
+      if (d.id && (await hasPaise(tx, d.id))) fail('whole_rupees')
+    }
     let id: string
     if (!d.id) {
       const made = await one<{ id: string }>(tx, sql`insert into pos_outlets (institution_id, code, name, address, fssai_no, series_prefix, tax_profile, tax_template_id, warehouse_id, cost_center,
-          cash_account_id, upi_account_id, card_account_id, approval_threshold_paise, max_discount_bp, bill_footer, loyalty_enabled, earn_points_per_100_rupees, redeem_value_paise, min_redeem_points, max_redeem_bp, points_expiry_days, active)
+          cash_account_id, upi_account_id, card_account_id, approval_threshold_paise, max_discount_bp, bill_footer, loyalty_enabled, earn_points_per_100_rupees, redeem_value_paise, min_redeem_points, max_redeem_bp, points_expiry_days, active, prices_include_tax)
         values (${tenant}, ${d.code}, ${d.name}, ${d.address ?? null}, ${d.fsaiNo ?? null}, ${d.seriesPrefix}, ${d.taxProfile}, ${d.taxTemplateId}, ${d.warehouseId ?? null}, ${d.costCenter ?? null},
           ${d.cashAccountId ?? null}, ${d.upiAccountId ?? null}, ${d.cardAccountId ?? null}, ${d.approvalThresholdPaise}, ${d.maxDiscountBp}, ${d.billFooter ?? null}, ${d.loyaltyEnabled}, ${d.earnPointsPer100Rupees},
-          ${d.redeemValuePaise}, ${d.minRedeemPoints}, ${d.maxRedeemBp}, ${d.pointsExpiryDays ?? null}, ${d.active}) returning id`)
+          ${d.redeemValuePaise}, ${d.minRedeemPoints}, ${d.maxRedeemBp}, ${d.pointsExpiryDays ?? null}, ${d.active}, ${d.pricesIncludeTax}) returning id`)
       id = made!.id
       await tx.execute(sql`insert into pos_registers (institution_id, outlet_id, code, name, series_code) values (${tenant}, ${id}, 'R1', 'Till 1', 'A')`)
       const settings = await settingsWithin(tx, tenant)
@@ -88,11 +96,20 @@ export async function saveOutlet(actor: Actor, input: unknown) {
         cash_account_id = ${d.cashAccountId ?? null}, upi_account_id = ${d.upiAccountId ?? null}, card_account_id = ${d.cardAccountId ?? null},
         approval_threshold_paise = ${d.approvalThresholdPaise}, max_discount_bp = ${d.maxDiscountBp}, bill_footer = ${d.billFooter ?? null}, loyalty_enabled = ${d.loyaltyEnabled},
         earn_points_per_100_rupees = ${d.earnPointsPer100Rupees}, redeem_value_paise = ${d.redeemValuePaise}, min_redeem_points = ${d.minRedeemPoints},
-        max_redeem_bp = ${d.maxRedeemBp}, points_expiry_days = ${d.pointsExpiryDays ?? null}, active = ${d.active} where id = ${id}`)
+        max_redeem_bp = ${d.maxRedeemBp}, points_expiry_days = ${d.pointsExpiryDays ?? null}, active = ${d.active}, prices_include_tax = ${d.pricesIncludeTax} where id = ${id}`)
     }
     await writeAudit(tx, actor, 'pos.outlet_saved', 'pos_outlets', id, null)
     return { id, notice: 'Outlet saved.' }
   })
+}
+
+/** Whether any active price of an outlet's menu is not a whole number of rupees. */
+export async function hasPaise(tx: Tx, outletId: string) {
+  return !!(await one(tx, sql`select 1 as x where exists (select 1 from pos_menu_items where outlet_id = ${outletId} and active and price_paise % 100 <> 0)
+    or exists (select 1 from pos_variants v join pos_menu_items i on i.id = v.item_id where i.outlet_id = ${outletId} and v.active and v.price_paise % 100 <> 0)
+    or exists (select 1 from pos_modifiers m join pos_modifier_groups g on g.id = m.group_id where g.outlet_id = ${outletId} and m.active and m.delta_paise % 100 <> 0)
+    or exists (select 1 from pos_combos c where c.outlet_id = ${outletId} and c.active and (c.price_paise % 100 <> 0
+      or exists (select 1 from pos_combo_components p where p.combo_id = c.id and p.share_paise % 100 <> 0)))`))
 }
 
 export const registerSchema = z.object({

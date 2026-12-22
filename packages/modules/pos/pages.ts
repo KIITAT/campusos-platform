@@ -59,7 +59,7 @@ export const pages: PluginPage[] = [
     sections: (data) => {
       const o = data.outlet as Record<string, unknown> | null
       const v = (k: string) => (o?.[k] === null || o?.[k] === undefined ? undefined : String(o[k]))
-      const f = (name: string, label: string, kind?: Parameters<typeof field>[2], optional = false) => ({ ...field(name, label, kind, optional), ...(v(name) ? { value: v(name) } : {}) })
+      const f = (name: string, label: string, kind?: Parameters<typeof field>[2], optional = false) => ({ ...field(name, label, kind, optional), ...(v(name) && v(name) !== 'false' ? { value: v(name) } : {}) })
       const extra = inOutlet(data)
       return [
         ...picker('/setup', data),
@@ -68,7 +68,7 @@ export const pages: PluginPage[] = [
           ...(o ? [hidden('id', String(o.id))] : []), f('name', 'Outlet name'), f('code', 'Code (2 to 8 capitals or digits)'), f('address', 'Address', 'text', true), f('fsaiNo', 'FSSAI number (14 digits)', 'text', true),
           f('seriesPrefix', 'Bill prefix (1 or 2 characters)'), f('taxTemplateId', 'Finance tax template id'), f('warehouseId', 'Finance warehouse id', 'text', true), f('costCenter', 'Cost centre code', 'text', true),
           f('cashAccountId', 'Cash account id', 'text', true), f('upiAccountId', 'UPI account id', 'text', true), f('cardAccountId', 'Card account id', 'text', true),
-          f('approvalThresholdPaise', 'Discount approval threshold (paise)', 'number', true), f('maxDiscountBp', 'Largest discount (basis points)', 'number', true), f('billFooter', 'Bill footer', 'text', true),
+          f('approvalThresholdPaise', 'Discount approval threshold (paise)', 'number', true), f('maxDiscountBp', 'Largest discount (basis points)', 'number', true), f('billFooter', 'Bill footer', 'text', true), f('pricesIncludeTax', 'Prices include GST', 'checkbox', true),
           f('loyaltyEnabled', 'Loyalty points on', 'checkbox', true), f('earnPointsPer100Rupees', 'Points per 100 rupees', 'number', true), f('redeemValuePaise', 'Paise per point', 'number', true),
           f('minRedeemPoints', 'Smallest redemption (points)', 'number', true), f('maxRedeemBp', 'Largest redemption (basis points of the bill)', 'number', true), f('pointsExpiryDays', 'Points expire after idle days', 'number', true),
         ], ADMIN),
@@ -131,7 +131,7 @@ export const pages: PluginPage[] = [
       const list = await api.listBills(actor, { outletId: here.outletId, q: p.get('q') ?? undefined, from: p.get('from') ?? undefined, to: p.get('to') ?? undefined, registerId: p.get('registerId') ?? undefined })
       const id = p.get('billId')
       const detail = id ? await api.getBill(actor, id) : null
-      return { ...here, bills: list.items, detail: detail ? { ...detail, billLines: detail.lines } : null, posted: (detail?.bill.postingStatus as string | undefined) === 'posted', billId: id ?? '', tenders: detail?.tenders ?? [], credits: detail?.credits ?? [], lines: detail?.lines ?? [] }
+      return { ...here, bills: list.items, detail: detail ? { ...detail, billLines: detail.lines } : null, posted: (detail?.bill.postingStatus as string | undefined) === 'posted', billId: id ?? '', buyer: detail?.bill.buyerGstin ? `Billed to ${String(detail.bill.buyerName)}, GSTIN ${String(detail.bill.buyerGstin)}` : null, tenders: detail?.tenders ?? [], credits: detail?.credits ?? [], lines: detail?.lines ?? [] }
     },
     sections: (data) => {
       const id = data.billId as string
@@ -140,6 +140,7 @@ export const pages: PluginPage[] = [
         { ...form('Search bills', '/bills', [field('q', 'Bill number starts with', 'text', true), field('from', 'From', 'date', true), field('to', 'To', 'date', true)]), method: 'GET' as const },
         table('Bills', 'bills', [{ key: 'number', label: 'Number', kind: 'code', href: '/m/pos/bills?billId={id}' }, { key: 'businessDate', label: 'Date', kind: 'date' }, { key: 'channel', label: 'Channel' }, { key: 'totalPaise', label: 'Total', kind: 'money' },
           { key: 'registerCode', label: 'Register' }, { key: 'postingStatus', label: 'Books', kind: 'status' }, { key: 'creditedPaise', label: 'Credited', kind: 'money' }]),
+        ...(id && data.buyer ? [{ kind: 'note' as const, text: String(data.buyer) }] : []),
         ...(id ? [
           table('Lines', 'lines', [{ key: 'name', label: 'Item' }, { key: 'qtyMilli', label: 'Quantity (thousandths)' }, { key: 'taxablePaise', label: 'Amount', kind: 'money' }]),
           table('Payments', 'tenders', [{ key: 'method', label: 'Method' }, { key: 'amountPaise', label: 'Amount', kind: 'money' }, { key: 'matchState', label: 'Matched', kind: 'status' }]),

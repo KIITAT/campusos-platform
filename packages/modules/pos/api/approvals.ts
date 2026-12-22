@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
+import { manualWith, withinFixedLimit } from './discounts'
 import { fail, hasAdmin, lineList, isManager, need, needAt, one, outletHint, rejectCardNumber, rows, run, sha256, writeAudit, type Actor, type Tx } from './core'
 
 const lineSchema = z.object({ billLineId: z.uuid(), qtyMilli: z.coerce.number().int().min(1).max(99_000) })
@@ -7,26 +8,22 @@ export const requestSchema = z.object({
   kind: z.enum(['discount', 'cancel', 'credit']),
   targetId: z.uuid(),
   reason: z.string().trim().min(5).max(200),
-  discountBp: z.coerce.number().int().min(1).max(10000).optional(),
-  lines: z.preprocess(lineList, z.array(lineSchema).max(100).optional()),
+  discountBp: z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().int().min(1).max(10000).optional()),
+  amountPaise: z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().int().min(1).max(10_000_000).optional()),
+  lineId: z.preprocess((v) => (v === '' ? undefined : v), z.uuid().optional()),
+  lines: z.preprocess(lineList, z.array(lineSchema).max(200).optional()),
 }).meta({ id: 'PosApprovalRequest' })
 export const decideSchema = z.object({ approvalId: z.uuid(), decision: z.enum(['approve', 'reject']), note: z.string().trim().max(200).optional() }).meta({ id: 'PosApprovalDecision' })
 
-export type Binding = { kind: 'discount' | 'cancel' | 'credit'; targetId: string; discountBp?: number | null; lines?: { billLineId: string; qtyMilli: number }[] | null }
+export type Binding = { kind: 'discount' | 'cancel' | 'credit'; targetId: string; discountBp?: number | null; lines?: { billLineId: string; qtyMilli: number }[] | null; amountPaise?: number | null; lineId?: string | null }
 
 /** The canonical form an approval is bound to (D1517): the same request later or elsewhere hashes differently. */
 export function bindingOf(b: Binding) {
   const lines = b.lines ? [...b.lines].sort((x, y) => (x.billLineId < y.billLineId ? -1 : 1)).map((l) => ({ billLineId: l.billLineId, qtyMilli: l.qtyMilli })) : null
-  return { kind: b.kind, targetId: b.targetId, discountBp: b.discountBp ?? null, lines }
+  // Appended only when given, so approvals already open keep their hash (D2340).
+  return { kind: b.kind, targetId: b.targetId, discountBp: b.discountBp ?? null, lines, ...(b.amountPaise ? { amountPaise: b.amountPaise } : {}), ...(b.lineId ? { lineId: b.lineId } : {}) }
 }
 export const bindingHash = (b: Binding) => sha256(JSON.stringify(bindingOf(b)))
-
-/** Match Finance's rounding of the discount on each line. */
-export async function discountAmount(tx: Tx, orderId: string, discountBp: number) {
-  const amount = await one<{ paise: number }>(tx, sql`select coalesce(sum(round(qty * unit_rate_paise * ${discountBp} / 10000.0)), 0)::float8 as paise
-    from pos_order_lines where order_id = ${orderId} and status = 'active'`)
-  return amount!.paise
-}
 
 export async function requestApproval(actor: Actor, input: unknown) {
   return run(actor, requestSchema, input, async (tx, d, tenant) => {
@@ -34,9 +31,12 @@ export async function requestApproval(actor: Actor, input: unknown) {
     rejectCardNumber(d.reason)
     let amount = 0
     if (d.kind === 'discount') {
-      if (!d.discountBp || d.discountBp > outlet.maxDiscountBp) fail('bad_state')
-      amount = await discountAmount(tx, d.targetId, d.discountBp!)
-      if (outlet.approvalThresholdPaise > 0 && amount <= outlet.approvalThresholdPaise) return { approvalId: null, needed: false }
+      if (!d.discountBp === !d.amountPaise || (d.lineId && !d.discountBp)) fail('bad_state')
+      // The order-level percentage keeps its old refusal; line and fixed discounts say they are over the limit.
+      if (d.discountBp && d.discountBp > outlet.maxDiscountBp) fail(d.lineId ? 'discount_too_large' : 'bad_state')
+      if (d.amountPaise) await withinFixedLimit(tx, outlet, d.targetId, d.amountPaise)
+      amount = await manualWith(tx, outlet, d.targetId, d.lineId ? { line: { id: d.lineId, bp: d.discountBp! } } : { order: d.amountPaise ? { kind: 'fixed', bp: 0, amountPaise: d.amountPaise } : { kind: 'manual', bp: d.discountBp!, amountPaise: 0 } })
+      if (amount <= outlet.approvalThresholdPaise) return { approvalId: null, needed: false }
     } else if (d.kind === 'credit') {
       if (!d.lines?.length) fail('bad_state')
       for (const l of d.lines!) {
@@ -45,7 +45,7 @@ export async function requestApproval(actor: Actor, input: unknown) {
         amount += Math.round((Number(bl!.t) * l.qtyMilli) / bl!.q)
       }
     }
-    const b: Binding = { kind: d.kind, targetId: d.targetId, discountBp: d.discountBp ?? null, lines: d.lines ?? null }
+    const b: Binding = { kind: d.kind, targetId: d.targetId, discountBp: d.discountBp ?? null, lines: d.lines ?? null, amountPaise: d.amountPaise, lineId: d.lineId }
     const made = await one<{ id: string }>(tx, sql`insert into pos_approvals (institution_id, outlet_id, kind, target_id, binding, binding_hash, amount_paise, reason, requested_by)
       values (${tenant}, ${outlet.id}, ${d.kind}, ${d.targetId}, ${JSON.stringify(bindingOf(b))}::jsonb, ${bindingHash(b)}, ${amount}, ${d.reason}, ${actor.id}) returning id`)
     await writeAudit(tx, actor, 'pos.approval_requested', 'pos_approvals', made!.id, null, { kind: d.kind })

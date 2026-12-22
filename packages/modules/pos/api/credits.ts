@@ -11,7 +11,7 @@ import { postNow } from './posting'
 
 export const creditSchema = z.object({
   billId: z.uuid(),
-  lines: z.preprocess(lineList, z.array(z.object({ billLineId: z.uuid(), qtyMilli: z.coerce.number().int().min(1).max(99_000) })).min(1).max(100)),
+  lines: z.preprocess(lineList, z.array(z.object({ billLineId: z.uuid(), qtyMilli: z.coerce.number().int().min(1).max(99_000) })).min(1).max(200)),
   reason: z.string().trim().min(10).max(300),
   approvalId: z.uuid(),
   refundMethod: z.enum(['cash', 'upi', 'card']),
@@ -40,8 +40,8 @@ export async function createCredit(actor: Actor, input: unknown) {
 
 async function creditWithin(tx: Tx, tenant: string, actor: Actor, outlet: Outlet, d: z.infer<typeof creditSchema>): Promise<Out> {
   if (d.reference !== undefined) validateTenderReference(d.reference)
-  const bill = await one<{ id: string; registerId: string; netPaise: number; orderId: string; earned: number; redeemed: number; discountBp: number }>(tx,
-    sql`select id, register_id as "registerId", net_paise::float8 as "netPaise", order_id as "orderId", loyalty_points_earned as earned, loyalty_points_redeemed as redeemed, discount_bp as "discountBp" from pos_bills where id = ${d.billId} for update`)
+  const bill = await one<{ id: string; registerId: string; netPaise: number; orderId: string; earned: number; redeemed: number; discountBp: number; buyerPartyId: string | null; placeOfSupply: string }>(tx,
+    sql`select id, buyer_party_id as "buyerPartyId", place_of_supply as "placeOfSupply", register_id as "registerId", net_paise::float8 as "netPaise", order_id as "orderId", loyalty_points_earned as earned, loyalty_points_redeemed as redeemed, discount_bp as "discountBp" from pos_bills where id = ${d.billId} for update`)
   if (!bill) return fail('no_such_record')
   const posting = await one<{ status: string; invoiceId: string | null }>(tx, sql`select status, finance_invoice_id as "invoiceId" from pos_postings where source_kind = 'bill' and source_id = ${d.billId}`)
   if (!posting || posting.status !== 'posted' || !posting.invoiceId) return fail('bill_not_posted')
@@ -60,7 +60,7 @@ async function creditWithin(tx: Tx, tenant: string, actor: Actor, outlet: Outlet
     return { f, qtyMilli: l.qtyMilli }
   })
   const calc = await computeInvoice(tx, tenant, {
-    kind: 'sales', isReturn: true, returnAgainst: posting.invoiceId, partyId: outlet.walkinPartyId!, postingDate: date,
+    kind: 'sales', isReturn: true, returnAgainst: posting.invoiceId, partyId: bill.buyerPartyId ?? outlet.walkinPartyId!, placeOfSupply: bill.placeOfSupply, postingDate: date,
     updateStock: outlet.warehouseId !== null, warehouseId: outlet.warehouseId,
     lines: financeLines(wanted.map((w) => ({ seq: Number(w.f.seq), name: w.f.name, detail: w.f.detail, hsnSac: w.f.hsnSac, qtyMilli: w.qtyMilli, ratePaise: Number(w.f.ratePaise), discountBp: Number(w.f.discountBp), taxTemplateId: w.f.taxTemplateId, financeItemId: w.f.financeItemId })), outlet),
   })

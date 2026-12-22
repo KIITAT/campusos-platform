@@ -34,7 +34,7 @@ test('a B2B buyer from another state is charged CGST and SGST, and a credit with
   const credit = (await api.createCredit(o.cashierA, { billId: sold.billId, lines, reason: 'wrong order served', approvalId: asked.approvalId, refundMethod: 'cash' })) as { creditId: string; refundId: string }
   const states = await q<{ status: string }>(sql`select status from pos_postings where source_id in (${credit.creditId}, ${credit.refundId}) order by source_kind`)
   assert.deepEqual(states.map((s) => s.status), ['posted', 'posted'])
-  const [owed] = await q<{ n: number }>(sql`select coalesce(sum(outstanding_paise), 0)::int as n from finance_invoices where party_id = ${party!.id} and not is_return`)
+  const [owed] = await q<{ n: number }>(sql`select coalesce(sum(amount_paise), 0)::int as n from finance_party_ledger where party_id = ${party!.id}`)
   assert.equal(owed!.n, 0)
 
   // The same GSTIN is the same party.
@@ -52,6 +52,6 @@ test('a named guest prints and is not stored on the bill', async () => {
   assert.equal(bill!.buyer_name, null)
   const printed = (await api.printReceipt(o.cashierA, { billId: sold.billId })) as { buyer: unknown }
   assert.deepEqual(printed.buyer, { name: 'Asha' })
-  await api.eraseGuest(o.admin, { guestId: set.guestId })
+  await api.eraseGuest(o.admin, { guestId: set.guestId, reason: 'guest asked for erasure' })
   assert.equal(((await api.printReceipt(o.cashierA, { billId: sold.billId })) as { buyer: unknown }).buyer, null)
 })

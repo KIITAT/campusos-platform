@@ -2,10 +2,11 @@ import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { withTenant } from '@campusos/db'
 import { fiscalShort } from '@campusos/module-finance/api'
-import { bump, fail, idem, isManager, lockOrder, need, needAt, one, outletHint, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Tx } from './core'
+import { bump, fail, idem, isManager, lockOrder, need, needAt, one, outletHint, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
 import { nextCounter, seriesNumber } from './counters'
-import { buildBill, frozenLines, snapshotHash } from './snapshot'
+import { billOrder, buildBill, frozenLines, snapshotHash, type BillDraft } from './snapshot'
 import { sessionAt, sessionIdOf } from './sessions'
+import { withinFixedLimit } from './discounts'
 
 const version = z.coerce.number().int().min(1)
 export const beginSchema = z.object({ orderId: z.uuid(), expectedVersion: version }).meta({ id: 'PosCheckoutBegin' })
@@ -27,9 +28,10 @@ export async function beginCheckout(actor: Actor, input: unknown) {
     return idem(tx, actor, 'checkout_begin', d, async () => {
       const o = await lockOrder(tx, d.orderId, d.expectedVersion)
       if (o.status !== 'open') fail('bad_state')
-      const lines = await frozenLines(tx, d.orderId, o.discountBp)
+      const lines = await frozenLines(tx, d.orderId)
       if (lines.length === 0) fail('empty_order')
-      const draft = await buildBill(tx, tenant, outlet, lines, session!.businessDate)
+      const draft = await buildBill(tx, tenant, outlet, await billOrder(tx, d.orderId), lines, session!.businessDate)
+      await checkDiscounts(tx, outlet, o, d.orderId, draft)
       await tx.execute(sql`update pos_orders set status = 'paying' where id = ${d.orderId}`)
       const v = await bump(tx, d.orderId)
       const c = await one<{ id: string }>(tx, sql`insert into pos_checkouts (institution_id, outlet_id, order_id, order_version, session_id, register_id, total_paise, created_by)
@@ -91,21 +93,16 @@ async function issueWithin(tx: Tx, tenant: string, actor: Actor, outlet: Awaited
   if (!c || c.orderId !== d.orderId || c.status !== 'pending' || o.status !== 'paying' || c.orderVersion !== d.expectedVersion) fail('bad_state')
   if (!session || c!.sessionId !== session.id) fail('checkout_pending')
   const reg = (await one<{ id: string; seriesCode: string }>(tx, sql`select id, series_code as "seriesCode" from pos_registers where id = ${session!.registerId}`))!
-  const lines = await frozenLines(tx, d.orderId, o.discountBp)
-  const draft = await buildBill(tx, tenant, outlet, lines, session!.businessDate)
+  const draft = await buildBill(tx, tenant, outlet, await billOrder(tx, d.orderId), await frozenLines(tx, d.orderId), session!.businessDate)
   if (draft.totalPaise !== Number(c!.total)) fail('stale_order')
 
-  // Discounts: a manual one above the threshold arrived with its approval; points are consumed under the guest's row lock.
-  if (o.discountKind === 'manual' && (outlet.approvalThresholdPaise === 0 || draft.discountPaise > outlet.approvalThresholdPaise)) {
-    const approved = await one(tx, sql`select id from pos_approvals where id = ${o.discountApprovalId}
-      and kind = 'discount' and target_id = ${d.orderId} and status = 'used' and amount_paise >= ${draft.discountPaise}`)
-    if (!approved) fail('approval_needed')
-  }
+  // Discounts: manual ones above the threshold arrived with their approval; points are consumed under the guest's row lock.
+  await checkDiscounts(tx, outlet, o, d.orderId, draft)
   let consumed = 0
   let earned = 0
   if (o.discountKind === 'loyalty' && o.guestId) {
     await tx.execute(sql`select 1 from pos_guests where id = ${o.guestId} for update`)
-    consumed = Math.min(o.loyaltyPoints, Math.ceil(draft.discountPaise / outlet.redeemValuePaise))
+    consumed = Math.min(o.loyaltyPoints, Math.ceil((draft.discountPaise - draft.manualDiscountPaise) / outlet.redeemValuePaise))
   } else if (o.guestId && outlet.loyaltyEnabled) {
     const g = await one<{ consent: boolean }>(tx, sql`select loyalty_consent as consent from pos_guests where id = ${o.guestId}`)
     if (g?.consent) earned = Math.floor((draft.netPaise * outlet.earnPointsPer100Rupees) / 10000)
@@ -128,14 +125,14 @@ async function issueWithin(tx: Tx, tenant: string, actor: Actor, outlet: Awaited
   const tableCode = o.tableId ? (await one<{ code: string }>(tx, sql`select code from pos_tables where id = ${o.tableId}`))?.code ?? null : null
   const bill = (await one<{ id: string }>(tx, sql`insert into pos_bills (institution_id, outlet_id, register_id, session_id, order_id, checkout_id, number, series_scope, seq, business_date, issued_by,
       channel, order_no, table_code, issuer_name, issuer_gstin, issuer_address, issuer_state_code, fssai_no, place_of_supply, discount_bp, discount_paise, net_paise, tax_paise, rounding_paise,
-      total_paise, bill_footer, loyalty_points_earned, loyalty_points_redeemed, snapshot_hash)
+      total_paise, bill_footer, loyalty_points_earned, loyalty_points_redeemed, snapshot_hash, hash_version, prices_include_tax, buyer_party_id, buyer_name, buyer_gstin, buyer_state_code, buyer_address)
     values (${tenant}, ${outlet.id}, ${reg.id}, ${session!.id}, ${d.orderId}, ${d.checkoutId}, ${number}, ${fy}, ${seq}, ${session!.businessDate}, ${actor.id},
       ${o.channel}, ${o.orderNo}, ${tableCode}, ${draft.issuer.name}, ${draft.issuer.gstin}, ${draft.issuer.address}, ${draft.issuer.stateCode}, ${draft.issuer.fssai}, ${draft.issuer.stateCode},
       ${o.discountBp}, ${draft.discountPaise}, ${draft.netPaise}, ${draft.taxPaise}, ${draft.roundingPaise}, ${draft.totalPaise}, ${outlet.billFooter}, ${earned}, ${consumed},
-      ${snapshotHash({ number, businessDate: session!.businessDate, draft })}) returning id`))!
+      ${snapshotHash({ number, businessDate: session!.businessDate, draft })}, 2, ${draft.pricesIncludeTax}, ${draft.buyer?.partyId ?? null}, ${draft.buyer?.name ?? null}, ${draft.buyer?.gstin ?? null}, ${draft.buyer?.stateCode ?? null}, ${draft.buyer?.address ?? null}) returning id`))!
   for (const l of draft.lines) {
-    await tx.execute(sql`insert into pos_bill_lines (institution_id, bill_id, seq, name, detail, hsn_sac, qty_milli, rate_paise, discount_bp, taxable_paise, tax_template_id, finance_item_id)
-      values (${tenant}, ${bill.id}, ${l.seq}, ${l.name}, ${l.detail}, ${l.hsnSac}, ${l.qtyMilli}, ${l.ratePaise}, ${l.discountBp}, ${l.taxablePaise}, ${l.taxTemplateId ?? outlet.taxTemplateId}, ${l.financeItemId})`)
+    await tx.execute(sql`insert into pos_bill_lines (institution_id, bill_id, seq, name, detail, hsn_sac, qty_milli, rate_paise, discount_bp, taxable_paise, tax_template_id, finance_item_id, order_line_id, menu_amount_paise, discount_paise)
+      values (${tenant}, ${bill.id}, ${l.seq}, ${l.name}, ${l.detail}, ${l.hsnSac}, ${l.qtyMilli}, ${l.ratePaise}, ${l.discountBp}, ${l.taxablePaise}, ${l.taxTemplateId ?? outlet.taxTemplateId}, ${l.financeItemId}, ${l.orderLineId}, ${l.menuAmountPaise}, ${l.discountPaise})`)
   }
   for (const t of draft.taxes) {
     await tx.execute(sql`insert into pos_bill_taxes (institution_id, bill_id, template_id, component, rate_bp, taxable_paise, tax_paise) values (${tenant}, ${bill.id}, ${t.templateId}, ${t.component}, ${t.rateBp}, ${t.taxablePaise}, ${t.taxPaise})`)
@@ -165,6 +162,15 @@ async function issueWithin(tx: Tx, tenant: string, actor: Actor, outlet: Awaited
   await writeAudit(tx, actor, 'pos.bill_issued', 'pos_bills', bill.id, null, { number, totalPaise: draft.totalPaise, channel: o.channel })
   const change = ts.reduce((n, t) => n + t.changePaise, 0)
   return { id: bill.id, billId: bill.id, number, totalPaise: draft.totalPaise, changePaise: change, postingId: posting.id }
+}
+
+/** The outlet's limit on a fixed amount, and D2340: the manual total over the threshold needs a used approval that covers it. */
+async function checkDiscounts(tx: Tx, outlet: Outlet, o: { discountKind: string | null; discountApprovalId: string | null }, orderId: string, draft: BillDraft) {
+  if (o.discountKind === 'fixed') await withinFixedLimit(tx, outlet, orderId)
+  if (draft.manualDiscountPaise <= outlet.approvalThresholdPaise) return
+  const approved = await one(tx, sql`select id from pos_approvals where id = ${o.discountApprovalId}
+    and kind = 'discount' and target_id = ${orderId} and status = 'used' and amount_paise >= ${draft.manualDiscountPaise}`)
+  if (!approved) fail('approval_needed')
 }
 
 export const listBillsSchema = z.object({
@@ -205,7 +211,7 @@ export async function getBill(actor: Actor, billId: string) {
   return withTenant(tenant, async (tx) => {
     const { cap } = await needAt(tx, actor, 'any', 'pos_bills', billId)
     const bill = await one<Record<string, unknown>>(tx, sql`select b.id, b.number, b.business_date::text as "businessDate", b.issued_at as "issuedAt", b.channel, b.order_no as "orderNo", b.table_code as "tableCode",
-        b.issuer_name as "issuerName", b.issuer_gstin as "issuerGstin", b.issuer_address as "issuerAddress", b.fssai_no as "fssaiNo", b.discount_bp as "discountBp", b.discount_paise::float8 as "discountPaise",
+        b.buyer_name as "buyerName", b.buyer_gstin as "buyerGstin", b.buyer_address as "buyerAddress", b.prices_include_tax as "pricesIncludeTax", b.issuer_name as "issuerName", b.issuer_gstin as "issuerGstin", b.issuer_address as "issuerAddress", b.fssai_no as "fssaiNo", b.discount_bp as "discountBp", b.discount_paise::float8 as "discountPaise",
         b.net_paise::float8 as "netPaise", b.tax_paise::float8 as "taxPaise", b.rounding_paise::float8 as "roundingPaise", b.total_paise::float8 as "totalPaise", b.session_id as "sessionId", r.code as "registerCode",
         p.status as "postingStatus", p.exception_code as "exceptionCode"
       from pos_bills b join pos_registers r on r.id = b.register_id left join pos_postings p on p.source_kind = 'bill' and p.source_id = b.id where b.id = ${billId}`)

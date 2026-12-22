@@ -3,6 +3,7 @@ import * as z from 'zod'
 import { ticked } from '@campusos/module-framework'
 import { withTenant } from '@campusos/db'
 import { fail, history, idList, need, needAt, one, outletHint, outletIdOf, rows, run, tenantOf, writeAudit, type Actor, type Tx } from './core'
+import { hasPaise } from './setup'
 import { expandCombo } from './pricing'
 
 const optId = z.preprocess((v) => (v === '' ? undefined : v), z.uuid().optional())
@@ -46,9 +47,15 @@ async function must(tx: Tx, table: string, id: string | undefined) {
   if (!(await one(tx, sql.raw(`select 1 as x from ${table} where id = '${id}'`)))) fail('no_such_record')
 }
 
+/** While prices include GST a menu price is a whole number of rupees (D2335). */
+const wholeRupees = (outlet: { pricesIncludeTax: boolean }, ...paise: number[]) => {
+  if (outlet.pricesIncludeTax && paise.some((p) => p % 100 !== 0)) fail('whole_rupees')
+}
+
 export async function saveItem(actor: Actor, input: unknown) {
   return run(actor, itemSchema, input, async (tx, d, tenant) => {
     const { outlet } = d.id ? await needAt(tx, actor, 'admin', 'pos_menu_items', d.id) : await need(tx, actor, 'admin', d.outletId ?? (await outletIdOf(tx, 'pos_stations', d.stationId)))
+    wholeRupees(outlet, d.pricePaise)
     if (!(await one(tx, sql`select 1 as x from pos_stations where id = ${d.stationId} and outlet_id = ${outlet.id} and active`))) fail('no_such_record')
     await must(tx, 'finance_tax_templates', d.taxTemplateId)
     await must(tx, 'finance_items', d.financeItemId)
@@ -80,6 +87,7 @@ async function revised(tx: Tx, actor: Actor, outletId: string, entity: 'item' | 
 export async function saveVariant(actor: Actor, input: unknown) {
   return run(actor, variantSchema, input, async (tx, d, tenant) => {
     const { outlet } = await needAt(tx, actor, 'admin', 'pos_menu_items', d.itemId)
+    wholeRupees(outlet, d.pricePaise)
     await must(tx, 'finance_items', d.financeItemId)
     let id = d.id
     if (id && !(await one(tx, sql`select 1 as x from pos_variants where id = ${id} and item_id = ${d.itemId}`))) fail('no_such_record')
@@ -106,6 +114,7 @@ export async function saveGroup(actor: Actor, input: unknown) {
 export async function saveModifier(actor: Actor, input: unknown) {
   return run(actor, modifierSchema, input, async (tx, d, tenant) => {
     const { outlet } = await needAt(tx, actor, 'admin', 'pos_modifier_groups', d.groupId)
+    wholeRupees(outlet, d.deltaPaise)
     let id = d.id
     if (id && !(await one(tx, sql`select 1 as x from pos_modifiers m join pos_modifier_groups g on g.id = m.group_id where m.id = ${id} and g.outlet_id = ${outlet.id}`))) fail('no_such_record')
     if (id) await tx.execute(sql`update pos_modifiers set name = ${d.name}, delta_paise = ${d.deltaPaise}, active = ${d.active}, rev = rev + 1 where id = ${id}`)
@@ -128,6 +137,7 @@ export async function linkGroups(actor: Actor, input: unknown) {
 export async function saveCombo(actor: Actor, input: unknown) {
   return run(actor, comboSchema, input, async (tx, d, tenant) => {
     const { outlet } = d.id ? await needAt(tx, actor, 'admin', 'pos_combos', d.id) : await need(tx, actor, 'admin', d.outletId ?? (await outletIdOf(tx, 'pos_menu_items', d.components[0]!.itemId)))
+    wholeRupees(outlet, d.pricePaise, ...d.components.map((c) => c.sharePaise))
     expandCombo({ pricePaise: d.pricePaise }, d.components.map((c) => ({ ...c, variantId: c.variantId ?? null, name: '' })), 1)
     for (const c of d.components) {
       if ((await outletIdOf(tx, 'pos_menu_items', c.itemId)) !== outlet.id) fail('no_such_record')
@@ -187,6 +197,7 @@ export async function copyMenu(actor: Actor, input: unknown) {
     const { outlet: from } = await need(tx, actor, 'admin', d.fromOutletId)
     const { outlet: to } = await need(tx, actor, 'admin', d.toOutletId)
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'pos-menu:' + to.id}, 0))`)
+    if (to.pricesIncludeTax && (await hasPaise(tx, from.id))) fail('whole_rupees')
     if (from.id === to.id || (await one(tx, sql`select 1 as x from pos_menu_items where outlet_id = ${to.id} limit 1`))) fail('bad_state')
     const ids = new Map<string, string>()
     const add = async (entity: 'item' | 'variant' | 'group' | 'modifier' | 'combo', table: string, oldId: string, insert: ReturnType<typeof sql>, extra: Record<string, unknown> = {}) => {

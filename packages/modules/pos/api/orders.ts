@@ -1,8 +1,11 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { withTenant } from '@campusos/db'
-import { bump, fail, lockOrder, need, needAt, one, outletHint, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
-import { consumeApproval, discountAmount } from './approvals'
+import { bump, fail, validGstin, lockOrder, need, needAt, one, outletHint, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
+import { consumeApproval } from './approvals'
+import { manualWith, netOfLineDiscounts, withinFixedLimit } from './discounts'
+import { ticked } from '@campusos/module-framework'
+import { allocateOrder, buyerOf, type OrderLine as FrozenOrderLine } from './snapshot'
 import { nextCounter } from './counters'
 import { expandCombo, priceLine, type GroupRule, type Picked } from './pricing'
 import { sessionAt } from './sessions'
@@ -35,7 +38,12 @@ export const versionOnly = z.object(base).meta({ id: 'PosOrderVersion' })
 export const transferSchema = z.object({ ...base, tableId: z.uuid() }).meta({ id: 'PosTransfer' })
 export const cancelSchema = z.object({ ...base, reason: z.string().trim().min(3).max(120), approvalId: optId }).meta({ id: 'PosCancelOrder' })
 export const deliverySchema = z.object({ ...base, state: z.preprocess((v) => (v === '' ? undefined : v), z.enum(['ready', 'handed_off']).optional()), promisedAt: text(40) }).meta({ id: 'PosDelivery' })
-export const discountSchema = z.object({ ...base, discountBp: z.coerce.number().int().min(0).max(10000), approvalId: optId }).meta({ id: 'PosDiscount' })
+const blank = (v: unknown) => (v === '' ? undefined : v)
+export const discountSchema = z.object({ ...base, discountBp: z.preprocess(blank, z.coerce.number().int().min(0).max(10000).optional()), amountPaise: z.preprocess(blank, z.coerce.number().int().min(1).max(10_000_000).optional()), approvalId: optId })
+  .refine((d) => (d.discountBp === undefined) !== (d.amountPaise === undefined), 'give either a percentage or an amount').meta({ id: 'PosDiscount' })
+export const lineDiscountSchema = z.object({ ...base, lineId: z.uuid(), discountBp: z.coerce.number().int().min(0).max(10000), approvalId: optId }).meta({ id: 'PosLineDiscount' })
+export const customerSchema = z.object({ ...base, partyId: optId, gstin: z.preprocess(blank, z.string().trim().toUpperCase().max(15).optional()),
+  name: z.preprocess(blank, z.string().trim().min(2).max(200).optional()), address: z.preprocess(blank, z.string().trim().min(1).max(200).optional()), clear: z.preprocess(ticked, z.boolean()).default(false) }).meta({ id: 'PosOrderCustomer' })
 
 const PHONE = /^[0-9+ -]{8,15}$/
 const dupTable = (e: unknown) => (e as { cause?: { code?: string } }).cause?.code === '23505'
@@ -60,9 +68,9 @@ export async function openOrder(actor: Actor, input: unknown) {
     const no = await nextCounter(tx, tenant, 'token', outlet.id, date)
     try {
       const made = await tx.transaction((sp) => one<{ id: string }>(sp, sql`insert into pos_orders (institution_id, outlet_id, opened_session_id, channel, table_id, covers, business_date, order_no,
-          guest_name, guest_phone, guest_address, promised_at, created_by)
+          guest_name, guest_phone, guest_address, promised_at, created_by, prices_include_tax)
         values (${tenant}, ${outlet.id}, ${session!.id}, ${d.channel}, ${d.tableId ?? null}, ${d.covers ?? null}, ${date}, ${no},
-          ${d.guestName ?? null}, ${d.guestPhone ?? null}, ${d.guestAddress ?? null}, ${promised}, ${actor.id}) returning id`))
+          ${d.guestName ?? null}, ${d.guestPhone ?? null}, ${d.guestAddress ?? null}, ${promised}, ${actor.id}, ${outlet.pricesIncludeTax}) returning id`))
       return { id: made!.id, orderNo: no, version: 1 }
     } catch (e) {
       if (dupTable(e)) return fail('table_busy')
@@ -101,7 +109,7 @@ async function freezeItem(tx: Tx, tenant: string, outletId: string, orderId: str
 export async function refreshLoyalty(tx: Tx, orderId: string, outlet: Outlet) {
   const o = await one<{ kind: string | null; points: number }>(tx, sql`select discount_kind as kind, loyalty_points as points from pos_orders where id = ${orderId}`)
   if (!o || o.kind !== 'loyalty') return
-  const g = Number((await one<{ g: number }>(tx, sql`select coalesce(sum(qty * unit_rate_paise), 0)::float8 as g from pos_order_lines where order_id = ${orderId} and status = 'active'`))!.g)
+  const g = await netOfLineDiscounts(tx, orderId)
   if (g === 0) {
     await tx.execute(sql`update pos_orders set discount_bp = 0, discount_kind = null, loyalty_points = 0 where id = ${orderId}`)
     return
@@ -226,19 +234,85 @@ export async function applyDiscount(actor: Actor, input: unknown) {
     const o = await lockOrder(tx, d.orderId, d.expectedVersion)
     if (o.status !== 'open') fail('bad_state')
     if (d.discountBp === 0) {
-      await tx.execute(sql`update pos_orders set discount_bp = 0, discount_kind = null, loyalty_points = 0, discount_approval_id = null where id = ${d.orderId}`)
+      const left = await manualWith(tx, outlet, d.orderId, { order: { kind: null, bp: 0, amountPaise: 0 } })
+      await tx.execute(sql`update pos_orders set discount_bp = 0, discount_amount_paise = 0, discount_kind = null, loyalty_points = 0 where id = ${d.orderId}`)
+      await keepApproval(tx, d.orderId, null, left)
     } else {
-      if (d.discountBp > outlet.maxDiscountBp) fail('bad_state')
-      const amount = await discountAmount(tx, d.orderId, d.discountBp)
-      const needed = outlet.approvalThresholdPaise === 0 || amount > outlet.approvalThresholdPaise
+      const next = d.amountPaise ? { kind: 'fixed' as const, bp: 0, amountPaise: d.amountPaise } : { kind: 'manual' as const, bp: d.discountBp!, amountPaise: 0 }
+      if (d.amountPaise) await withinFixedLimit(tx, outlet, d.orderId, d.amountPaise)
+      else if (d.discountBp! > outlet.maxDiscountBp) fail('bad_state')
+      const total = await manualWith(tx, outlet, d.orderId, { order: next })
+      const needed = total > outlet.approvalThresholdPaise
       if (needed) {
         if (!d.approvalId) fail('approval_needed')
-        await consumeApproval(tx, actor, d.approvalId!, { kind: 'discount', targetId: d.orderId, discountBp: d.discountBp }, amount)
+        await consumeApproval(tx, actor, d.approvalId!, { kind: 'discount', targetId: d.orderId, discountBp: d.discountBp, amountPaise: d.amountPaise }, total)
       }
-      await tx.execute(sql`update pos_orders set discount_bp = ${d.discountBp}, discount_kind = 'manual', loyalty_points = 0, discount_approval_id = ${needed ? d.approvalId : null} where id = ${d.orderId}`)
+      await tx.execute(sql`update pos_orders set discount_bp = ${next.bp}, discount_amount_paise = ${next.amountPaise}, discount_kind = ${next.kind}, loyalty_points = 0 where id = ${d.orderId}`)
+      await keepApproval(tx, d.orderId, needed ? d.approvalId! : null, total)
     }
     const v = await bump(tx, d.orderId)
-    await writeAudit(tx, actor, 'pos.discount_applied', 'pos_orders', d.orderId, null, { discountBp: d.discountBp })
+    await writeAudit(tx, actor, 'pos.discount_applied', 'pos_orders', d.orderId, null, { discountBp: d.discountBp, amountPaise: d.amountPaise })
+    return { id: d.orderId, version: v }
+  })
+}
+
+/** D2338: a discount on one line, sent or not; D2340: the whole manual total decides whether a manager must approve. */
+export async function discountLine(actor: Actor, input: unknown) {
+  return run(actor, lineDiscountSchema, input, async (tx, d) => {
+    const { outlet } = await needAt(tx, actor, 'cashier', 'pos_orders', d.orderId)
+    const o = await lockOrder(tx, d.orderId, d.expectedVersion)
+    if (o.status !== 'open') fail('bad_state')
+    const l = await one<{ status: string }>(tx, sql`select status from pos_order_lines where id = ${d.lineId} and order_id = ${d.orderId}`)
+    if (!l) fail('no_such_record')
+    if (l!.status !== 'active') fail('bad_state')
+    if (d.discountBp > outlet.maxDiscountBp) fail('discount_too_large')
+    const total = await manualWith(tx, outlet, d.orderId, { line: { id: d.lineId, bp: d.discountBp } })
+    const needed = d.discountBp > 0 && total > outlet.approvalThresholdPaise
+    if (needed) {
+      if (!d.approvalId) fail('approval_needed')
+      await consumeApproval(tx, actor, d.approvalId!, { kind: 'discount', targetId: d.orderId, discountBp: d.discountBp, lineId: d.lineId }, total)
+    }
+    await tx.execute(sql`update pos_order_lines set discount_bp = ${d.discountBp} where id = ${d.lineId}`)
+    await keepApproval(tx, d.orderId, needed ? d.approvalId! : null, total)
+    await refreshLoyalty(tx, d.orderId, outlet)
+    const v = await bump(tx, d.orderId)
+    await writeAudit(tx, actor, 'pos.line_discounted', 'pos_order_lines', d.lineId, null, { discountBp: d.discountBp })
+    return { id: d.orderId, version: v }
+  })
+}
+
+/** The order keeps the latest approval while any manual discount remains (NEW-1430). */
+async function keepApproval(tx: Tx, orderId: string, approvalId: string | null, manualPaise: number) {
+  await tx.execute(sql`update pos_orders set discount_approval_id = coalesce(${approvalId}::uuid, case when ${manualPaise > 0} then discount_approval_id end) where id = ${orderId}`)
+}
+
+/** D2342: the buyer of a B2B bill, an existing party or one made from the GSTIN. */
+export async function setCustomer(actor: Actor, input: unknown) {
+  return run(actor, customerSchema, input, async (tx, d, tenant) => {
+    await needAt(tx, actor, 'cashier', 'pos_orders', d.orderId)
+    const o = await lockOrder(tx, d.orderId, d.expectedVersion)
+    if (o.status !== 'open') fail('bad_state')
+    let partyId: string | null = null
+    if (!d.clear) {
+      if (d.partyId) partyId = d.partyId
+      else {
+        rejectCardNumber(d.name)
+        rejectCardNumber(d.address)
+        if (!d.gstin || !validGstin(d.gstin)) fail('bad_gstin')
+        const find = async () => (await one<{ id: string }>(tx, sql`select id from finance_parties where upper(gstin) = ${d.gstin} and is_customer and archived_at is null order by created_at, id limit 1`))?.id
+        partyId = (await find()) ?? null
+        if (!partyId) {
+          if (!d.name || !d.address) fail('bad_gstin')
+          await tx.execute(sql`insert into finance_parties (institution_id, code, name, is_customer, gstin, gst_category, state_code, address)
+            values (${tenant}, ${'POSB-' + d.gstin}, ${d.name}, true, ${d.gstin}, 'registered', ${d.gstin!.slice(0, 2)}, ${d.address}) on conflict do nothing`)
+          partyId = (await find()) ?? fail('bad_gstin')
+        }
+      }
+      await buyerOf(tx, partyId!)
+    }
+    await tx.execute(sql`update pos_orders set buyer_party_id = ${partyId} where id = ${d.orderId}`)
+    const v = await bump(tx, d.orderId)
+    await writeAudit(tx, actor, 'pos.customer_set', 'pos_orders', d.orderId, null, { partyId })
     return { id: d.orderId, version: v }
   })
 }
@@ -265,9 +339,9 @@ const listSchema = z.object({ status: z.enum(['open', 'held', 'paying']).optiona
 export async function listOrders(actor: Actor, input: unknown = {}) {
   return run(actor, listSchema, input ?? {}, async (tx, d) => {
     const { outlet } = await need(tx, actor, 'cashier', d.outletId)
-    return rows(tx, sql`select o.id, o.order_no as "orderNo", o.status, o.channel, o.version, t.code as "tableCode", o.discount_bp as "discountBp",
+    const list = await rows(tx, sql`select o.id, o.order_no as "orderNo", o.status, o.channel, o.version, t.code as "tableCode", o.discount_bp as "discountBp",
+        o.discount_kind as "discountKind", o.discount_amount_paise::float8 as "discountAmountPaise", o.prices_include_tax as "pricesIncludeTax",
         (select count(*)::int from pos_order_lines l where l.order_id = o.id and l.status = 'active') as "lineCount",
-        round((select coalesce(sum(l.qty * l.unit_rate_paise), 0) from pos_order_lines l where l.order_id = o.id and l.status = 'active') * (10000 - o.discount_bp) / 10000.0)::float8 as "previewPaise",
         r.code as "registerCode", cr.code as "checkoutRegisterCode",
         coalesce(c.created_at < now() - interval '15 minutes', false) as "paymentUnknown"
       from pos_orders o left join pos_tables t on t.id = o.table_id
@@ -276,6 +350,17 @@ export async function listOrders(actor: Actor, input: unknown = {}) {
       where o.outlet_id = ${outlet.id} and o.status in ('open','held','paying') and (${d.status ?? null}::text is null or o.status = ${d.status ?? null})
         and (${d.registerId ?? null}::uuid is null or s.register_id = ${d.registerId ?? null}::uuid)
       order by o.created_at desc limit 200`)
+    if (list.length === 0) return []
+    const lines = await rows<FrozenOrderLine & { orderId: string }>(tx, sql`select order_id as "orderId", id as "orderLineId", seq, qty, unit_rate_paise::float8 as "unitRatePaise", discount_bp as "lineBp", tax_template_id as "taxTemplateId"
+      from pos_order_lines where status = 'active' and order_id in (${sql.join(list.map((o) => sql`${o.id}::uuid`), sql`, `)}) order by seq`)
+    const out: typeof list = []
+    // What the guest is asked for: menu amounts after discounts, before any tax added on top (NEW-1448).
+    for (const o of list) {
+      const own = lines.filter((l) => l.orderId === o.id)
+      const a = own.length ? await allocateOrder(tx, outlet, { kind: o.discountKind, bp: o.discountBp, amountPaise: Number(o.discountAmountPaise), pricesIncludeTax: o.pricesIncludeTax }, own) : null
+      out.push({ ...o, previewPaise: a ? a.lines.reduce((n, l) => n + l.menuAmount, 0) : 0 })
+    }
+    return out
   })
 }
 
@@ -285,11 +370,11 @@ export async function getOrder(actor: Actor, orderId: string) {
   return withTenant(tenant, async (tx) => {
     await needAt(tx, actor, 'cashier', 'pos_orders', orderId)
     const order = await one<Record<string, unknown>>(tx, sql`select o.id, o.order_no as "orderNo", o.status, o.channel, o.version, o.table_id as "tableId", t.code as "tableCode", o.discount_bp as "discountBp",
-        o.discount_kind as "discountKind", o.loyalty_points as "loyaltyPoints", o.business_date::text as "businessDate", o.delivery_state as "deliveryState", o.promised_at as "promisedAt",
+        o.discount_kind as "discountKind", o.discount_amount_paise::float8 as "discountAmountPaise", o.prices_include_tax as "pricesIncludeTax", o.buyer_party_id as "buyerPartyId", o.loyalty_points as "loyaltyPoints", o.business_date::text as "businessDate", o.delivery_state as "deliveryState", o.promised_at as "promisedAt",
         g.name as "guestProfileName", o.guest_id as "guestId", o.guest_name as "guestName"
       from pos_orders o left join pos_tables t on t.id = o.table_id left join pos_guests g on g.id = o.guest_id where o.id = ${orderId}`)
     if (!order) return fail('no_such_record')
-    const lines = await rows(tx, sql`select id, seq, name, qty, unit_rate_paise::float8 as "unitRatePaise", modifiers, note, status, kot_sent as "kotSent", combo_group as "comboGroup", item_rev as "itemRev"
+    const lines = await rows(tx, sql`select id, seq, name, qty, unit_rate_paise::float8 as "unitRatePaise", modifiers, note, status, discount_bp as "discountBp", kot_sent as "kotSent", combo_group as "comboGroup", item_rev as "itemRev"
       from pos_order_lines where order_id = ${orderId} order by seq`)
     return { order, lines, version: order.version }
   })

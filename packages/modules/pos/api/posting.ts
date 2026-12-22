@@ -30,8 +30,8 @@ async function tenderAccount(tx: Tx, outlet: Outlet, tenant: string, method: str
 class Stop extends Error { constructor(readonly code: string, message: string) { super(message) } }
 
 async function postBillWithin(sp: Tx, tenant: string, outlet: Outlet, p: Posting, date: string) {
-  const bill = (await one<{ id: string; number: string; businessDate: string; placeOfSupply: string; totalPaise: number; taxPaise: number; issuedBy: string }>(sp,
-    sql`select id, number, business_date::text as "businessDate", place_of_supply as "placeOfSupply", total_paise::float8 as "totalPaise", tax_paise::float8 as "taxPaise", issued_by as "issuedBy" from pos_bills where id = ${p.sourceId}`))!
+  const bill = (await one<{ id: string; number: string; businessDate: string; placeOfSupply: string; totalPaise: number; taxPaise: number; issuedBy: string; buyerPartyId: string | null }>(sp,
+    sql`select id, buyer_party_id as "buyerPartyId", number, business_date::text as "businessDate", place_of_supply as "placeOfSupply", total_paise::float8 as "totalPaise", tax_paise::float8 as "taxPaise", issued_by as "issuedBy" from pos_bills where id = ${p.sourceId}`))!
   const issuer = await userOf(sp, bill.issuedBy)
   if (!issuer) throw new Stop('actor_missing', 'the user who issued the bill cannot be read')
   const lines = await rows<{ seq: number; name: string; detail: string | null; hsnSac: string; qtyMilli: number; ratePaise: number; discountBp: number; taxTemplateId: string | null; financeItemId: string | null }>(sp,
@@ -39,7 +39,7 @@ async function postBillWithin(sp: Tx, tenant: string, outlet: Outlet, p: Posting
   const tenders = await rows<{ method: string; amountPaise: number; changePaise: number; reference: string | null }>(sp, sql`select method, amount_paise::float8 as "amountPaise", change_paise::float8 as "changePaise", reference from pos_tenders where bill_id = ${bill.id} order by created_at, id`)
   const actor = actorOf(tenant, issuer)
   const invoiceId = await saveDraftWithin(sp, tenant, issuer.id, {
-    kind: 'sales', partyId: outlet.walkinPartyId!, postingDate: date, placeOfSupply: bill.placeOfSupply, updateStock: outlet.warehouseId !== null, warehouseId: outlet.warehouseId,
+    kind: 'sales', partyId: bill.buyerPartyId ?? outlet.walkinPartyId!, postingDate: date, placeOfSupply: bill.placeOfSupply, updateStock: outlet.warehouseId !== null, warehouseId: outlet.warehouseId,
     memo: `POS ${bill.number}`, sourceModule: 'pos', sourceRef: `bill:${bill.id}`,
     lines: financeLines(lines.map((l) => ({ ...l, ratePaise: Number(l.ratePaise) })), outlet),
   })
@@ -48,7 +48,7 @@ async function postBillWithin(sp: Tx, tenant: string, outlet: Outlet, p: Posting
   const payments: string[] = []
   for (const t of tenders) {
     const r = (await savePaymentWithin(sp, actor, paymentSchema.parse({
-      kind: 'receive', partyId: outlet.walkinPartyId, accountId: await tenderAccount(sp, outlet, tenant, t.method), amount: money(Number(t.amountPaise) - Number(t.changePaise)), mode: t.method,
+      kind: 'receive', partyId: bill.buyerPartyId ?? outlet.walkinPartyId, accountId: await tenderAccount(sp, outlet, tenant, t.method), amount: money(Number(t.amountPaise) - Number(t.changePaise)), mode: t.method,
       reference: `POS ${bill.number}${t.reference ? ` ${t.reference}` : ''}`, postingDate: date, allocations: [{ invoiceId, amount: money(Number(t.amountPaise) - Number(t.changePaise)) }], submit: true,
     }))) as { id: string }
     payments.push(r.id)
@@ -74,8 +74,8 @@ async function postCreditWithin(sp: Tx, tenant: string, outlet: Outlet, p: Posti
 }
 
 async function postRefundWithin(sp: Tx, tenant: string, outlet: Outlet, p: Posting, date: string) {
-  const r = (await one<{ id: string; creditId: string; method: string; amountPaise: number; recordedBy: string; number: string; billId: string }>(sp,
-    sql`select r.id, r.credit_id as "creditId", r.method, r.amount_paise::float8 as "amountPaise", r.recorded_by as "recordedBy", c.number, c.bill_id as "billId" from pos_refunds r join pos_credit_notes c on c.id = r.credit_id where r.id = ${p.sourceId}`))!
+  const r = (await one<{ id: string; creditId: string; method: string; amountPaise: number; recordedBy: string; number: string; billId: string; buyerPartyId: string | null }>(sp,
+    sql`select (select b.buyer_party_id from pos_bills b where b.id = c.bill_id) as "buyerPartyId", r.id, r.credit_id as "creditId", r.method, r.amount_paise::float8 as "amountPaise", r.recorded_by as "recordedBy", c.number, c.bill_id as "billId" from pos_refunds r join pos_credit_notes c on c.id = r.credit_id where r.id = ${p.sourceId}`))!
   const credit = await one<{ status: string; invoiceId: string | null }>(sp, sql`select status, finance_invoice_id as "invoiceId" from pos_postings where source_kind = 'credit' and source_id = ${r.creditId}`)
   if (!credit || credit.status !== 'posted' || !credit.invoiceId) throw new Stop('credit_not_posted', 'the credit note has not reached the books yet')
   const approver = await one<{ decidedBy: string }>(sp, sql`select a.decided_by as "decidedBy" from pos_credit_notes c join pos_approvals a on a.id = c.approval_id where c.id = ${r.creditId}`)
@@ -83,7 +83,7 @@ async function postRefundWithin(sp: Tx, tenant: string, outlet: Outlet, p: Posti
   const submitter = await userOf(sp, approver?.decidedBy ?? null)
   if (!creator || !submitter) throw new Stop('actor_missing', 'the cashier or the approving manager cannot be read')
   const made = (await savePaymentWithin(sp, actorOf(tenant, creator), paymentSchema.parse({
-    kind: 'pay', side: 'receivable', partyId: outlet.walkinPartyId, accountId: await tenderAccount(sp, outlet, tenant, r.method), amount: money(Number(r.amountPaise)), mode: r.method,
+    kind: 'pay', side: 'receivable', partyId: r.buyerPartyId ?? outlet.walkinPartyId, accountId: await tenderAccount(sp, outlet, tenant, r.method), amount: money(Number(r.amountPaise)), mode: r.method,
     reference: `POS ${r.number}`, postingDate: date, allocations: [{ invoiceId: credit.invoiceId, amount: money(Number(r.amountPaise)) }], submit: false,
   }))) as { id: string }
   await submitPaymentWithin(sp, actorOf(tenant, submitter), made.id, { posRefundCreditId: credit.invoiceId })

@@ -52,6 +52,10 @@ export const MESSAGES = {
   period_closed: [409, 'that accounting period is closed'],
   insufficient_points: [409, 'not enough points'],
   bad_phone: [400, 'enter a 10-digit mobile number'],
+  inclusive_needs_rounding: [409, 'turn on invoice rounding in Finance settings first'],
+  whole_rupees: [400, 'prices must be whole rupees when they include GST'],
+  discount_too_large: [400, "that discount is over the outlet's limit"],
+  bad_gstin: [400, 'check the GSTIN'],
   choose_outlet: [409, 'choose an outlet first'],
   prefix_taken: [409, 'another outlet uses that bill prefix'],
   code_taken: [409, 'another outlet uses that code'],
@@ -92,10 +96,10 @@ export type Outlet = {
   taxTemplateId: string | null; walkinPartyId: string | null; warehouseId: string | null; costCenter: string | null
   cashAccountId: string | null; upiAccountId: string | null; cardAccountId: string | null
   approvalThresholdPaise: number; maxDiscountBp: number; billFooter: string | null
-  loyaltyEnabled: boolean; earnPointsPer100Rupees: number; redeemValuePaise: number; minRedeemPoints: number; maxRedeemBp: number; pointsExpiryDays: number | null
+  pricesIncludeTax: boolean; loyaltyEnabled: boolean; earnPointsPer100Rupees: number; redeemValuePaise: number; minRedeemPoints: number; maxRedeemBp: number; pointsExpiryDays: number | null
 }
 
-const OUTLET_COLUMNS = sql`active, id, code, name, address, fssai_no as "fssaiNo", series_prefix as "seriesPrefix", tax_profile as "taxProfile",
+const OUTLET_COLUMNS = sql`prices_include_tax as "pricesIncludeTax", active, id, code, name, address, fssai_no as "fssaiNo", series_prefix as "seriesPrefix", tax_profile as "taxProfile",
   tax_template_id as "taxTemplateId", walkin_party_id as "walkinPartyId", warehouse_id as "warehouseId", cost_center as "costCenter",
   cash_account_id as "cashAccountId", upi_account_id as "upiAccountId", card_account_id as "cardAccountId",
   approval_threshold_paise::float8 as "approvalThresholdPaise", max_discount_bp as "maxDiscountBp", bill_footer as "billFooter",
@@ -110,6 +114,20 @@ export const one = async <T>(tx: Tx, query: ReturnType<typeof sql>) => (await ro
 export const tenantOf = (actor: Actor): string => {
   if (!actor.institutionId) fail('forbidden')
   return actor.institutionId!
+}
+
+/** Shape, state prefix and the mod-36 check digit (D2343). */
+export function validGstin(s: string): boolean {
+  if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(s)) return false
+  const state = Number(s.slice(0, 2))
+  if (!((state >= 1 && state <= 38) || state === 97)) return false
+  const A = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+  let sum = 0
+  for (let i = 0; i < 14; i++) {
+    const p = A.indexOf(s[i]!) * (i % 2 ? 2 : 1)
+    sum += Math.floor(p / 36) + (p % 36)
+  }
+  return s[14] === A[(36 - (sum % 36)) % 36]
 }
 
 /** The optional outlet a list or create call names (D2331); calls on a record use the record's own outlet. */

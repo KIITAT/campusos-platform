@@ -30,6 +30,7 @@ export const posOutlets = pgTable('pos_outlets', {
   minRedeemPoints: integer('min_redeem_points').notNull().default(10),
   maxRedeemBp: integer('max_redeem_bp').notNull().default(5000),
   pointsExpiryDays: integer('points_expiry_days'),
+  pricesIncludeTax: boolean('prices_include_tax').notNull().default(false),
   active: boolean('active').notNull().default(true),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, () => [tenantPolicy('pos_outlets')])
@@ -253,6 +254,9 @@ export const posOrders = pgTable('pos_orders', {
   discountKind: text('discount_kind'),
   discountApprovalId: uuid('discount_approval_id'),
   loyaltyPoints: integer('loyalty_points').notNull().default(0),
+  pricesIncludeTax: boolean('prices_include_tax').notNull().default(false),
+  discountAmountPaise: bigint('discount_amount_paise', { mode: 'number' }).notNull().default(0),
+  buyerPartyId: uuid('buyer_party_id'),
   cancelReason: text('cancel_reason'),
   cancelledBy: text('cancelled_by'),
   cancelledAt: timestamp('cancelled_at', { withTimezone: true }),

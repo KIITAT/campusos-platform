@@ -38,7 +38,7 @@ test('inclusive bills pay exactly the menu total', async () => {
   const party = (await createParty(o.admin, { code: 'W', name: 'Walk-in', isCustomer: true, stateCode: '29' })) as { id: string }
   await withTenant(o.id, async (tx) => {
     const ids: string[] = []
-    for (const name of ['GST 5%', 'GST 12%', 'GST 18%']) ids.push(((await tx.execute(sql`select id from finance_tax_templates where name = ${name}`)).rows[0] as { id: string }).id)
+    for (const name of ['GST 5%', 'GST 18%', 'GST 40%']) ids.push(((await tx.execute(sql`select id from finance_tax_templates where name = ${name}`)).rows[0] as { id: string }).id)
     const templates = await templatesWithin(tx, ids)
     const rateBpOf = (id: string) => templates.get(id)!.components.filter((c) => c.applies !== 'inter').reduce((n, c) => n + c.rateBp, 0)
     const taxOf = (id: string, amount: number) => computeTaxes([{ amount, templateId: id }], templates, true, 'sales').reduce((n, t) => n + t.tax, 0)
