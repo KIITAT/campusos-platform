@@ -23,6 +23,7 @@ export const MESSAGES = {
   tax_profile_blocked: [409, 'this tax setup cannot issue tax invoices from the till'],
   limit_reached: [409, 'that is the limit for this release'],
   no_such_record: [404, 'no such record'],
+  restock_required: [409, 'an item sold straight from stock goes back into the store with its credit: choose restock, then record it as wastage'],
   no_session: [409, 'open the register first'],
   session_open: [409, 'the register is already open'],
   checkout_pending: [409, 'a payment is waiting on this register'],

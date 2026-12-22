@@ -71,7 +71,7 @@ test('crediting a stock-linked line keeps the bill SAC on the posted return', as
   assert.equal(await stock(), 8000)
   const [line] = await billLines(o, b.billId)
   const lines = [{ billLineId: line!.id, qtyMilli: 1000 }]
-  const c = await credit(o, o.cashierA, b.billId, lines, await approved(o, b.billId, lines))
+  const c = await credit(o, o.cashierA, b.billId, lines, await approved(o, b.billId, lines), 'cash', { restock: true })
   assert.equal(c.totalPaise, 10500)
   const returns = await q(o.id, sql`select l.hsn_sac as sac, l.warehouse_id as warehouse
     from finance_invoice_lines l join finance_invoices i on i.id = l.invoice_id

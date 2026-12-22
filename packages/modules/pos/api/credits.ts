@@ -62,6 +62,9 @@ async function creditWithin(tx: Tx, tenant: string, actor: Actor, outlet: Outlet
     if (!f) return fail('no_such_record') as never
     return { f, qtyMilli: l.qtyMilli }
   })
+  // Goods sold straight from stock come back with finance's return, whatever was chosen, so "no" is refused (NEW-1455).
+  if (!d.restock && (await one(tx, sql`select 1 as x from finance_invoices v, pos_bill_lines l join finance_items i on i.id = l.finance_item_id and i.is_stock
+      where v.id = ${posting.invoiceId} and v.update_stock and l.id in (${sql.join(d.lines.map((l) => sql`${l.billLineId}::uuid`), sql`, `)}) limit 1`))) return fail('restock_required')
   const calc = await computeInvoice(tx, tenant, {
     kind: 'sales', isReturn: true, returnAgainst: posting.invoiceId, partyId: bill.buyerPartyId ?? outlet.walkinPartyId!, placeOfSupply: bill.placeOfSupply, postingDate: date,
     updateStock: outlet.warehouseId !== null, warehouseId: outlet.warehouseId,
