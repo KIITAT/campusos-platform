@@ -127,5 +127,5 @@ test('exit awards are counted through the parent, by cohort, and join no intake 
   assert.equal(row(r, 'exits_UG3_UG4', 'UG4')[2], 1)
   assert.equal(row(r, 'student_strength', 'UG4')[3], 0)
   const si = table(r, 'sanctioned_intake')
-  assert.equal(si.rows.find((x) => x[0] === 'UG4')![si.columns.indexOf('2024-25')], 'not held in CampusOS')
+  assert.equal(si.rows.find((x) => x[0] === 'UG4')![si.columns.indexOf('2024-25')], 0)
 })

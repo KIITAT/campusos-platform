@@ -1,10 +1,10 @@
 import { sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import { cohortYearsOf } from './cohort'
-import { enrolledOn } from './aishe-2024-25'
+import { certificates, declarations, joined, onDate } from './roll'
 import { anyText, hasTable, requireAdmin, type Actor, type Tx } from './common'
 import { gapsTable, GAP, type ReturnTable } from './returns'
-import { academicYearLabel } from './years'
+import { academicYearLabel, academicYearOf } from './years'
 
 /**
  * NIRF data capture, "Overall" template for India Rankings 2026 (decision 2183): the tables the records can fill.
@@ -38,15 +38,6 @@ interface Prog {
   name: string
   level: string
   type: NirfType
-  exitOf: string | null
-  exitAfter: number | null
-}
-
-/** Light enough to hand over when a programme has no entry: a map of a cert row to its programme. */
-interface Cert {
-  student_id: string
-  program_code: string
-  conferred: string
 }
 
 export async function nirfReturn(actor: Actor, input: { rankingYear: number }): Promise<ReturnTable[]> {
@@ -58,9 +49,10 @@ export async function nirfReturn(actor: Actor, input: { rankingYear: number }): 
         from academic_programs p left join regulator_program_facts f on f.program_id = p.id order by p.code`)).rows as {
       id: string; code: string; name: string; level: string; nirf_type: NirfType | null; exit_of_program_id: string | null; exit_after_terms: number | null
     }[]
-    const progs: Prog[] = all.filter((p) => p.nirf_type).map((p) => ({ id: p.id, code: p.code, name: p.name, level: p.level, type: p.nirf_type!, exitOf: p.exit_of_program_id, exitAfter: p.exit_after_terms }))
-    const unclassified = all.filter((p) => !p.nirf_type && p.level !== 'school')
+    // An exit award is reached through its parent: it has no intake, rolls or cohorts of its own (NEW-1606).
+    const progs: Prog[] = all.filter((p) => p.nirf_type && !p.exit_of_program_id).map((p) => ({ id: p.id, code: p.code, name: p.name, level: p.level, type: p.nirf_type! }))
     const typeOf = new Map(progs.map((p) => [p.id, p.type]))
+    const unclassified = all.filter((p) => !p.nirf_type && p.level !== 'school' && !(p.exit_of_program_id && typeOf.has(p.exit_of_program_id)))
 
     const intakeRows = (await tx.execute(sql`select program_id, academic_year, sanctioned from regulator_intakes`)).rows as { program_id: string; academic_year: number; sanctioned: number }[]
     const intake = (t: NirfType, year: number) => intakeRows.filter((r) => typeOf.get(r.program_id) === t && r.academic_year === year).reduce((a, r) => a + r.sanctioned, 0)
@@ -76,7 +68,9 @@ export async function nirfReturn(actor: Actor, input: { rankingYear: number }): 
 
     // Student strength in the latest academic year, on its reference date.
     const settingsRow = (await tx.execute(sql`select state_code from regulator_settings limit 1`)).rows[0] as { state_code: string | null } | undefined
-    const enrolled = (await enrolledOn(tx, `${R - 2}-09-30`)).filter((p) => typeOf.has(p.programId))
+    const decls = await declarations(tx)
+    const cohorts = await cohortYearsOf(tx, [...new Set(decls.map((x) => x.studentId))])
+    const enrolled = onDate(decls, `${R - 2}-09-30`, typeOf)
     const facts = new Map(
       ((await tx.execute(sql`select student_id, domicile_state from regulator_student_facts where student_id = ${anyText([...new Set(enrolled.map((p) => p.studentId))])}`)).rows as { student_id: string; domicile_state: string | null }[]).map((r) => [r.student_id, r.domicile_state]),
     )
@@ -99,37 +93,30 @@ export async function nirfReturn(actor: Actor, input: { rankingYear: number }): 
       }),
     }
 
-    // First-year admitted: primary declarations of each type whose cohort year is the cohort.
-    const decls = (await tx.execute(sql`select student_id, program_id from academic_student_programs where is_primary`)).rows as { student_id: string; program_id: string }[]
-    const declCohorts = await cohortYearsOf(tx, [...new Set(decls.map((x) => x.student_id))])
+    // First-year admitted: the students whose cohort in a programme of each type is the cohort.
     const admitted = new Map<string, number>()
-    for (const x of decls) {
-      const t = typeOf.get(x.program_id)
-      const c = declCohorts.get(`${x.student_id}:${x.program_id}`)
+    for (const x of joined(decls)) {
+      const t = typeOf.get(x.programId)
+      const c = cohorts.get(`${x.studentId}:${x.programId}`)
       if (t && c !== undefined) admitted.set(`${t}:${c}`, (admitted.get(`${t}:${c}`) ?? 0) + 1)
     }
 
     // Certificates, placement, progressions: from the soft providers.
-    const haveCerts = await hasTable(tx, 'ceremony_certificates')
-    const certs: Cert[] = haveCerts
-      ? ((await tx.execute(sql`select student_id, program_code, conferred_on::text as conferred from ceremony_certificates where docstatus = 'submitted'`)).rows as unknown as Cert[])
-      : []
+    const allCerts = await certificates(tx)
+    const haveCerts = allCerts !== null
+    const certs = allCerts ?? []
     const havePlacement = await hasTable(tx, 'placement_offers')
     const accepted = havePlacement
       ? ((await tx.execute(sql`select student_id, annual_paise::float8 as paise from placement_offers where status = 'accepted'`)).rows as { student_id: string; paise: number }[])
       : []
     const higher = new Set(((await tx.execute(sql`select distinct student_id from regulator_progressions where kind = 'higher_studies'`)).rows as { student_id: string }[]).map((r) => r.student_id))
-    const byCode = new Map(progs.map((p) => [p.code, p]))
-    const cohortMap = await cohortYearsOf(tx, [...new Set(certs.map((c) => c.student_id))])
+    const inCohorts = (student: string, program: string, years: number[]) => years.includes(cohorts.get(`${student}:${program}`)!)
 
     const placement: ReturnTable[] = TYPES.map((t) => {
       const d = NIRF_TYPES[t]
       const rows = nirfCohorts(R, t).map((cohort) => {
-        const grads = certs.filter((c) => {
-          const p = byCode.get(c.program_code)
-          return p?.type === t && !p.exitOf && cohortMap.get(`${c.student_id}:${p.id}`) === cohort && c.conferred <= `${cohort + d}-07-31`
-        })
-        const ids = new Set(grads.map((g) => g.student_id))
+        const grads = certs.filter((c) => typeOf.get(c.programId) === t && inCohorts(c.studentId, c.programId, [cohort]) && c.finishedOn <= `${cohort + d}-07-31`)
+        const ids = new Set(grads.map((g) => g.studentId))
         const pay = accepted.filter((a) => ids.has(a.student_id))
         return [
           academicYearLabel(cohort), intake(t, cohort), admitted.get(`${t}:${cohort}`) ?? 0, GAP,
@@ -148,11 +135,20 @@ export async function nirfReturn(actor: Actor, input: { rankingYear: number }): 
       }
     })
 
-    // UG3 and UG4 exits: certificates of exit programmes by the term they exit after, beside the parent degrees.
+    // UG3 and UG4 exits: certificates of exit programmes by the term they exit after, beside the parent degrees, for
+    // the template's cohorts of the parent.
+    const exitOf = new Map(all.filter((p) => p.exit_of_program_id).map((p) => [p.id, p]))
     const exitRows = (['UG3', 'UG4'] as const).map((t) => {
-      const count = (f: (p: Prog) => boolean) => (haveCerts ? certs.filter((c) => { const p = byCode.get(c.program_code); return !!p && f(p) }).length : GAP)
-      const parentOf = (p: Prog) => (p.exitOf ? progs.find((x) => x.id === p.exitOf)?.type : undefined)
-      return [t, count((p) => parentOf(p) === t && p.exitAfter === 2), count((p) => parentOf(p) === t && p.exitAfter === 4), count((p) => parentOf(p) === t && p.exitAfter === 6), count((p) => p.type === t && !p.exitOf)]
+      const cohortsOf = nirfCohorts(R, t)
+      const count = (parent: (programId: string) => string | null) =>
+        haveCerts
+          ? certs.filter((c) => {
+              const p = parent(c.programId)
+              return !!p && typeOf.get(p) === t && inCohorts(c.studentId, p, cohortsOf)
+            }).length
+          : GAP
+      const after = (terms: number) => count((id) => (exitOf.get(id)?.exit_after_terms === terms ? exitOf.get(id)!.exit_of_program_id : null))
+      return [t, after(2), after(4), after(6), count((id) => (exitOf.has(id) ? null : id))]
     })
     const exits: ReturnTable = {
       id: 'exits_UG3_UG4',
@@ -163,16 +159,15 @@ export async function nirfReturn(actor: Actor, input: { rankingYear: number }): 
     }
 
     // PhD: students on the rolls on the reference date, and doctorates awarded per year.
-    const phdIds = (await tx.execute(sql`select count(*)::int as n from academic_student_programs sp join academic_programs p on p.id = sp.program_id
-       where p.level = 'doctoral' and sp.is_primary and sp.declared_on <= ${`${R - 2}-09-30`}::date and (sp.ended_on is null or sp.ended_on > ${`${R - 2}-09-30`}::date)`)).rows[0] as { n: number }
-    const doctoral = new Set(all.filter((p) => p.level === 'doctoral').map((p) => p.code))
-    const awarded = (y: number) => (haveCerts ? certs.filter((c) => doctoral.has(c.program_code) && Number(c.conferred.slice(0, 4)) - (Number(c.conferred.slice(5, 7)) >= 6 ? 0 : 1) === y).length : GAP)
+    const doctorates = new Set(all.filter((p) => p.level === 'doctoral').map((p) => p.id))
+    const onRolls = onDate(decls, `${R - 2}-09-30`, doctorates).length
+    const awarded = (y: number) => (haveCerts ? certs.filter((c) => doctorates.has(c.programId) && academicYearOf(c.conferredOn) === y).length : GAP)
     const phd: ReturnTable = {
       id: 'phd',
       title: 'Ph.D. students',
       dcfRef: 'Ph.D. students',
       columns: ['Full time', 'Part time', ...[2, 3, 4].map((k) => `Graduated ${academicYearLabel(R - k)}`)],
-      rows: [[phdIds.n, GAP, ...[2, 3, 4].map((k) => awarded(R - k))]],
+      rows: [[onRolls, GAP, ...[2, 3, 4].map((k) => awarded(R - k))]],
     }
 
     return [sanctioned, strength, ...placement, exits, phd, ...(await money(tx, R)), await faculty(tx), gapsTable([

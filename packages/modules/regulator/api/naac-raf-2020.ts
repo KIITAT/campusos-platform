@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
-import { enrolledOn, finalYear, programmes } from './aishe-2024-25'
+import { finalYears, programmes } from './aishe-2024-25'
+import { certificates, declarations, joined, onDate } from './roll'
 import { cohortYearsOf } from './cohort'
 import { hasTable, requireAdmin, type Actor, type Tx } from './common'
 import { gapsTable, GAP, type ReturnTable } from './returns'
@@ -22,11 +23,10 @@ export async function naacReturn(actor: Actor, input: { lastYear: number }): Pro
     const ids = new Set(progs.map((p) => p.id))
     const metric = (id: string, title: string, columns: string[], rows: (string | number)[][]): ReturnTable => ({ id, title, dcfRef: id, columns, rows })
 
-    const decls = (await tx.execute(sql`
-      select sp.student_id, sp.program_id, p.category from academic_student_programs sp
-        left join academic_student_profiles p on p.student_id = sp.student_id where sp.is_primary`)).rows as { student_id: string; program_id: string; category: string | null }[]
-    const cohorts = await cohortYearsOf(tx, [...new Set(decls.map((d) => d.student_id))])
-    const admitted = (y: number) => decls.filter((d) => ids.has(d.program_id) && cohorts.get(`${d.student_id}:${d.program_id}`) === y)
+    const decls = await declarations(tx)
+    const cohorts = await cohortYearsOf(tx, [...new Set(decls.map((d) => d.studentId))])
+    const admissions = joined(decls).filter((d) => ids.has(d.programId))
+    const admitted = (y: number) => admissions.filter((d) => cohorts.get(`${d.studentId}:${d.programId}`) === y)
 
     const intakes = (await tx.execute(sql`select program_id, academic_year, sanctioned from regulator_intakes`)).rows as { program_id: string; academic_year: number; sanctioned: number }[]
     const posts = new Map(
@@ -37,13 +37,9 @@ export async function naacReturn(actor: Actor, input: { lastYear: number }): Pro
       select g.student_id, g.academic_year, g.kind, g.detail, u.name from regulator_progressions g join users u on u.id = g.student_id
        order by g.academic_year, u.name`)).rows as { student_id: string; academic_year: number; kind: string; detail: string; name: string | null }[]
 
-    const haveCerts = await hasTable(tx, 'ceremony_certificates')
-    const certs = haveCerts
-      ? ((await tx.execute(sql`
-          select student_id, extract(year from conferred_on)::int - (extract(month from conferred_on)::int < 6)::int as y
-            from ceremony_certificates where docstatus = 'submitted'`)).rows as { student_id: string; y: number }[])
-      : []
-    const graduates = (y: number) => [...new Set(certs.filter((c) => c.y === y).map((c) => c.student_id))]
+    const certs = await certificates(tx)
+    const haveCerts = certs !== null
+    const graduates = (y: number) => [...new Set((certs ?? []).filter((c) => c.year === y && ids.has(c.programId)).map((c) => c.studentId))]
     const havePlacement = await hasTable(tx, 'placement_offers')
     const placed = new Set(
       havePlacement ? ((await tx.execute(sql`select distinct student_id from placement_offers where status = 'accepted'`)).rows as { student_id: string }[]).map((r) => r.student_id) : [],
@@ -51,13 +47,14 @@ export async function naacReturn(actor: Actor, input: { lastYear: number }): Pro
 
     const results: (string | number)[][] = []
     const enrolled: (string | number)[][] = []
+    const byYear = await finalYears(tx, progs, years, decls, cohorts, certs)
     for (const y of years) {
-      const { finals, passedBy } = await finalYear(tx, progs, y)
+      const { finals, passedBy } = byYear.get(y)!
       const count = (m: Map<string, unknown[]>) => [...m.values()].reduce((a, l) => a + l.length, 0)
       const appeared = count(finals)
       const passed = passedBy ? count(passedBy) : null
       results.push([academicYearLabel(y), appeared, passed ?? GAP, passed === null ? GAP : percent(passed, appeared)])
-      const students = (await enrolledOn(tx, `${y}-09-30`)).filter((p) => ids.has(p.programId)).length
+      const students = onDate(decls, `${y}-09-30`, ids).length
       const t = teachers?.get(y)
       enrolled.push([academicYearLabel(y), students, t?.total ?? GAP, t?.total ? percent(students, t.total * 100) : GAP])
     }
