@@ -99,9 +99,9 @@ export async function saveRegister(actor: Actor, input: unknown) {
   return run(actor, registerSchema, input, async (tx, d, tenant) => {
     const { outlet } = await need(tx, actor, 'admin')
     const dup = await one<{ id: string }>(tx, sql`select id from pos_registers where outlet_id = ${outlet.id} and series_code = ${d.seriesCode}`)
-    if (dup && dup.id !== d.registerId) fail('bad_state')
+    if (dup && dup.id !== d.registerId) fail('register_series_taken')
     const same = await one<{ id: string }>(tx, sql`select id from pos_registers where outlet_id = ${outlet.id} and code = ${d.code}`)
-    if (same && same.id !== d.registerId) fail('bad_state')
+    if (same && same.id !== d.registerId) fail('register_code_taken')
     let id = d.registerId
     if (!id) {
       const n = await one<{ n: number }>(tx, sql`select count(*)::int as n from pos_registers where outlet_id = ${outlet.id}`)
@@ -125,9 +125,12 @@ export const removeStaffSchema = z.object({ userId: z.string().min(1).max(64) })
 export async function appointStaff(actor: Actor, input: unknown) {
   return run(actor, appointSchema, input, async (tx, d, tenant) => {
     const { outlet } = await need(tx, actor, 'admin')
+    if (d.userId === actor.id) fail('appoint_self')
     const u = await one<{ role: string; erased_at: string | null }>(tx, sql`select role, erased_at from users where id = ${d.userId}`)
     if (!u) fail('no_such_record')
-    if (u!.erased_at || !hasRole(u!.role as never, STAFF) || hasRole(u!.role as never, ADMIN)) fail('bad_state')
+    if (u!.erased_at || !hasRole(u!.role as never, STAFF)) fail('not_staff')
+    if (hasRole(u!.role as never, ADMIN)) fail('admin_appointment')
+    if (await one(tx, sql`select 1 as x from pos_staff where user_id = ${d.userId} and capability = ${d.capability}`)) fail('already_appointed')
     await tx.execute(sql`insert into pos_staff (institution_id, outlet_id, user_id, capability, appointed_by) values (${tenant}, ${outlet.id}, ${d.userId}, ${d.capability}, ${actor.id})
       on conflict (institution_id, outlet_id, user_id) do update set capability = excluded.capability, appointed_by = excluded.appointed_by, appointed_at = now()`)
     await writeAudit(tx, actor, 'pos.staff_appointed', 'pos_staff', d.userId, null, { capability: d.capability })
