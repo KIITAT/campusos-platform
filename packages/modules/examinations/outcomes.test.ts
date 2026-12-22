@@ -321,8 +321,18 @@ test('outcomes can be set up from the page alone: link, map an exam, change, unl
   assert.deepEqual(page.options('/outcomes/exam-map', 'examId'), [ex.id])
   await submit(w.fac, '/outcomes/exam-map', { examId: ex.id, coIds: [coId] })
   assert.equal((await view()).exams.length, 1)
-  // Nothing ticked posts no list at all: the exam then assesses nothing.
-  await submit(w.fac, '/outcomes/exam-map', { examId: ex.id })
+  // Saving the form untouched posts its ticks, which keeps the mapping (V-3).
+  const ticked = async () => (await open(w.fac, qs)).forms.find((f) => f.path === '/outcomes/exam-map')!.fields.find((f) => f.name === 'coIds')!.value
+  assert.equal(await ticked(), coId)
+  // A missing or misspelt list is refused; only an explicit empty choice clears.
+  await assert.rejects(async () => submit(w.fac, '/outcomes/exam-map', { examId: ex.id }))
+  await assert.rejects(async () => submit(w.fac, '/outcomes/exam-map', { examId: ex.id, coIDs: [coId] }))
+  assert.equal((await view()).exams.length, 1)
+  assert.ok(page.options('/outcomes/exam-map', 'coIds').includes('none'))
+  await submit(w.fac, '/outcomes/exam-map', { examId: ex.id, coIds: ['none'] })
+  assert.equal((await view()).exams.length, 0)
+  await submit(w.fac, '/outcomes/exam-map', { examId: ex.id, coIds: [coId] })
+  await submit(w.fac, '/outcomes/exam-map', { examId: ex.id, coIds: [] })
   assert.equal((await view()).exams.length, 0)
 
   assert.deepEqual(page.options('/outcomes/course-outcomes', 'id'), [coId])
