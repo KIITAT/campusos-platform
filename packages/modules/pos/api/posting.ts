@@ -113,7 +113,7 @@ export async function postBill(tx: Tx, tenant: string, postingId: string, opts: 
     const code = failure instanceof Stop ? failure.code : failure instanceof FinanceError ? (failure.code === 'needs_approval' ? 'finance_approval_required' : failure.code) : 'unknown'
     const message = clean(failure instanceof Error ? failure.message : String(failure))
     await tx.execute(sql`update pos_postings set status = 'exception', exception_code = ${code}, exception_message = ${message}, attempts = attempts + 1,
-      next_try_at = now() + make_interval(mins => least(power(2, attempts)::int, 60)), updated_at = now() where id = ${postingId}`)
+      next_try_at = now() + make_interval(mins => least(power(2, least(attempts, 6))::int, 60)), updated_at = now() where id = ${postingId}`)
     return 'exception'
   }
 }
