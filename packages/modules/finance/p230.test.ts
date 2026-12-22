@@ -9,6 +9,8 @@ import {
   accountFor,
   addCurrency,
   applyAdvances,
+  applyRules,
+  createBankRule,
   bankAmount,
   deleteStatement,
   postFromLine,
@@ -41,7 +43,7 @@ import {
 } from './api'
 import { pages } from './pages'
 import { specs } from './routes'
-import { invoices, partyLedger, receipts, receiptLines, assetCategories, bankStatements, bankStatementLines } from './schema'
+import { invoices, partyLedger, receipts, receiptLines, assetCategories, bankStatements, bankStatementLines, lines as glLines } from './schema'
 import { object, type Data } from './screens/screen-kit'
 
 /** P2-30 cut 0: a decimal comma is refused (NEW-1569), and "today" is the institution's (NEW-1561). */
@@ -393,4 +395,94 @@ test('a statement with a matched or posted line is not deleted (NEW-1762)', asyn
   await unmatchLine(b.staff, { lineId: line!.id })
   await remove()
   assert.equal((await statementLines(b.staff, { bankAccountId: ba.id })).length, 0)
+})
+
+/** Imports one CSV into a new bank account, so no column mapping is carried between header shapes. */
+async function imported(b: Awaited<ReturnType<typeof books>>, csv: string) {
+  const ba = (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: String(Date.now()).slice(-9) + Math.floor(Math.random() * 1000), ifsc: 'SBIN0001234' })) as { id: string }
+  const imp = (await importStatement(b.staff, { bankAccountId: ba.id, file: upload(csv) })) as { id: string; skipped: { row: number; error: string }[] }
+  const lines = await statementLines(b.staff, { bankAccountId: ba.id })
+  const st = await withTenant(b.id, async (tx) => (await tx.select().from(bankStatements).where(eq(bankStatements.id, imp.id)))[0]!)
+  return { ba, ...imp, closing: st.closingPaise, lines: Object.fromEntries(lines.map((l) => [l.description, l.depositPaise - l.withdrawalPaise])) }
+}
+const typed = (...rows: string[]) => ['Date,Type,Description,Amount', ...rows.map((r) => '01/10/2026,' + r)].join('\n')
+
+test('a Type word that does not say the side never becomes a deposit (NEW-1810)', async () => {
+  const b = await books()
+  const words = await imported(b, typed('DBIT,a,500.00', 'DB,b,500.00', 'DD,c,500.00', 'DR-NEFT,d,500.00', 'CRDT,e,6.00', 'Cr.,f,7.00', 'Deposit,g,8.00', 'Direct credit,h,9.00', 'Dividend,i,10.00',
+    'Card payment,j,50.00', 'NEFT,k,50.00', 'Credit card payment,l,50.00', ',m,50.00', 'CR-NEFT,n,50.00', 'DD,o,500.00 Cr', 'DD,p,+500.00', 'NEFT,q,₹-500.00', 'Direct debit,r,₹-500.00'))
+  assert.deepEqual(words.lines, { a: -50000, b: -50000, e: 600, f: 700, g: 800, h: 900, i: 1000, o: 50000, p: 50000, q: -50000, r: -50000 })
+  assert.deepEqual(words.skipped.map((s) => s.row), [4, 5, 11, 12, 13, 14, 15])
+  assert.equal(words.skipped[0]!.error, 'type "DD" is not Dr or Cr, and amount "500.00" has no sign')
+})
+
+test('other cells of the amount column do not say the side of a debit (NEW-1810)', async () => {
+  const b = await books()
+  for (const [other, deposit] of [['NEFT,x,600.00 Cr', 60000], ['NEFT,x,+600.00', 60000], ['NEFT,x,-600.00', -60000], ['NEFT,x,-', undefined], ['NEFT,x,(computer generated)', undefined]] as const) {
+    const r = await imported(b, typed('Direct debit,a,500.00', 'Deposit,b,1.00', other))
+    assert.deepEqual([r.lines.a, r.lines.b], [undefined, 100], other)
+    assert.equal(r.lines.x, deposit, other)
+    assert.ok(r.skipped.some((s) => s.row === 2), other)
+  }
+  // A total without a date is not a signed amount of the file.
+  const total = await imported(b, typed('NEFT,a,500.00', 'Deposit,b,1.00') + '\n,,Total,(501.00)')
+  assert.deepEqual(total.lines, { b: 100 })
+  assert.deepEqual(total.skipped.map((s) => s.row), [2])
+  // A column with withdrawals written as negatives: what has no sign came in.
+  const signed = await imported(b, typed('BACS,a,500.00', 'Card payment,b,-60.00'))
+  assert.deepEqual(signed.lines, { a: 50000, b: -6000 })
+})
+
+test('a bank rule does not post a DBIT row as money in (NEW-1810)', async () => {
+  const b = await books()
+  const charges = await withTenant(b.id, (tx) => accountFor(tx, b.id, 'purchase_expense'))
+  const r = await imported(b, typed('DBIT,Bank charge,500.00'))
+  await createBankRule(b.staff, { contains: 'Bank charge', accountId: charges })
+  await applyRules(b.staff, { bankAccountId: r.ba.id })
+  const [posted] = await withTenant(b.id, (tx) => tx.select().from(glLines).where(eq(glLines.accountId, charges)))
+  assert.deepEqual([posted!.debitPaise, posted!.creditPaise], [50000, 0])
+})
+
+test('a total with a digit in its date cell keeps the closing balance (NEW-1811)', async () => {
+  const b = await books()
+  for (const total of ['Total 1 rows', 'Total as on 31/10/2026', 'Marked rows 1']) {
+    const r = await imported(b, HEAD + '\n01/10/2026,Good,,5.00,5.00\n' + total + ',,,5.00,')
+    assert.deepEqual([r.skipped, r.closing], [[], 500], total)
+  }
+  for (const date of ['Thu 01 October 2026', 'October 1 2026', 'Sept 1, 26x', '01 Oct at 2026']) {
+    const r = await imported(b, HEAD + '\n01/10/2026,Good,,5.00,5.00\n"' + date + '",Bad,,6.00,')
+    assert.deepEqual(r.skipped.map((s) => s.row), [3], date)
+  }
+})
+
+test('the wording for extra cells fits a missing heading, a trailing comma and a narration (NEW-1812)', () => {
+  for (const csv of [
+    'Date,Description,Amount\n01/10/2026,a,5.00,REF1\n02/10/2026,b,6.00,REF2',
+    'Date,Description,Amount\n01/10/2026,a,5.00\n02/10/2026,b,6.00,',
+    'Date,Amount,Description\n01/10/2026,5.00,a\n02/10/2026,6.00,fees, October',
+  ]) {
+    let error: string
+    try { error = read(csv).skipped![0]!.error } catch (e) { error = (e as Error).message }
+    assert.match(error, /it has more cells than the header; put quotes around a value with a comma, or give every column a heading/, csv)
+  }
+})
+
+test('a line posted once and reversed does not stop the rules for the other lines (NEW-1813)', async () => {
+  const b = await books()
+  const charges = await withTenant(b.id, (tx) => accountFor(tx, b.id, 'purchase_expense'))
+  const r = await imported(b, HEAD + '\n01/10/2026,Charges one,11.00,,\n02/10/2026,Charges two,12.00,,\n03/10/2026,Charges three,13.00,,')
+  const [three, , one] = await statementLines(b.staff, { bankAccountId: r.ba.id })
+  const reversed = (await postFromLine(b.staff, { lineId: one!.id, accountId: charges })) as { id: string }
+  await unmatchLine(b.staff, { lineId: one!.id })
+  await reverseEntry(b.admin, { entryId: reversed.id, reason: 'posted in error' })
+  // Unmatched and still in the books: never posted again.
+  await postFromLine(b.staff, { lineId: three!.id, accountId: charges })
+  await unmatchLine(b.staff, { lineId: three!.id })
+  await createBankRule(b.staff, { contains: 'Charges', accountId: charges })
+  const done = (await applyRules(b.staff, { bankAccountId: r.ba.id })) as { posted: number; notice: string }
+  assert.equal(done.posted, 1)
+  assert.equal(done.notice, '1 line(s) posted by rule. 2 line(s) left: already posted from the statement once. Match them by hand or set them aside.')
+  const booked = await withTenant(b.id, (tx) => tx.select().from(glLines).where(eq(glLines.accountId, charges)))
+  // one, its reversal, three, and two by the rule.
+  assert.equal(booked.length, 4)
 })
