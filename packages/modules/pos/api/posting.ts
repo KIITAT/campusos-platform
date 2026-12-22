@@ -6,7 +6,7 @@ import {
 } from '@campusos/module-finance/api'
 import { fail, need, needAt, one, outletById, outletHint, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
 import { financeLines } from './snapshot'
-import { lockBins, restockRows } from './inventory'
+import { lockBins, lockStock, restockRows } from './inventory'
 
 /** A test can fail the posting after the invoice is written, to prove nothing is left behind (D1522). */
 export const __testHooks: { afterInvoice: () => Promise<void> | void } = { afterInvoice: () => {} }
@@ -180,6 +180,7 @@ export async function postBill(tx: Tx, tenant: string, postingId: string, opts: 
   const p = await one<Posting & { override: string | null; outletId: string }>(tx, sql`select outlet_id as "outletId", id, source_kind as "sourceKind", source_id as "sourceId", status, attempts, post_date_override::text as override, finance_invoice_id as "invoiceId" from pos_postings where id = ${postingId} for update`)
   if (!p) return fail('no_such_record')
   if (p.status === 'posted') return 'posted'
+  await lockStock(tx, tenant)
   const outlet = (await outletById(tx, p.outletId))!
   const businessDate = (await one<{ d: string }>(tx, sql`select (case ${p.sourceKind}
       when 'bill' then (select business_date from pos_bills where id = ${p.sourceId}) when 'credit' then (select business_date from pos_credit_notes where id = ${p.sourceId})

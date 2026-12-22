@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { fail, resolveScope, rows, run, scopeHint, type Actor, type Tx } from './core'
-import { restockRows, stockRows } from './inventory'
+import { restockRows, stockRows, saleCancelled } from './inventory'
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 export const rangeSchema = z.object({ from: date, to: date, registerId: z.preprocess((v) => (v === '' ? undefined : v), z.uuid().optional()), ...scopeHint }).meta({ id: 'PosReportRange' })
@@ -153,7 +153,8 @@ async function consumptionValues(tx: Tx, d: Range, outlet: string) {
   }
   // A fixed number of queries, however many bills the range holds.
   const posted = (kind: 'consumption' | 'restock') => sql`from pos_postings p left join pos_credit_notes c on p.source_kind = 'restock' and c.id = p.source_id
-    where p.source_kind = ${kind} and p.status = 'posted' and p.finance_stock_entry_id is not null and coalesce(c.bill_id, p.source_id) in (${billed})`
+    where p.source_kind = ${kind} and p.status = 'posted' and p.finance_stock_entry_id is not null and coalesce(c.bill_id, p.source_id) in (${billed})
+    and not ${saleCancelled(sql`c.bill_id`)}`
   const consumed = await rows<{ sourceId: string; orderLineId: string; itemId: string; qtyMilli: number }>(tx, sql`
     select bill_id as "sourceId", order_line_id as "orderLineId", finance_item_id as "itemId", qty_milli::float8 as "qtyMilli"
     from pos_bill_consumption where bill_id in (${billed}) order by bill_id, order_line_id`)

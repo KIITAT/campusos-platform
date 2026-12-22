@@ -121,22 +121,30 @@ const restockSql = (creditIds: SQL) => sql`with cr as (select id, bill_id from p
     order by 1, 2`
 export const restockRows = (tx: Tx, creditIds: SQL) => rows<{ creditId: string; orderLineId: string; itemId: string; qtyMilli: number }>(tx, restockSql(creditIds))
 
+/**
+ * One stock movement or count of an institution at a time, so an item with no store row is covered too (NEW-1801).
+ * Taken before the store rows and finance's number counters. Stock entries made in finance itself do not take it.
+ * ponytail: one lock for the whole institution, because a posting run holds it across outlets; per store and item if postings queue up.
+ */
+export const lockStock = (tx: Tx, tenant: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'pos-stock:' + tenant}, 0))`)
+
+/** Finance cancelled the stock entry this bill's consumption left by, so the goods are already back. */
+export const saleCancelled = (billId: SQL) => sql`exists (select 1 from pos_postings s join finance_stock_entries e on e.id = s.finance_stock_entry_id
+  where s.source_kind = 'consumption' and s.source_id = ${billId} and e.docstatus = 'cancelled')`
+
 /** Lock a store's rows for these items, in the order every posting takes them. */
 export const lockBins = (tx: Tx, store: string | null, itemIds: string[]) => tx.execute(sql`select 1 from finance_stock_bins where warehouse_id = ${store}
   and item_id in (${sql.join(itemIds.map((id) => sql`${id}::uuid`), sql`, `)}) order by item_id for update`)
 
 /**
  * What each item will hold once every unposted posting has posted (NEW-1453), and how many postings that waits for.
- * One statement, so a posting cannot land between the queue and the store: an item with no store row has nothing
- * to lock (NEW-1474).
+ * One statement, so a stock entry made in finance cannot land between the queue and the store (NEW-1474).
  */
 async function outlook(tx: Tx, store: string, itemIds: string[], except: string | null = null) {
   const queued = (kind: string) => sql`select p.source_id from pos_postings p join pos_outlets o on o.id = p.outlet_id
     where p.status <> 'posted' and p.source_kind = ${kind} and o.warehouse_id = ${store}`
   // A restock of consumption whose stock entry finance cancelled has nothing to put back (NEW-1462).
-  const restocks = sql`${queued('restock')} and not exists (select 1 from pos_credit_notes c
-    join pos_postings s on s.source_kind = 'consumption' and s.source_id = c.bill_id
-    join finance_stock_entries e on e.id = s.finance_stock_entry_id where c.id = p.source_id and e.docstatus = 'cancelled')`
+  const restocks = sql`${queued('restock')} and not exists (select 1 from pos_credit_notes c where c.id = p.source_id and ${saleCancelled(sql`c.bill_id`)})`
   const found = await rows<{ itemId: string; qtyMilli: number; posting: string | null }>(tx, sql`select * from (
     select finance_item_id as "itemId", -qty_milli::float8 as "qtyMilli", 'bill:' || bill_id as posting from pos_bill_lines where finance_item_id is not null and bill_id in (${queued('bill')})
     union all select l.finance_item_id, c.qty_milli::float8, 'credit:' || c.credit_id from pos_credit_lines c join pos_bill_lines l on l.id = c.bill_line_id where l.finance_item_id is not null and c.credit_id in (${queued('credit')})
@@ -204,6 +212,7 @@ export async function countStock(actor: Actor, input: unknown) {
         values (${tenant}, ${outlet.id}, ${await businessDate(tx, tenant)}, ${actor.id}) returning id`))!.id
       // Locked first: a posting under way finishes, and the next one waits until the difference is frozen.
       const store = outlet.warehouseId!
+      await lockStock(tx, tenant)
       await lockBins(tx, store, d.lines.map((l) => l.financeItemId))
       const { holds, waiting } = await outlook(tx, store, d.lines.map((l) => l.financeItemId))
       for (const l of d.lines) {
