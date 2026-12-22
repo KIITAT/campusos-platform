@@ -94,11 +94,21 @@ test('menu forms list items, groups (linked or not), templates and finance items
   assert.ok(!(await forms(o.admin, '/menu')).some((x) => x.title === 'Link groups to an item'))
   const link = await fields(o.admin, '/menu', 'Link groups to an item', `?itemId=${m.burger}`)
   assert.equal(link.itemId!.value, m.burger)
-  assert.deepEqual(values(link.groupIds!).sort(), [m.group, spare].sort())
+  assert.deepEqual(values(link.groupIds!).sort(), [m.group, spare, 'none'].sort())
   assert.equal(link.groupIds!.value, m.group)
-  // With every box cleared the host posts no groupIds at all, and the links go.
-  await api.linkGroups(o.admin, untouched({ ...link, groupIds: { ...link.groupIds!, value: '' } }))
-  assert.equal((await api.getMenu(o.admin)).items.find((i) => i.id === m.burger)!.groups.length, 0)
+  assert.ok(!values(modifier.groupId!).includes('none'))
+  const linked = async () => (await api.getMenu(o.admin)).items.find((i) => i.id === m.burger)!.groups.length
+  // A missing or misspelt list is refused, never read as empty.
+  for (const body of [{ itemId: m.burger }, { itemId: m.burger, groupId: [m.group] }, untouched({ ...link, groupIds: { ...link.groupIds!, value: '' } })]) {
+    await assert.rejects(api.linkGroups(o.admin, body), (e) => (e as Error).name === 'ZodError')
+  }
+  assert.equal(await linked(), 1)
+  // Clearing is said out loud: the form's "None of them" box, or an empty list from a JSON client.
+  await api.linkGroups(o.admin, { itemId: m.burger, groupIds: ['none'] })
+  assert.equal(await linked(), 0)
+  await api.linkGroups(o.admin, { itemId: m.burger, groupIds: [m.group] })
+  await api.linkGroups(o.admin, { itemId: m.burger, groupIds: [] })
+  assert.equal(await linked(), 0)
 })
 
 test('tickets, bill lines, approvals, refunds, payments and registers are chosen from lists', async () => {
