@@ -5,7 +5,7 @@ import { eq, inArray, sql } from 'drizzle-orm'
 import { authDb, institutions, requestHash, users, verifyChains } from '@campusos/db'
 import * as academic from '@campusos/module-academic/api'
 import { closePeriod, setSingleOfficer } from '@campusos/module-finance/api'
-import { recordPayment, recordPaymentSchema, voidPayment, type Actor } from './api'
+import { createFeeItem, offlinePayers, paymentBySlip, recordPayment, recordPaymentSchema, voidPayment, type Actor } from './api'
 
 /** P2-34, step b: one live receipt per provisional slip, whoever enters it and however often it arrives. */
 
@@ -243,4 +243,59 @@ test('an old request still replays', async () => {
   const again = await recordPayment(keyed(clerk(), key), body({ allowAdvance: undefined }))
   assert.equal(again.id, first.id)
   assert.equal((again as { replayed?: boolean }).replayed, true)
+})
+
+/** A programme with a fee of 500 rupees: one pupil without a name who owes it, one who has paid it. */
+let listed: Promise<{ program: string; owes: string; settled: string }> | undefined
+const list = () => (listed ??= (async () => {
+  const adm = admin() as never
+  await academic.setCurrentTerm(adm, { termId: ids.term })
+  const dept = await academic.createDepartment(adm, { code: 'com', name: 'Commerce' })
+  const program = (await academic.createProgram(adm, { departmentId: dept.id, code: 'bcom', name: 'B.Com', level: 'ug', durationTerms: 6 })).id
+  const people = await authDb.insert(users).values([
+    { email: 'owes@offline.test', institutionId: inst, role: 'student' as const },
+    { email: 'settled@offline.test', institutionId: inst, role: 'student' as const, name: 'Settled' },
+  ]).returning({ id: users.id })
+  const [owes, settled] = people.map((p) => p.id) as [string, string]
+  for (const studentId of [owes, settled]) await academic.declareProgram(adm, { studentId, programId: program, declaredOn: '2025-07-01' })
+  await createFeeItem(admin(), { programId: program, termId: ids.term, label: 'Tuition', amount: '500' })
+  await recordPayment(clerk(), body({ studentId: settled, amount: '500', allowAdvance: false }))
+  return { program, owes, settled }
+})())
+const downloads = async () => (await authDb.execute(sql`select 1 from audit_log where institution_id = ${inst} and action = 'fees.offline_list_downloaded'`)).rows.length
+
+test('the offline list holds who owes, by name and never by address', async () => {
+  const f = await list()
+  const audits = await downloads()
+  const got = await offlinePayers(clerk(), [f.program])
+  assert.equal(got.term?.id, ids.term)
+  assert.deepEqual(got.students.map((s) => [s.id, s.name, s.dueMinor]), [[f.owes, 'No name', 50_000]])
+  assert.equal(got.truncated, false)
+  assert.ok(!JSON.stringify(got).includes('@'))
+  assert.equal(await downloads(), audits + 1)
+  await assert.rejects(recordPayment(clerk(), body({ studentId: f.owes, amount: '500.01', allowAdvance: false })), (e: unknown) => code(e) === 'exceeds_outstanding')
+  await recordPayment(clerk(), body({ studentId: f.owes, amount: '500', allowAdvance: false }))
+  assert.deepEqual((await offlinePayers(clerk(), [f.program])).students, [])
+})
+
+test('the offline list is for the office of its own institution', async () => {
+  const f = await list()
+  for (const role of ['faculty', 'student'] as const) {
+    await assert.rejects(offlinePayers(as(ids.clerk, role, inst), [f.program]), (e: unknown) => code(e) === 'forbidden')
+    await assert.rejects(paymentBySlip(as(ids.clerk, role, inst), 'A7K2-0001'), (e: unknown) => code(e) === 'forbidden')
+  }
+  await assert.rejects(offlinePayers(clerk(), ['nonsense']), (e: unknown) => code(e) === 'bad_programmes')
+  const theirs = await offlinePayers(as(ids.otherClerk, 'accounts_staff', other), [f.program])
+  assert.deepEqual(theirs.students, [])
+})
+
+test('a slip is answered with what became of it', async () => {
+  const ref = slip()
+  assert.deepEqual(await paymentBySlip(clerk(), ref), { ref, payment: null })
+  const p = await recordPayment(clerk(), body({ offlineRef: ref }))
+  const live = (await paymentBySlip(clerk(), ref.toLowerCase())).payment!
+  assert.deepEqual([live.receiptNo, live.payer, live.amountPaise, live.status], [p.receiptNo, 'One Student', 100_000, 'live'])
+  await voidPayment(admin(), { paymentId: p.id, reason: 'entered twice by mistake' })
+  assert.equal((await paymentBySlip(clerk(), ref)).payment!.status, 'voided')
+  assert.equal((await paymentBySlip(as(ids.otherClerk, 'accounts_staff', other), ref)).payment, null)
 })
