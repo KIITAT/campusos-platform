@@ -68,6 +68,7 @@ export const pages: PluginPage[] = [
           ...(o ? [hidden('id', String(o.id))] : []), f('name', 'Outlet name'), f('code', 'Code (2 to 8 capitals or digits)'), f('address', 'Address', 'text', true), { ...field('fsaiNo', 'FSSAI number (14 digits)', 'text', true), ...(v('fssaiNo') ? { value: v('fssaiNo') } : {}) }, { ...select('taxProfile', 'Tax profile', choice(['regular_5_no_itc', 'regular_18_specified'])), ...(v('taxProfile') ? { value: v('taxProfile') } : {}) },
           f('seriesPrefix', 'Bill prefix (1 or 2 characters)'), f('taxTemplateId', 'Finance tax template id'), f('warehouseId', 'Finance warehouse id', 'text', true), f('costCenter', 'Cost centre code', 'text', true),
           f('cashAccountId', 'Cash account id', 'text', true), f('upiAccountId', 'UPI account id', 'text', true), f('cardAccountId', 'Card account id', 'text', true),
+          f('cogsAccountId', 'Food cost account id (blank: each item own expense account)', 'text', true), f('wastageAccountId', 'Wastage account id', 'text', true),
           f('approvalThresholdPaise', 'Discount approval threshold (paise)', 'number', true), f('maxDiscountBp', 'Largest discount (basis points)', 'number', true), f('billFooter', 'Bill footer', 'text', true), f('pricesIncludeTax', 'Prices include GST', 'checkbox', true), f('kdsWarnMinutes', 'Kitchen: warn after (minutes)', 'number', true), f('kdsLateMinutes', 'Kitchen: late after (minutes)', 'number', true), f('qrOrdering', 'Guests can order from table QR codes', 'checkbox', true),
           f('loyaltyEnabled', 'Loyalty points on', 'checkbox', true), f('earnPointsPer100Rupees', 'Points per 100 rupees', 'number', true), f('redeemValuePaise', 'Paise per point', 'number', true),
           f('minRedeemPoints', 'Smallest redemption (points)', 'number', true), f('maxRedeemBp', 'Largest redemption (basis points of the bill)', 'number', true), f('pointsExpiryDays', 'Points expire after idle days', 'number', true),
@@ -148,7 +149,7 @@ export const pages: PluginPage[] = [
           table('Credit notes', 'credits', [{ key: 'number', label: 'Number', kind: 'code' }, { key: 'totalPaise', label: 'Total', kind: 'money' }, { key: 'postingStatus', label: 'Books', kind: 'status' }]),
           { kind: 'shortcuts' as const, items: [{ label: 'Print receipt', href: `/m/pos/print?kind=receipt&id=${id}`, description: 'An 80 mm receipt; later prints are marked DUPLICATE' }] },
           form('Request credit approval', '/approval/request', [hidden('kind', 'credit'), hidden('targetId', id), field('reason', 'Reason'), field('lines', 'Lines as billLineId:thousandths, one per line', 'textarea')]),
-          ...(data.posted ? [form('Create credit note', '/credit/create', [hidden('billId', id), field('lines', 'Lines as billLineId:thousandths, one per line', 'textarea'), field('reason', 'Reason (10 to 300 characters)', 'textarea'), field('approvalId', 'Approval id'), select('refundMethod', 'Refund by', choice(['cash', 'upi', 'card'])), field('reference', 'Reference', 'text', true)])] : []),
+          ...(data.posted ? [form('Create credit note', '/credit/create', [hidden('billId', id), field('lines', 'Lines as billLineId:thousandths, one per line', 'textarea'), field('reason', 'Reason (10 to 300 characters)', 'textarea'), field('approvalId', 'Approval id'), select('refundMethod', 'Refund by', choice(['cash', 'upi', 'card'])), select('restock', 'Return ingredients to stock?', [{ value: 'true', label: 'yes' }, { value: 'false', label: 'no' }]), field('reference', 'Reference', 'text', true)])] : []),
           form('Record a digital refund', '/refund/settle', [field('refundId', 'Refund id'), field('reference', 'Reference')]),
         ] : []),
       ] as PluginSection[]
@@ -203,11 +204,36 @@ export const pages: PluginPage[] = [
     ],
   }),
   screen({
+    path: '/stock', title: 'Recipes and stock', menu: 'Recipes and stock', roles: [...STAFF],
+    load: async (actor, request) => {
+      const here = await at(actor, request)
+      const p = when(request)
+      const targetKind = p.get('targetKind') ?? ''
+      const targetId = p.get('targetId') ?? ''
+      const choices = await api.stockChoices(actor, here.outletId).catch(() => ({ items: [], targets: [] }))
+      const recipe = targetId ? await api.getRecipe(actor, { targetKind, targetId }).catch(() => []) : []
+      const low = await api.lowStock(actor, { outletId: here.outletId }).catch(() => [])
+      return { ...here, targetKind, targetId, targets: choices.targets, stockOptions: options(choices.items), stockIds: choices.items, recipe, low }
+    },
+    sections: (data) => [
+      ...picker('/stock', data),
+      table('Low stock', 'low', [{ key: 'name', label: 'Item' }, { key: 'qtyMilli', label: 'Held (thousandths)' }, { key: 'reorderLevelMilli', label: 'Reorder at (thousandths)' }]),
+      table('Recipes', 'targets', [{ key: 'name', label: 'Sold as (open to edit)', href: '/m/pos/stock?targetKind={kind}&targetId={id}' }, { key: 'kind', label: 'Kind' }, { key: 'lines', label: 'Ingredients' }]),
+      ...(data.targetId ? [
+        table('This recipe', 'recipe', [{ key: 'name', label: 'Ingredient' }, { key: 'qtyMilli', label: 'Quantity (thousandths)' }, { key: 'uom', label: 'Unit' }]),
+        form('Save recipe', '/recipe/save', [hidden('targetKind', String(data.targetKind)), hidden('targetId', String(data.targetId)), field('lines', 'One per line as stockItemId:quantity:unit, blank clears', 'textarea', true)]),
+      ] : []),
+      table('Stock items', 'stockIds', [{ key: 'label', label: 'Item' }, { key: 'id', label: 'Id', kind: 'code' }]),
+      form('Record wastage', '/wastage/record', [...inOutlet(data), select('financeItemId', 'Item', 'stockOptions'), field('qty', 'Quantity'), field('uom', 'Unit (blank: the item own unit)', 'text', true), field('reason', 'Reason')]),
+      form('Stock count', '/stock/count', [...inOutlet(data), field('lines', 'One per line as stockItemId:counted:unit', 'textarea')]),
+    ],
+  }),
+  screen({
     path: '/reports', title: 'POS reports', menu: 'POS reports', roles: [...STAFF],
     load: async (actor, request) => {
       const here = await at(actor, request)
       const r = { ...range(request), outletId: here.outletId }
-      return { ...here, ...r, sales: await api.salesReport(actor, r), items: await api.itemsReport(actor, r), tenders: (await api.tendersReport(actor, r)).methods, tax: await api.taxReport(actor, r), series: await api.seriesReport(actor, { registerId: r.registerId, outletId: r.outletId }), loyalty: [await api.loyaltyReport(actor, { from: r.from, to: r.to, outletId: r.outletId })] }
+      return { ...here, ...r, sales: await api.salesReport(actor, r), items: await api.itemsReport(actor, r), tenders: (await api.tendersReport(actor, r)).methods, tax: await api.taxReport(actor, r), series: await api.seriesReport(actor, { registerId: r.registerId, outletId: r.outletId }), stock: await api.stockReport(actor, { outletId: r.outletId }), foodCost: (await api.foodCostReport(actor, r)).items, wastage: await api.wastageReport(actor, r), loyalty: [await api.loyaltyReport(actor, { from: r.from, to: r.to, outletId: r.outletId })] }
     },
     sections: (data) => [
       ...picker('/reports', data),
@@ -217,6 +243,9 @@ export const pages: PluginPage[] = [
       table('Tenders', 'tenders', [{ key: 'date', label: 'Date', kind: 'date' }, { key: 'register', label: 'Register' }, { key: 'method', label: 'Method' }, { key: 'amountPaise', label: 'Amount', kind: 'money' }, { key: 'unmatched', label: 'Unmatched' }]),
       table('Tax', 'tax', [{ key: 'component', label: 'Component' }, { key: 'rateBp', label: 'Rate (basis points)' }, { key: 'taxablePaise', label: 'Taxable', kind: 'money' }, { key: 'taxPaise', label: 'Tax', kind: 'money' }]),
       table('Number series', 'series', [{ key: 'register', label: 'Register' }, { key: 'series', label: 'Series' }, { key: 'scope', label: 'Year' }, { key: 'last', label: 'Last number' }]),
+      table('Food cost', 'foodCost', [{ key: 'name', label: 'Item' }, { key: 'netSalesPaise', label: 'Net sales', kind: 'money' }, { key: 'consumptionPaise', label: 'Ingredients used', kind: 'money' }, { key: 'foodCostPct', label: 'Food cost %' }]),
+      table('Stock in the store', 'stock', [{ key: 'name', label: 'Item' }, { key: 'qtyMilli', label: 'Quantity (thousandths)' }, { key: 'valuePaise', label: 'Value', kind: 'money' }, { key: 'low', label: 'Low', kind: 'bool' }]),
+      table('Wastage', 'wastage', [{ key: 'date', label: 'Date', kind: 'date' }, { key: 'name', label: 'Item' }, { key: 'qtyMilli', label: 'Quantity (thousandths)' }, { key: 'valuePaise', label: 'Value', kind: 'money' }, { key: 'reason', label: 'Reason' }]),
       table('Loyalty points', 'loyalty', [{ key: 'earned', label: 'Earned' }, { key: 'redeemed', label: 'Redeemed' }, { key: 'expired', label: 'Expired' }, { key: 'outstandingPoints', label: 'Outstanding' }]),
     ],
   }),

@@ -22,6 +22,7 @@ const staff = [
   'POST /bill/issue', 'POST /approval/request', 'POST /approval/decide', 'POST /credit/create', 'POST /refund/settle', 'POST /session/open',
   'POST /session/cash', 'POST /session/count', 'POST /session/close', 'POST /tender/match', 'POST /posting/retry',
   'GET /table-orders', 'POST /table/qr-rotate', 'POST /table-order/accept', 'POST /table-order/reject',
+  'GET /recipe', 'POST /recipe/save', 'POST /wastage/record', 'POST /stock/count', 'GET /stock/low', 'GET /reports/stock', 'GET /reports/food-cost', 'GET /reports/wastage',
 ]
 export const routeRoles: Record<string, readonly Role[]> = {
   ...Object.fromEntries(admin.map((k) => [k, ADMIN])),

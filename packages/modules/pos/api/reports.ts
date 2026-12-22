@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { fail, resolveScope, rows, run, scopeHint, type Actor, type Tx } from './core'
+import { restockRows, stockRows } from './inventory'
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 export const rangeSchema = z.object({ from: date, to: date, registerId: z.preprocess((v) => (v === '' ? undefined : v), z.uuid().optional()), ...scopeHint }).meta({ id: 'PosReportRange' })
@@ -119,3 +120,75 @@ export const loyaltyReport = (actor: Actor, input: unknown) => run(actor, rangeS
   const tot = (await rows<{ outstanding: number; guests: number }>(tx, sql`select coalesce(sum(b), 0)::int as outstanding, count(*) filter (where b > 0)::int as guests from (select sum(points) as b from pos_loyalty_ledger group by guest_id) x`))[0]!
   return { earned: by('earn'), redeemed: -by('redeem'), expired: -by('expire'), reversed: -by('reverse_earn'), restored: by('restore_redeem'), outstandingPoints: Number(tot.outstanding), guestsWithBalance: Number(tot.guests) }
 })
+
+const pct = (value: number, net: number) => (net === 0 ? null : Math.round((value * 1000) / net) / 10)
+
+export const stockReport = (actor: Actor, input: unknown = {}) => run(actor, z.object(scopeHint), input ?? {}, async (tx, d) =>
+  scoped(tx, actor, d.outletId, (outlet) => stockRows(tx, outlet)))
+
+export const wastageReport = (actor: Actor, input: unknown) => report(actor, input, async (tx, d, outlet) => rows(tx, sql`
+  select w.business_date::text as date, i.code, i.name, i.uom, w.qty_milli::float8 as "qtyMilli", w.reason, p.status,
+    (select -sum(l.value_change_paise) from finance_stock_ledger l where l.voucher_type = 'stock_entry' and l.voucher_id = p.finance_stock_entry_id)::float8 as "valuePaise"
+  from pos_wastage w join finance_items i on i.id = w.finance_item_id join pos_postings p on p.source_kind = 'wastage' and p.source_id = w.id
+  where w.outlet_id = ${outlet} and w.business_date between ${d.from}::date and ${d.to}::date order by w.business_date, w.created_at`))
+
+/**
+ * What the stock ledger says each order line used, less what its credits put back, for the bills of the range.
+ * A stock entry is per bill and item, so its value is shared over the lines by quantity, the parts adding up exactly.
+ */
+async function consumptionValues(tx: Tx, d: Range, outlet: string) {
+  const billed = sql`select id from pos_bills where outlet_id = ${outlet} and business_date between ${d.from}::date and ${d.to}::date
+    and (${d.registerId ?? null}::uuid is null or register_id = ${d.registerId ?? null}::uuid)`
+  const value = new Map<string, number>()
+  const share = (parts: { orderLineId: string; qtyMilli: number }[], total: number) => {
+    const all = parts.reduce((s, p) => s + Number(p.qtyMilli), 0)
+    let seen = 0
+    let done = 0
+    for (const p of parts) {
+      seen += Number(p.qtyMilli)
+      const upTo = all === 0 ? 0 : Math.round((total * seen) / all)
+      value.set(p.orderLineId, (value.get(p.orderLineId) ?? 0) + upTo - done)
+      done = upTo
+    }
+  }
+  const moved = (entry: unknown) => rows<{ itemId: string; paise: number }>(tx, sql`select item_id as "itemId", sum(value_change_paise)::float8 as paise
+    from finance_stock_ledger where voucher_type = 'stock_entry' and voucher_id = ${entry} group by 1`)
+  const entries = await rows<{ kind: string; sourceId: string; billId: string; entry: string }>(tx, sql`
+    select p.source_kind as kind, p.source_id as "sourceId", coalesce(c.bill_id, p.source_id) as "billId", p.finance_stock_entry_id as entry
+    from pos_postings p left join pos_credit_notes c on p.source_kind = 'restock' and c.id = p.source_id
+    where p.source_kind in ('consumption', 'restock') and p.status = 'posted' and p.finance_stock_entry_id is not null and coalesce(c.bill_id, p.source_id) in (${billed})`)
+  for (const e of entries) {
+    const used = e.kind === 'restock'
+      ? await restockRows(tx, e.sourceId)
+      : await rows<{ orderLineId: string; itemId: string; qtyMilli: number }>(tx, sql`select order_line_id as "orderLineId", finance_item_id as "itemId", qty_milli::float8 as "qtyMilli"
+          from pos_bill_consumption where bill_id = ${e.billId} order by order_line_id`)
+    for (const m of await moved(e.entry)) share(used.filter((u) => u.itemId === m.itemId), -Number(m.paise))
+  }
+  return value
+}
+
+export async function foodCostReport(actor: Actor, input: unknown) {
+  return run(actor, rangeSchema, input, async (tx, d) => {
+    checkRange(d)
+    const items = await scoped(tx, actor, d.outletId, async (outlet) => {
+      const values = await consumptionValues(tx, d, outlet)
+      const lines = await rows<{ orderLineId: string; itemId: string; name: string; netPaise: number }>(tx, sql`
+        select o.id as "orderLineId", o.menu_item_id as "itemId", m.name,
+          (sum(l.taxable_paise) - coalesce(sum((select sum(taxable_paise) from pos_credit_lines cl where cl.bill_line_id = l.id)), 0))::float8 as "netPaise"
+        from pos_bill_lines l join pos_bills b on b.id = l.bill_id join pos_order_lines o on o.id = l.order_line_id join pos_menu_items m on m.id = o.menu_item_id
+        where b.outlet_id = ${outlet} and b.business_date between ${d.from}::date and ${d.to}::date and (${d.registerId ?? null}::uuid is null or b.register_id = ${d.registerId ?? null}::uuid)
+        group by o.id, o.menu_item_id, m.name order by m.name`)
+      const by = new Map<string, { name: string; netSalesPaise: number; consumptionPaise: number }>()
+      for (const l of lines) {
+        const cur = by.get(l.itemId) ?? { name: l.name, netSalesPaise: 0, consumptionPaise: 0 }
+        cur.netSalesPaise += Number(l.netPaise)
+        cur.consumptionPaise += values.get(l.orderLineId) ?? 0
+        by.set(l.itemId, cur)
+      }
+      return [...by.values()].map((r) => ({ ...r, foodCostPct: pct(r.consumptionPaise, r.netSalesPaise) }))
+    })
+    const net = items.reduce((s, r) => s + Number(r.netSalesPaise), 0)
+    const used = items.reduce((s, r) => s + Number(r.consumptionPaise), 0)
+    return { items, total: { netSalesPaise: net, consumptionPaise: used, foodCostPct: pct(used, net) } }
+  })
+}
