@@ -37,13 +37,19 @@ export const outcomePages: PluginPage[] = [
       const exams = offeringId && read !== 'forbidden' ? (await listExams(a, offeringId)).filter((e) => !e.everPublished && !e.publishedAt) : []
       const settings = isAdmin(a.role) ? await getObeSettings(a) : null
       const here = `/m/examinations/outcomes?courseId=${courseId ?? ''}&programId=${programId ?? ''}${offeringId ? `&offeringId=${offeringId}` : ''}`
+      // One exam at a time, so that its ticks are the ones shown (V-3).
+      const examId = (exams.find((e) => e.id === param(req, 'examId')) ?? exams[0])?.id
       return {
+        examId: examId ?? '',
+        examLinks: exams.map((e) => ({ label: e.name, href: `${here}&examId=${e.id}`, active: e.id === examId })),
+        examCos: co.outcomes.filter((c) => c.exams.some((e) => e.examId === examId)).map((c) => c.id).join(','),
+        mapOptions: [...co.outcomes.map((c) => ({ value: c.id, label: c.code })), { value: 'none', label: 'None of them' }],
         courseId: courseId ?? '',
         programId: programId ?? '',
         offeringId: offeringId ?? '',
         year: String(year),
         yearLinks: [thisYear - 2, thisYear - 1, thisYear].map((y) => ({ label: `${y}-${String((y + 1) % 100).padStart(2, '0')}`, href: `${here}&year=${y}`, active: y === year && !!param(req, 'year') })),
-        examOptions: exams.map((e) => ({ value: e.id, label: e.name })),
+        examOptions: exams.filter((e) => e.id === examId).map((e) => ({ value: e.id, label: e.name })),
         settings,
         courseLinks: structure.courses.map((c) => ({ label: `${c.code} ${c.title}`, href: `/m/examinations/outcomes?courseId=${c.id}&programId=${programId ?? ''}`, active: c.id === courseId })),
         programmeLinks: structure.programs.map((p) => ({ label: p.code, href: `/m/examinations/outcomes?courseId=${courseId ?? ''}&programId=${p.id}`, active: p.id === programId })),
@@ -108,15 +114,16 @@ export const outcomePages: PluginPage[] = [
       },
       { kind: 'form', title: 'Delete a programme outcome', submit: 'Delete', path: '/outcomes/programme-outcomes/delete', fields: [{ name: 'id', label: 'Programme outcome', kind: 'select', options: 'poOptions' }] },
       { kind: 'links', title: 'Outcome attainment: choose an offering', links: data.offeringLinks as never },
+      { kind: 'links', title: 'Exam to map', links: data.examLinks as never },
       {
         kind: 'form',
         title: 'Say which outcomes an exam assesses',
-        note: 'Choose an offering above, before its results are published. What is ticked replaces what the exam had.',
+        note: 'Choose an offering and an exam above, before its results are published. What is ticked replaces what the exam had; to clear it, tick only “None of them”.',
         submit: 'Save',
         path: '/outcomes/exam-map',
         fields: [
-          { name: 'examId', label: 'Exam', kind: 'select', options: 'examOptions' },
-          { name: 'coIds', label: 'Course outcomes', kind: 'checkboxes', options: 'coOptions', optional: true },
+          { name: 'examId', label: 'Exam', kind: 'select', options: 'examOptions', value: String(data.examId ?? '') },
+          { name: 'coIds', label: 'Course outcomes', kind: 'checkboxes', options: 'mapOptions', value: String(data.examCos ?? ''), optional: true },
         ],
       },
       { kind: 'table', title: 'CO attainment', rows: 'attainment', empty: 'Choose an offering with published, mapped exams.', columns: [{ key: 'code', label: 'CO', kind: 'code' }, { key: 'students', label: 'Students' }, { key: 'attained', label: 'Attained' }, { key: 'share', label: 'Share' }, { key: 'level', label: 'Level' }] },
