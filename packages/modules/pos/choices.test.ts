@@ -152,3 +152,27 @@ test('tickets, bill lines, approvals, refunds, payments and registers are chosen
   await authDb.execute(sql`update pos_postings set status = 'exception', posted_at = null where institution_id = ${o.id}`)
   for (const title of ['Retry', 'Retry on a date']) assert.ok(values((await fields(o.admin, '/postings', title)).postingId!).length > 0, title)
 })
+
+test('a price typed in rupees by mistake is corrected from the menu page, and nothing else on the row changes (NEW-1631)', async () => {
+  const o = await pos()
+  const m = await menu(o)
+  const finance = await createItem(o.admin, { code: 'MILK', name: 'Milk tea', uom: 'Nos' }) as { id: string }
+  const item = await api.saveItem(o.admin, { code: 'CHAI', name: 'Chai', category: 'Drinks', pricePaise: 120, stationId: o.kit, hsnSac: '996331', taxTemplateId: o.templateId, financeItemId: finance.id, position: 7 })
+  const variant = await api.saveVariant(o.admin, { itemId: item.id, name: 'Large', pricePaise: 150, financeItemId: finance.id })
+  const modifier = await api.saveModifier(o.admin, { groupId: m.group, name: 'Ginger', deltaPaise: 5 })
+  const cases = [
+    ['pos_menu_items', item.id, 'itemId', 'Correct item', 'pricePaise', 'price_paise', api.saveItem],
+    ['pos_variants', variant.id, 'variantId', 'Correct variant', 'pricePaise', 'price_paise', api.saveVariant],
+    ['pos_modifiers', modifier.id, 'modifierId', 'Correct modifier', 'deltaPaise', 'delta_paise', api.saveModifier],
+  ] as const
+  for (const [table, id, key, title, name, column, save] of cases) {
+    const row = async () => (await authDb.execute<Record<string, unknown>>(sql.raw(`select * from ${table} where id = '${id}'`))).rows[0]!
+    const before = await row()
+    const f = await fields(o.admin, '/menu', title, `?${key}=${id}`)
+    await save(o.admin, untouched(f))
+    assert.deepEqual(await row(), { ...before, rev: Number(before.rev) + 1 }, `${title}: untouched`)
+    await save(o.admin, { ...untouched(f), [name]: '12000' })
+    assert.deepEqual(await row(), { ...before, rev: Number(before.rev) + 2, [column]: '12000' }, title)
+  }
+  assert.ok(!(await forms(o.admin, '/menu')).some((x) => x.title.startsWith('Correct ')))
+})
