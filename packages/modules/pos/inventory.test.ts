@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { sql } from 'drizzle-orm'
 import { authDb, withTenant } from '@campusos/db'
-import { createAccount, createItem, createStockEntry, createWarehouse, updateSettings } from '@campusos/module-finance/api'
+import { cancelStockEntry, createAccount, createItem, createStockEntry, createWarehouse, updateSettings } from '@campusos/module-finance/api'
 import * as api from './api'
 import { __testHooks } from './api/posting'
 import { menu, order, pos, sell, till, type Actor } from './test-support.test'
@@ -342,4 +342,98 @@ test('wastage and a count repeated with one Idempotency-Key happen once (NEW-145
   assert.equal((await count()).id, counted.id)
   assert.equal(await bin(r, r.rice), 11000)
   await assert.rejects(api.recordWastage(keyed('waste-key-1'), { financeItemId: r.rice, qty: '2', reason: 'spilt' }))
+})
+
+const notice = async (p: Promise<unknown>) => ((await p) as { notice: string }).notice
+/** Poll until another backend waits for a lock, so a race is run in a known order. */
+async function blocked() {
+  for (let i = 0; i < 200; i++) {
+    if ((await q(sql`select 1 from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()`)).length) return
+    await new Promise((done) => setTimeout(done, 20))
+  }
+  throw new Error('nothing waits for a lock')
+}
+
+test('a cancelled stock entry has nothing to return (NEW-1462, NEW-1468)', async () => {
+  const r = await ready()
+  await till(r.o, r.o.cashierA, r.o.regA)
+  await r.recipe('item', r.tikka, [{ financeItemId: r.paneer, qty: '3' }])
+  const b = await sellTikka(r, 1)
+  await cancelStockEntry(r.o.admin, { stockEntryId: (await posting(r, 'consumption')).entry, reason: 'entered by mistake' })
+  __testHooks.afterInvoice = () => { throw new Error('power cut') }
+  try { await creditOf(r, b.billId, 1000, true) } finally { __testHooks.afterInvoice = () => {} }
+  // The restock is queued behind its credit: it will move nothing, so the count does not allow for it.
+  for (let i = 0; i < 3; i++) {
+    await api.countStock(r.o.managerA, { lines: [{ financeItemId: r.paneer, qty: '4' }] })
+    assert.equal(await bin(r, r.paneer), 4000)
+  }
+  await postAll(r)
+  assert.equal(await bin(r, r.paneer), 4000)
+})
+
+test('the answer of a count says how many postings still wait, and again on a repeat (NEW-1468)', async () => {
+  const r = await ready()
+  const session = await till(r.o, r.o.cashierA, r.o.regA)
+  await q(sql`update pos_sessions set business_date = ${await day(-1)} where id = ${session.id}`)
+  await r.receive([[r.cup, '100', '5']])
+  const cup = await idOf(api.saveItem(r.o.admin, { code: 'CUP', name: 'Cup', category: 'Drinks', pricePaise: 1000, stationId: r.o.kit, financeItemId: r.cup }))
+  __testHooks.afterInvoice = () => { throw new Error('power cut') }
+  try { await sell(r.o, r.o.cashierA, await order(r.o, r.o.cashierA, [{ itemId: cup, qty: 2 }])) } finally { __testHooks.afterInvoice = () => {} }
+  const waits = 'Count recorded. 1 posting for these items still waits; see Posting exceptions.'
+  const keyed = { ...r.o.managerA, idempotencyKey: 'count-key-2' }
+  const lines = [{ financeItemId: r.cup, qty: '90' }]
+  assert.equal(await notice(api.countStock(keyed, { lines })), waits)
+  assert.equal(await notice(api.countStock(keyed, { lines })), waits)
+  assert.equal(await notice(api.countStock(r.o.managerA, { lines })), waits)
+  assert.equal(await notice(api.countStock(r.o.managerA, { lines: [{ financeItemId: r.rice, qty: '12' }] })), 'Count recorded.')
+  await api.retryOnDate(r.o.admin, { postingId: (await posting(r, 'bill')).id, date: await day(0), reason: 'the store was counted today' })
+  assert.equal(await bin(r, r.cup), 90000)
+})
+
+test('a count of an item with no store row is not changed by a posting that lands meanwhile (NEW-1474)', async () => {
+  const r = await ready()
+  await updateSettings(r.o.admin, { allowNegativeStock: false })
+  await api.recordWastage(r.o.managerA, { financeItemId: r.cup, qty: '1', reason: 'broken' })
+  let counting: Promise<unknown> | undefined
+  // Holding the items table stops the count part way; the waiting posting then "lands".
+  await authDb.transaction(async (tx) => {
+    await tx.execute(sql`lock table finance_items in access exclusive mode`)
+    counting = api.countStock(r.o.managerA, { lines: [{ financeItemId: r.cup, qty: '10' }] })
+    await blocked()
+    // The ledger trigger is not under test here.
+    await tx.execute(sql`set local session_replication_role = replica`)
+    await tx.execute(sql`insert into finance_stock_bins (institution_id, item_id, warehouse_id, qty_milli) values (${r.o.id}, ${r.cup}, ${r.store}, -1000)`)
+    await tx.execute(sql`update pos_postings set status = 'posted', posted_at = now() where institution_id = ${r.o.id} and source_kind = 'wastage'`)
+  })
+  await counting
+  const [line] = await q<{ d: string }>(sql`select diff_milli as d from pos_stock_count_lines where institution_id = ${r.o.id}`)
+  assert.equal(Number(line!.d), 11000)
+})
+
+test('a count that loses a deadlock is run once more (NEW-1469)', async () => {
+  const r = await ready()
+  const [low, high] = [r.rice, r.paneer].sort()
+  const lock = (item: string) => sql`select 1 from finance_stock_bins where item_id = ${item} and warehouse_id = ${r.store} for update`
+  let counting: Promise<unknown> | undefined
+  await authDb.transaction(async (tx) => {
+    await tx.execute(lock(high!))
+    counting = api.countStock(r.o.managerA, { lines: [{ financeItemId: r.rice, qty: '12' }, { financeItemId: r.paneer, qty: '4' }] })
+    counting.catch(() => {})
+    await blocked()
+    await tx.execute(lock(low!))
+  })
+  await counting
+  assert.deepEqual([await bin(r, r.rice), await bin(r, r.paneer)], [12000, 4000])
+})
+
+test('with no food cost account a restock follows the sale after the item changes account (NEW-1454)', async () => {
+  const r = await ready()
+  await till(r.o, r.o.cashierA, r.o.regA)
+  await api.saveOutlet(r.o.admin, { ...r.outlet, cogsAccountId: undefined })
+  await r.recipe('item', r.tikka, [{ financeItemId: r.paneer, qty: '3' }])
+  await q(sql`update finance_items set expense_account_id = ${r.cogs} where id = ${r.paneer}`)
+  const b = await sellTikka(r, 1)
+  await q(sql`update finance_items set expense_account_id = ${r.waste} where id = ${r.paneer}`)
+  await creditOf(r, b.billId, 1000, true)
+  assert.deepEqual([await debit(r, r.cogs), await debit(r, r.waste)], [0, 0])
 })

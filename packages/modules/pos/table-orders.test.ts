@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import { authDb, withTenant } from '@campusos/db'
+import { updateSettings } from '@campusos/module-finance/api'
 import * as api from './api'
 import { jobs } from './jobs'
 import { menu, order, pos, till } from './test-support.test'
@@ -202,11 +203,37 @@ test('the price mode cannot change while a guest order waits (NEW-1458)', async 
 
 test('control characters in guest text are refused (NEW-1459)', async () => {
   const r = await ready()
-  for (const bad of ['a\u0000b', '\u001b@cut', '\u001dV0', 'two\nlines', 'del\u007f']) {
+  for (const bad of ['a\u0000b', '\u001b@cut', '\u001dV0', 'two\nlines', 'del\u007f', 'a\ud800b']) {
     const invalid = (e: unknown) => (e as Error).name === 'ZodError'
     await assert.rejects(place(r, [tea(r)], { guestName: bad }), invalid, `name ${JSON.stringify(bad)}`)
     await assert.rejects(place(r, [{ ...tea(r), note: bad }]), invalid, `note ${JSON.stringify(bad)}`)
   }
+})
+
+test('guest text in any script is kept (NEW-1459)', async () => {
+  const r = await ready()
+  await place(r, [{ ...tea(r), note: 'कम चीनी 🌶' }], { guestName: 'आशा 😀' })
+})
+
+test('a guest order under way holds back a change of the price mode (NEW-1474)', async () => {
+  const r = await ready()
+  await updateSettings(r.o.admin, { roundInvoices: true })
+  let placed = () => {}
+  let release = () => {}
+  const isPlaced = new Promise<void>((done) => { placed = done })
+  const held = new Promise<void>((done) => { release = done })
+  const guest = pub(r, async (tx) => {
+    await api.tablePublic.place(tx, r.token, { lines: [tea(r)] })
+    placed()
+    await held
+  })
+  await isPlaced
+  const save = api.saveOutlet(r.o.admin, { id: r.o.outletId, name: 'Test Cafe', code: 'CAFE', address: '1 Test Road', fsaiNo: '12345678901234', taxTemplateId: r.o.templateId, qrOrdering: true, pricesIncludeTax: true })
+  save.catch(() => {})
+  await new Promise((done) => setTimeout(done, 500))
+  release()
+  await guest
+  await assert.rejects(save, is('bad_state'))
 })
 
 test('every waiting guest order is listed, oldest first (NEW-1460)', async () => {

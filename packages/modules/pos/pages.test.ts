@@ -48,6 +48,18 @@ test('a cashier opening the posting queue gets a refusal from the function not a
   await assert.rejects(page.load(o.outsider, req('/postings')), (e) => code(e) === 'not_appointed')
 })
 
+test('inclusive prices are offered only to an outlet that already has them (NEW-1457)', async () => {
+  const o = await pos()
+  const page = pages.find((p) => p.path === '/setup')!
+  const offered = async () => {
+    const form = page.sections(await page.load(o.admin, req('/setup'))).find((s) => s.kind === 'form' && s.title === 'Save outlet') as { fields: { name: string }[] }
+    return form.fields.some((f) => f.name === 'pricesIncludeTax')
+  }
+  assert.equal(await offered(), false)
+  await authDb.execute(sql`update pos_outlets set prices_include_tax = true where id = ${o.outletId}`)
+  assert.equal(await offered(), true)
+})
+
 test('saving the prefilled outlet form unchanged changes nothing', async () => {
   const o = await pos()
   await updateSettings(o.admin, { roundInvoices: true })
