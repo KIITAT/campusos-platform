@@ -13,8 +13,8 @@ const code = (e: unknown) => (e as { code?: string }).code
 const key = (r: { method: string; path: string }) => `${r.method} ${r.path}`
 const bare = (path: string) => `https://cafe.test/api/v1/modules/pos${path}`
 
-test('route-roles list equals the routes and there are 79', () => {
-  assert.equal(specs.length, 79)
+test('route-roles list equals the routes and there are 83', () => {
+  assert.equal(specs.length, 83)
   assert.deepEqual(Object.keys(routeRoles).sort(), specs.map(key).sort())
 })
 
@@ -52,9 +52,9 @@ test('the route gate denies a manager every administrator route', () => {
   }
 })
 
-test('the plugin exports the receipt mailer and its two jobs', () => {
+test('the plugin exports the receipt mailer and its three jobs', () => {
   assert.equal(typeof (plugin as unknown as { receiptMailer: { queue: unknown } }).receiptMailer.queue, 'function')
-  assert.deepEqual(jobs.map((j) => j.kind).sort(), ['pos.expire-points', 'pos.post-pending'])
+  assert.deepEqual(jobs.map((j) => j.kind).sort(), ['pos.expire-points', 'pos.post-pending', 'pos.table-orders-expire'])
 })
 
 test('GET /print/receipt writes a print row and a malformed bill body gives 400 not 500', async () => {
