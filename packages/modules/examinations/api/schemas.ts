@@ -253,7 +253,7 @@ export const setCoPoSchema = z
   .meta({ id: 'ExamSetCoPo' })
 export const mapExamSchema = z
   // A missing list is refused, not read as empty (V-3). A form cannot post an empty list, so its `none` box stands for one.
-  .object({ examId: uuid, coIds: z.preprocess((v) => (Array.isArray(v) && v.length === 1 && v[0] === 'none' ? [] : v), z.array(uuid).max(99)) })
+  .object({ examId: uuid, coIds: z.preprocess((v) => (Array.isArray(v) && v.length === 1 && v[0] === 'none' ? [] : v), z.array(z.uuid({ error: (i) => (i.input === 'none' ? 'Tick either outcomes or None of them' : undefined) })).max(99)) })
   .meta({ id: 'ExamMapExam' })
 export const offeringIdSchema = uuid
 export const programmeYearSchema = z.object({ programId: uuid, academicYear: z.number().int().min(2000).max(2100) })
