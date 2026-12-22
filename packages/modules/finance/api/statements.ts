@@ -246,7 +246,9 @@ export function guessMapping(rows: string[][]): { headerAt: number; mapping: Col
       }
       // A heading that names both sides, over figures, is not one side's column (NEW-1861).
       const namesBoth = DRCR_HEADING.test(name) || (/debit|withdr|\bdr\b/i.test(name) && /credit|deposit|\bcr\b/i.test(name))
-      if (key !== 'balance' && namesBoth && filled(body, c).some((v) => /\d/.test(v) && bankAmount(v) !== null)) both ??= c
+      const values = namesBoth ? filled(body, c) : []
+      // Beside a Dr or Cr a figure is a shifted row or a footer, which is that row's fault.
+      if (key !== 'balance' && !values.some((v) => MARK_WORD.test(v)) && values.some((v) => /\d/.test(v) && bankAmount(v) !== null)) both ??= c
       if (key && !marks(body, c)) money[key as keyof typeof money].push(c)
     }
     if (!mapping.date || !mapping.description || !(money.amount.length || money.withdrawal.length || money.deposit.length || both !== undefined)) continue
@@ -257,7 +259,7 @@ export function guessMapping(rows: string[][]): { headerAt: number; mapping: Col
     const drcr = header.flatMap((h, c) => (DRCR_HEADING.test(h) && !after.has(c) ? [c] : []))
     const types = header.flatMap((h, c) => (TYPE_HEADING.test(h) ? [c] : []))
     // A Type column counts beside a Dr/Cr column only if all it holds are words for a side.
-    const says = (c: number) => filled(body, c).every((v) => [OUT_WORD, IN_WORD].some((w) => w.test(v.toLowerCase().replace(/\.$/, ''))))
+    const says = (c: number) => filled(body, c).length > 0 && filled(body, c).every((v) => [OUT_WORD, IN_WORD].some((w) => w.test(v.toLowerCase().replace(/\.$/, ''))))
     const sides = drcr.length ? [...drcr, ...types.filter(says)] : types
     const two = money.amount.length && (money.withdrawal.length || money.deposit.length)
       ? [money.amount[0]!, (money.withdrawal[0] ?? money.deposit[0])!]
@@ -348,7 +350,7 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
     const name = mapping[key]
     if (!name) continue
     if (at[key] < 0) throw new StatementError(`no column called "${name}" in that file. Set the columns again ${SET}.`)
-    if (key !== 'drCr' && header.indexOf(norm(name)) !== header.lastIndexOf(norm(name))) throw new StatementError(`two columns are headed "${clip(name)}"; rename one in the file.`)
+    if (header.filter((h, c) => h === norm(name) && !(key === 'drCr' && after.has(c))).length > 1) throw new StatementError(`two columns are headed "${clip(name)}"; rename one in the file.`)
   }
   // Of two headed alike, the one that is not the balance's.
   if (mapping.drCr) at.drCr = header.findIndex((h, c) => h === norm(mapping.drCr!) && !after.has(c))

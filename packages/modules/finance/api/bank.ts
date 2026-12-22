@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, lte, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, lte, sql, type SQL } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import { cursorColumn, finishPage, keyset, orderKeys, readPage, readUpload, type KeyColumn, type PageRequest } from '@campusos/module-framework'
 import * as z from 'zod'
@@ -274,6 +274,10 @@ export async function deleteStatement(actor: Actor, input: unknown) {
 
 // --- matching -----------------------------------------------------------------------
 
+/** No reversal, or reversed entry, of which no line is matched. Two of these, so that each is a plain join. */
+const openPartner = (partner: SQL) => sql`not exists (select 1 from finance_journal_entries p where ${partner}
+  and not exists (select 1 from finance_journal_lines pl join finance_bank_statement_lines s on s.matched_line_id = pl.id where pl.entry_id = p.id))`
+
 /** Postings on a bank's account that no statement line has claimed yet. */
 async function unclaimed(tx: Tx, accountId: string, opts: { on?: string; auto?: boolean } = {}) {
   return tx
@@ -295,9 +299,7 @@ async function unclaimed(tx: Tx, accountId: string, opts: { on?: string; auto?: 
         sql`not exists (select 1 from finance_bank_statement_lines s where s.matched_line_id = "finance_journal_lines"."id")`,
         // An entry and its reversal, neither matched, are not money still to come: left for a person (NEW-1865).
         opts.auto
-          ? sql`not exists (select 1 from finance_journal_entries p
-              where (p.reversal_of = "finance_journal_entries"."id" or p.id = "finance_journal_entries"."reversal_of")
-              and not exists (select 1 from finance_journal_lines pl join finance_bank_statement_lines s on s.matched_line_id = pl.id where pl.entry_id = p.id))`
+          ? sql.join([openPartner(sql`p.reversal_of = "finance_journal_entries"."id"`), openPartner(sql`p.id = "finance_journal_entries"."reversal_of"`)], sql` and `)
           : undefined,
       ),
     )
