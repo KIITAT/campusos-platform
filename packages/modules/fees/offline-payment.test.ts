@@ -251,7 +251,7 @@ const list = () => (listed ??= (async () => {
   const adm = admin() as never
   await academic.setCurrentTerm(adm, { termId: ids.term })
   const dept = await academic.createDepartment(adm, { code: 'com', name: 'Commerce' })
-  const program = (await academic.createProgram(adm, { departmentId: dept.id, code: 'bcom', name: 'B.Com', level: 'ug', durationTerms: 6 })).id
+  const program = (await academic.createProgram(adm, { departmentId: dept.id, code: 'bcom', name: 'B.Com', level: 'undergraduate', durationTerms: 6 })).id
   const people = await authDb.insert(users).values([
     { email: 'owes@offline.test', institutionId: inst, role: 'student' as const },
     { email: 'settled@offline.test', institutionId: inst, role: 'student' as const, name: 'Settled' },
