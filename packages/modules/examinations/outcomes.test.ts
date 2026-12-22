@@ -19,6 +19,8 @@ import {
   setCoPo,
   type Actor,
 } from './api'
+import { outcomePages } from './outcome-pages'
+import { routes } from './routes'
 
 /**
  * Outcome-based education (P3-02b, decisions 2176 to 2179): course and programme outcomes, their mapping, and CO and
@@ -279,4 +281,119 @@ test('a mapping is invisible to another institution', async () => {
   await mapExam(a.adm, { examId: ex.id, coIds: [co.id] })
   assert.equal((await withTenant(a.id, (tx) => tx.execute(sql`select 1 from exam_co_exams`))).rows.length, 1)
   assert.equal((await withTenant(b.id, (tx) => tx.execute(sql`select 1 from exam_co_exams`))).rows.length, 0)
+})
+
+// --- the portal's own forms (P3-01 review) -------------------------------------------
+
+type Field = { name: string; value?: string; options?: { value: string }[] | string }
+type Form = { kind: 'form'; path: string; fields: Field[] }
+const outcomesPage = outcomePages.find((p) => p.path === '/outcomes')!
+const open = async (actor: Actor, qs: string) => {
+  const data = await outcomesPage.load(actor as never, new Request(`http://x/?${qs}`))
+  const forms = outcomesPage.sections(data).filter((s) => s.kind === 'form') as unknown as Form[]
+  const options = (path: string, name: string) => {
+    const o = forms.find((f) => f.path === path)!.fields.find((f) => f.name === name)!.options!
+    return (typeof o === 'string' ? (data[o] as { value: string }[]) : o).map((x) => x.value)
+  }
+  return { data, forms, options }
+}
+/** What the host sends for a form: every value as text, a ticked list as a list, an empty field left out. */
+const submit = (actor: Actor, path: string, body: Record<string, unknown>) =>
+  routes.find((r) => r.method === 'POST' && r.path === path)!.handler(actor as never, new Request('http://x/', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }))
+
+test('outcomes can be set up from the page alone: link, map an exam, change, unlink, delete, thresholds (NEW-1603)', async () => {
+  const w = await world()
+  const { courseId, offeringId } = await w.newCourse('UI1')
+  const ex = await exam(w, offeringId, 'Mid', 40, [])
+  const qs = `courseId=${courseId}&programId=${w.programId}&offeringId=${offeringId}`
+  await submit(w.adm, '/outcomes/course-outcomes', { courseId, code: 'CO1', statement: 'Explain the basics' })
+  await submit(w.adm, '/outcomes/programme-outcomes', { programId: w.programId, code: 'PO1', statement: 'Engineering knowledge' })
+  let page = await open(w.adm, qs)
+  const [coId] = page.options('/outcomes/co-po', 'coId')
+  const [poId] = page.options('/outcomes/co-po', 'poId')
+  assert.ok(page.options('/outcomes/co-po', 'strength').includes('none'))
+  const view = async () => (await courseOutcomes(w.adm, courseId)).outcomes[0]!
+  await submit(w.adm, '/outcomes/co-po', { coId, poId, strength: '2' })
+  assert.equal((await view()).pos[0]!.strength, 2)
+  await submit(w.adm, '/outcomes/co-po', { coId, poId, strength: 'none' })
+  assert.deepEqual((await view()).pos, [])
+
+  assert.deepEqual(page.options('/outcomes/exam-map', 'examId'), [ex.id])
+  await submit(w.fac, '/outcomes/exam-map', { examId: ex.id, coIds: [coId] })
+  assert.equal((await view()).exams.length, 1)
+  // Nothing ticked posts no list at all: the exam then assesses nothing.
+  await submit(w.fac, '/outcomes/exam-map', { examId: ex.id })
+  assert.equal((await view()).exams.length, 0)
+
+  assert.deepEqual(page.options('/outcomes/course-outcomes', 'id'), [coId])
+  await submit(w.adm, '/outcomes/course-outcomes', { id: coId, courseId, code: 'CO1', statement: 'Explain the advanced parts' })
+  assert.equal((await view()).statement, 'Explain the advanced parts')
+  await submit(w.adm, '/outcomes/programme-outcomes', { id: poId, programId: w.programId, code: 'PO1', statement: 'Problem analysis' })
+  await submit(w.adm, '/outcomes/settings', { targetPercent: '55', level1: '40', level2: '50', level3: '80' })
+  assert.equal((await open(w.adm, qs)).forms.find((f) => f.path === '/outcomes/settings')!.fields.find((f) => f.name === 'targetPercent')!.value, '55')
+
+  await submit(w.adm, '/outcomes/course-outcomes/delete', { id: page.options('/outcomes/course-outcomes/delete', 'id')[0] })
+  await submit(w.adm, '/outcomes/programme-outcomes/delete', { id: page.options('/outcomes/programme-outcomes/delete', 'id')[0] })
+  page = await open(w.adm, qs)
+  assert.deepEqual([page.options('/outcomes/co-po', 'coId'), page.options('/outcomes/co-po', 'poId')], [[], []])
+})
+
+test('a lecturer’s page opens on a colleague’s offering, has no thresholds form, and offers the year', async () => {
+  const w = await world()
+  const theirs = await w.newCourse('UI2', w.fac2)
+  const page = await open(w.fac, `courseId=${theirs.courseId}&offeringId=${theirs.offeringId}`)
+  assert.ok(!page.forms.some((f) => f.path === '/outcomes/settings'))
+  assert.deepEqual(page.options('/outcomes/exam-map', 'examId'), [])
+  const links = outcomesPage.sections(page.data).flatMap((s) => (s.kind === 'links' ? (s.links as { href: string }[]) : []))
+  assert.ok(links.some((l) => /[?&]year=\d{4}/.test(l.href)), 'a link to choose the academic year')
+})
+
+test('deleting a CO does not take a mapping published while it waited (NEW-1608)', async () => {
+  const w = await world()
+  const { courseId, offeringId } = await w.newCourse('D1')
+  const course2 = await academic.createSection(w.adm, { programId: w.programId, label: 'b', admissionYear: 2026 })
+  await academic.addSectionMember(w.adm, { sectionId: course2.id, userId: w.students[0]! })
+  const second = await academic.createOffering(w.adm, { termId: w.termId, courseId, sectionId: course2.id, facultyUserId: w.fac.id })
+  const co = await saveCourseOutcome(w.adm, { courseId, code: 'CO1', statement: 'Explain the basics' })
+  const e1 = await exam(w, offeringId, 'A', 100, [])
+  const e2 = await exam(w, second.id, 'B', 100, [70])
+  await mapExam(w.adm, { examId: e1.id, coIds: [co.id] })
+  await enter(w, e2)
+  const waiting = async () => Number((await owner.query(`select count(*)::int as c from pg_locks where locktype = 'advisory' and not granted`)).rows[0]!.c)
+  let release!: () => void
+  const held = new Promise<void>((r) => (release = r))
+  const barrier = withTenant(w.id, async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended('examinations:marks:' || ${w.id}::text || ':' || ${offeringId}::text, 0))`)
+    await held
+  })
+  await new Promise((r) => setTimeout(r, 300))
+  const removal = deleteCourseOutcome(w.adm, { id: co.id }).then(() => 'deleted', (e) => code(e))
+  for (let t = 0; t < 100 && (await waiting()) < 1; t++) await new Promise((r) => setTimeout(r, 100))
+  await mapExam(w.adm, { examId: e2.id, coIds: [co.id] })
+  await publishExam(w.fac, { examId: e2.id })
+  release()
+  await barrier
+  assert.equal(await removal, 'obe_mapping_changed')
+  assert.equal((await owner.query(`select 1 from exam_co_exams where exam_id = $1`, [e2.id])).rows.length, 1, 'the published mapping stays')
+})
+
+test('a score exactly on the target is attained (NEW-1609)', async () => {
+  const w = await world()
+  const { courseId, offeringId } = await w.newCourse('R1')
+  const co = await saveCourseOutcome(w.adm, { courseId, code: 'CO1', statement: 'Explain the basics' })
+  // 16, 19 and 19 out of 30 are 54 of 90: exactly 60 per cent.
+  for (const [name, mark] of [['A', 16], ['B', 19], ['C', 19]] as const) {
+    const e = await createExam(w.fac, { offeringId, name, kind: 'quiz', maxMarks: 30, weightPercent: 10 })
+    await mapExam(w.adm, { examId: e.id, coIds: [co.id] })
+    await enterMarks(w.fac, { examId: e.id, marks: [{ studentId: w.students[0]!, obtained: mark }] })
+    await publishExam(w.fac, { examId: e.id })
+  }
+  assert.equal((await offeringAttainment(w.adm, offeringId)).outcomes[0]!.attained, 1)
+})
+
+test('an id or year that is not one is refused as input (NEW-1612)', async () => {
+  const w = await world()
+  const bad = (e: unknown) => (e as { name?: string }).name === 'ZodError'
+  await assert.rejects(offeringAttainment(w.adm, 'abc'), bad)
+  await assert.rejects(programmeAttainment(w.adm, { programId: w.programId, academicYear: Number('abc') }), bad)
 })
