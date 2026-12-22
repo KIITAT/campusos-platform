@@ -96,6 +96,8 @@ const MONTHS: Record<string, number> = {
   jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
 }
 
+const DATE_START = /^\W*(\d|(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?|mon(day)?|tue(s(day)?)?|wed(nesday)?|thu(rs(day)?)?|fri(day)?|sat(urday)?|sun(day)?)\b)/i
+
 export type DateOrder = 'dmy' | 'mdy' | 'ymd'
 
 const iso = (y: number, m: number, d: number): string | null => {
@@ -264,9 +266,9 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
     if (i <= headerAt) continue
     const date = bankDate(row[at.date], mapping.dateOrder)
     if (!date) {
-      // A total has no digit in its date cell; a date written another way does (NEW-1765).
+      // A date written another way starts with a day, a month or a weekday (NEW-1765); "Total 1 rows" does not (NEW-1811).
       const written = (row[at.date] ?? '').trim()
-      if (/\d/.test(written) && cells.some(([, c]) => bankAmount(row[c]))) skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `date "${clip(written)}" is not a date` })
+      if (/\d/.test(written) && DATE_START.test(written) && cells.some(([, c]) => bankAmount(row[c]))) skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `date "${clip(written)}" is not a date` })
       continue
     }
     // An unquoted "1,180.00" is two cells and pushes the rest along (NEW-1767). A sheet's cells do not move.
