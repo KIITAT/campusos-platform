@@ -65,7 +65,7 @@ export const pages: PluginPage[] = [
         ...picker('/setup', data),
         table('Outlets', 'outlets', [{ key: 'code', label: 'Code' }, { key: 'name', label: 'Name' }]),
         form('Save outlet', '/outlet/save', [
-          ...(o ? [hidden('id', String(o.id))] : []), f('name', 'Outlet name'), f('code', 'Code (2 to 8 capitals or digits)'), f('address', 'Address', 'text', true), f('fsaiNo', 'FSSAI number (14 digits)', 'text', true),
+          ...(o ? [hidden('id', String(o.id))] : []), f('name', 'Outlet name'), f('code', 'Code (2 to 8 capitals or digits)'), f('address', 'Address', 'text', true), { ...field('fsaiNo', 'FSSAI number (14 digits)', 'text', true), ...(v('fssaiNo') ? { value: v('fssaiNo') } : {}) }, { ...select('taxProfile', 'Tax profile', choice(['regular_5_no_itc', 'regular_18_specified'])), ...(v('taxProfile') ? { value: v('taxProfile') } : {}) },
           f('seriesPrefix', 'Bill prefix (1 or 2 characters)'), f('taxTemplateId', 'Finance tax template id'), f('warehouseId', 'Finance warehouse id', 'text', true), f('costCenter', 'Cost centre code', 'text', true),
           f('cashAccountId', 'Cash account id', 'text', true), f('upiAccountId', 'UPI account id', 'text', true), f('cardAccountId', 'Card account id', 'text', true),
           f('approvalThresholdPaise', 'Discount approval threshold (paise)', 'number', true), f('maxDiscountBp', 'Largest discount (basis points)', 'number', true), f('billFooter', 'Bill footer', 'text', true), f('pricesIncludeTax', 'Prices include GST', 'checkbox', true), f('kdsWarnMinutes', 'Kitchen: warn after (minutes)', 'number', true), f('kdsLateMinutes', 'Kitchen: late after (minutes)', 'number', true),

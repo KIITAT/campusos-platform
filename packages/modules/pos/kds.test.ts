@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { sql } from 'drizzle-orm'
 import { authDb } from '@campusos/db'
 import * as api from './api'
-import { menu, order, pos, till, type Actor } from './test-support.test'
+import { menu, order, pos, sell, till, type Actor } from './test-support.test'
 
 const is = (c: string) => (e: unknown) => (e as { code?: string }).code === c
 const q = async <T>(query: ReturnType<typeof sql>) => (await authDb.execute(query)).rows as T[]
@@ -35,11 +35,14 @@ test('a kitchen user sees the KDS and bumps a ticket', async () => {
 
 test('a kitchen user cannot sell or see the till', async () => {
   const { o, m, k, ord } = await ready()
+  const sold = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea }]))
   const calls = [
     () => api.openOrder(k, { channel: 'takeaway' }),
     () => api.addLine(k, { orderId: ord.id, expectedVersion: ord.version, itemId: m.tea, qty: 1 }),
     () => api.beginCheckout(k, { orderId: ord.id, expectedVersion: ord.version }),
     () => api.getMenu(k),
+    () => api.issueBill(k, { orderId: ord.id, expectedVersion: ord.version, checkoutId: ord.id, tenders: [{ method: 'cash', amountPaise: 1 }] }),
+    () => api.createCredit(k, { billId: sold.billId, lines: [{ billLineId: ord.id, qtyMilli: 1000 }], reason: 'wrong order served', approvalId: ord.id, refundMethod: 'cash' }),
     () => api.getOutlet(k),
     () => api.getLayout(k),
     () => api.listOrders(k),

@@ -1,5 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { sql } from 'drizzle-orm'
+import { authDb } from '@campusos/db'
+import { updateSettings } from '@campusos/module-finance/api'
+import * as api from './api'
 import { pages } from './pages'
 import { menu, order, pos, sell, till } from './test-support.test'
 
@@ -42,4 +46,19 @@ test('a cashier opening the posting queue gets a refusal from the function not a
   const page = pages.find((p) => p.path === '/postings')!
   await assert.rejects(page.load(o.cashierA, req('/postings')), (e) => code(e) === 'not_manager' || code(e) === 'forbidden')
   await assert.rejects(page.load(o.outsider, req('/postings')), (e) => code(e) === 'not_appointed')
+})
+
+test('saving the prefilled outlet form unchanged changes nothing', async () => {
+  const o = await pos()
+  await updateSettings(o.admin, { roundInvoices: true })
+  await api.saveOutlet(o.admin, { id: o.outletId, name: 'Test Cafe', code: 'CAFE', address: '1 Test Road', fsaiNo: '12345678901234', taxTemplateId: o.templateId, taxProfile: 'regular_18_specified',
+    loyaltyEnabled: true, pricesIncludeTax: true, billFooter: 'Bye', kdsWarnMinutes: 7, kdsLateMinutes: 15, pointsExpiryDays: 90, approvalThresholdPaise: 500, maxDiscountBp: 0 })
+  const row = async () => (await authDb.execute(sql`select * from pos_outlets where id = ${o.outletId}`)).rows[0]
+  const before = await row()
+  const page = pages.find((p) => p.path === '/setup')!
+  const sections = page.sections(await page.load(o.admin, req('/setup')))
+  const form = sections.find((s) => s.kind === 'form' && s.title === 'Save outlet') as { fields: { name: string; kind?: string; value?: string }[] }
+  const body = Object.fromEntries(form.fields.flatMap((f) => (f.value === undefined || (f.kind === 'checkbox' && f.value !== 'true') ? [] : [[f.name, f.value]])))
+  await api.saveOutlet(o.admin, body)
+  assert.deepEqual(await row(), before)
 })

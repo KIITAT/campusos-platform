@@ -1,5 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { sql } from 'drizzle-orm'
+import { authDb } from '@campusos/db'
 import { updateSettings } from '@campusos/module-finance/api'
 import * as api from './api'
 import { snapshotHash } from './api/snapshot'
@@ -105,4 +107,37 @@ test('version 1 snapshot hashes are unchanged', () => {
     issuer: { name: 'Test Cafe', gstin: '29AABCU9603R1ZM', address: null, stateCode: '29', fssai: '12345678901234' },
   }
   assert.equal(snapshotHash({ number: 'PSA-2627-000001', businessDate: '2026-12-22', draft }, 1), 'acaba0ee9fa6c03f7313a761671ef48738f1b6d87b3174f4483be607aa384c16')
+})
+
+test('an inclusive order with a fixed discount previews and estimates what the bill charges', async () => {
+  const o = await pos({ approvalThresholdPaise: 100000 })
+  await updateSettings(o.admin, { roundInvoices: true })
+  await api.saveOutlet(o.admin, outletInput(o, { pricesIncludeTax: true, approvalThresholdPaise: 100000 }))
+  const m = await menu(o)
+  await till(o, o.cashierA, o.regA)
+  const ord = await order(o, o.cashierA, [{ itemId: m.tea, qty: 2 }])
+  const version = v(await api.applyDiscount(o.cashierA, { orderId: ord.id, expectedVersion: ord.version, amountPaise: 5000 }))
+  assert.equal((await api.listOrders(o.cashierA, {})).find((x) => x.id === ord.id)!.previewPaise, 15000)
+  const estimate = (await api.printEstimate(o.cashierA, { orderId: ord.id })) as { previewTotalPaise: number; discountPaise: number; pricesIncludeTax: boolean }
+  assert.deepEqual([estimate.previewTotalPaise, estimate.discountPaise, estimate.pricesIncludeTax], [15000, 5000, true])
+  assert.equal((await sell(o, o.cashierA, { id: ord.id, version })).totalPaise, 15000)
+})
+
+test('points that replace a fixed discount are spent on the order discount only', async () => {
+  const o = await pos({ loyaltyEnabled: true, approvalThresholdPaise: 100000, minRedeemPoints: 1 })
+  const m = await menu(o)
+  await till(o, o.cashierA, o.regA)
+  const first = await order(o, o.cashierA, [{ itemId: m.tea, qty: 20 }])
+  const guest = (await api.attachGuest(o.cashierA, { orderId: first.id, expectedVersion: first.version, phone: '9876543210' })) as { guestId: string; version: number }
+  await api.recordConsent(o.cashierA, { guestId: guest.guestId, purpose: 'loyalty', granted: true })
+  await sell(o, o.cashierA, { id: first.id, version: guest.version })
+  const ord = await order(o, o.cashierA, [{ itemId: m.tea, qty: 2 }])
+  let version = v(await api.attachGuest(o.cashierA, { orderId: ord.id, expectedVersion: ord.version, phone: '9876543210' }))
+  const { ids: [a] } = await lineIds(o.cashierA, ord.id)
+  version = v(await api.discountLine(o.cashierA, { orderId: ord.id, expectedVersion: version, lineId: a!, discountBp: 1000 }))
+  version = v(await api.applyDiscount(o.cashierA, { orderId: ord.id, expectedVersion: version, amountPaise: 500 }))
+  version = v(await api.requestRedemption(o.cashierA, { orderId: ord.id, expectedVersion: version, points: 2 }))
+  const sold = await sell(o, o.cashierA, { id: ord.id, version })
+  const [bill] = (await authDb.execute<{ points: number; discount: number }>(sql`select loyalty_points_redeemed as points, discount_paise::int as discount from pos_bills where id = ${sold.billId}`)).rows
+  assert.deepEqual([bill!.points, bill!.discount], [2, 2199])
 })

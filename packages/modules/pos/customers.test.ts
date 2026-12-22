@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { sql } from 'drizzle-orm'
 import { authDb } from '@campusos/db'
+import { createParty } from '@campusos/module-finance/api'
 import * as api from './api'
 import { menu, order, pos, sell, till } from './test-support.test'
 
@@ -54,4 +55,15 @@ test('a named guest prints and is not stored on the bill', async () => {
   assert.deepEqual(printed.buyer, { name: 'Asha' })
   await api.eraseGuest(o.admin, { guestId: set.guestId, reason: 'guest asked for erasure' })
   assert.equal(((await api.printReceipt(o.cashierA, { billId: sold.billId })) as { buyer: unknown }).buyer, null)
+})
+
+test('a SEZ GSTIN is refused, and a B2B receipt names the buyer', async () => {
+  const { o, m } = await ready()
+  const ord = await order(o, o.cashierA, [{ itemId: m.tea }])
+  await createParty(o.admin, { code: 'SEZ', name: 'Zone Ltd', isCustomer: true, gstin: GSTIN, gstCategory: 'sez', stateCode: '27' })
+  await assert.rejects(api.setCustomer(o.cashierA, { orderId: ord.id, expectedVersion: ord.version, gstin: GSTIN, name: 'Acme', address: 'Pune' }), is('bad_gstin'))
+  const set = (await api.setCustomer(o.cashierA, { orderId: ord.id, expectedVersion: ord.version, gstin: '29AAGCB7383J1Z4', name: 'Buyer Ltd', address: 'Bengaluru' })) as { version: number }
+  const sold = await sell(o, o.cashierA, { id: ord.id, version: set.version })
+  const printed = (await api.printReceipt(o.cashierA, { billId: sold.billId })) as { buyer: unknown }
+  assert.deepEqual(printed.buyer, { name: 'Buyer Ltd', gstin: '29AAGCB7383J1Z4', address: 'Bengaluru' })
 })
