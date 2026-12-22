@@ -90,6 +90,31 @@ test('anonymises inside the transaction', async () => {
 })
 
 // P2-20 D2643: a copy of the system must not be able to take money.
+test('leaves no working payment link: new tokens, no checkout address, nothing waiting to be asked', async () => {
+  const [{ id: connection }] = (await client.query(
+    `insert into payments_connections (institution_id, gateway, mode, label) values ($1, 'stripe', 'test', 'Links') returning id`, [inst],
+  )).rows
+  for (const token of ['live-token-1', 'live-token-2']) {
+    await client.query(
+      `insert into payments_attempts (institution_id, connection_id, mode, kind, invoice_id, amount, currency, token, gateway_ref, checkout_url, state, expires_at, next_check_at)
+       values ($1, $2, 'test', 'invoice', gen_random_uuid(), 100, 'INR', $3, 'gw_1', 'https://pay.example/live', 'open', now(), now())`,
+      [inst, connection, token],
+    )
+  }
+  await client.query('BEGIN')
+  try {
+    await client.query(`SET LOCAL campusos.anonymise = 'staging'`)
+    await client.query(sql)
+    const rows = (await client.query('select token, checkout_url, next_check_at from payments_attempts where connection_id = $1', [connection])).rows
+    assert.equal(new Set(rows.map((r) => r.token)).size, 2)
+    for (const r of rows) {
+      assert.ok(!r.token.startsWith('live-token'))
+      assert.deepEqual([r.checkout_url, r.next_check_at], [null, null])
+    }
+  } finally {
+    await client.query('ROLLBACK')
+  }
+})
 test('empties the sealed gateway keys and stops every connection', async () => {
   await client.query(
     `insert into payments_connections (institution_id, gateway, mode, label, state, sealed, sealed_pending, settings_pending)

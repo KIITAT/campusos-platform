@@ -4,10 +4,10 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { GatewayError, checkoutUrlAllowed, connect, type Gateway, type Mode } from '../gateway'
+import { GatewayError, askPayment, askStatus, checkoutUrlAllowed, connect, type Gateway, type Mode } from '../gateway'
 
 export type Scenario = 'open' | 'processing' | 'paid' | 'twice' | 'refunded' | 'wrong_amount' | 'wrong_currency'
-  | 'wrong_reference' | 'refused_keys' | 'too_many' | 'server_error' | 'unreachable' | 'not_found'
+  | 'wrong_reference' | 'bad_payment' | 'other_payment' | 'refused_keys' | 'too_many' | 'server_error' | 'unreachable' | 'not_found'
 export interface Sample { reference: string; gatewayRef: string; amount: number; currency: string }
 export interface Harness {
   gateway: Gateway
@@ -72,6 +72,19 @@ export function gatewayContract(harness: () => Harness) {
   test('contract: an answer about another payment is refused', async () => {
     await assert.rejects(status('wrong_reference', sample()), kind('bad_answer'))
     await assert.rejects(create(sample(), 'wrong_reference'), kind('bad_answer'))
+  })
+
+  test('contract: a payment that cannot be stored is named, and the good one beside it is kept', async () => {
+    const s = sample()
+    const got = await askStatus(harness().gateway, open('bad_payment', s), { reference: s.reference, gatewayRef: s.gatewayRef })
+    assert.deepEqual(got.captured.map((p) => p.amount), [s.amount])
+    assert.deepEqual(got.refused.map((r) => r.fault), ['amount'])
+    assert.ok(got.refused[0]!.received)
+    const [paid] = (await askStatus(harness().gateway, open('paid', s), { reference: s.reference, gatewayRef: s.gatewayRef })).captured
+    assert.deepEqual(await askPayment(harness().gateway, open('paid', s), paid!.id), paid)
+    await assert.rejects(askPayment(harness().gateway, open('other_payment', s), paid!.id),
+      (e: unknown) => e instanceof GatewayError && e.kind === 'bad_answer' && e.fault === 'other_payment')
+    assert.equal(await askPayment(harness().gateway, open('open', s), 'pay_unknown'), null)
   })
 
   test('contract: each failure has its kind, and no failure means "not paid"', async () => {

@@ -58,7 +58,7 @@ export async function startFake(): Promise<Harness & { close(): Promise<void> }>
   const pay = (id: string, over: Partial<Wire> = {}): Wire =>
     ({ id, amount: sample.amount, currency: sample.currency, paidAt: '2026-12-22T10:00:00.000Z', method: 'upi', refunded: false, ...over })
   const payments = (): Wire[] => ({
-    paid: [pay('pay_1')], twice: [pay('pay_1'), pay('pay_2')], wrong_amount: [pay('pay_1', { amount: sample.amount + 1 })],
+    paid: [pay('pay_1')], other_payment: [pay('pay_1')], bad_payment: [pay('pay_1'), pay('pay_2', { amount: 0 })], twice: [pay('pay_1'), pay('pay_2')], wrong_amount: [pay('pay_1', { amount: sample.amount + 1 })],
     wrong_currency: [pay('pay_1', { currency: 'USD' })], refunded: [pay('pay_1', { refunded: true })],
   } as Partial<Record<Scenario, Wire[]>>)[scenario] ?? []
 
@@ -81,7 +81,7 @@ export async function startFake(): Promise<Harness & { close(): Promise<void> }>
       return send(200, { id: sample.gatewayRef, reference, state, payments: payments() })
     }
     const found = payments().find((p) => path === `/payments/${p.id}`)
-    return found ? send(200, { ...found, captured: true }) : send(404, {})
+    return found ? send(200, { ...found, ...(scenario === 'other_payment' && { id: 'pay_OTHER' }), captured: true }) : send(404, {})
   }
 
   const server = createServer((req, res) => void answer(req, res))

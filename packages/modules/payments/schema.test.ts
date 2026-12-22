@@ -43,7 +43,7 @@ const attempt = (b: Base, c: Row, over: Row = {}): Row & { id: string } => ({
   amount: 100_000, currency: 'INR', token: randomUUID(), expires_at: new Date(Date.now() + 3_600_000).toISOString(), ...over,
 }) as never
 const capture = (b: Base, c: Row, over: Row = {}): Row & { id: string } => ({
-  id: randomUUID(), institution_id: b.inst, connection_id: c.id, mode: c.mode, gateway_payment_id: `pay_${randomUUID()}`,
+  id: randomUUID(), institution_id: b.inst, connection_id: c.id, gateway: c.gateway, mode: c.mode, gateway_payment_id: `pay_${randomUUID()}`,
   amount: 100_000, currency: 'INR', paid_at: new Date().toISOString(), method: 'upi', ...over,
 }) as never
 
@@ -137,13 +137,56 @@ test('captures: every constraint, and what was paid never changes', async () => 
   await no({ resolved_by: 'nobody', resolved_at: new Date().toISOString(), resolution: 'refunded r_1' }, 'payments_captures_resolved_by_fk')
 
   const other = await seeded(b, 'test')
-  for (const change of [sql`amount = 1`, sql`currency = 'USD'`, sql`gateway_payment_id = 'pay_x'`, sql`connection_id = ${other.id}`, sql`mode = 'test'`]) {
+  for (const change of [sql`amount = 1`, sql`currency = 'USD'`, sql`gateway_payment_id = 'pay_x'`, sql`connection_id = ${other.id}`, sql`mode = 'test'`, sql`gateway = 'stripe'`]) {
     await refuses(authDb.execute(sql`update payments_captures set ${change} where id = ${ok.id}`), 'payments_capture_fixed')
   }
   // What the engine and the office do write.
   await withTenant(b.inst, (tx) => tx.execute(sql`update payments_captures set receipt_id = ${randomUUID()}, problem = 'retry', resolved_at = now(),
     resolved_by = ${b.admin}, resolution = 'refunded at the gateway r_1' where id = ${ok.id}`))
   assert.equal((await authDb.select().from(paymentsCaptures).where(sql`id = ${ok.id}`))[0]!.amount, 100_000)
+  // Once a capture has its receipt, the receipt stays: an emptied one would be posted a second time.
+  for (const change of [sql`receipt_id = null`, sql`receipt_id = ${randomUUID()}`]) {
+    await refuses(authDb.execute(sql`update payments_captures set ${change} where id = ${ok.id}`), 'payments_capture_fixed')
+  }
+  // A capture names an attempt of its own connection.
+  await no({ connection_id: other.id, mode: 'test', attempt_id: a.id }, 'payments_captures_attempt_fk')
+  const index = await authDb.execute<{ n: number }>(sql`select count(*)::int as n from pg_indexes where indexname = 'payments_captures_attempt'`)
+  assert.equal(index.rows[0]!.n, 1)
+})
+
+test('NEW-1830: attempts and captures carry the mode and gateway of their connection, and a used connection keeps its mode', async () => {
+  const b = await base()
+  const c = await seeded(b, 'test')
+  const app = (table: string, row: Row) => withTenant(b.inst, (tx) => insert(table, row, tx))
+  await refuses(app('payments_attempts', attempt(b, c, { mode: 'live' })), 'payments_attempts_connection_fk')
+  await refuses(app('payments_captures', capture(b, c, { mode: 'live', receipt_id: randomUUID() })), 'payments_captures_connection_fk')
+  await refuses(app('payments_captures', capture(b, c, { gateway: 'stripe' })), 'payments_captures_connection_fk')
+
+  const toLive = (id: string) => withTenant(b.inst, (tx) => tx.execute(sql`update payments_connections set mode = 'live', clearing_account_id = ${b.account} where id = ${id}`))
+  const asked = await seeded(b, 'test')
+  await app('payments_attempts', attempt(b, asked))
+  await refuses(toLive(asked.id), 'payments_attempts_connection_fk')
+  const paid = await seeded(b, 'test')
+  await app('payments_captures', capture(b, paid))
+  await refuses(toLive(paid.id), 'payments_captures_connection_fk')
+  await refuses(withTenant(b.inst, (tx) => tx.execute(sql`update payments_connections set gateway = 'stripe' where id = ${paid.id}`)), 'payments_captures_connection_fk')
+})
+
+test('NEW-1831: one gateway payment is stored once per institution, gateway and mode, whichever connection reports it', async () => {
+  const b = await base()
+  const first = await seeded(b)
+  const app = (row: Row, inst = b.inst) => withTenant(inst, (tx) => insert('payments_captures', row, tx))
+  const paid = { gateway_payment_id: 'pay_same' }
+  await app(capture(b, first, paid))
+  await withTenant(b.inst, (tx) => tx.execute(sql`update payments_connections set state = 'stopped' where id = ${first.id}`))
+  await refuses(app(capture(b, await seeded(b), paid)), 'payments_captures_payment')
+  // The same text from another gateway, mode or institution is another payment.
+  const stripe = connection(b, { gateway: 'stripe' })
+  await insert('payments_connections', stripe)
+  await app(capture(b, stripe, paid))
+  await app(capture(b, await seeded(b, 'test'), paid))
+  const other = await base()
+  await app(capture(other, await seeded(other), paid), other.inst)
 })
 
 test('each institution sees and writes its own rows, and the module can delete none', async () => {

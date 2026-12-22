@@ -3,7 +3,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { GatewayError, checkoutUrlAllowed, connect } from './gateway'
+import { inspect } from 'node:util'
+import { GatewayError, askPayment, askStatus, checkoutUrlAllowed, connect, paymentFault, type Captured, type Gateway } from './gateway'
 import { fakeGateway } from './testing/fake-gateway'
 
 const SECRET = 'planted-secret-9f3a'
@@ -113,6 +114,42 @@ test('values that do not fit their fields are refused by field name, never by va
   for (const bad of [{}, { keyId: values.keyId }, { keyId: values.keyId, keySecret: 'short' }, { keyId: `fk_live_${SECRET.replaceAll('-', '')}`, keySecret: SECRET }]) {
     assert.throws(() => connect(fakeGateway, 'test', bad as Record<string, string>), fails('refused_keys'))
   }
+})
+
+test('NEW-1832: each field of a returned payment is checked', () => {
+  const good = { id: 'pay_1', amount: 100, currency: 'INR', paidAt: new Date('2026-12-22T10:00:00Z'), method: 'upi', refunded: false }
+  assert.equal(paymentFault(good), null)
+  assert.equal(paymentFault(good, 'pay_1'), null)
+  assert.equal(paymentFault({ ...good, currency: 'USD', amount: 1 }), null, 'unexpected but well formed is reported as it is')
+  assert.equal(paymentFault(good, 'pay_2'), 'other_payment')
+  const cases: [string, unknown[]][] = [
+    ['id', [undefined, '', 7, '..', 'a b', 'x'.repeat(201)]],
+    ['amount', [100.5, 0, -5, 1e21, '100', NaN, undefined]],
+    ['currency', ['inr', 'RUPEE', '', undefined]],
+    ['paidAt', [new Date('nope'), '2026-12-22', new Date(1_766_000_000), new Date(1_766_000_000_000_000), undefined]],
+    ['method', ['wallet', undefined]],
+    ['refunded', [undefined, 'false']],
+  ]
+  for (const [field, values] of cases) {
+    for (const v of values) assert.equal(paymentFault({ ...good, [field]: v }), field === 'paidAt' ? 'date' : field, `${field} ${String(v)}`)
+  }
+  for (const nothing of [null, undefined, 'pay_1']) assert.equal(paymentFault(nothing), 'id')
+})
+
+test('NEW-1832: an answer without a list or a known state is refused, and an id that walks the path is never asked', async () => {
+  const conn = connect(fakeGateway, 'test', values, () => Promise.reject(new TypeError('not reached')))
+  const answering = (r: unknown): Gateway => ({ ...fakeGateway, status: async () => r as never, payment: async () => r as Captured })
+  for (const r of [null, { state: 'closed' }, { state: 'done', captured: [] }]) {
+    await assert.rejects(askStatus(answering(r), conn, { reference: 'r', gatewayRef: 'g' }), fails('bad_answer'))
+  }
+  await assert.rejects(askPayment(answering(undefined), conn, 'pay_1'), fails('bad_answer'))
+  for (const id of ['..', '.', '', 'a b']) await assert.rejects(askPayment(fakeGateway, conn, id), fails('not_found'))
+})
+
+test('printing a connection shows no key', () => {
+  const conn = connect(fakeGateway, 'test', values)
+  assert.ok(!`${inspect(conn, { depth: 5 })}${JSON.stringify(conn)}`.includes(SECRET))
+  assert.equal(conn.values.keySecret, SECRET)
 })
 
 test('a checkout address is accepted only over https on a listed host', () => {
