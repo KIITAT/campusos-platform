@@ -253,12 +253,12 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
     balance: col(mapping.balance),
   }
   if (at.description < 0) throw new StatementError(`no column called "${mapping.description}" in that file`)
-  // Whether any amount says its own side: a minus, a plus, brackets or Dr/Cr.
-  const marked = at.amount >= 0 && rows.slice(headerAt + 1).some((r) => /^[-+(]|-$|[\d\s](dr|cr|d|c)\.?$|\)$/i.test(String(r[at.amount] ?? '').trim()))
   const cells = at.amount >= 0 ? ([['amount', at.amount]] as const) : ([['withdrawal', at.withdrawal], ['deposit', at.deposit]] as const)
   // A bank that ends every line with a comma gives every dated row the same empty cells past the header.
   const dated = rows.filter((r, i) => i > headerAt && bankDate(r[at.date], mapping.dateOrder))
   const trailing = dated.every((r) => r.length === dated[0]!.length && r.slice(header.length).every((c) => c === ''))
+  // A column that writes money out as negative: what has no sign in it came in.
+  const signed = at.amount >= 0 && dated.some((r) => (bankAmount(r[at.amount]) ?? 0) < 0)
   const out: StatementLine[] = []
   for (const [i, row] of rows.entries()) {
     if (i <= headerAt) continue
@@ -284,17 +284,20 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
     let in_ = 0
     if (at.amount >= 0) {
       const v = bankAmount(row[at.amount]) ?? 0
-      // Only these words set the side: a "Type" column also says "Card payment" or "Direct credit" (NEW-1761).
+      // Only these words set the side: a "Type" column also says "Card payment" or "NEFT" (NEW-1761, NEW-1810).
       const dc = at.drCr >= 0 ? norm(row[at.drCr] ?? '') : ''
       const word = dc.replace(/\.$/, '')
-      const debit = /^(d|dr|debit)$/.test(word)
-      if (!debit && !marked && v && /debit|withdr/.test(dc)) {
-        skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `type "${clip(row[at.drCr]!)}" is not Dr or Cr, and amount "${clip(row[at.amount]!)}" has no sign` })
+      const debit = /^(d|dr|db|dbit|debit)$/.test(word)
+      const credit = /^(c|cr|crdt|((direct|cash|cheque) )?(credit|deposit)|dividend)$/.test(word)
+      // Else the cell says it, by its own sign or mark. Else a signed column does, never for a word that reads as a debit.
+      const own = /^[-+(]|[-)]$|(dr|cr|d|c)\.?$/i.test(String(row[at.amount] ?? '').replace(/[₹$€£\s]|INR|USD|EUR|GBP/gi, ''))
+      if (at.drCr >= 0 && v && !debit && !credit && !own && (!signed || /debit|withdr|^d(\b|[bdr])/.test(dc))) {
+        skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `type "${clip(row[at.drCr] ?? '')}" is not Dr or Cr, and amount "${clip(row[at.amount]!)}" has no sign` })
         continue
       }
-      const signed = debit ? -Math.abs(v) : /^(c|cr|credit)$/.test(word) ? Math.abs(v) : v
-      if (signed < 0) out_ = -signed
-      else in_ = signed
+      const sided = debit ? -Math.abs(v) : credit ? Math.abs(v) : v
+      if (sided < 0) out_ = -sided
+      else in_ = sided
     } else {
       out_ = Math.abs(bankAmount(row[at.withdrawal]) ?? 0)
       in_ = Math.abs(bankAmount(row[at.deposit]) ?? 0)
