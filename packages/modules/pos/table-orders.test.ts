@@ -189,3 +189,29 @@ test('another tenant sees neither the rows nor the table of a token', async () =
   assert.equal((await withTenant(other.id, (tx) => tx.execute(sql`select 1 from pos_table_orders`))).rows.length, 0)
   assert.equal((await api.listTableOrders(other.admin, {}) as unknown[]).length, 0)
 })
+
+test('the price mode cannot change while a guest order waits (NEW-1458)', async () => {
+  const r = await ready()
+  await place(r, [tea(r)])
+  const save = () => api.saveOutlet(r.o.admin, { id: r.o.outletId, name: 'Test Cafe', code: 'CAFE', address: '1 Test Road', fsaiNo: '12345678901234', taxTemplateId: r.o.templateId, qrOrdering: true, pricesIncludeTax: true })
+  await assert.rejects(save(), is('bad_state'))
+  const [waiting] = await pending(r)
+  await api.rejectTableOrder(r.o.cashierA, { tableOrderId: waiting!.id, reason: 'kitchen is closed' })
+  await save()
+})
+
+test('control characters in guest text are refused (NEW-1459)', async () => {
+  const r = await ready()
+  for (const bad of ['a\u0000b', '\u001b@cut', '\u001dV0', 'two\nlines', 'del\u007f']) {
+    const invalid = (e: unknown) => (e as Error).name === 'ZodError'
+    await assert.rejects(place(r, [tea(r)], { guestName: bad }), invalid, `name ${JSON.stringify(bad)}`)
+    await assert.rejects(place(r, [{ ...tea(r), note: bad }]), invalid, `note ${JSON.stringify(bad)}`)
+  }
+})
+
+test('every waiting guest order is listed, oldest first (NEW-1460)', async () => {
+  const r = await ready()
+  const made: string[] = []
+  for (let i = 54; i > 0; i--) made.push(await aged(r, `${i * 20} seconds`, 'pending'))
+  assert.deepEqual((await pending(r)).map((x) => x.id), made)
+})
