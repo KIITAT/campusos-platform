@@ -425,10 +425,14 @@ export function parseMt940(text: string): ParsedStatement {
   if (!fields.some(([t]) => t === '61')) throw new StatementError('no statement lines (:61:) in that MT940 file')
   const swift = (v: string) => parseDecimal(v.replace(',', '.'), 2)
   const balance = (v: string) => {
-    const m = /^([CD])(\d{6})([A-Z]{3})([\d,]+)/.exec(v.trim())
-    if (!m) return null
-    const amount = swift(m[4]!)
-    if (amount === null) return null
+    const m = /^([CD])(\d{6})([A-Z]{3})([\d,.]+)/.exec(v.trim())
+    const amount = m && swift(m[4]!)
+    // Left empty unless it has a point the standard does not: that would be a wrong figure (NEW-1766).
+    if (!m || amount == null) {
+      if (/\d\.\d/.test(v)) throw new StatementError(`a balance could not be read: ${clip(v.trim())}`)
+      notes.push(unreadableBalance(v.trim()))
+      return null
+    }
     return { date: bankDate(m[2]!.replace(/^(\d{2})(\d{2})(\d{2})$/, '20$1-$2-$3')), paise: m[1] === 'D' ? -amount : amount }
   }
   const lines: StatementLine[] = []
@@ -440,7 +444,7 @@ export function parseMt940(text: string): ParsedStatement {
     if (tag === '62F' || tag === '62M') closing = balance(value)?.paise ?? null
     if (tag !== '61') continue
     const first = value.split('\n')[0]!
-    const m = /^(\d{6})(\d{4})?(R?[CD])([A-Z])?([\d,]+)([A-Z][A-Z0-9]{3})?(.*)$/.exec(first)
+    const m = /^(\d{6})(\d{4})?(R?[CD])([A-Z])?([\d,.]+)([A-Z][A-Z0-9]{3})?(.*)$/.exec(first)
     if (!m) throw new StatementError(`a statement line could not be read: ${first}`)
     const [, yymmdd, , mark, , amount, , rest] = m
     const date = bankDate(yymmdd!.replace(/^(\d{2})(\d{2})(\d{2})$/, '20$1-$2-$3'))!
