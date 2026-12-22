@@ -1,0 +1,26 @@
+{
+  "name": "@campusos/module-payments",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./schema": "./schema.ts",
+    "./manifest": "./manifest.ts",
+    "./plugin": "./plugin.ts",
+    "./migrations": "./migrations"
+  },
+  "scripts": {
+    "test": "node --import tsx --test --test-concurrency=1 \"**/*.test.ts\"",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@campusos/db": "workspace:*",
+    "@campusos/module-framework": "workspace:*",
+    "drizzle-orm": "^0.45.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "tsx": "^4.23.12"
+  }
+}

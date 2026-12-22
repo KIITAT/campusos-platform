@@ -1,0 +1,195 @@
+/** The tables of P2-20 section 2.9: every constraint refuses by its name, and each institution sees its own rows. */
+import { after, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { inArray, sql } from 'drizzle-orm'
+import { authDb, eraseSubject, exportSubject, institutions, users, withTenant } from '@campusos/db'
+import { paymentsAttempts, paymentsCaptures, paymentsConnections } from './schema'
+
+const created: string[] = []
+after(async () => { if (created.length) await authDb.delete(institutions).where(inArray(institutions.id, created)) })
+
+type Row = Record<string, unknown>
+const insert = (table: string, row: Row, on: { execute: typeof authDb.execute } = authDb) => on.execute(sql`insert into ${sql.identifier(table)}
+  (${sql.join(Object.keys(row).map((k) => sql.identifier(k)), sql`, `)}) values (${sql.join(Object.values(row).map((v) => sql`${v}`), sql`, `)})`)
+
+/** The constraint and SQLSTATE an error names, however deep the driver wrapped it. */
+const why = (e: unknown) => {
+  for (let x = e as { code?: string; constraint?: string; cause?: unknown } | undefined; x; x = x.cause as never) {
+    if (x.code && /^[0-9A-Z]{5}$/.test(x.code)) return { code: x.code, constraint: x.constraint }
+  }
+  return { code: undefined, constraint: String(e) }
+}
+const refuses = (run: Promise<unknown>, constraint: string) =>
+  assert.rejects(run, (e) => (assert.equal(why(e).constraint, constraint), true))
+
+async function base() {
+  const slug = `pay-test-${randomUUID()}`
+  const [institution] = await authDb.insert(institutions).values({ slug, name: 'Payments test', allowedEmailDomains: [] }).returning()
+  const inst = institution!.id
+  created.push(inst)
+  const [admin, student, parent] = await authDb.insert(users).values(['institution_admin', 'student', 'parent'].map((role) =>
+    ({ institutionId: inst, role: role as 'student', name: role, email: `${role}@${slug}.test` }))).returning()
+  const account = randomUUID()
+  await insert('finance_accounts', { id: account, institution_id: inst, code: '1090', name: 'Money on its way', type: 'asset', subtype: 'bank' })
+  return { inst, admin: admin!.id, student: student!.id, parent: parent!.id, account }
+}
+type Base = Awaited<ReturnType<typeof base>>
+
+const connection = (b: Base, over: Row = {}): Row & { id: string } =>
+  ({ id: randomUUID(), institution_id: b.inst, gateway: 'razorpay', mode: 'test', label: 'Fees', ...over }) as never
+const attempt = (b: Base, c: Row, over: Row = {}): Row & { id: string } => ({
+  id: randomUUID(), institution_id: b.inst, connection_id: c.id, mode: c.mode, kind: 'fee', student_id: b.student, term_id: randomUUID(),
+  amount: 100_000, currency: 'INR', token: randomUUID(), expires_at: new Date(Date.now() + 3_600_000).toISOString(), ...over,
+}) as never
+const capture = (b: Base, c: Row, over: Row = {}): Row & { id: string } => ({
+  id: randomUUID(), institution_id: b.inst, connection_id: c.id, mode: c.mode, gateway_payment_id: `pay_${randomUUID()}`,
+  amount: 100_000, currency: 'INR', paid_at: new Date().toISOString(), method: 'upi', ...over,
+}) as never
+
+async function seeded(b: Base, mode: 'test' | 'live' = 'live') {
+  const c = connection(b, { mode, state: 'active', clearing_account_id: b.account })
+  await insert('payments_connections', c)
+  return c
+}
+
+test('connections: defaults and every constraint', async () => {
+  const b = await base()
+  const first = connection(b)
+  await insert('payments_connections', first)
+  const [row] = await authDb.select().from(paymentsConnections).where(sql`id = ${first.id}`)
+  assert.deepEqual([row!.state, row!.settings, row!.sealed, row!.sealedPending, row!.settingsPending], ['draft', {}, null, null, null])
+  const no = (over: Row, constraint: string) => refuses(insert('payments_connections', connection(b, over)), constraint)
+  await no({ mode: 'sandbox' }, 'payments_connections_mode')
+  await no({ label: '' }, 'payments_connections_label')
+  await no({ label: 'x'.repeat(81) }, 'payments_connections_label')
+  await no({ state: 'on' }, 'payments_connections_state')
+  await no({ mode: 'live', state: 'waiting' }, 'payments_connections_clearing')
+  await no({ mode: 'live', state: 'active' }, 'payments_connections_clearing')
+  await no({ clearing_account_id: randomUUID() }, 'payments_connections_clearing_fk')
+  await no({ set_by: 'nobody' }, 'payments_connections_set_by_fk')
+  await no({ approved_by: 'nobody' }, 'payments_connections_approved_by_fk')
+  // A test connection and a live draft need no account.
+  await insert('payments_connections', connection(b, { state: 'active' }))
+  await insert('payments_connections', connection(b, { mode: 'live', state: 'submitted' }))
+  await seeded(b)
+  await refuses(seeded(b), 'payments_connections_live')
+  await insert('payments_connections', connection(b, { mode: 'live', state: 'stopped' }))
+  await refuses(authDb.execute(sql`delete from finance_accounts where id = ${b.account}`), 'payments_connections_clearing_fk')
+})
+
+test('attempts: every constraint, and one open live fee attempt per student and term', async () => {
+  const b = await base()
+  const c = await seeded(b)
+  const ok = attempt(b, c)
+  await insert('payments_attempts', ok)
+  const [row] = await authDb.select().from(paymentsAttempts).where(sql`id = ${ok.id}`)
+  assert.deepEqual([row!.state, row!.checks, row!.amount, row!.gatewayRef, row!.nextCheckAt], ['new', 0, 100_000, null, null])
+  const no = (over: Row, constraint: string) => refuses(insert('payments_attempts', attempt(b, c, over)), constraint)
+  await no({ mode: 'x' }, 'payments_attempts_mode')
+  await no({ kind: 'gift' }, 'payments_attempts_kind')
+  await no({ student_id: null }, 'payments_attempts_subject')
+  await no({ term_id: null }, 'payments_attempts_subject')
+  await no({ invoice_id: randomUUID() }, 'payments_attempts_subject')
+  await no({ kind: 'invoice' }, 'payments_attempts_subject')
+  await no({ kind: 'invoice', student_id: null, term_id: null }, 'payments_attempts_subject')
+  await no({ amount: 0 }, 'payments_attempts_amount')
+  await no({ currency: 'inr' }, 'payments_attempts_currency')
+  await no({ token: ok.token }, 'payments_attempts_token')
+  await no({ state: 'done' }, 'payments_attempts_state')
+  await no({ state: 'open' }, 'payments_attempts_gateway_ref')
+  await no({ state: 'processing' }, 'payments_attempts_gateway_ref')
+  await no({ connection_id: randomUUID() }, 'payments_attempts_connection_fk')
+  await no({ student_id: 'nobody' }, 'payments_attempts_student_fk')
+  await no({ started_by: 'nobody' }, 'payments_attempts_started_by_fk')
+  await insert('payments_attempts', attempt(b, c, { kind: 'invoice', student_id: null, term_id: null, invoice_id: randomUUID() }))
+  for (const state of ['new', 'creating', 'open', 'processing']) {
+    await refuses(insert('payments_attempts', attempt(b, c, { term_id: ok.term_id, state, gateway_ref: 'g' })), 'payments_attempts_one_open')
+  }
+  await insert('payments_attempts', attempt(b, c, { term_id: ok.term_id, state: 'expired' }))
+  await insert('payments_attempts', attempt(b, await seeded(b, 'test'), { term_id: ok.term_id }))
+})
+
+test('captures: every constraint, and what was paid never changes', async () => {
+  const b = await base()
+  const c = await seeded(b)
+  const a = attempt(b, c)
+  await insert('payments_attempts', a)
+  const ok = capture(b, c, { attempt_id: a.id, student_id: b.student })
+  await insert('payments_captures', ok)
+  // D2636: a payment added by the office has no attempt.
+  await insert('payments_captures', capture(b, c))
+  const no = (over: Row, constraint: string) => refuses(insert('payments_captures', capture(b, c, over)), constraint)
+  await no({ mode: 'x' }, 'payments_captures_mode')
+  await no({ amount: 0 }, 'payments_captures_amount')
+  await no({ currency: 'RUPEE' }, 'payments_captures_currency')
+  await no({ method: 'cash' }, 'payments_captures_method')
+  await no({ flag: 'odd' }, 'payments_captures_flag')
+  await no({ gateway_payment_id: ok.gateway_payment_id }, 'payments_captures_payment')
+  await no({ mode: 'test', receipt_id: randomUUID() }, 'payments_captures_test_receipt')
+  await no({ resolved_at: new Date().toISOString() }, 'payments_captures_resolved')
+  await no({ resolution: 'refunded at the gateway' }, 'payments_captures_resolved')
+  await no({ resolved_at: new Date().toISOString(), resolution: 'no' }, 'payments_captures_resolution')
+  await no({ resolved_at: new Date().toISOString(), resolution: 'x'.repeat(301) }, 'payments_captures_resolution')
+  await no({ connection_id: randomUUID() }, 'payments_captures_connection_fk')
+  await no({ attempt_id: randomUUID() }, 'payments_captures_attempt_fk')
+  await no({ student_id: 'nobody' }, 'payments_captures_student_fk')
+  await no({ resolved_by: 'nobody', resolved_at: new Date().toISOString(), resolution: 'refunded r_1' }, 'payments_captures_resolved_by_fk')
+
+  const other = await seeded(b, 'test')
+  for (const change of [sql`amount = 1`, sql`currency = 'USD'`, sql`gateway_payment_id = 'pay_x'`, sql`connection_id = ${other.id}`, sql`mode = 'test'`]) {
+    await refuses(authDb.execute(sql`update payments_captures set ${change} where id = ${ok.id}`), 'payments_capture_fixed')
+  }
+  // What the engine and the office do write.
+  await withTenant(b.inst, (tx) => tx.execute(sql`update payments_captures set receipt_id = ${randomUUID()}, problem = 'retry', resolved_at = now(),
+    resolved_by = ${b.admin}, resolution = 'refunded at the gateway r_1' where id = ${ok.id}`))
+  assert.equal((await authDb.select().from(paymentsCaptures).where(sql`id = ${ok.id}`))[0]!.amount, 100_000)
+})
+
+test('each institution sees and writes its own rows, and the module can delete none', async () => {
+  const a = await base()
+  const other = await base()
+  const c = await seeded(a)
+  await insert('payments_attempts', attempt(a, c))
+  await insert('payments_captures', capture(a, c))
+  for (const table of ['payments_connections', 'payments_attempts', 'payments_captures']) {
+    const count = (inst: string) => withTenant(inst, async (tx) =>
+      Number((await tx.execute<{ n: number }>(sql`select count(*)::int as n from ${sql.identifier(table)}`)).rows[0]!.n))
+    assert.equal(await count(a.inst), 1, table)
+    assert.equal(await count(other.inst), 0, `${table} leaks`)
+    for (const verb of [sql`delete from`, sql`truncate`]) {
+      await assert.rejects(withTenant(a.inst, (tx) => tx.execute(sql`${verb} ${sql.identifier(table)}`)), (e) => why(e).code === '42501', table)
+    }
+  }
+  await assert.rejects(withTenant(other.inst, (tx) => insert('payments_connections', connection(a), tx)), (e) => why(e).code === '42501')
+  // Another institution cannot hang its rows on this one's connection.
+  await refuses(insert('payments_attempts', attempt(other, c)), 'payments_attempts_connection_fk')
+  await refuses(insert('payments_captures', capture(other, c)), 'payments_captures_connection_fk')
+  // The institution can still be removed as a whole.
+  await authDb.delete(institutions).where(inArray(institutions.id, [a.inst]))
+})
+
+test('export: no keys, token, gateway reference or link; erasure: who started it is forgotten', async () => {
+  const b = await base()
+  const c = await seeded(b)
+  await authDb.execute(sql`update payments_connections set sealed = 'v1.sealed-planted', set_by = ${b.admin} where id = ${c.id}`)
+  const a = attempt(b, c, { started_by: b.parent, gateway_ref: 'gw-planted', checkout_url: 'https://pay.example/url-planted', token: 'token-planted', state: 'open' })
+  await insert('payments_attempts', a)
+  await insert('payments_captures', capture(b, c, { attempt_id: a.id, student_id: b.student, resolved_by: b.admin, resolved_at: new Date().toISOString(), resolution: 'refunded r_1' }))
+
+  const bundles = await Promise.all([b.student, b.parent, b.admin].map((id) => exportSubject(b.inst, id)))
+  assert.doesNotMatch(JSON.stringify(bundles), /planted/)
+  const [student, parent, admin] = bundles
+  assert.equal(student!.records['payments_attempts.student_id']?.length, 1)
+  assert.equal(student!.records['payments_captures.student_id']?.length, 1)
+  assert.equal(parent!.records['payments_attempts.started_by']?.length, 1)
+  assert.equal(admin!.records['payments_connections.set_by'], undefined)
+  // The officer who closed a capture does not receive whose money it was.
+  assert.doesNotMatch(JSON.stringify(admin!.records), new RegExp(b.student))
+
+  const receipt = await eraseSubject(b.inst, b.parent, { actorId: b.admin, reason: 'asked to be erased' })
+  assert.equal(receipt.redacted.payments_attempts, 1)
+  assert.ok(receipt.retained['payments_attempts.started_by'], 'the row itself is kept and said to be kept')
+  assert.match(receipt.retainedBecause.payments_attempts!, /financial record/)
+  assert.equal((await authDb.select().from(paymentsAttempts).where(sql`id = ${a.id}`))[0]!.startedBy, null)
+})

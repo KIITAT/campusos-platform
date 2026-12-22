@@ -105,6 +105,38 @@ test('every module installs on core plus only its declared dependencies (DATA-03
   assert.deepEqual(failures, [])
 })
 
+test('payments 0000 refuses a half-made or finance-less database, and rolls back completely', { skip: !url && 'MIGRATION_DATABASE_URL is not set' }, async () => {
+  const name = `${base}_payments_rollback`
+  await admin((c) => c.query(`create database "${name}" template "${CORE}"`))
+  try {
+    await withClient(at(name), async (c) => {
+      const migration = readFileSync(join(MODULES, 'payments', 'migrations', '0000_payments.sql'), 'utf8')
+      const rollback = migration.match(/^-- Rollback[^\n]*\n((?:-- {2,}[^\n]*\n)+)/m)?.[1]
+      assert.ok(rollback, 'the migration documents its rollback SQL')
+      await assert.rejects(c.query(migration), /finance module must be installed first/)
+      const finance = join(MODULES, 'finance', 'migrations')
+      for (const file of readdirSync(finance).filter((f) => f.endsWith('.sql')).sort()) {
+        await c.query(readFileSync(join(finance, file), 'utf8'))
+      }
+      await c.query('create table public.payments_attempts (id uuid primary key)')
+      await assert.rejects(c.query(migration), /the payments tables already exist/)
+      await c.query('drop table public.payments_attempts')
+      const catalog = async () => (await c.query(`
+        select 'relation' as kind, nspname, relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace where nspname = 'public'
+        union all
+        select 'function', nspname, proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where nspname in ('public', 'dpdp_subject')
+        order by kind, nspname, name`)).rows
+      const before = await catalog()
+      await c.query(migration)
+      await c.query(rollback.replace(/^--\s{2,}/gm, ''))
+      assert.deepEqual(await catalog(), before)
+      await c.query(migration)
+    })
+  } finally {
+    await admin((c) => c.query(`drop database "${name}"`))
+  }
+})
+
 test('POS 0000 rolls back completely and can be reapplied on a fresh database', { skip: !url && 'MIGRATION_DATABASE_URL is not set' }, async (t) => {
   const name = `${base}_pos_rollback`
   await admin((c) => c.query(`create database "${name}" template "${CORE}"`))

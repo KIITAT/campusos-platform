@@ -190,3 +190,13 @@ test('a lookup route must be a plain GET at its own path, with roles', () => {
   ])
     assert.throws(() => validatePlugin(plugin(bad)), /lookup|roles/)
 })
+
+test('a public checkout needs both of its functions (P2-20)', () => {
+  const manifest = { id: 'payments', apiBasePath: '/api/v1/modules/payments' } as never
+  const plugin = (checkout: unknown) => ({ manifest, routes: [], openapiPaths: {}, checkout }) as never
+  const view = async () => null
+  const check = async () => {}
+  validatePlugin(plugin(undefined))
+  validatePlugin(plugin({ view, check }))
+  for (const bad of [{}, { view }, { check }, { view: 1, check }]) assert.throws(() => validatePlugin(plugin(bad)), /checkout needs view and check/)
+})

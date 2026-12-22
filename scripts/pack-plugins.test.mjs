@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -17,6 +17,14 @@ test('the host API 1 framework and DB shims keep their published value exports',
   ]) {
     const names = (await exportNames(specifier, RESOLVE_DIR)).sort()
     assert.equal(createHash('sha256').update(JSON.stringify(names)).digest('hex'), expected, specifier)
+  }
+})
+
+test('the payments archive carries no fake gateway (P2-20)', () => {
+  execFileSync('pnpm', ['pack:plugins'], { cwd: ROOT, stdio: 'ignore', shell: true })
+  const dir = join(ROOT, 'dist', 'plugins', 'payments')
+  for (const file of readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile())) {
+    assert.doesNotMatch(readFileSync(join(file.parentPath, file.name), 'utf8'), /campusos-fake-gateway|fake\.invalid/, file.name)
   }
 })
 

@@ -88,3 +88,22 @@ test('anonymises inside the transaction', async () => {
     await client.query('ROLLBACK')
   }
 })
+
+// P2-20 D2643: a copy of the system must not be able to take money.
+test('empties the sealed gateway keys and stops every connection', async () => {
+  await client.query(
+    `insert into payments_connections (institution_id, gateway, mode, label, state, sealed, sealed_pending, settings_pending)
+     values ($1, 'razorpay', 'test', 'Fees', 'active', 'v1.sealed', 'v1.pending', '{"keyId":"x"}')`,
+    [inst],
+  )
+  await client.query('BEGIN')
+  try {
+    await client.query(`SET LOCAL campusos.anonymise = 'staging'`)
+    await client.query(sql)
+    const rows = (await client.query('select state, sealed, sealed_pending, settings_pending from payments_connections')).rows
+    assert.ok(rows.length > 0)
+    for (const r of rows) assert.deepEqual(r, { state: 'stopped', sealed: null, sealed_pending: null, settings_pending: null })
+  } finally {
+    await client.query('ROLLBACK')
+  }
+})
