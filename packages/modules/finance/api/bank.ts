@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, lte, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, lte, sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import { cursorColumn, finishPage, keyset, orderKeys, readPage, readUpload, type KeyColumn, type PageRequest } from '@campusos/module-framework'
 import * as z from 'zod'
@@ -237,6 +237,33 @@ export async function deleteStatement(actor: Actor, input: unknown) {
   const { statementId } = z.object({ statementId: z.uuid() }).parse(input)
   return withTenant(tenant, (tx) =>
     named(async () => {
+      // The database keeps a matched line, but not inside a cascade. Every line is locked, as matching
+      // locks one, so a match in flight is waited for and seen (NEW-1762).
+      const lines = await tx
+        .select({ id: bankStatementLines.id, status: bankStatementLines.status })
+        .from(bankStatementLines)
+        .where(eq(bankStatementLines.statementId, statementId))
+        .orderBy(asc(bankStatementLines.txnDate), asc(bankStatementLines.seq))
+        .for('update')
+      // An entry posted from a line and then unmatched is still in the books until it is reversed.
+      const posted =
+        lines.length > 0 &&
+        (
+          await tx
+            .select({ id: entries.id })
+            .from(entries)
+            .where(
+              and(
+                eq(entries.sourceModule, MODULE),
+                inArray(entries.sourceRef, lines.map((l) => `bank-line:${l.id}`)),
+                sql`not exists (select 1 from finance_journal_entries r where r.reversal_of = "finance_journal_entries"."id")`,
+              ),
+            )
+            .limit(1)
+        ).length > 0
+      if (posted || lines.some((l) => l.status === 'matched')) {
+        throw new FinanceError(409, 'finance_bank_statement_matched', 'that statement has a line matched or posted to the books, so it is kept')
+      }
       await tx.delete(bankStatements).where(eq(bankStatements.id, statementId))
       return { notice: 'Statement removed.' }
     }),
@@ -535,6 +562,9 @@ export async function applyRules(actor: Actor, input: unknown) {
         .select()
         .from(bankStatementLines)
         .where(and(eq(bankStatementLines.bankAccountId, bankAccountId), eq(bankStatementLines.status, 'unmatched')))
+        // Locked, so that a statement is not deleted between posting a line and matching it.
+        .orderBy(asc(bankStatementLines.txnDate), asc(bankStatementLines.seq))
+        .for('update')
       let posted = 0
       for (const line of open) {
         const text = `${line.description} ${line.reference ?? ''}`.toLowerCase()
