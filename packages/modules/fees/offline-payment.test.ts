@@ -299,3 +299,34 @@ test('a slip is answered with what became of it', async () => {
   assert.equal((await paymentBySlip(clerk(), ref)).payment!.status, 'voided')
   assert.equal((await paymentBySlip(as(ids.otherClerk, 'accounts_staff', other), ref)).payment, null)
 })
+
+test('one slip has one printed form, however it is typed', async () => {
+  const p = await recordPayment(clerk(), body({ offlineRef: 'B7K2-0007' }))
+  for (const spelt of ['B7K2-7', 'B7K2-007', 'b7k2-07']) {
+    await assert.rejects(recordPayment(clerk(), body({ offlineRef: spelt })), (e: unknown) => code(e) === 'slip_already_receipted', spelt)
+    assert.equal((await paymentBySlip(clerk(), spelt)).payment?.receiptNo, p.receiptNo, spelt)
+  }
+  assert.equal(recordPaymentSchema.parse(body({ offlineRef: 'B7K2-012345' })).offlineRef, 'B7K2-12345')
+  // And the database takes no other form, whoever writes.
+  await assert.rejects(authDb.execute(sql`
+    insert into fee_payments (institution_id, student_id, term_id, amount_paise, method, received_at, receipt_no, offline_ref)
+    select institution_id, student_id, term_id, amount_paise, method, received_at, 'FORM-1', 'B7K2-7' from fee_payments where id = ${p.id}`), saysDb(/fee_payments_offline_shape/))
+})
+
+test('the audit row names the slip and when the device saved it', async () => {
+  const sent = offline()
+  const p = await recordPayment(clerk(), sent)
+  const [a] = (await authDb.execute<{ detail: Record<string, unknown> }>(sql`select detail from audit_log where institution_id = ${inst} and action = 'fee.payment_recorded' and entity_id = ${p.id}`)).rows
+  assert.equal(a!.detail.offlineRef, p.offlineRef)
+  assert.equal(new Date(a!.detail.offlineCapturedAt as string).toISOString(), new Date(p.offlineCapturedAt!).toISOString())
+})
+
+test('a slip is not made in the future', async () => {
+  const later = new Date(Date.now() + 86_400_000).toISOString()
+  await assert.rejects(recordPayment(clerk(), offline({ capturedAt: later })), (e: unknown) => code(e) === 'future_receipt')
+})
+
+test('a list cut by the dues report says so', async () => {
+  const f = await list()
+  assert.equal((await offlinePayers(clerk(), [f.program], 1)).truncated, true)
+})
