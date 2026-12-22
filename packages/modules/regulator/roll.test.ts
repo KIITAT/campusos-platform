@@ -153,3 +153,34 @@ test('a doctorate is not dated by its coursework, nor a degree by a later progra
   const t = table(await reg.naacReturn(c.admin, { lastYear: 2025 }), '5.2.1')
   assert.deepEqual(t.rows.map((r) => [r[0], r[1]]), [['2021-22', 0], ['2022-23', 0], ['2023-24', 0], ['2024-25', 2], ['2025-26', 0]])
 })
+
+test('a graduate who went on to a higher programme here is dated by their own courses (V-1)', async () => {
+  const c = await college(SLUG)
+  const bsc = await programme(c, 'BSC', 'undergraduate', 6)
+  const msc = await programme(c, 'MSC', 'postgraduate', 4)
+  // The B.Sc. left active, ended on the convocation day, and ended after the M.Sc. began.
+  for (const endedOn of [undefined, '2026-01-20', '2025-07-31']) {
+    const id = await student(c, { programId: bsc, declaredOn: '2022-07-10', ...(endedOn ? { endedOn, status: 'completed' as const } : {}) })
+    await completions(c, [id], '2025-01-06', '2025-05-20')
+    await ac.declareProgram(c.admin as ac.Actor, { studentId: id, programId: msc, declaredOn: '2025-07-01', isPrimary: true })
+    await completions(c, [id], '2025-07-07', '2025-12-15')
+    await certificate(c, id, bsc, '2026-01-20')
+  }
+  const t = table(await reg.naacReturn(c.admin, { lastYear: 2025 }), '5.2.1')
+  assert.deepEqual(t.rows.slice(-2).map((r) => [r[0], r[1]]), [['2024-25', 3], ['2025-26', 0]])
+})
+
+test('a minor or a diploma taken beside the degree does not cut its terms short (V-1)', async () => {
+  const c = await college(SLUG)
+  const bsc = await programme(c, 'BSC', 'undergraduate', 6)
+  const minor = await programme(c, 'MIN', 'undergraduate', 4)
+  const diploma = await programme(c, 'DIP', 'diploma', 2)
+  const id = await student(c, { programId: bsc, declaredOn: '2022-07-10' })
+  await ac.declareProgram(c.admin as ac.Actor, { studentId: id, programId: minor, declaredOn: '2023-07-01', isPrimary: false })
+  await ac.declareProgram(c.admin as ac.Actor, { studentId: id, programId: diploma, declaredOn: '2024-07-01', isPrimary: false })
+  await completions(c, [id], '2023-01-09', '2023-05-20')
+  await completions(c, [id], '2025-07-07', '2025-11-30')
+  await certificate(c, id, bsc, '2026-01-20')
+  const t = table(await reg.naacReturn(c.admin, { lastYear: 2025 }), '5.2.1')
+  assert.deepEqual(t.rows.slice(-2).map((r) => [r[0], r[1]]), [['2024-25', 0], ['2025-26', 1]])
+})
