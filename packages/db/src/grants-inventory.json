@@ -2438,6 +2438,27 @@
     "UPDATE"
    ]
   },
+  "public.offline_devices": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.offline_held": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.offline_settings": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
   "public.parent_guardian_invites": {
    "campusos_app": [
     "DELETE",

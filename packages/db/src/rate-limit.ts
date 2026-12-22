@@ -7,6 +7,9 @@ import { authDb } from './client'
  * The counters live in Postgres, so every web process shares them.
  */
 export const RATE_LIMITS = {
+  // Offline work (P2-34): an administrator may hand over 200 entries at once.
+  'offline.read': { limit: 60, windowSeconds: 60 },
+  'offline.write': { limit: 300, windowSeconds: 60 },
   'signin.ip': { limit: 120, windowSeconds: 600 },
   'magiclink.ip': { limit: 20, windowSeconds: 3600 },
   'magiclink.email': { limit: 5, windowSeconds: 3600 },
