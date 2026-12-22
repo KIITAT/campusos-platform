@@ -811,3 +811,16 @@ test('a reversed entry is not matched by itself to a corrected line (NEW-1865)',
   await deleteStatement(b.staff, { statementId: wrong.id })
   assert.equal((await put('fee,500.00,')).matched, 0)
 })
+
+test('a stray figure under Dr/Cr, an empty Type column and two headings alike (R1)', async () => {
+  const b = await books()
+  // A shifted row and a footer figure are one row each, not a reason to refuse the file.
+  for (const bad of ['02/10/2026,x,1,180.00,DR', ',Total,,500.00']) {
+    const r = await imported(b, 'Date,Description,Amount,Dr/Cr\n01/10/2026,a,500.00,DR\n' + bad)
+    assert.deepEqual(r.lines, { a: -50000 }, bad)
+  }
+  await layout(b, csvOf('Date,Type,Description,Amount,Dr/Cr', ['a,,500.00,DR']), 'none', undefined, { a: -50000 }, 'empty Type')
+  const twice = csvOf('Date,Description,Amount,Dr/Cr,Dr/Cr', ['a,500.00,DR,CR'])
+  await layout(b, twice, 'none', undefined, /"Dr\/Cr" and "Dr\/Cr"/, 'alike')
+  await layout(b, twice, 'person', { amount: 'Amount', drCr: 'Dr/Cr' }, /two columns are headed "Dr\/Cr"; rename/, 'alike')
+})
