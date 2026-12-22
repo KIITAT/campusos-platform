@@ -504,7 +504,8 @@ test('the ABC ID is read only through the consent-checked accessor', () => {
     })
   const hits = walk(root)
     .filter((f) => /\.(ts|sql)$/.test(f) && !/\.test\.ts$/.test(f) && !f.includes(`${join('migrations')}`))
-    .filter((f) => /apaar_id/.test(readFileSync(f, 'utf8')))
+    // The column, its field on `studentProfiles`, and a whole-row read of the profile (V-12).
+    .filter((f) => /apaar_id|apaarId\b|\bp\.\*/.test(readFileSync(f, 'utf8')))
   assert.deepEqual(hits, [])
 })
 
