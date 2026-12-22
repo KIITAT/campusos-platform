@@ -48,6 +48,11 @@ export const pages: PluginPage[] = [
     sections: () => [{ kind: 'note', text: 'The till is a full-screen page. If it did not open, use the link below.' }, { kind: 'shortcuts', items: [{ label: 'Open the till', href: '/m/pos/till', description: 'Orders, kitchen tickets and payment' }] }],
   }),
   screen({
+    path: '/kds', title: 'Kitchen', menu: 'Kitchen', roles: [...STAFF],
+    load: async () => ({}),
+    sections: () => [{ kind: 'note', text: 'The kitchen screen is a full-screen page. If it did not open, use the link below.' }, { kind: 'shortcuts', items: [{ label: 'Open the kitchen screen', href: '/m/pos/kds', description: 'Tickets by station' }] }],
+  }),
+  screen({
     path: '/setup', title: 'POS setup', menu: 'POS setup', roles: [...ADMIN],
     load: async (actor, request) => {
       const here = await at(actor, request)

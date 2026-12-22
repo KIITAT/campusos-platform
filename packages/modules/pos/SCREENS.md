@@ -4,6 +4,7 @@ The till (`/m/pos/till`) and the print page (`/m/pos/print`) are host pages in t
 
 - `/` Today: the day's roll-up across registers
 - `/till` Till: a link to the full-screen till
+- `/kds` Kitchen: a link to the full-screen kitchen screen
 - `/setup` POS setup: outlet, registers, staff, floors, tables, stations; outlet list and "Add outlet". With more than one outlet every declarative page has an outlet picker
 - `/menu` Menu: items, variants, modifiers, combos, revision history
 - `/orders` Orders and kitchen: open orders and kitchen tickets

@@ -19,7 +19,6 @@ export const manifest: ModuleManifest = {
     { label: 'POS setup', href: '/m/pos/setup', roles: [...ADMIN] },
     { label: 'Menu', href: '/m/pos/menu', roles: [...ADMIN] },
     { label: 'Recipes and stock', href: '/m/pos/stock', roles: [...STAFF] },
-    { label: 'Purchases', href: '/m/finance/receipts', roles: [...new Set([...ADMIN, ...STAFF])] },
   ],
   routeRoles: true,
   apiBasePath: '/api/v1/modules/pos',
