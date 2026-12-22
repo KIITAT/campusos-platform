@@ -274,7 +274,7 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
     // An unquoted "1,180.00" is two cells and pushes the rest along (NEW-1767). A sheet's cells do not move.
     // shortcut: not caught where every dated row is shifted and ends empty; a balance check would find it.
     if (csv && row.length > header.length && !trailing) {
-      skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: 'it has more cells than the header; put quotes around an amount with a comma' })
+      skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: 'it has more cells than the header; put quotes around a value with a comma, or give every column a heading' })
       continue
     }
     const bad = cells.find(([, c]) => !blank(row[c]) && bankAmount(row[c]) === null)
