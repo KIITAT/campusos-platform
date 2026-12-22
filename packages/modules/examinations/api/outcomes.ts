@@ -12,6 +12,8 @@ import {
 import {
   deleteOutcomeSchema,
   mapExamSchema,
+  offeringIdSchema,
+  programmeYearSchema,
   saveCourseOutcomeSchema,
   saveObeSettingsSchema,
   saveProgrammeOutcomeSchema,
@@ -92,15 +94,22 @@ export async function deleteCourseOutcome(actor: Actor, input: unknown) {
     const co = r.rows[0] as { course_id: string; code: string } | undefined
     if (!co) throw notFound('outcome')
     if (!(await mayEdit(tx, actor, await courseDept(tx, co.course_id)))) throw forbidden()
-    // Each mapped exam is locked the way publishing locks it, in id order, then read again.
+    // Each mapped exam is locked the way publishing locks it, in id order. The CO row is not locked first: mapping
+    // holds the offering's lock before it needs that row, and the two would deadlock.
     const mapped = (await tx.execute(sql`select exam_id from exam_co_exams where co_id = ${id}::uuid order by exam_id`)).rows as { exam_id: string }[]
     for (const m of mapped) {
       const exam = await lockedExam(tx, tenant, m.exam_id)
       if (exam.everPublished || exam.publishedAt) throw frozen()
     }
-    await tx.execute(sql`delete from exam_co_exams where co_id = ${id}::uuid`)
+    // Only the mappings checked above. One added meanwhile may be published by now: it holds the CO (ON DELETE
+    // RESTRICT) and the delete below fails (NEW-1608).
+    for (const m of mapped) await tx.execute(sql`delete from exam_co_exams where co_id = ${id}::uuid and exam_id = ${m.exam_id}::uuid`)
     await tx.execute(sql`delete from exam_course_outcomes where id = ${id}::uuid`)
     await auditObe(tx, actor, tenant, 'obe.course_outcome_deleted', 'exam_course_outcomes', id, { courseId: co.course_id, code: co.code })
+  }).catch((e) => {
+    // RESTRICT reports 23503, or 23001 from Postgres 18.
+    if (/^23(001|503)$/.test((e as { cause?: { code?: string } }).cause?.code ?? '')) throw new ExamError(409, 'obe_mapping_changed', 'An exam was mapped to this outcome just now. Look again before deleting it.')
+    throw e
   })
 }
 
@@ -306,7 +315,7 @@ async function attainmentFor(tx: MarkTx, offeringIds: string[]): Promise<CoAttai
         left join exam_marks m on m.exam_id = es.exam_id and m.student_id = s.student_id
        group by s.offering_id, s.co_id, s.student_id),
     tally as (
-      select offering_id, co_id, count(*)::int as students, (count(*) filter (where pct >= ${settings.targetPercent}))::int as attained
+      select offering_id, co_id, count(*)::int as students, (count(*) filter (where round(pct, 6) >= ${settings.targetPercent}))::int as attained
         from scored group by offering_id, co_id)
     select o.id as offering_id, co.id as co_id, co.code, co.statement, coalesce(t.students, 0) as students, coalesce(t.attained, 0) as attained
       from academic_offerings o
@@ -338,6 +347,7 @@ async function mayReadOffering(tx: MarkTx, actor: Actor, offeringId: string): Pr
 
 export async function offeringAttainment(actor: Actor, offeringId: string) {
   const tenant = tenantOf(actor)
+  offeringIdSchema.parse(offeringId)
   return withTenant(tenant, async (tx) => {
     await mayReadOffering(tx, actor, offeringId)
     return { offeringId, settings: await obeSettings(tx), outcomes: await attainmentFor(tx, [offeringId]) }
@@ -356,6 +366,7 @@ export interface PoAttainment {
 /** PO attainment for a programme and academic year (decision 2178): the strength-weighted mean of CO levels. */
 export async function programmeAttainment(actor: Actor, input: { programId: string; academicYear: number }) {
   const tenant = tenantOf(actor)
+  programmeYearSchema.parse(input)
   return withTenant(tenant, async (tx) => {
     if (!(await mayEdit(tx, actor, await programmeDept(tx, input.programId)))) throw forbidden()
     const offs = (await tx.execute(sql`select o.id from academic_offerings o

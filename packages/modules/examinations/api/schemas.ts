@@ -244,11 +244,20 @@ export const saveProgrammeOutcomeSchema = z
   .meta({ id: 'ExamSaveProgrammeOutcome' })
 export const deleteOutcomeSchema = z.object({ id: uuid }).meta({ id: 'ExamDeleteOutcome' })
 export const setCoPoSchema = z
-  .object({ coId: uuid, poId: uuid, strength: z.union([z.literal(1), z.literal(2), z.literal(3), z.null()]) })
+  .object({
+    coId: uuid,
+    poId: uuid,
+    // A form posts text, and an empty field not at all: `none` is how it removes a link (NEW-1603).
+    strength: z.preprocess((v) => (v === 'none' ? null : typeof v === 'string' ? Number(v) : v), z.union([z.literal(1), z.literal(2), z.literal(3), z.null()])),
+  })
   .meta({ id: 'ExamSetCoPo' })
 export const mapExamSchema = z
-  .object({ examId: uuid, coIds: z.array(uuid).max(99) })
+  // Nothing ticked posts no list: the exam then assesses nothing.
+  .object({ examId: uuid, coIds: z.array(uuid).max(99).default([]) })
   .meta({ id: 'ExamMapExam' })
+export const offeringIdSchema = uuid
+export const programmeYearSchema = z.object({ programId: uuid, academicYear: z.number().int().min(2000).max(2100) })
+
 export const saveObeSettingsSchema = z
   .object({
     targetPercent: z.coerce.number().gt(0).max(100),
