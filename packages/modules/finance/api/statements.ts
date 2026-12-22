@@ -228,7 +228,7 @@ export function guessMapping(rows: string[][]): { headerAt: number; mapping: Col
  * (totals, notes) are passed over; a dated row whose amount cannot be read is
  * left out whole and named in `skipped`.
  */
-export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped: RowProblem[] = []): StatementLine[] {
+export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped: RowProblem[] = [], csv = false): StatementLine[] {
   const norm = (s: string) => s.trim().toLowerCase()
   const headerAt = rows.findIndex((r) => r.some((c) => norm(c) === norm(mapping.date)))
   if (headerAt < 0) throw new StatementError(`no column called "${mapping.date}" in that file`)
@@ -248,12 +248,26 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
   if (at.description < 0) throw new StatementError(`no column called "${mapping.description}" in that file`)
   // Whether any amount says its own side: a minus, a plus, brackets or Dr/Cr.
   const marked = at.amount >= 0 && rows.slice(headerAt + 1).some((r) => /^[-+(]|-$|[\d\s](dr|cr|d|c)\.?$|\)$/i.test(String(r[at.amount] ?? '').trim()))
+  const cells = at.amount >= 0 ? ([['amount', at.amount]] as const) : ([['withdrawal', at.withdrawal], ['deposit', at.deposit]] as const)
+  // A bank that ends every line with a comma gives every dated row the same empty cells past the header.
+  const dated = rows.filter((r, i) => i > headerAt && bankDate(r[at.date], mapping.dateOrder))
+  const trailing = dated.every((r) => r.length === dated[0]!.length && r.slice(header.length).every((c) => c === ''))
   const out: StatementLine[] = []
   for (const [i, row] of rows.entries()) {
     if (i <= headerAt) continue
     const date = bankDate(row[at.date], mapping.dateOrder)
-    if (!date) continue
-    const cells = at.amount >= 0 ? ([['amount', at.amount]] as const) : ([['withdrawal', at.withdrawal], ['deposit', at.deposit]] as const)
+    if (!date) {
+      // A total has no digit in its date cell; a date written another way does (NEW-1765).
+      const written = (row[at.date] ?? '').trim()
+      if (/\d/.test(written) && cells.some(([, c]) => bankAmount(row[c]))) skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `date "${written}" is not a date` })
+      continue
+    }
+    // An unquoted "1,180.00" is two cells and pushes the rest along (NEW-1767). A sheet's cells do not move.
+    // shortcut: not caught where every dated row is shifted and ends empty; a balance check would find it.
+    if (csv && row.length > header.length && !trailing) {
+      skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: 'it has more cells than the header; put quotes around an amount with a comma' })
+      continue
+    }
     const bad = cells.find(([, c]) => !blank(row[c]) && bankAmount(row[c]) === null)
     if (bad) {
       skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `${bad[0]} "${row[bad[1]]}" is not an amount` })
@@ -528,7 +542,7 @@ export function parseStatement(bytes: Buffer, fileName: string, mapping?: Column
       const rows = parseCsv(text)
       const m = mapping ?? guessMapping(rows)?.mapping
       if (!m) throw new StatementError('could not find the date, narration and amount columns; set the columns for this bank first')
-      parsed = { format: 'csv', lines: linesFromGrid(rows, m, skipped), mapping: m }
+      parsed = { format: 'csv', lines: linesFromGrid(rows, m, skipped, true), mapping: m }
     }
   }
   if (parsed.lines.length === 0) {
