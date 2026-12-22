@@ -1227,7 +1227,8 @@ export async function makeReturnWithin(
   const lines: DraftLine[] = []
   for (const l of ls) {
     const left = l.qtyMilli - taken(l)
-    const qty = data.lines.length ? (wanted.get(l.id) ?? 0) : left
+    // has(), not ??: a refused quantity is null and must not read as "none of this line".
+    const qty = !data.lines.length ? left : wanted.has(l.id) ? wanted.get(l.id)! : 0
     if (qty === null || qty < 0) throw new FinanceError(400, 'bad_qty', 'a quantity is not a quantity')
     if (qty === 0) continue
     if (qty > left) {

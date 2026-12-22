@@ -1,6 +1,6 @@
 import type { PluginActor, PluginColumn, PluginField, PluginPage, PluginSection, Role, Tone } from '@campusos/module-framework'
 import { formatPaise } from '@campusos/money'
-import { docRecord, OFFICE, today } from './kit'
+import { docRecord, OFFICE } from './kit'
 import { approval, approvalTable, checks, chooseRecord, col, context, currencyMinor, dateFields, dimensions, display, draftValues, field, filter, form, grid, hidden, href, linkCol, moneyCols, moneyFields, object, page, postingTable, read, rows, select, shortcuts, str, table, tabs, textFields, type Data } from './screen-kit'
 
 export interface DocumentSpec {
@@ -30,7 +30,7 @@ export function documentPages(spec: DocumentSpec): PluginPage[] {
   const getRecord = (data: Data) => object(data.document)
   const save = (data: Data) => {
     const document = getRecord(data)
-    const values = { postingDate: today(), currency: data.baseCurrency, ...object(data.query), ...object(data.values), ...(document.id ? { [spec.idField]: document.id } : {}) }
+    const values = { postingDate: data.today, currency: data.baseCurrency, ...object(data.query), ...object(data.values), ...(document.id ? { [spec.idField]: document.id } : {}) }
     return form('Save draft', spec.base, [...(document.id ? [hidden(spec.idField, document.id)] : []), ...spec.fields(data), ...checks('submit')], values, roles)
   }
   const load = async (actor: PluginActor, request: Request, detail: boolean): Promise<Data> => {

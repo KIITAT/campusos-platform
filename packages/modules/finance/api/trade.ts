@@ -892,8 +892,9 @@ export async function returnReceipt(actor: Actor, input: unknown) {
       const lines = []
       for (const l of ls) {
         const left = l.qtyMilli - Number(back.find((b) => b.of === l.id)?.qty ?? 0)
-        const qty = data.lines.length ? (wanted.get(l.id) ?? 0) : left
-        if (qty === null || qty < 0 || qty > left) throw new FinanceError(409, 'over_return', 'that is more than is left to return')
+        const qty = !data.lines.length ? left : wanted.has(l.id) ? wanted.get(l.id)! : 0
+        if (qty === null || qty < 0) throw new FinanceError(400, 'bad_qty', 'a quantity is not a quantity')
+        if (qty > left) throw new FinanceError(409, 'over_return', 'that is more than is left to return')
         if (qty === 0) continue
         lines.push({ l, qty })
       }
