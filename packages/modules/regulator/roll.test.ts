@@ -255,3 +255,26 @@ test('a curriculum of open requirements only falls back to the last passed term 
   await certificate(c, id, p, '2026-01-20')
   assert.deepEqual((await withTenant(c.id, certificates))!.map((x) => x.finishedOn), ['2025-12-15'])
 })
+
+test('with one declaration a backlog outside the curriculum still dates the degree (V-13)', async () => {
+  const c = await college(SLUG)
+  const done: string[] = []
+  // The last backlog paper is an open elective, or the equivalent of a course the curriculum names.
+  for (const [i, equivalent] of [false, true].entries()) {
+    const p = await programme(c, `SOLO${i}`, 'undergraduate', 6)
+    const id = await student(c, { programId: p, declaredOn: '2022-07-10' })
+    const own = await completions(c, [id], '2025-01-06', '2025-05-20')
+    const named = [own]
+    const last = await completions(c, [id], '2025-07-07', '2025-12-15')
+    if (equivalent) {
+      const original = await completions(c, [], '2024-07-08', '2024-12-15')
+      named.push(original)
+      await owner.query(`insert into academic_course_equivalences (institution_id, course_id, equivalent_course_id) values ($1,$2,$3)`, [c.id, original, last])
+    }
+    await curriculum(c, p, named)
+    await certificate(c, id, p, '2026-01-20')
+    done.push(id)
+  }
+  const by = new Map((await withTenant(c.id, certificates))!.map((x) => [x.studentId, x.finishedOn]))
+  assert.deepEqual(done.map((id) => by.get(id)), ['2025-12-15', '2025-12-15'])
+})
