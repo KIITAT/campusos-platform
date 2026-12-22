@@ -90,6 +90,8 @@ test('menu forms list items, groups (linked or not), templates and finance items
   assert.ok(values(save.taxTemplateId!).includes(o.templateId))
   assert.deepEqual(values(save.financeItemId!), [item])
 
+  // Only for an opened item: a free item select with unticked boxes would wipe that item's groups.
+  assert.ok(!(await forms(o.admin, '/menu')).some((x) => x.title === 'Link groups to an item'))
   const link = await fields(o.admin, '/menu', 'Link groups to an item', `?itemId=${m.burger}`)
   assert.equal(link.itemId!.value, m.burger)
   assert.deepEqual(values(link.groupIds!).sort(), [m.group, spare].sort())
