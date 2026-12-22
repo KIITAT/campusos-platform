@@ -1,7 +1,9 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as ac from '@campusos/module-academic/api'
+import { withTenant } from '@campusos/db'
 import * as reg from './api'
+import { certificates } from './api/roll'
 import { certificate, cleanup, closeOwner, college, completions, declare, owner, programme, student, type College } from './fixture'
 
 /**
@@ -183,4 +185,22 @@ test('a minor or a diploma taken beside the degree does not cut its terms short 
   await certificate(c, id, bsc, '2026-01-20')
   const t = table(await reg.naacReturn(c.admin, { lastYear: 2025 }), '5.2.1')
   assert.deepEqual(t.rows.slice(-2).map((r) => [r[0], r[1]]), [['2024-25', 0], ['2025-26', 1]])
+})
+
+test('a higher programme is told in academic order, school to doctorate (V-1)', async () => {
+  const c = await college(SLUG)
+  // `school` was added to the level enum last, so the database sorts it above `doctoral`.
+  const steps = [['school', 'diploma'], ['diploma', 'undergraduate'], ['undergraduate', 'postgraduate'], ['postgraduate', 'doctoral']] as const
+  for (const [i, [from, to]] of steps.entries()) {
+    const lower = await programme(c, `LOW${i}`, from, 6)
+    const higher = await programme(c, `HIGH${i}`, to, 4)
+    const id = await student(c, { programId: lower, declaredOn: '2022-07-10' })
+    await completions(c, [id], '2025-01-06', '2025-05-20')
+    await ac.declareProgram(c.admin as ac.Actor, { studentId: id, programId: higher, declaredOn: '2025-07-01', isPrimary: true })
+    await completions(c, [id], '2025-07-07', '2025-12-15')
+    await certificate(c, id, lower, '2026-01-20')
+  }
+  // Read at the certificates: the higher-education returns leave school programmes out.
+  const done = await withTenant(c.id, certificates)
+  assert.deepEqual(done!.map((x) => x.finishedOn), steps.map(() => '2025-05-20'))
 })
