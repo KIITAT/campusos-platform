@@ -244,3 +244,49 @@ test('a posting that has failed for days waits an hour and does not stop the que
   const [p] = await q<{ attempts: number; mins: number }>(sql`select attempts, round(extract(epoch from next_try_at - updated_at) / 60)::int as mins from pos_postings where institution_id = ${r.o.id}`)
   assert.deepEqual([Number(p!.attempts), Number(p!.mins)], [32, 60])
 })
+
+async function postAll(r: Ready) {
+  for (let i = 0; i < 2; i++) {
+    await q(sql`update pos_postings set next_try_at = now() - interval '1 minute' where institution_id = ${r.o.id} and status <> 'posted'`)
+    await withTenant(r.o.id, (tx) => api.postPending(tx, r.o.id))
+  }
+  assert.deepEqual((await postings(r)).filter((p) => p.status !== 'posted'), [])
+}
+
+test('a count taken while a sale waits for stock ends at what was counted (NEW-1453)', async () => {
+  const r = await ready()
+  await updateSettings(r.o.admin, { allowNegativeStock: false })
+  await till(r.o, r.o.cashierA, r.o.regA)
+  await r.recipe('item', r.tikka, [{ financeItemId: r.paneer, qty: '3' }])
+  await sellTikka(r, 2)
+  assert.equal((await posting(r, 'consumption')).status, 'exception')
+  await api.countStock(r.o.managerA, { lines: [{ financeItemId: r.paneer, qty: '8' }] })
+  await postAll(r)
+  assert.equal(await bin(r, r.paneer), 8000)
+})
+
+test('a count that posts late keeps later movements and is not applied twice (NEW-1453)', async () => {
+  const r = await ready()
+  // Without its adjustment account a count cannot post, so it waits.
+  const adjust = (at: string | null) => q(sql`update finance_accounts set archived_at = ${at}::timestamptz where institution_id = ${r.o.id} and code = '5420'`)
+  await adjust(new Date().toISOString())
+  await api.countStock(r.o.managerA, { lines: [{ financeItemId: r.rice, qty: '12' }] })
+  await api.countStock(r.o.managerA, { lines: [{ financeItemId: r.rice, qty: '11' }] })
+  assert.equal(await bin(r, r.rice), 20000)
+  await adjust(null)
+  await api.recordWastage(r.o.managerA, { financeItemId: r.rice, qty: '2', reason: 'spilt' })
+  await postAll(r)
+  assert.equal(await bin(r, r.rice), 9000)
+})
+
+test('a count includes a bill and a credit that have not reached the books (NEW-1453)', async () => {
+  const r = await ready()
+  await till(r.o, r.o.cashierA, r.o.regA)
+  await r.receive([[r.cup, '100', '5']])
+  const cup = await idOf(api.saveItem(r.o.admin, { code: 'CUP', name: 'Cup', category: 'Drinks', pricePaise: 1000, stationId: r.o.kit, financeItemId: r.cup }))
+  __testHooks.afterInvoice = () => { throw new Error('power cut') }
+  try { await sell(r.o, r.o.cashierA, await order(r.o, r.o.cashierA, [{ itemId: cup, qty: 2 }])) } finally { __testHooks.afterInvoice = () => {} }
+  await api.countStock(r.o.managerA, { lines: [{ financeItemId: r.cup, qty: '98' }] })
+  await postAll(r)
+  assert.equal(await bin(r, r.cup), 98000)
+})
