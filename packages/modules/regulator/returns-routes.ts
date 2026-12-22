@@ -8,7 +8,7 @@ import { exportTable, RegulatorError, type Actor, type ReturnTable } from './api
 export interface ReturnSpec {
   name: string
   /** The query parameters the return reads, as typed values. */
-  build: (actor: Actor, req: Request) => { run: () => Promise<ReturnTable[]>; year: number }
+  build: (actor: Actor, req: Request) => { run: () => Promise<ReturnTable[]>; year: number; asOn?: string }
 }
 
 export function returnRoutes(specs: ReturnSpec[]): PluginRoute[] {
@@ -16,7 +16,8 @@ export function returnRoutes(specs: ReturnSpec[]): PluginRoute[] {
     {
       method: 'GET' as const,
       path: `/returns/${s.name}`,
-      handler: (a, req) => s.build(a as Actor, req).run(),
+      // A table that names people leaves only as a logged CSV; here it is a row count (NEW-1602).
+      handler: async (a, req) => (await s.build(a as Actor, req).run()).map(({ subjects, ...t }) => (subjects ? { ...t, rows: [], rowCount: t.rows.length } : t)),
     },
     {
       method: 'GET' as const,
@@ -24,7 +25,7 @@ export function returnRoutes(specs: ReturnSpec[]): PluginRoute[] {
       raw: true,
       handler: async (a, req) => {
         const b = s.build(a as Actor, req)
-        const out = await exportTable(a as Actor, s.name, await b.run(), requiredParam(req, 'table'), b.year)
+        const out = await exportTable(a as Actor, s.name, await b.run(), requiredParam(req, 'table'), b.year, b.asOn)
         return new Response(out.bytes as unknown as BodyInit, {
           headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${out.name}"`, 'cache-control': 'no-store' },
         })

@@ -29,6 +29,7 @@ const aishe = async (c: College, id: 'enrolment' | 'examination_results', match:
 
 test('graduates and leavers stay in the years they studied (NEW-1219)', async () => {
   const c = await college(SLUG)
+  await reg.saveSettings(c.admin, { stateCode: 'KA' })
   const p = await programme(c, 'BSC', 'undergraduate', 6)
   await nirfType(c, p, 'UG3')
   const ids: string[] = []
@@ -49,6 +50,7 @@ test('graduates and leavers stay in the years they studied (NEW-1219)', async ()
 
 test('re-entry, an exit award and a second degree are each counted once (NEW-1219)', async () => {
   const c = await college(SLUG)
+  await reg.saveSettings(c.admin, { stateCode: 'KA' })
   const p = await programme(c, 'BSC', 'undergraduate', 6)
   const minor = await programme(c, 'MIN', 'undergraduate', 6)
   const exit = await programme(c, 'DIP', 'diploma', 4)
@@ -68,6 +70,7 @@ test('re-entry, an exit award and a second degree are each counted once (NEW-121
 
 test('a student does not appear in a programme on the strength of another programme’s courses', async () => {
   const c = await college(SLUG)
+  await reg.saveSettings(c.admin, { stateCode: 'KA' })
   const a = await programme(c, 'AAA', 'undergraduate', 6)
   const b = await programme(c, 'BBB', 'undergraduate', 6)
   const id = await student(c, { programId: a, declaredOn: '2022-07-10', endedOn: '2023-05-30', status: 'transferred_out' })
@@ -79,6 +82,7 @@ test('a student does not appear in a programme on the strength of another progra
 
 test('a graduate is dated by finishing, not by the convocation (EI-3)', async () => {
   const c = await college(SLUG)
+  await reg.saveSettings(c.admin, { stateCode: 'KA' })
   const p = await programme(c, 'BSC', 'undergraduate', 6)
   await nirfType(c, p, 'UG3')
   const ids: string[] = []
@@ -103,6 +107,7 @@ test('a graduate is dated by finishing, not by the convocation (EI-3)', async ()
 
 test('exit awards are counted through the parent, by cohort, and join no intake or strength row (EI-8)', async () => {
   const c = await college(SLUG)
+  await reg.saveSettings(c.admin, { stateCode: 'KA' })
   const parent = await programme(c, 'BTECH', 'undergraduate', 8)
   const dip = await programme(c, 'DIP', 'diploma', 4)
   await owner.query(`update academic_programs set exit_of_program_id = $1, exit_after_terms = 4 where id = $2`, [parent, dip])
@@ -127,5 +132,5 @@ test('exit awards are counted through the parent, by cohort, and join no intake 
   assert.equal(row(r, 'exits_UG3_UG4', 'UG4')[2], 1)
   assert.equal(row(r, 'student_strength', 'UG4')[3], 0)
   const si = table(r, 'sanctioned_intake')
-  assert.equal(si.rows.find((x) => x[0] === 'UG4')![si.columns.indexOf('2024-25')], 0)
+  assert.equal(si.rows.find((x) => x[0] === 'UG4')![si.columns.indexOf('2024-25')], reg.GAP)
 })

@@ -45,6 +45,7 @@ export async function naacReturn(actor: Actor, input: { lastYear: number }): Pro
       havePlacement ? ((await tx.execute(sql`select distinct student_id from placement_offers where status = 'accepted'`)).rows as { student_id: string }[]).map((r) => r.student_id) : [],
     )
 
+    const qualified = progressed.filter((p) => p.kind === 'qualifying_exam' && years.includes(p.academic_year))
     const results: (string | number)[][] = []
     const enrolled: (string | number)[][] = []
     const byYear = await finalYears(tx, progs, years, decls, cohorts, certs)
@@ -64,8 +65,10 @@ export async function naacReturn(actor: Actor, input: { lastYear: number }): Pro
       metric('2.1.1', 'Students admitted against sanctioned intake', ['Year', 'Sanctioned intake', 'Admitted', 'Percentage'], years.map((y) => {
         const seats = intakes.filter((i) => i.academic_year === y && ids.has(i.program_id))
         const sanctioned = seats.reduce((a, i) => a + i.sanctioned, 0)
-        const n = admitted(y).length
-        return [academicYearLabel(y), seats.length ? sanctioned : GAP, n, percent(n, sanctioned)]
+        const list = admitted(y)
+        // Measured only over the programmes whose intake is entered (NEW-1616).
+        const seated = new Set(seats.map((i) => i.program_id))
+        return [academicYearLabel(y), seats.length ? sanctioned : GAP, list.length, percent(list.filter((d) => seated.has(d.programId)).length, sanctioned)]
       })),
       metric('2.1.2', 'Students admitted by category', ['Year', 'SC', 'ST', 'OBC', 'General', 'EWS (out of General)', 'Not recorded', 'Seats reserved'], years.map((y) => {
         const list = admitted(y)
@@ -94,8 +97,11 @@ export async function naacReturn(actor: Actor, input: { lastYear: number }): Pro
         const n = g.filter((s) => next.has(s)).length
         return [academicYearLabel(y), haveCerts ? g.length : GAP, haveCerts ? n : GAP, haveCerts ? percent(n, g.length) : GAP]
       })),
-      metric('5.2.3', 'Students qualifying in state or national examinations', ['Year', 'Student', 'Examination'],
-        progressed.filter((p) => p.kind === 'qualifying_exam' && years.includes(p.academic_year)).map((p) => [academicYearLabel(p.academic_year), p.name ?? GAP, p.detail])),
+      {
+        ...metric('5.2.3', 'Students qualifying in state or national examinations', ['Year', 'Student', 'Examination'],
+          qualified.map((p) => [academicYearLabel(p.academic_year), p.name ?? GAP, p.detail])),
+        subjects: qualified.map((p) => ({ subjectId: p.student_id, entity: 'regulator_progressions', entityId: p.student_id })),
+      },
       // 2.6.x: the officer attaches the attainment sheet; its calculation stays in Examinations.
       metric('2.6.x', 'Programme outcome attainment (annexure)', ['Programme code', 'Year', 'Attainment sheet'], examinations
         ? progs.flatMap((p) => years.map((y) => [p.code, academicYearLabel(y), `/api/v1/modules/examinations/outcomes/programme-attainment.csv?programId=${p.id}&year=${y}`]))

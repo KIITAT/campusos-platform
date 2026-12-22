@@ -31,6 +31,7 @@ test('median salary of an even count is the mean of the middle two, in rupees', 
 
 test('expenditure sums only tagged accounts in the financial year', async () => {
   const c = await college(SLUG)
+  await reg.saveSettings(c.admin, { stateCode: 'KA' })
   const mk = async (code: string, type: string) =>
     (await owner.query(`insert into finance_accounts (institution_id, code, name, type) values ($1,$2,$2,$3::finance_account_type) returning id`, [c.id, code, type])).rows[0]!.id as string
   const lab = await mk('1001', 'expense')
@@ -55,6 +56,7 @@ test('expenditure sums only tagged accounts in the financial year', async () => 
 
 test('programmes without a NIRF type are listed as gaps, and typed ones are counted', async () => {
   const c = await college(SLUG)
+  await reg.saveSettings(c.admin, { stateCode: 'KA' })
   const typed = await programme(c, 'BTECH', 'undergraduate', 8)
   await programme(c, 'BCOM', 'undergraduate', 6)
   await withTenant(c.id, async (tx) => {
@@ -78,6 +80,7 @@ test('programmes without a NIRF type are listed as gaps, and typed ones are coun
 
 test('the NIRF return refuses faculty and exports a table with its header first', async () => {
   const c = await college(SLUG)
+  await reg.saveSettings(c.admin, { stateCode: 'KA' })
   await assert.rejects(reg.nirfReturn(c.faculty, { rankingYear: 2026 }), (e) => (e as { code?: string }).code === 'forbidden')
   const tables = await reg.nirfReturn(c.admin, { rankingYear: 2026 })
   const out = await reg.exportTable(c.admin, 'nirf', tables, 'sanctioned_intake', 2026)

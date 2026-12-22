@@ -1,6 +1,7 @@
 import { csvCell } from '@campusos/module-framework'
 import { withTenant } from '@campusos/db'
-import { auditReg, requireAdmin, GAP, type Actor } from './common'
+import { logSensitiveRead } from '@campusos/db/sensitive-reads'
+import { auditReg, requireAdmin, GAP, MODULE, type Actor } from './common'
 import { RegulatorError } from './errors'
 
 /**
@@ -13,7 +14,11 @@ export interface ReturnTable {
   dcfRef: string
   columns: string[]
   rows: (string | number)[][]
+  /** Set on a table that names people: whom each download reads (decision 2162). Never served. */
+  subjects?: { subjectId: string | null; entity: string; entityId: string }[]
 }
+
+export const staffSubject = (s: { id: string; user_id: string | null }) => ({ subjectId: s.user_id, entity: 'regulator_staff_facts', entityId: s.id })
 
 export { GAP }
 
@@ -23,11 +28,17 @@ export function toCsv(t: ReturnTable): string {
 }
 
 /** One table as a download. Audits `return.exported` with what was exported, never with a row. */
-export async function exportTable(actor: Actor, ret: string, tables: ReturnTable[], tableId: string, year: number): Promise<{ bytes: Uint8Array; name: string }> {
+export async function exportTable(actor: Actor, ret: string, tables: ReturnTable[], tableId: string, year: number, asOn?: string): Promise<{ bytes: Uint8Array; name: string }> {
   const tenant = requireAdmin(actor)
   const t = tables.find((x) => x.id === tableId)
   if (!t) throw new RegulatorError(404, 'not_found', 'no such table in this return')
-  await withTenant(tenant, (tx) => auditReg(tx, actor, tenant, 'return.exported', 'regulator_return', tableId, `Exported ${ret} ${tableId}`, { return: ret, table: tableId, year, rows: t.rows.length }))
+  await withTenant(tenant, async (tx) => {
+    await auditReg(tx, actor, tenant, 'return.exported', 'regulator_return', tableId, `Exported ${ret} ${tableId}`, { return: ret, table: tableId, year, asOn, rows: t.rows.length })
+    // One row a person, so each can see who read their record (NEW-1602).
+    for (const s of t.subjects ?? []) {
+      if (s.subjectId !== actor.id) await logSensitiveRead(tx, { institutionId: tenant, readerId: actor.id, ...s, moduleId: MODULE, kind: 'regulator.facts', purpose: 'statutory return' })
+    }
+  })
   return { bytes: new TextEncoder().encode(toCsv(t)), name: `${ret}-${year}-${tableId}.csv` }
 }
 

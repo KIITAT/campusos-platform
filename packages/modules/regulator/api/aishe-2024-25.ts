@@ -1,8 +1,10 @@
 import { sql } from 'drizzle-orm'
+import { z } from 'zod'
 import { withTenant } from '@campusos/db'
 import { cohortYearsOf } from './cohort'
 import { certificates, declarations, joined, onDate, type Certificate, type Decl, type Person } from './roll'
 import { hasTable, requireAdmin, type Actor, type Tx } from './common'
+import { RegulatorError } from './errors'
 import { addToGrid, gapsTable, gridColumns, GAP, inRowKind, newGrid, ROW_KINDS, type ReturnTable } from './returns'
 
 /**
@@ -67,6 +69,7 @@ export async function aisheReturn(actor: Actor, input: { surveyYear: number; asO
   const tenant = requireAdmin(actor)
   const { surveyYear } = input
   const asOn = input.asOn ?? `${surveyYear}-09-30`
+  if (!z.iso.date().safeParse(asOn).success) throw new RegulatorError(400, 'invalid', 'asOn must be a date, YYYY-MM-DD')
   return withTenant(tenant, async (tx) => {
     const progs = await programmes(tx)
     const byId = new Map(progs.map((p) => [p.id, p]))

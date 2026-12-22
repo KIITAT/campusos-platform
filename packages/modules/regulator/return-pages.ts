@@ -1,5 +1,6 @@
 import { param, type PluginPage } from '@campusos/module-framework'
 import type { Actor, ReturnTable } from './api'
+import { yearParam } from './returns-routes'
 
 const ADMIN = ['institution_admin', 'super_admin'] as const
 
@@ -25,7 +26,7 @@ export function returnPage(spec: {
     menu: spec.menu,
     roles: [...ADMIN],
     async load(actor, req) {
-      const year = Number(param(req, spec.yearParam) ?? spec.defaultYear())
+      const year = param(req, spec.yearParam) ? yearParam(req, spec.yearParam) : spec.defaultYear()
       const tables = await spec.build(actor as Actor, year, req)
       const extra = (spec.extraParams ?? []).map((k) => (param(req, k) ? `&${k}=${param(req, k)}` : '')).join('')
       const base = `/api/v1/modules/regulator/returns/${spec.name}/csv?${spec.yearParam}=${year}${extra}`

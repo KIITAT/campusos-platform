@@ -21,7 +21,7 @@ test('every table downloads as CSV with the header row first', async () => {
   const c = await college(SLUG)
   const p = await programme(c, 'BSC', 'undergraduate')
   await student(c, { programId: p, declaredOn: '2024-07-10', category: 'sc', gender: 'M' })
-  await reg.saveSettings(c.admin, { udiseCode: '07010100101' })
+  await reg.saveSettings(c.admin, { udiseCode: '07010100101', stateCode: 'KA' })
   for (const [name, qs, tables] of [
     ['naac', 'lastYear=2025', await reg.naacReturn(c.admin, { lastYear: 2025 })],
     ['udise', 'academicYear=2025', await reg.udiseReturn(c.admin, { academicYear: 2025 })],

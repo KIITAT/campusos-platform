@@ -3,7 +3,8 @@ import { withTenant } from '@campusos/db'
 import { cohortYearsOf } from './cohort'
 import { certificates, declarations, joined, onDate } from './roll'
 import { anyText, hasTable, requireAdmin, type Actor, type Tx } from './common'
-import { gapsTable, GAP, type ReturnTable } from './returns'
+import { gapsTable, staffSubject, GAP, type ReturnTable } from './returns'
+import { requireSetting } from './settings'
 import { academicYearLabel, academicYearOf } from './years'
 
 /**
@@ -55,7 +56,10 @@ export async function nirfReturn(actor: Actor, input: { rankingYear: number }): 
     const unclassified = all.filter((p) => !p.nirf_type && p.level !== 'school' && !(p.exit_of_program_id && typeOf.has(p.exit_of_program_id)))
 
     const intakeRows = (await tx.execute(sql`select program_id, academic_year, sanctioned from regulator_intakes`)).rows as { program_id: string; academic_year: number; sanctioned: number }[]
-    const intake = (t: NirfType, year: number) => intakeRows.filter((r) => typeOf.get(r.program_id) === t && r.academic_year === year).reduce((a, r) => a + r.sanctioned, 0)
+    const intake = (t: NirfType, year: number) => {
+      const entered = intakeRows.filter((r) => typeOf.get(r.program_id) === t && r.academic_year === year)
+      return entered.length ? entered.reduce((a, r) => a + r.sanctioned, 0) : GAP
+    }
 
     const years = [2, 3, 4, 5, 6, 7].map((k) => R - k)
     const sanctioned: ReturnTable = {
@@ -67,7 +71,7 @@ export async function nirfReturn(actor: Actor, input: { rankingYear: number }): 
     }
 
     // Student strength in the latest academic year, on its reference date.
-    const settingsRow = (await tx.execute(sql`select state_code from regulator_settings limit 1`)).rows[0] as { state_code: string | null } | undefined
+    const stateCode = await requireSetting(tx, 'stateCode', 'state code')
     const decls = await declarations(tx)
     const cohorts = await cohortYearsOf(tx, [...new Set(decls.map((x) => x.studentId))])
     const enrolled = onDate(decls, `${R - 2}-09-30`, typeOf)
@@ -78,10 +82,10 @@ export async function nirfReturn(actor: Actor, input: { rankingYear: number }): 
       id: 'student_strength',
       title: `Total actual student strength, ${academicYearLabel(R - 2)}`,
       dcfRef: 'Student strength',
-      columns: ['Programme type', 'Male', 'Female', 'Total', 'Within state', 'Outside state', 'Outside country', 'Economically backward (EWS)', 'Socially challenged (SC, ST, OBC)', 'Fee reimbursed by government', 'Fee reimbursed by institution', 'Fee reimbursed by private bodies', 'No fee reimbursement'],
+      columns: ['Programme type', 'Male', 'Female', 'Total', 'Within state', 'Outside state', 'Outside country', 'Economically backward (EWS)', 'Socially challenged (SC, ST, OBC)', 'Fee reimbursed by government', 'Fee reimbursed by institution', 'Fee reimbursed by private bodies', 'No fee reimbursement', 'State not recorded'],
       rows: TYPES.map((t) => {
         const list = enrolled.filter((p) => typeOf.get(p.programId) === t)
-        const within = list.filter((p) => p.nationality === 'IN' && facts.get(p.studentId) && facts.get(p.studentId) === settingsRow?.state_code).length
+        const within = list.filter((p) => p.nationality === 'IN' && facts.get(p.studentId) && facts.get(p.studentId) === stateCode).length
         const abroad = list.filter((p) => p.nationality !== 'IN').length
         const known = list.filter((p) => p.nationality === 'IN' && facts.get(p.studentId)).length
         return [
@@ -89,6 +93,7 @@ export async function nirfReturn(actor: Actor, input: { rankingYear: number }): 
           within, known - within, abroad,
           list.filter((p) => p.category === 'ews').length, list.filter((p) => ['sc', 'st', 'obc'].includes(p.category ?? '')).length,
           GAP, GAP, GAP, GAP,
+          list.filter((p) => p.nationality === 'IN' && !facts.get(p.studentId)).length,
         ]
       }),
     }
@@ -197,7 +202,10 @@ async function money(tx: Tx, R: number): Promise<ReturnTable[]> {
         from regulator_account_heads h
         join finance_journal_lines l on l.account_id = h.account_id
         join finance_journal_entries e on e.id = l.entry_id
-       where h.head like ${prefix + '%'} group by 1, 2`)).rows as { head: string; fy: number; paise: number }[]
+       -- Not the entries that close a year, nor their reversals: finance leaves them out of its statements (NEW-1600).
+       where h.head like ${prefix + '%'} and e.source_ref not like 'year-close:%'
+         and not exists (select 1 from finance_journal_entries c where c.id = e.reversal_of and c.source_ref like 'year-close:%')
+       group by 1, 2`)).rows as { head: string; fy: number; paise: number }[]
     const heads = [...new Set(rows.map((r) => r.head))].sort()
     out.push({ id, title, dcfRef: title, columns, rows: heads.map((h) => [h, ...years.map((y) => rupees(rows.find((r) => r.head === h && r.fy === y)?.paise ?? 0))]) })
   }
@@ -206,11 +214,11 @@ async function money(tx: Tx, R: number): Promise<ReturnTable[]> {
 
 async function faculty(tx: Tx): Promise<ReturnTable> {
   const columns = ['Name', 'Designation', 'Gender', 'Highest qualification', 'Joined on', 'Currently working', 'Age']
-  if (!(await hasTable(tx, 'hr_staff'))) return { id: 'faculty', title: 'Faculty details', dcfRef: 'Faculty details', columns, rows: [] }
+  if (!(await hasTable(tx, 'hr_staff'))) return { id: 'faculty', title: 'Faculty details', dcfRef: 'Faculty details', columns, rows: [], subjects: [] }
   const rows = (await tx.execute(sql`
-    select s.name, s.designation, f.gender, f.highest_qualification, s.joined_on::text as joined, (s.left_on is null) as working
+    select s.id, s.user_id, s.name, s.designation, f.gender, f.highest_qualification, s.joined_on::text as joined, (s.left_on is null) as working
       from hr_staff s join regulator_staff_facts f on f.staff_id = s.id where f.is_teaching order by s.name`)).rows as {
-    name: string; designation: string; gender: string | null; highest_qualification: string | null; joined: string; working: boolean
+    id: string; user_id: string | null; name: string; designation: string; gender: string | null; highest_qualification: string | null; joined: string; working: boolean
   }[]
-  return { id: 'faculty', title: 'Faculty details', dcfRef: 'Faculty details', columns, rows: rows.map((r) => [r.name, r.designation, r.gender ?? GAP, r.highest_qualification ?? GAP, r.joined, r.working ? 'Yes' : 'No', GAP]) }
+  return { id: 'faculty', title: 'Faculty details', dcfRef: 'Faculty details', columns, rows: rows.map((r) => [r.name, r.designation, r.gender ?? GAP, r.highest_qualification ?? GAP, r.joined, r.working ? 'Yes' : 'No', GAP]), subjects: rows.map(staffSubject) }
 }
