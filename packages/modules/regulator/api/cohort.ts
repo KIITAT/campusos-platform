@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { academicYearOf } from './years'
-import { anyText, type Tx } from './common'
+import { inText, type Tx } from './common'
 
 /**
  * The academic year a student started a programme in (decision 2168; NEW-1215): the latest admission year of the
@@ -31,11 +31,11 @@ export async function cohortYearsOf(tx: Tx, studentIds: readonly string[]): Prom
   const secs = await tx.execute(sql`
     select m.user_id as s, sec.program_id as p, max(sec.admission_year)::int as y
       from academic_section_members m join academic_sections sec on sec.id = m.section_id
-     where m.user_id = ${anyText(studentIds)} group by m.user_id, sec.program_id`)
+     where m.user_id ${inText(studentIds)} group by m.user_id, sec.program_id`)
   for (const r of secs.rows as { s: string; p: string; y: number }[]) out.set(`${r.s}:${r.p}`, r.y)
   const decls = await tx.execute(sql`
     select student_id as s, program_id as p, min(declared_on)::text as d
-      from academic_student_programs where student_id = ${anyText(studentIds)} group by student_id, program_id`)
+      from academic_student_programs where student_id ${inText(studentIds)} group by student_id, program_id`)
   for (const r of decls.rows as { s: string; p: string; d: string }[]) {
     const key = `${r.s}:${r.p}`
     if (!out.has(key)) out.set(key, academicYearOf(r.d))

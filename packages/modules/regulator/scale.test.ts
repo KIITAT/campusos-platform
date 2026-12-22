@@ -8,7 +8,14 @@ import { cleanup, closeOwner, college, owner, programme, type College } from './
 /** The returns at 30,000 students on record (NEW-1607): an id list must be looked up, never compared one by one. */
 
 const SLUG = 'reg-scale-'
+let seeded = ''
 after(async () => {
+  // With the foreign keys' own checks, deleting 30,000 users takes minutes: they go first, without triggers.
+  if (seeded) {
+    const tables = ['academic_course_completions', 'academic_student_programs', 'academic_student_profiles']
+    await owner.query(`set session_replication_role = replica; ${tables.map((t) => `delete from ${t} where institution_id = '${seeded}';`).join(' ')}
+      delete from users where institution_id = '${seeded}' and email like 'x%'; set session_replication_role = origin`)
+  }
   await cleanup(SLUG)
   await closeOwner()
 })
@@ -46,6 +53,7 @@ const timed = async (label: string, run: () => Promise<unknown>) => {
 test('the returns stay quick with 30,000 students on record (NEW-1607)', async () => {
   const c = await college(SLUG)
   await reg.saveSettings(c.admin, { stateCode: 'KA' })
+  seeded = c.id
   const ids = await seed(c)
   // One lookup of them all. Compared one by one this takes seconds here, and grows with the square of the number.
   const lookup = await timed('cohortYearsOf', () => withTenant(c.id, (tx) => cohortYearsOf(tx, ids)))

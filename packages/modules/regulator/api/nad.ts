@@ -7,7 +7,7 @@ import { notify } from '@campusos/module-notices/api'
 import { gradePointAverage, type Attempt } from '@campusos/module-academic/gpa'
 import { nadBatchRows, nadBatches } from '../schema'
 import { cohortYearsOf } from './cohort'
-import { anyText, auditReg, hasTable, requireAdmin, type Actor, type Tx } from './common'
+import { inText, auditReg, hasTable, requireAdmin, type Actor, type Tx } from './common'
 import { RegulatorError, nadStateError } from './errors'
 import {
   MAX_SUBJECTS, MARKSHEET_HEADERS_FIXED, CERTIFICATE_HEADERS,
@@ -70,13 +70,13 @@ async function people(tx: Tx, ids: readonly string[]): Promise<Map<string, Perso
       from users u
       left join academic_student_profiles p on p.student_id = u.id
       left join regulator_student_facts f on f.student_id = u.id
-     where u.id = ${anyText(ids)}`)
+     where u.id ${inText(ids)}`)
   return new Map((r.rows as unknown as Person[]).map((p) => [p.id, p]))
 }
 
 async function records(tx: Tx, kind: 'marksheet' | 'certificate', keys: readonly string[]): Promise<Map<string, Record_>> {
   if (!keys.length) return new Map()
-  const r = await tx.execute(sql`select subject_key, content_sha256, last_op, status from regulator_nad_records where kind = ${kind} and subject_key = ${anyText(keys)}`)
+  const r = await tx.execute(sql`select subject_key, content_sha256, last_op, status from regulator_nad_records where kind = ${kind} and subject_key ${inText(keys)}`)
   return new Map((r.rows as unknown as Record_[]).map((x) => [x.subject_key, x]))
 }
 
@@ -107,26 +107,26 @@ async function marksheetRows(tx: Tx, termId: string, org: { code: string; name: 
     ).rows.map((r) => [(r as { id: string }).id, r as { id: string; code: string; name: string; level: string; exit_of_program_id: string | null; dept: string }]),
   )
   const decls = (
-    await tx.execute(sql`select student_id, program_id, is_primary, declared_on::text as declared_on, ended_on::text as ended_on from academic_student_programs where student_id = ${anyText(ids)}`)
+    await tx.execute(sql`select student_id, program_id, is_primary, declared_on::text as declared_on, ended_on::text as ended_on from academic_student_programs where student_id ${inText(ids)}`)
   ).rows as { student_id: string; program_id: string; is_primary: boolean; declared_on: string; ended_on: string | null }[]
   const regular = (
     await tx.execute(sql`
       select distinct c.student_id, t.id, t.starts_on::text as starts_on
         from academic_course_completions c join academic_terms t on t.id = c.term_id
-       where c.student_id = ${anyText(ids)} and c.source = 'internal' and t.kind = 'regular'`)
+       where c.student_id ${inText(ids)} and c.source = 'internal' and t.kind = 'regular'`)
   ).rows as { student_id: string; id: string; starts_on: string }[]
   const attempts = (
     await tx.execute(sql`
       select c.student_id, c.course_id, c.credits, c.grade_points::text as grade_points, c.passed, c.term_id, t.starts_on::text as starts_on
         from academic_course_completions c left join academic_terms t on t.id = c.term_id
-       where c.student_id = ${anyText(ids)}`)
+       where c.student_id ${inText(ids)}`)
   ).rows as { student_id: string; course_id: string; credits: number; grade_points: string | null; passed: boolean; term_id: string | null; starts_on: string | null }[]
   const pending = new Set<string>()
   if (await hasTable(tx, 'exam_marks')) {
     const r = await tx.execute(sql`
       select distinct m.student_id from exam_marks m
         join exams e on e.id = m.exam_id join academic_offerings o on o.id = e.offering_id
-       where m.needs_recompute and o.term_id = ${termId}::uuid and m.student_id = ${anyText(ids)}`)
+       where m.needs_recompute and o.term_id = ${termId}::uuid and m.student_id ${inText(ids)}`)
     for (const x of r.rows as { student_id: string }[]) pending.add(x.student_id)
   }
   const recs = await records(tx, 'marksheet', ids.map((s) => `${s}:${termId}`))

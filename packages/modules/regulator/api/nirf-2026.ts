@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import { cohortYearsOf } from './cohort'
 import { certificates, declarations, joined, onDate } from './roll'
-import { anyText, hasTable, requireAdmin, type Actor, type Tx } from './common'
+import { inText, hasTable, requireAdmin, type Actor, type Tx } from './common'
 import { gapsTable, staffSubject, GAP, type ReturnTable } from './returns'
 import { requireSetting } from './settings'
 import { academicYearLabel, academicYearOf } from './years'
@@ -76,7 +76,7 @@ export async function nirfReturn(actor: Actor, input: { rankingYear: number }): 
     const cohorts = await cohortYearsOf(tx, [...new Set(decls.map((x) => x.studentId))])
     const enrolled = onDate(decls, `${R - 2}-09-30`, typeOf)
     const facts = new Map(
-      ((await tx.execute(sql`select student_id, domicile_state from regulator_student_facts where student_id = ${anyText([...new Set(enrolled.map((p) => p.studentId))])}`)).rows as { student_id: string; domicile_state: string | null }[]).map((r) => [r.student_id, r.domicile_state]),
+      ((await tx.execute(sql`select student_id, domicile_state from regulator_student_facts where student_id ${inText([...new Set(enrolled.map((p) => p.studentId))])}`)).rows as { student_id: string; domicile_state: string | null }[]).map((r) => [r.student_id, r.domicile_state]),
     )
     const strength: ReturnTable = {
       id: 'student_strength',

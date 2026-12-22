@@ -113,7 +113,7 @@ export async function apaarIdsWithin(tx: Parameters<Parameters<typeof withTenant
   const res = await tx.execute(sql`
     select p.student_id, p.apaar_id
       from academic_student_profiles p
-     where p.student_id = any(array(select jsonb_array_elements_text(${JSON.stringify(studentIds)}::jsonb)))
+     where p.student_id in (select jsonb_array_elements_text(${JSON.stringify(studentIds)}::jsonb))
        and p.apaar_id is not null
        and (select c.decision from guardian_consents c
              where c.student_id = p.student_id and c.purpose = 'apaar'

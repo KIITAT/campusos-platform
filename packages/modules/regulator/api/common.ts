@@ -59,8 +59,8 @@ export async function hasTable(tx: Tx, name: string): Promise<boolean> {
 }
 
 /**
- * A list of ids as one bound parameter, for `= any(...)`. Never an `IN (...)` list: every id would be a bind
- * parameter and a real batch passes Postgres's limit of 65,535 (NEW-1240).
+ * A list of ids as one bound parameter, for `column in ...`. Never an `IN (...)` list: every id would be a bind
+ * parameter and a real batch passes Postgres's limit of 65,535 (NEW-1240). A subquery, not `= any(array(...))`:
+ * Postgres compares that array one id at a time (NEW-1607).
  */
-export const anyText = (ids: readonly string[]) => sql`any(array(select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)))`
-export const anyUuid = (ids: readonly string[]) => sql`any(array(select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid))`
+export const inText = (ids: readonly string[]) => sql`in (select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))`
