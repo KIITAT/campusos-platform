@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { bigint, boolean, date, integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { bigint, boolean, date, integer, jsonb, index, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 import { idempotencyKeysTable, tenantPolicy } from '@campusos/db'
 
 // Generated from migrations/0000_restaurant_pos.sql; this file only names the columns queries touch.
@@ -52,7 +52,7 @@ export const posStaff = pgTable('pos_staff', {
   capability: text('capability').notNull(),
   appointedBy: text('appointed_by'),
   appointedAt: timestamp('appointed_at', { withTimezone: true }).notNull().defaultNow(),
-}, () => [tenantPolicy('pos_staff')])
+}, (t) => [tenantPolicy('pos_staff'), index('pos_staff_user').on(t.institutionId, t.userId)])
 
 export const posFloors = pgTable('pos_floors', {
   id: uuid('id').primaryKey().defaultRandom(),
