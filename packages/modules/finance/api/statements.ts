@@ -57,6 +57,8 @@ export const listProblems = (p: RowProblem[]) =>
 
 // --- amounts and dates --------------------------------------------------------------
 
+const CURRENCY = /[₹$€£\s]|INR|USD|EUR|GBP/gi
+
 /**
  * An amount as banks write it: "1,23,456.78", "(500.00)", "500.00 Dr",
  * "-500", "500-", "1.234,56" from a European bank. Paise, signed; null for an empty
@@ -66,31 +68,33 @@ export function bankAmount(raw: unknown): number | null {
   if (raw === null || raw === undefined) return null
   let s = String(raw).trim()
   if (s === '' || s === '-' || s === '--') return null
-  let sign = 1
+  let out = false
   if (/^\(.*\)$/.test(s)) {
-    sign = -1
+    out = true
     s = s.slice(1, -1)
   }
+  const credit = /\s*(cr|c)\.?$/i.test(s)
   if (/\s*(dr|d)\.?$/i.test(s)) {
-    sign = -sign
+    out = true
     s = s.replace(/\s*(dr|d)\.?$/i, '')
   } else s = s.replace(/\s*(cr|c)\.?$/i, '')
-  s = s.replace(/[₹$€£\s]|INR|USD|EUR|GBP/gi, '')
+  s = s.replace(CURRENCY, '')
   if (s.startsWith('-') || s.endsWith('-')) {
-    sign = -sign
+    out = true
     s = s.startsWith('-') ? s.slice(1) : s.slice(0, -1)
   }
-  if (!/^\+?[\d.]/.test(s)) return null
+  // "-500 Cr" says both, so it is no amount.
+  if ((out && credit) || !/^\+?[\d.]/.test(s)) return null
   // "1.234,56": a comma for the decimal point, as SWIFT and much of Europe write.
   // A lone "1.234" may be three decimals, so it is refused, not read as grouping (NEW-1599).
   if (/^[1-9]\d{0,2}((\.\d{3})+,\d{1,2}|(\.\d{3}){2,})$/.test(s) || /^\d+,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.')
   // Any other comma is left for parseDecimal to judge: "+12,50" is refused, not read as 1250 (NEW-1598).
   const v = parseDecimal(s, 2)
-  return v === null ? null : sign * v
+  return v === null ? null : out ? -v : v
 }
 
 /** A cell that says there is no amount: empty, dashes (Excel writes "₹ -" for zero), nil. */
-const blank = (raw: unknown) => /^([-–—−*_.,0]*|nil|null|none|n\.?\/?a\.?)$/i.test(String(raw ?? '').replace(/[₹$€£\s]|INR|USD|EUR|GBP/gi, ''))
+const blank = (raw: unknown) => /^([-–—−*_.,0]*|nil|null|none|n\.?\/?a\.?)$/i.test(String(raw ?? '').replace(CURRENCY, ''))
 
 const MONTHS: Record<string, number> = {
   jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
@@ -202,10 +206,12 @@ const GUESS: [keyof ColumnMapping, RegExp][] = [
   ['reference', /ref|chq|cheque|check|utr|instrument/i],
   ['withdrawal', /withdraw|debit|^dr\.?$|paid\s*out|money\s*out/i],
   ['deposit', /deposit|credit|^cr\.?$|paid\s*in|money\s*in/i],
-  ['drCr', /^(dr\s*\/\s*cr|cr\s*\/\s*dr|type|d\/c)$/i],
   ['balance', /balance/i],
   ['amount', /^(txn\s*|transaction\s*)?amount(\s*\(.*\))?$/i],
 ]
+
+const DRCR_HEADING = /^((dr|debit|d)\.?\s*[/|\\-]?\s*(cr|credit|c)|(cr|credit|c)\.?\s*[/|\\-]?\s*(dr|debit|d))\.?(\s*indicator)?$/i
+const TYPE_HEADING = /^((txn|tran|transaction)\s*)?type$/i
 
 /**
  * Find the header row -- net banking downloads put the account holder's name
@@ -217,7 +223,7 @@ export function guessMapping(rows: string[][]): { headerAt: number; mapping: Col
     const mapping: Partial<ColumnMapping> = {}
     for (const cell of header) {
       const name = cell.trim()
-      if (!name) continue
+      if (!name || DRCR_HEADING.test(name) || TYPE_HEADING.test(name)) continue
       for (const [key, re] of GUESS) {
         if (mapping[key] === undefined && re.test(name)) {
           ;(mapping as Record<string, string>)[key] = name
@@ -225,12 +231,26 @@ export function guessMapping(rows: string[][]): { headerAt: number; mapping: Col
         }
       }
     }
+    const names = header.map((c) => c.trim())
+    mapping.drCr = names.find((c) => DRCR_HEADING.test(c)) ?? names.find((c) => TYPE_HEADING.test(c))
     if (mapping.date && mapping.description && (mapping.amount || mapping.withdrawal || mapping.deposit)) {
       return { headerAt: r, mapping: mapping as ColumnMapping }
     }
   }
   return null
 }
+
+// Words that say the side. Anything else in a type column ("NEFT", "Card payment") says nothing (NEW-1761).
+const OUT_WORD = /^(d|dr|db|dbit|debit|withdrawal)$/
+const IN_WORD = /^(c|cr|crdt|((direct|cash|cheque) )?(credit|deposit)|dividend)$/
+/** What a Dr/Cr column holds, to know one under a heading that is not known. */
+const MARK_WORD = /^(d|dr|db|dbit|debit|c|cr|crdt|credit)\.?$/i
+const bare = (cell: unknown) => String(cell ?? '').replace(CURRENCY, '')
+/** The amount says its side itself, by a sign, brackets or a mark. */
+const ownSign = (cell: unknown) => /^[-+(]|[-)]$|(dr|cr|d|c)\.?$/i.test(bare(cell))
+/** A figure of a summary where a date would be: "45000.00" is not a day of 2023. */
+const AMOUNT_AS_DATE = /^(([1-9]\d*|0)\.\d\d|\d{1,3}(,\d{2,3})+(\.\d\d)?)$/
+const SIDE_ADVICE = 'Rows without a certain side: set the column that says Dr or Cr as drCr under "Save column mapping"; in a file of money in only, name the amount column as deposit instead.'
 
 /**
  * Rows read by a mapping into statement lines. Rows that are not transactions
@@ -257,15 +277,42 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
   if (at.description < 0) throw new StatementError(`no column called "${mapping.description}" in that file`)
   const cells = at.amount >= 0 ? ([['amount', at.amount]] as const) : ([['withdrawal', at.withdrawal], ['deposit', at.deposit]] as const)
   // A bank that ends every line with a comma gives every dated row the same empty cells past the header.
-  const dated = rows.filter((r, i) => i > headerAt && bankDate(r[at.date], mapping.dateOrder))
+  const figure = (r: string[]) => csv && AMOUNT_AS_DATE.test((r[at.date] ?? '').trim())
+  const dateOf = (r: string[]) => (figure(r) ? null : bankDate(r[at.date], mapping.dateOrder))
+  const dated = rows.filter((r, i) => i > headerAt && dateOf(r))
+  const lastDated = dated.length ? rows.lastIndexOf(dated[dated.length - 1]!) : -1
   const trailing = dated.every((r) => r.length === dated[0]!.length && r.slice(header.length).every((c) => c === ''))
   // A column that writes money out as negative: what has no sign in it came in.
   const signed = at.amount >= 0 && dated.some((r) => (bankAmount(r[at.amount]) ?? 0) < 0)
+  // A column that writes every withdrawal with a minus says the side; one minus among plain figures may be a reversal.
+  const minusOut = at.withdrawal >= 0 && dated.every((r) => (bankAmount(r[at.withdrawal]) ?? 0) <= 0)
+  if (at.amount >= 0) {
+    if (mapping.drCr && at.drCr < 0) throw new StatementError(`no column called "${mapping.drCr}" in that file`)
+    const cell = (r: string[], c: number) => (r[c] ?? '').trim()
+    const marks = (c: number) => {
+      const values = dated.map((r) => cell(r, c)).filter(Boolean)
+      return values.length > 0 && values.every((v) => MARK_WORD.test(v))
+    }
+    if (at.drCr < 0 || !marks(at.drCr)) {
+      // Never guess past a column that may say the side: a debit beside an unsigned amount would become a deposit (NEW-1816).
+      for (let c = 0; c < Math.max(header.length, dated[0]?.length ?? 0); c++) {
+        if (c === at.amount || c === at.drCr || !marks(c)) continue
+        if (!dated.some((r) => /^d/i.test(cell(r, c)) && (bankAmount(r[at.amount]) ?? 0) > 0 && !ownSign(r[at.amount]))) continue
+        const name = rows[headerAt]![c]?.trim()
+        throw new StatementError(
+          `${name ? `column "${clip(name)}"` : `column ${c + 1}`} says Dr or Cr, and amounts beside its Dr have no sign. ` +
+            `If it is the Dr/Cr column, ${name ? '' : 'give it a heading and '}set that heading as drCr under "Save column mapping"; if not, remove the column from the file.`,
+        )
+      }
+    }
+  }
   const out: StatementLine[] = []
+  let unsure = false
   for (const [i, row] of rows.entries()) {
     if (i <= headerAt) continue
-    const date = bankDate(row[at.date], mapping.dateOrder)
+    const date = dateOf(row)
     if (!date) {
+      if (i > lastDated && figure(row)) continue
       // A date written another way starts with a day, a month or a weekday (NEW-1765); "Total 1 rows" does not (NEW-1811).
       const written = (row[at.date] ?? '').trim()
       if (/\d/.test(written) && DATE_START.test(written) && cells.some(([, c]) => bankAmount(row[c]))) skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `date "${clip(written)}" is not a date` })
@@ -286,23 +333,40 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
     let in_ = 0
     if (at.amount >= 0) {
       const v = bankAmount(row[at.amount]) ?? 0
-      // Only these words set the side: a "Type" column also says "Card payment" or "NEFT" (NEW-1761, NEW-1810).
       const dc = at.drCr >= 0 ? norm(row[at.drCr] ?? '') : ''
       const word = dc.replace(/\.$/, '')
-      const debit = /^(d|dr|db|dbit|debit)$/.test(word)
-      const credit = /^(c|cr|crdt|((direct|cash|cheque) )?(credit|deposit)|dividend)$/.test(word)
-      // Else the cell says it, by its own sign or mark. Else a signed column does, never for a word that reads as a debit.
-      const own = /^[-+(]|[-)]$|(dr|cr|d|c)\.?$/i.test(String(row[at.amount] ?? '').replace(/[₹$€£\s]|INR|USD|EUR|GBP/gi, ''))
-      if (at.drCr >= 0 && v && !debit && !credit && !own && (!signed || /debit|withdr|^d(\b|[bdr])/.test(dc))) {
-        skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `type "${clip(row[at.drCr] ?? '')}" is not Dr or Cr, and amount "${clip(row[at.amount]!)}" has no sign` })
+      const debit = OUT_WORD.test(word)
+      const credit = IN_WORD.test(word)
+      // A debit word wins. A credit word holds unless the amount says money out (NEW-1815). Without either word the
+      // cell says it, or else a signed column does, never for a word that reads as a debit.
+      const sure = debit || (credit ? v > 0 : ownSign(row[at.amount]) || (signed && !/debit|withdr|^d(\b|[bdr])|\bdr\b/.test(dc)))
+      if (v && !sure) {
+        const amount = `amount "${clip(row[at.amount]!)}"`
+        const type = `type "${clip(row[at.drCr] ?? '')}"`
+        const error = credit ? `${type} says money in, and ${amount} says money out` : at.drCr >= 0 ? `${type} is not Dr or Cr, and ${amount} has no sign` : `${amount} has no sign and no column says Dr or Cr`
+        skipped.push({ row: rowNumbers.get(row) ?? i + 1, error })
+        unsure = true
         continue
       }
-      const sided = debit ? -Math.abs(v) : credit ? Math.abs(v) : v
+      const sided = debit ? -Math.abs(v) : v
       if (sided < 0) out_ = -sided
       else in_ = sided
     } else {
-      out_ = Math.abs(bankAmount(row[at.withdrawal]) ?? 0)
-      in_ = Math.abs(bankAmount(row[at.deposit]) ?? 0)
+      const w = bankAmount(row[at.withdrawal]) ?? 0
+      const d = bankAmount(row[at.deposit]) ?? 0
+      // The column says the side. A cell that says otherwise is not certain (NEW-1818).
+      const wrong =
+        w && (/(cr|c)\.?\)?$/i.test(bare(row[at.withdrawal])) || (w < 0 && !minusOut && !/(dr|d)\.?\)?$/i.test(bare(row[at.withdrawal]))))
+          ? (['withdrawal', at.withdrawal] as const)
+          : d < 0
+            ? (['deposit', at.deposit] as const)
+            : null
+      if (wrong) {
+        skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `${wrong[0]} "${clip(row[wrong[1]]!)}" has a sign or mark that disagrees with its column` })
+        continue
+      }
+      out_ = Math.abs(w)
+      in_ = d
     }
     if (out_ === 0 && in_ === 0) continue
     // A row with both is two lines' worth of money in one; keep the net.
@@ -324,6 +388,7 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
       balancePaise: balance,
     })
   }
+  if (unsure) notes.unshift(SIDE_ADVICE)
   return out
 }
 
@@ -525,9 +590,10 @@ export function parseCamt053(text: string): ParsedStatement {
   for (const [i, e] of tags(stmt, 'Ntry').entries()) {
     const amt = camtAmount(tag(e, 'Amt'))
     if (amt === null) throw new StatementError(`entry ${i + 1}: amount "${clip(tag(e, 'Amt') ?? '')}" is not an amount`)
-    const debit = tag(e, 'CdtDbtInd') === 'DBIT'
-    const reversal = tag(e, 'RvslInd') === 'true'
-    const out = debit !== reversal
+    // A reversal entry (RvslInd) already carries its own side; the original had the other one.
+    const side = tag(e, 'CdtDbtInd')
+    if (side !== 'DBIT' && side !== 'CRDT') throw new StatementError(`entry ${i + 1}: it does not say whether it is a credit or a debit`)
+    const out = side === 'DBIT'
     const booked = tag(tag(e, 'BookgDt') ?? '', 'Dt') ?? tag(tag(e, 'BookgDt') ?? '', 'DtTm')?.slice(0, 10)
     const value = tag(tag(e, 'ValDt') ?? '', 'Dt')
     const narration = [
@@ -588,7 +654,7 @@ export function parseStatement(bytes: Buffer, fileName: string, mapping?: Column
     }
   }
   if (parsed.lines.length === 0) {
-    throw new StatementError(`no transactions found in ${fileName}${skipped.length ? `. ${listProblems(skipped)}` : ''}`)
+    throw new StatementError(`no transactions found in ${fileName}${skipped.length ? `. ${listProblems(skipped)}` : ''}${notes.includes(SIDE_ADVICE) ? ` ${SIDE_ADVICE}` : ''}`)
   }
   parsed.skipped = skipped
   const dates = parsed.lines.map((l) => l.txnDate).sort()
