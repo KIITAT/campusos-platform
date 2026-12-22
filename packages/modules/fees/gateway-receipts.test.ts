@@ -192,7 +192,7 @@ test('the Void form leaves a gateway receipt out, and the statement page warns',
   assert.equal(await warned(), false)
   const p = await gateway(c)
   assert.equal(await warned(), true)
-  const data = (await page.load!(c.admin as never, new Request(`https://x/m/fees/student?studentId=${c.studentId}&termId=${c.termId}`))) as Record<string, any>
+  const data = (await page.load!(c.admin as never, new Request(`https://x/m/fees/student?studentId=${c.studentId}&termId=${c.termId}`))) as { voidable: unknown[]; receipts: { value: string }[] }
   assert.deepEqual(data.voidable, [])
-  assert.equal(data.receipts[0].value, p.id)
+  assert.equal(data.receipts[0]!.value, p.id)
 })
