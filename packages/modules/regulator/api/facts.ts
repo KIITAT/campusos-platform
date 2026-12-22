@@ -248,18 +248,31 @@ export async function saveAccountHead(actor: Actor, input: unknown) {
 
 // --- lists for the pages -----------------------------------------------------
 
+// The list carries no sensitive field: reading one person's facts is logged, one at a time (decision 2162).
 export async function listStudentFacts(actor: Actor, q?: string) {
   const tenant = requireAdmin(actor)
   return withTenant(tenant, async (tx) => {
     const rows = await tx.execute(sql`
-      select u.id, u.name, p.roll_no, f.gender, f.religion, f.pwbd, f.nationality, (f.student_id is not null) as recorded
+      select u.id, u.name, p.roll_no, (f.student_id is not null) as recorded
         from users u
         left join academic_student_profiles p on p.student_id = u.id
         left join regulator_student_facts f on f.student_id = u.id
        where u.role = 'student' and u.erased_at is null
          ${q ? sql`and (lower(u.name) like ${'%' + q.toLowerCase() + '%'} or lower(p.roll_no) = ${q.toLowerCase()})` : sql``}
        order by u.name limit 200`)
-    return rows.rows as { id: string; name: string | null; roll_no: string | null; gender: string | null; religion: string | null; pwbd: boolean | null; nationality: string | null; recorded: boolean }[]
+    return rows.rows as { id: string; name: string | null; roll_no: string | null; recorded: boolean }[]
+  })
+}
+
+/** How many students there are and how many have facts recorded, for the hub. */
+export async function countStudentFacts(actor: Actor): Promise<{ students: number; recorded: number }> {
+  const tenant = requireAdmin(actor)
+  return withTenant(tenant, async (tx) => {
+    const r = await tx.execute(sql`
+      select count(*)::int as students, count(f.student_id)::int as recorded
+        from users u left join regulator_student_facts f on f.student_id = u.id
+       where u.role = 'student' and u.erased_at is null`)
+    return r.rows[0] as { students: number; recorded: number }
   })
 }
 

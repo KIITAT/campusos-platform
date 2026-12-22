@@ -41,7 +41,7 @@ export const registerSchema = z
      */
     effectiveOn: z.iso.date().optional(),
     /** Staff past a credit limit must say why, 10 to 300 characters (decision 2154). */
-    reason: z.string().max(500).trim().optional(),
+    reason: z.string().trim().max(300).optional(),
   })
   .meta({ id: 'EnrollmentRegister' })
 

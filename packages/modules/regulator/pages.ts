@@ -2,7 +2,7 @@ import type { PluginField, PluginPage } from '@campusos/module-framework'
 import { listStructure } from '@campusos/module-academic/api'
 import { returnPage } from './return-pages'
 import { academicYearOf } from './api/years'
-import { aisheReturn, nirfReturn, udiseReturn, naacReturn, batchBlocked, getSettings, listBatches, listProgrammes, listRecords, listStudentFacts, studentFacts, type Actor } from './api'
+import { aisheReturn, nirfReturn, udiseReturn, naacReturn, batchBlocked, getSettings, listBatches, listProgrammes, listRecords, listStudentFacts, countStudentFacts, studentFacts, type Actor } from './api'
 
 const ADMIN = ['institution_admin', 'super_admin'] as const
 
@@ -41,11 +41,11 @@ export const pages: PluginPage[] = [
     roles: [...ADMIN],
     async load(actor) {
       const s = await getSettings(actor as Actor)
-      const st = await listStudentFacts(actor as Actor)
+      const st = await countStudentFacts(actor as Actor)
       return {
         ...s,
-        recorded: String(st.filter((r) => r.recorded).length),
-        students: String(st.length),
+        recorded: String(st.recorded),
+        students: String(st.students),
         links: [
           { label: 'Student and staff facts', href: '/m/regulator/facts' },
           { label: 'Programmes and sanctioned intake', href: '/m/regulator/programmes' },
@@ -103,8 +103,6 @@ export const pages: PluginPage[] = [
         columns: [
           { key: 'name', label: 'Name' },
           { key: 'roll_no', label: 'Roll no', kind: 'code' },
-          { key: 'gender', label: 'Gender' },
-          { key: 'religion', label: 'Religion' },
           { key: 'state', label: 'Facts', kind: 'status' },
         ],
       },

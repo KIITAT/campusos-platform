@@ -604,7 +604,7 @@ test('a discard and an upload of the same batch at once: one wins, the other ans
 test('set-based reads take more ids than a statement has parameters (NEW-1240)', async () => {
   const w = await world()
   const ids = Array.from({ length: 70_000 }, () => randomUUID())
-  ids.push(w.students[0]!.id)
+  ids.push(w.students[0]!.id as (typeof ids)[number])
   await withTenant(w.id, async (tx) => {
     assert.equal((await ac.apaarIdsWithin(tx, ids)).size, 0)
     assert.equal((await reg.cohortYearsOf(tx, ids)).size, 1)

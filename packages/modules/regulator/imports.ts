@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import type { ImportSpec, PluginActor } from '@campusos/module-framework'
 import { intakes } from './schema'
-import { hasTable } from './api/common'
+import { auditReg, hasTable } from './api/common'
 import { applyResult, closeAnswered, recordProgression, requireAdmin, saveIntake, saveStaffFacts, saveStudentFacts, type Actor } from './api'
 
 /**
@@ -187,11 +187,18 @@ export const imports: ImportSpec[] = [
       const seen = (memo.get('batches') as Set<string> | undefined) ?? new Set<string>()
       seen.add(batchId)
       memo.set('batches', seen)
+      const counts = (memo.get('counts') as { accepted: number; rejected: number } | undefined) ?? { accepted: 0, rejected: 0 }
+      counts[status]++
+      memo.set('counts', counts)
       return 'updated'
     },
     finish: async (actor, memo) => {
       const ids = [...((memo.get('batches') as Set<string> | undefined) ?? [])]
-      await withTenant(tenantOf(actor), (tx) => closeAnswered(tx, actor as unknown as Actor, tenantOf(actor), ids))
+      const counts = memo.get('counts') as { accepted: number; rejected: number } | undefined
+      await withTenant(tenantOf(actor), async (tx) => {
+        if (counts) await auditReg(tx, actor as unknown as Actor, tenantOf(actor), 'nad.result_imported', 'regulator_nad_batches', ids[0]!, 'Imported a NAD status file', counts)
+        await closeAnswered(tx, actor as unknown as Actor, tenantOf(actor), ids)
+      })
     },
   },
 ]

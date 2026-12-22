@@ -3,10 +3,11 @@ import { sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import { csvCell } from '@campusos/module-framework'
 import { apaarIdsWithin, gpaPolicyVersions, todayIST } from '@campusos/module-academic/api'
+import { notify } from '@campusos/module-notices/api'
 import { gradePointAverage, type Attempt } from '@campusos/module-academic/gpa'
 import { nadBatchRows, nadBatches } from '../schema'
 import { cohortYearsOf } from './cohort'
-import { auditReg, hasTable, requireAdmin, type Actor, type Tx } from './common'
+import { anyText, auditReg, hasTable, requireAdmin, type Actor, type Tx } from './common'
 import { RegulatorError, nadStateError } from './errors'
 import {
   MAX_SUBJECTS, MARKSHEET_HEADERS_FIXED, CERTIFICATE_HEADERS,
@@ -29,6 +30,7 @@ type Op = 'O' | 'M' | 'C'
 export type BlockReason =
   | 'marks_recompute_required' | 'programme_missing' | 'registration_no_missing' | 'roll_no_missing' | 'date_of_birth_missing'
   | 'admission_year_missing' | 'too_many_subjects' | 'aadhaar_name_missing' | 'grade_points_missing'
+  | 'duplicate_roll_no' | 'cancellation_retry_later'
 export interface Blocked { studentId: string; name: string | null; reason: BlockReason }
 
 interface Built {
@@ -50,12 +52,12 @@ interface Record_ { subject_key: string; content_sha256: string; last_op: Op; st
 
 const SEP = '\u001f'
 const sha = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex')
-const list = (ids: readonly string[]) => sql.join(ids.map((id) => sql`${id}`), sql`, `)
 const present = (v: string | null | undefined) => v !== null && v !== undefined && v.trim() !== ''
 
 /** The op a record asks for, in the order of decision 2170, or null to send nothing. */
 function opFor(rec: Record_ | undefined, hash: string, cancelled: boolean): Op | null {
-  if (cancelled) return !rec ? null : rec.last_op !== 'C' ? 'C' : null
+  // A cancellation NAD rejected stays queued until it is accepted (decision 2196).
+  if (cancelled) return !rec ? null : rec.last_op !== 'C' || rec.status === 'rejected' ? 'C' : null
   if (!rec) return 'O'
   if (rec.status === 'rejected') return rec.last_op
   return rec.content_sha256 !== hash ? 'M' : null
@@ -68,13 +70,13 @@ async function people(tx: Tx, ids: readonly string[]): Promise<Map<string, Perso
       from users u
       left join academic_student_profiles p on p.student_id = u.id
       left join regulator_student_facts f on f.student_id = u.id
-     where u.id in (${list(ids)})`)
+     where u.id = ${anyText(ids)}`)
   return new Map((r.rows as unknown as Person[]).map((p) => [p.id, p]))
 }
 
 async function records(tx: Tx, kind: 'marksheet' | 'certificate', keys: readonly string[]): Promise<Map<string, Record_>> {
   if (!keys.length) return new Map()
-  const r = await tx.execute(sql`select subject_key, content_sha256, last_op, status from regulator_nad_records where kind = ${kind} and subject_key in (${list(keys)})`)
+  const r = await tx.execute(sql`select subject_key, content_sha256, last_op, status from regulator_nad_records where kind = ${kind} and subject_key = ${anyText(keys)}`)
   return new Map((r.rows as unknown as Record_[]).map((x) => [x.subject_key, x]))
 }
 
@@ -105,26 +107,26 @@ async function marksheetRows(tx: Tx, termId: string, org: { code: string; name: 
     ).rows.map((r) => [(r as { id: string }).id, r as { id: string; code: string; name: string; level: string; exit_of_program_id: string | null; dept: string }]),
   )
   const decls = (
-    await tx.execute(sql`select student_id, program_id, is_primary, declared_on::text as declared_on, ended_on::text as ended_on from academic_student_programs where student_id in (${list(ids)})`)
+    await tx.execute(sql`select student_id, program_id, is_primary, declared_on::text as declared_on, ended_on::text as ended_on from academic_student_programs where student_id = ${anyText(ids)}`)
   ).rows as { student_id: string; program_id: string; is_primary: boolean; declared_on: string; ended_on: string | null }[]
   const regular = (
     await tx.execute(sql`
       select distinct c.student_id, t.id, t.starts_on::text as starts_on
         from academic_course_completions c join academic_terms t on t.id = c.term_id
-       where c.student_id in (${list(ids)}) and c.source = 'internal' and t.kind = 'regular'`)
+       where c.student_id = ${anyText(ids)} and c.source = 'internal' and t.kind = 'regular'`)
   ).rows as { student_id: string; id: string; starts_on: string }[]
   const attempts = (
     await tx.execute(sql`
       select c.student_id, c.course_id, c.credits, c.grade_points::text as grade_points, c.passed, c.term_id, t.starts_on::text as starts_on
         from academic_course_completions c left join academic_terms t on t.id = c.term_id
-       where c.student_id in (${list(ids)})`)
+       where c.student_id = ${anyText(ids)}`)
   ).rows as { student_id: string; course_id: string; credits: number; grade_points: string | null; passed: boolean; term_id: string | null; starts_on: string | null }[]
   const pending = new Set<string>()
   if (await hasTable(tx, 'exam_marks')) {
     const r = await tx.execute(sql`
       select distinct m.student_id from exam_marks m
         join exams e on e.id = m.exam_id join academic_offerings o on o.id = e.offering_id
-       where m.needs_recompute and o.term_id = ${termId}::uuid and m.student_id in (${list(ids)})`)
+       where m.needs_recompute and o.term_id = ${termId}::uuid and m.student_id = ${anyText(ids)}`)
     for (const x of r.rows as { student_id: string }[]) pending.add(x.student_id)
   }
   const recs = await records(tx, 'marksheet', ids.map((s) => `${s}:${termId}`))
@@ -211,7 +213,11 @@ async function marksheetRows(tx: Tx, termId: string, org: { code: string; name: 
     subjects = Math.max(subjects, subj.length)
     rows.push({ subjectKey, studentId, matchKey: `${fixed.RROLL}|${fixed.SEM}`.toUpperCase(), op, hash, cells: [...cells, ...subj.flat()], sortKey: fixed.RROLL })
   }
-  return { term, rows, blocked, skipped, subjects }
+  // A status file names a row by roll number and semester, case ignored: two students sharing that cannot both go.
+  const seen = new Map<string, number>()
+  for (const r of rows) seen.set(r.matchKey, (seen.get(r.matchKey) ?? 0) + 1)
+  for (const r of rows.filter((x) => seen.get(x.matchKey)! > 1)) blocked.push({ studentId: r.studentId, name: persons.get(r.studentId)?.name ?? null, reason: 'duplicate_roll_no' })
+  return { term, rows: rows.filter((x) => seen.get(x.matchKey) === 1), blocked, skipped, subjects }
 }
 
 // --- certificates ------------------------------------------------------------
@@ -226,6 +232,7 @@ async function certificateRows(tx: Tx, org: { code: string; name: string }) {
   ).rows as { id: string; serial: string; student_id: string; student_name: string; program_code: string; program_name: string; cgpa: string | null; conferred: string; docstatus: string; level: string | null }[]
   const ids = [...new Set(certs.map((c) => c.student_id))]
   const [persons, abc, recs] = await Promise.all([people(tx, ids), apaarIdsWithin(tx, ids), records(tx, 'certificate', certs.map((c) => c.id))])
+  const waiting = await backingOff(tx)
   const rows: Built[] = []
   const blocked: Blocked[] = []
   let skipped = 0
@@ -234,10 +241,13 @@ async function certificateRows(tx: Tx, org: { code: string; name: string }) {
     const block = (reason: BlockReason) => blocked.push({ studentId: c.student_id, name: person?.name ?? c.student_name, reason })
     const rec = recs.get(c.id)
     // A cancelled certificate nobody was told of, or one already cancelled at NAD, is nothing to send.
-    if (c.docstatus === 'cancelled' && (!rec || rec.last_op === 'C')) { skipped++; continue }
+    if (c.docstatus === 'cancelled' && (!rec || (rec.last_op === 'C' && rec.status !== 'rejected'))) { skipped++; continue }
+    if (c.docstatus === 'cancelled' && waiting.has(c.id)) { block('cancellation_retry_later'); continue }
     if (!present(person?.registration_no)) { block('registration_no_missing'); continue }
     if (!present(person?.roll_no)) { block('roll_no_missing'); continue }
     if (!person?.dob) { block('date_of_birth_missing'); continue }
+    // A recoded programme must not send a doctorate as UG. A cancellation goes regardless: NAD matches it by number.
+    if (!c.level && c.docstatus !== 'cancelled') { block('programme_missing'); continue }
     const fixed: Record<(typeof CERTIFICATE_HEADERS)[number], string> = {
       ORG_CODE: org.code, ORG_NAME: org.name, ACADEMIC_COURSE_ID: c.program_code, COURSE_NAME: c.program_name,
       SESSION: academicYearLabel(academicYearOf(c.conferred)), REGN_NO: person.registration_no!, RROLL: person.roll_no!, ABC_ACCOUNT_ID: abc.get(c.student_id) ?? '',
@@ -254,6 +264,17 @@ async function certificateRows(tx: Tx, org: { code: string; name: string }) {
     rows.push({ subjectKey: c.id, studentId: c.student_id, matchKey: c.serial.toUpperCase(), op, hash, cells, sortKey: c.serial })
   }
   return { rows, blocked, skipped }
+}
+
+/** Rejected cancellations not yet due again: 1, 2, 4 ... days (at most 30) after the last rejection (decision 2196). */
+async function backingOff(tx: Tx): Promise<Set<string>> {
+  const r = await tx.execute(sql`
+    select rec.subject_key from regulator_nad_records rec
+     where rec.kind = 'certificate' and rec.last_op = 'C' and rec.status = 'rejected'
+       and now() < rec.updated_at + make_interval(days => least(30, power(2, greatest(0, (
+             select count(*) from regulator_nad_batch_rows r join regulator_nad_batches b on b.id = r.batch_id
+              where b.kind = 'certificate' and r.subject_key = rec.subject_key and r.op = 'C' and r.status = 'rejected') - 1)))::int)`)
+  return new Set((r.rows as { subject_key: string }[]).map((x) => x.subject_key))
 }
 
 // --- batches -----------------------------------------------------------------
@@ -279,6 +300,7 @@ export async function buildBatch(actor: Actor, input: unknown): Promise<BatchSum
   const tenant = requireAdmin(actor)
   const data = buildBatchSchema.parse(input)
   if (data.kind === 'marksheet' && !data.termId) throw new RegulatorError(400, 'invalid', 'A marksheet batch is for one term.')
+  if (data.kind === 'certificate' && data.termId) throw new RegulatorError(400, 'invalid', 'A certificate batch is not for a term.')
   return withTenant(tenant, async (tx) => {
     await tx.execute(lockKey(tenant, data.kind))
     if (!data.trial) {
@@ -397,13 +419,30 @@ export async function applyResult(
 ): Promise<string> {
   await tx.execute(lockKey(tenant, r.kind))
   const hit = await tx.execute(sql`
-    select r.batch_id, r.subject_key from regulator_nad_batch_rows r join regulator_nad_batches b on b.id = r.batch_id
+    select r.batch_id, r.subject_key, r.op, r.status from regulator_nad_batch_rows r join regulator_nad_batches b on b.id = r.batch_id
      where b.kind = ${r.kind} and b.status = 'uploaded' and not b.trial and r.match_key = ${r.matchKey}`)
-  const row = hit.rows[0] as { batch_id: string; subject_key: string } | undefined
+  const row = hit.rows[0] as { batch_id: string; subject_key: string; op: Op; status: string | null } | undefined
   if (!row) throw new RegulatorError(404, 'not_found', 'not in the uploaded batch')
   await tx.execute(sql`update regulator_nad_batch_rows set status = ${r.status}, remarks = ${r.remarks} where batch_id = ${row.batch_id}::uuid and subject_key = ${row.subject_key}`)
   await tx.execute(sql`update regulator_nad_records set status = ${r.status}, remarks = ${r.remarks}, updated_at = now() where kind = ${r.kind} and subject_key = ${row.subject_key}`)
+  if (r.status === 'rejected' && row.op === 'C' && row.status !== 'rejected') await alertCancellation(tx, tenant, row.subject_key, r.matchKey)
   return row.batch_id
+}
+
+/** From the third rejection of one cancellation, tell the administrators: the certificate is still live at NAD (decision 2196). */
+async function alertCancellation(tx: Tx, tenant: string, subjectKey: string, serial: string) {
+  const n = (await tx.execute(sql`
+    select count(*)::int as n from regulator_nad_batch_rows r join regulator_nad_batches b on b.id = r.batch_id
+     where b.kind = 'certificate' and r.subject_key = ${subjectKey} and r.op = 'C' and r.status = 'rejected'`)).rows[0] as { n: number }
+  if (n.n < 3 || !(await hasTable(tx, 'notifications'))) return
+  const admins = await tx.execute(sql`select id from users where role in ('institution_admin', 'super_admin') and erased_at is null`)
+  await notify(tx, tenant, {
+    userIds: (admins.rows as { id: string }[]).map((a) => a.id),
+    moduleId: 'regulator',
+    title: 'NAD keeps rejecting a cancellation',
+    body: `The cancellation of certificate ${serial} has been rejected ${n.n} times. The certificate is still live at NAD: check the reason in the status file and raise it with NAD.`,
+    link: '/m/regulator/nad',
+  })
 }
 
 /** Close every batch of this file whose rows all have an answer now. */

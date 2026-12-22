@@ -758,6 +758,7 @@ export async function exitWithAward(actor: Actor, input: unknown) {
 
     const endedOn = data.endedOn ?? todayIST()
     if (endedOn < decl.declaredOn) throw new AcademicError(400, 'invalid', 'the exit cannot be before the programme was declared')
+    if (endedOn > todayIST()) throw new AcademicError(400, 'invalid', 'the exit cannot be dated in the future')
 
     if (await marksPending(tx, decl.studentId)) {
       throw new AcademicError(409, 'marks_recompute_required', 'A revised mark is awaiting re-finalisation.')

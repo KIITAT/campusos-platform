@@ -149,6 +149,12 @@ export async function setProgramExit(actor: Actor, input: unknown) {
         throw new AcademicError(409, 'exit_chain', 'An exit award cannot have exits of its own.')
       }
     }
+    // Re-entry reads the parent from here, so an exit award a student has taken keeps its parent.
+    if (row.exitOfProgramId !== null && row.exitOfProgramId !== data.exitOfProgramId) {
+      const used = await tx.execute(sql`
+        select 1 from academic_student_programs where program_id = ${data.programId}::uuid and status = 'completed' and declared_on = ended_on limit 1`)
+      if (used.rows.length) throw new AcademicError(409, 'exit_in_use', 'Students have taken this exit award, so it stays an exit of the same programme.')
+    }
     const [saved] = await tx
       .update(programs)
       .set({ exitOfProgramId: data.exitOfProgramId, exitAfterTerms: data.exitAfterTerms })

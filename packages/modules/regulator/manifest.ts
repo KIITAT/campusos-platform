@@ -17,7 +17,7 @@ export const manifest: ModuleManifest = {
   version: '0.1.0',
   alwaysEnabled: false,
   dependsOn: ['academic'],
-  softDependsOn: ['examinations', 'ceremonies', 'hr', 'placement', 'attendance', 'finance', 'parents'],
+  softDependsOn: ['examinations', 'ceremonies', 'hr', 'placement', 'attendance', 'finance', 'parents', 'notices'],
   pricing: { model: 'not_priced_yet', priceINR: null },
 
   rolesWithAccess: [...ADMIN, 'student'],
