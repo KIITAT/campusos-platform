@@ -43,3 +43,14 @@ test('a bad year is a 400, and every return route and page is administrators onl
   for (const k of Object.keys(routeRoles).filter((k) => k.includes('/returns/'))) assert.deepEqual([...routeRoles[k]!].sort(), ['institution_admin', 'super_admin'])
   for (const pg of pages.filter((x) => ['/aishe', '/nirf', '/udise', '/naac'].includes(x.path))) assert.ok(!pg.roles?.includes('student' as never))
 })
+
+test('a return page without the state code says so and links to the settings (V-2)', async () => {
+  const c = await college(SLUG)
+  await reg.saveSettings(c.admin, { udiseCode: '07010100101' })
+  for (const path of ['/nirf', '/udise']) {
+    const page = pages.find((p) => p.path === path)!
+    const sections = page.sections(await page.load(c.admin as never, new Request('http://x/')))
+    assert.ok(sections.some((s) => s.kind === 'note' && /state code/.test(s.text)), path)
+    assert.ok(sections.some((s) => s.kind === 'links' && (s.links as { href: string }[]).some((l) => l.href === '/m/regulator')), path)
+  }
+})
