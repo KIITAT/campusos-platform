@@ -371,7 +371,7 @@ export function xlsxRows(buf: Buffer): string[][] {
       let value = ''
       if (type === 's' && v !== undefined) value = shared[Number(v)] ?? ''
       else if (type === 'inlineStr') value = unescapeXml((/<t[^>]*>([\s\S]*?)<\/t>/.exec(c)?.[1] ?? '').replace(/<[^>]+>/g, ''))
-      else if (v !== undefined) value = type ? unescapeXml(v) : plainNumber(v)
+      else if (v !== undefined) value = type && type !== 'n' ? unescapeXml(v) : plainNumber(v)
       row[colIndex(ref)] = value.trim()
     }
     for (let i = 0; i < row.length; i++) row[i] ??= ''
