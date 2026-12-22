@@ -32,6 +32,8 @@ export const posOutlets = pgTable('pos_outlets', {
   pointsExpiryDays: integer('points_expiry_days'),
   pricesIncludeTax: boolean('prices_include_tax').notNull().default(false),
   qrOrdering: boolean('qr_ordering').notNull().default(false),
+  cogsAccountId: uuid('cogs_account_id'),
+  wastageAccountId: uuid('wastage_account_id'),
   kdsWarnMinutes: integer('kds_warn_minutes').notNull().default(10),
   kdsLateMinutes: integer('kds_late_minutes').notNull().default(20),
   active: boolean('active').notNull().default(true),
@@ -78,6 +80,56 @@ export const posTables = pgTable('pos_tables', {
   qrTokenHash: text('qr_token_hash'),
   qrRotatedAt: timestamp('qr_rotated_at', { withTimezone: true }),
 }, () => [tenantPolicy('pos_tables')])
+
+export const posRecipeLines = pgTable('pos_recipe_lines', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  institutionId: uuid('institution_id').notNull(),
+  outletId: uuid('outlet_id').notNull(),
+  targetKind: text('target_kind').notNull(),
+  targetId: uuid('target_id').notNull(),
+  financeItemId: uuid('finance_item_id').notNull(),
+  qtyMilli: bigint('qty_milli', { mode: 'number' }).notNull(),
+  createdBy: text('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, () => [tenantPolicy('pos_recipe_lines')])
+
+export const posBillConsumption = pgTable('pos_bill_consumption', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  institutionId: uuid('institution_id').notNull(),
+  billId: uuid('bill_id').notNull(),
+  orderLineId: uuid('order_line_id').notNull(),
+  financeItemId: uuid('finance_item_id').notNull(),
+  qtyMilli: bigint('qty_milli', { mode: 'number' }).notNull(),
+}, () => [tenantPolicy('pos_bill_consumption')])
+
+export const posWastage = pgTable('pos_wastage', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  institutionId: uuid('institution_id').notNull(),
+  outletId: uuid('outlet_id').notNull(),
+  financeItemId: uuid('finance_item_id').notNull(),
+  qtyMilli: bigint('qty_milli', { mode: 'number' }).notNull(),
+  reason: text('reason').notNull(),
+  businessDate: date('business_date').notNull(),
+  recordedBy: text('recorded_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, () => [tenantPolicy('pos_wastage')])
+
+export const posStockCounts = pgTable('pos_stock_counts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  institutionId: uuid('institution_id').notNull(),
+  outletId: uuid('outlet_id').notNull(),
+  businessDate: date('business_date').notNull(),
+  countedBy: text('counted_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, () => [tenantPolicy('pos_stock_counts')])
+
+export const posStockCountLines = pgTable('pos_stock_count_lines', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  institutionId: uuid('institution_id').notNull(),
+  countId: uuid('count_id').notNull(),
+  financeItemId: uuid('finance_item_id').notNull(),
+  qtyMilli: bigint('qty_milli', { mode: 'number' }).notNull(),
+}, () => [tenantPolicy('pos_stock_count_lines')])
 
 export const posTableOrders = pgTable('pos_table_orders', {
   id: uuid('id').primaryKey().defaultRandom(),

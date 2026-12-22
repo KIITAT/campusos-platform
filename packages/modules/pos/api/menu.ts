@@ -4,6 +4,7 @@ import { ticked } from '@campusos/module-framework'
 import { withTenant } from '@campusos/db'
 import { fail, history, idList, need, needAt, one, outletHint, outletIdOf, rows, run, tenantOf, writeAudit, type Actor, type Tx } from './core'
 import { hasPaise } from './setup'
+import { refuseRecipeForStock } from './inventory'
 import { expandCombo } from './pricing'
 
 const optId = z.preprocess((v) => (v === '' ? undefined : v), z.uuid().optional())
@@ -65,6 +66,7 @@ export async function saveItem(actor: Actor, input: unknown) {
     if (id) {
       const cur = await one(tx, sql`select 1 as x from pos_menu_items where id = ${id} for update`)
       if (!cur) fail('no_such_record')
+      if (d.financeItemId) await refuseRecipeForStock(tx, id)
       await tx.execute(sql`update pos_menu_items set code = ${d.code}, name = ${d.name}, category = ${d.category}, price_paise = ${d.pricePaise}, station_id = ${d.stationId},
         tax_template_id = ${d.taxTemplateId ?? null}, hsn_sac = ${d.hsnSac}, finance_item_id = ${d.financeItemId ?? null}, description = ${d.description ?? null}, diet = ${d.diet ?? null}, active = ${d.active}, position = ${d.position}, rev = rev + 1 where id = ${id}`)
     } else {
@@ -93,6 +95,7 @@ export async function saveVariant(actor: Actor, input: unknown) {
     await must(tx, 'finance_items', d.financeItemId)
     let id = d.id
     if (id && !(await one(tx, sql`select 1 as x from pos_variants where id = ${id} and item_id = ${d.itemId}`))) fail('no_such_record')
+    if (d.financeItemId) await refuseRecipeForStock(tx, d.itemId, id ?? null)
     if (id) await tx.execute(sql`update pos_variants set name = ${d.name}, price_paise = ${d.pricePaise}, finance_item_id = ${d.financeItemId ?? null}, active = ${d.active}, rev = rev + 1 where id = ${id}`)
     else id = (await one<{ id: string }>(tx, sql`insert into pos_variants (institution_id, item_id, name, price_paise, finance_item_id, active) values (${tenant}, ${d.itemId}, ${d.name}, ${d.pricePaise}, ${d.financeItemId ?? null}, ${d.active}) returning id`))!.id
     return revised(tx, actor, outlet.id, 'variant', 'pos_variants', id!)
@@ -249,6 +252,11 @@ export async function copyMenu(actor: Actor, input: unknown) {
         select institution_id, ${to.id}, code, name, price_paise, active from pos_combos where id = ${c.id} returning id`))!.id
       for (const p of components) await tx.execute(sql`insert into pos_combo_components (institution_id, combo_id, item_id, variant_id, qty, share_paise) values (${tenant}, ${id}, ${p.itemId}, ${p.variantId}, ${p.qty}, ${p.sharePaise})`)
       await revised(tx, actor, to.id, 'combo', 'pos_combos', id, { components }, false)
+    }
+    for (const r of await rows<{ id: string; targetId: string }>(tx, sql`select id, target_id as "targetId" from pos_recipe_lines where outlet_id = ${from.id}`)) {
+      const at = ids.get(r.targetId)
+      if (at) await tx.execute(sql`insert into pos_recipe_lines (institution_id, outlet_id, target_kind, target_id, finance_item_id, qty_milli, created_by)
+        select institution_id, ${to.id}, target_kind, ${at}, finance_item_id, qty_milli, ${actor.id} from pos_recipe_lines where id = ${r.id}`)
     }
     await writeAudit(tx, actor, 'pos.menu_copied', 'pos_outlets', to.id, null, { fromOutletId: from.id })
     return { id: to.id, notice: 'Menu copied.' }

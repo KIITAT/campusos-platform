@@ -8,7 +8,8 @@ const TABLES = ['pos_outlets', 'pos_registers', 'pos_staff', 'pos_floors', 'pos_
   'pos_modifier_groups', 'pos_modifiers', 'pos_item_groups', 'pos_combos', 'pos_combo_components', 'pos_menu_history', 'pos_guests', 'pos_loyalty_ledger',
   'pos_orders', 'pos_order_lines', 'pos_kots', 'pos_kot_lines', 'pos_series_counters', 'pos_sessions', 'pos_cash_movements', 'pos_approvals',
   'pos_checkouts', 'pos_bills', 'pos_bill_lines', 'pos_bill_taxes', 'pos_tenders', 'pos_credit_notes', 'pos_credit_lines', 'pos_credit_taxes',
-  'pos_refunds', 'pos_postings', 'pos_prints', 'pos_receipt_emails', 'pos_idempotency_keys', 'pos_table_orders']
+  'pos_refunds', 'pos_postings', 'pos_prints', 'pos_receipt_emails', 'pos_idempotency_keys', 'pos_table_orders',
+  'pos_recipe_lines', 'pos_bill_consumption', 'pos_wastage', 'pos_stock_counts', 'pos_stock_count_lines']
 
 const code = (e: unknown) => {
   for (let x = e as { code?: string; cause?: unknown } | undefined; x; x = x.cause as never) if (x.code && /^\d{5}$/.test(x.code)) return x.code

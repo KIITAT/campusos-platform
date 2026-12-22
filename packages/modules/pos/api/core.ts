@@ -61,6 +61,9 @@ export const MESSAGES = {
   too_many_pending: [409, 'your earlier order is still waiting for the staff'],
   menu_changed: [409, 'the menu changed since the guest ordered; reject and ask them to order again'],
   qr_off: [404, 'this table does not take orders online'],
+  no_warehouse: [409, 'give the outlet a store in POS setup first'],
+  unit_mismatch: [400, "use the item's own unit, or g/Kg or ml/Ltr"],
+  recipe_conflict: [409, 'this item is sold from stock; remove the stock item first, or the recipe'],
   choose_outlet: [409, 'choose an outlet first'],
   prefix_taken: [409, 'another outlet uses that bill prefix'],
   code_taken: [409, 'another outlet uses that code'],
@@ -101,10 +104,10 @@ export type Outlet = {
   taxTemplateId: string | null; walkinPartyId: string | null; warehouseId: string | null; costCenter: string | null
   cashAccountId: string | null; upiAccountId: string | null; cardAccountId: string | null
   approvalThresholdPaise: number; maxDiscountBp: number; billFooter: string | null
-  pricesIncludeTax: boolean; kdsWarnMinutes: number; kdsLateMinutes: number; loyaltyEnabled: boolean; earnPointsPer100Rupees: number; redeemValuePaise: number; minRedeemPoints: number; maxRedeemBp: number; pointsExpiryDays: number | null; qrOrdering: boolean
+  pricesIncludeTax: boolean; kdsWarnMinutes: number; kdsLateMinutes: number; loyaltyEnabled: boolean; earnPointsPer100Rupees: number; redeemValuePaise: number; minRedeemPoints: number; maxRedeemBp: number; pointsExpiryDays: number | null; qrOrdering: boolean; cogsAccountId: string | null; wastageAccountId: string | null
 }
 
-const OUTLET_COLUMNS = sql`qr_ordering as "qrOrdering", prices_include_tax as "pricesIncludeTax", kds_warn_minutes as "kdsWarnMinutes", kds_late_minutes as "kdsLateMinutes", active, id, code, name, address, fssai_no as "fssaiNo", series_prefix as "seriesPrefix", tax_profile as "taxProfile",
+const OUTLET_COLUMNS = sql`cogs_account_id as "cogsAccountId", wastage_account_id as "wastageAccountId", qr_ordering as "qrOrdering", prices_include_tax as "pricesIncludeTax", kds_warn_minutes as "kdsWarnMinutes", kds_late_minutes as "kdsLateMinutes", active, id, code, name, address, fssai_no as "fssaiNo", series_prefix as "seriesPrefix", tax_profile as "taxProfile",
   tax_template_id as "taxTemplateId", walkin_party_id as "walkinPartyId", warehouse_id as "warehouseId", cost_center as "costCenter",
   cash_account_id as "cashAccountId", upi_account_id as "upiAccountId", card_account_id as "cardAccountId",
   approval_threshold_paise::float8 as "approvalThresholdPaise", max_discount_bp as "maxDiscountBp", bill_footer as "billFooter",

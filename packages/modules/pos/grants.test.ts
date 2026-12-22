@@ -9,8 +9,8 @@ const SIU = ['pos_outlets', 'pos_registers', 'pos_floors', 'pos_tables', 'pos_st
   'pos_modifiers', 'pos_combos', 'pos_orders', 'pos_kots', 'pos_series_counters', 'pos_sessions', 'pos_approvals', 'pos_checkouts', 'pos_postings',
   'pos_receipt_emails', 'pos_idempotency_keys']
 const SIUD = ['pos_table_orders', 'pos_order_lines', 'pos_tenders', 'pos_refunds', 'pos_guests', 'pos_staff']
-const SID = ['pos_item_groups', 'pos_combo_components', 'pos_loyalty_ledger']
-const SI = ['pos_menu_history', 'pos_kot_lines', 'pos_cash_movements', 'pos_bills', 'pos_bill_lines', 'pos_bill_taxes', 'pos_credit_notes',
+const SID = ['pos_recipe_lines', 'pos_item_groups', 'pos_combo_components', 'pos_loyalty_ledger']
+const SI = ['pos_bill_consumption', 'pos_wastage', 'pos_stock_counts', 'pos_stock_count_lines', 'pos_menu_history', 'pos_kot_lines', 'pos_cash_movements', 'pos_bills', 'pos_bill_lines', 'pos_bill_taxes', 'pos_credit_notes',
   'pos_credit_lines', 'pos_credit_taxes', 'pos_prints']
 
 const groups: [string[], string[]][] = [[SIU, ['SELECT', 'INSERT', 'UPDATE']], [SIUD, ['SELECT', 'INSERT', 'UPDATE', 'DELETE']], [SID, ['SELECT', 'INSERT', 'DELETE']], [SI, ['SELECT', 'INSERT']]]
