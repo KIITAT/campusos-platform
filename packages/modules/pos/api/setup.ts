@@ -130,7 +130,7 @@ export async function appointStaff(actor: Actor, input: unknown) {
     if (!u) fail('no_such_record')
     if (u!.erased_at || !hasRole(u!.role as never, STAFF)) fail('not_staff')
     if (hasRole(u!.role as never, ADMIN)) fail('admin_appointment')
-    if (await one(tx, sql`select 1 as x from pos_staff where user_id = ${d.userId} and capability = ${d.capability}`)) fail('already_appointed')
+    if (await one(tx, sql`select 1 as x from pos_staff where outlet_id = ${outlet.id} and user_id = ${d.userId} and capability = ${d.capability}`)) fail('already_appointed')
     await tx.execute(sql`insert into pos_staff (institution_id, outlet_id, user_id, capability, appointed_by) values (${tenant}, ${outlet.id}, ${d.userId}, ${d.capability}, ${actor.id})
       on conflict (institution_id, outlet_id, user_id) do update set capability = excluded.capability, appointed_by = excluded.appointed_by, appointed_at = now()`)
     await writeAudit(tx, actor, 'pos.staff_appointed', 'pos_staff', d.userId, null, { capability: d.capability })

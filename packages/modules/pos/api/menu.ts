@@ -173,8 +173,8 @@ export async function getMenu(actor: Actor) {
 export async function listGroups(actor: Actor) {
   const tenant = tenantOf(actor)
   return withTenant(tenant, async (tx) => {
-    await need(tx, actor, 'admin')
-    return rows<{ id: string; name: string }>(tx, sql`select id, name from pos_modifier_groups where active order by name`)
+    const { outlet } = await need(tx, actor, 'admin')
+    return rows<{ id: string; name: string }>(tx, sql`select id, name from pos_modifier_groups where outlet_id = ${outlet.id} and active order by name`)
   })
 }
 

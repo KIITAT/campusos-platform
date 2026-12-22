@@ -92,8 +92,9 @@ export const pages: PluginPage[] = [
       const itemId = when(request).get('itemId') ?? ''
       const m = await api.getMenu(actor)
       const flat = m.items.flatMap((i) => i.variants.map((v) => ({ ...v, item: i.name })))
-      const linked = m.items.find((i) => i.id === itemId)?.groups.map((g) => g.id).join(',') ?? ''
-      return { itemId, linked, groupOptions: options((await api.listGroups(actor)).map((g) => ({ id: g.id, label: g.name }))), taxOptions: await taxOptions(actor),
+      const open = m.items.find((i) => i.id === itemId)
+      const linked = open?.groups.map((g) => g.id).join(',') ?? ''
+      return { itemId: open?.id ?? '', linked, groupOptions: options((await api.listGroups(actor)).map((g) => ({ id: g.id, label: g.name }))), taxOptions: await taxOptions(actor),
         financeItemOptions: options((await listItems(actor)).map((i) => ({ id: i.id, label: coded(i) }))), items: m.items, variants: flat, combos: m.combos, groups: m.items.flatMap((i) => i.groups), history: await api.menuHistory(actor, {}),
         itemOptions: options(m.items.map((i) => ({ id: i.id, label: i.name }))), stationOptions: options((await api.getLayout(actor)).stations.map((s) => ({ id: s.id as string, label: s.name as string }))) }
     },
@@ -104,7 +105,8 @@ export const pages: PluginPage[] = [
       form('Save variant', '/variant/save', [select('itemId', 'Item', 'itemOptions'), field('name', 'Name'), field('pricePaise', 'Price (paise)', 'number')], ADMIN),
       form('Save modifier group', '/group/save', [field('name', 'Name'), field('minSelect', 'Fewest to choose', 'number', true), field('maxSelect', 'Most to choose', 'number', true)], ADMIN),
       form('Save modifier', '/modifier/save', [select('groupId', 'Group', 'groupOptions'), field('name', 'Name'), field('deltaPaise', 'Extra price (paise)', 'number', true)], ADMIN),
-      form('Link groups to an item', '/item/groups', [{ ...select('itemId', 'Item', 'itemOptions'), value: String(data.itemId) }, { name: 'groupIds', label: 'Modifier groups', kind: 'checkboxes', options: 'groupOptions', optional: true, value: String(data.linked), hint: 'Saving replaces the item’s groups. Open an item in the list to see its groups ticked.' }], ADMIN),
+      // Only for an opened item: saving replaces its groups, so the boxes must start as that item's.
+      !data.itemId ? { kind: 'note', text: 'Open an item in the list to choose its modifier groups.' } : form('Link groups to an item', '/item/groups', [hidden('itemId', String(data.itemId)), { name: 'groupIds', label: 'Modifier groups', kind: 'checkboxes', options: 'groupOptions', optional: true, value: String(data.linked), hint: 'Saving replaces the item’s groups.' }], ADMIN),
       table('Combos', 'combos', [{ key: 'code', label: 'Code' }, { key: 'name', label: 'Combo' }, { key: 'pricePaise', label: 'Price', kind: 'money' }]),
       table('Revision history', 'history', [{ key: 'entity', label: 'Kind' }, { key: 'rev', label: 'Revision' }, { key: 'changedAt', label: 'Changed', kind: 'when' }]),
     ] as PluginSection[],

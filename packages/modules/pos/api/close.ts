@@ -130,9 +130,9 @@ export async function matchTender(actor: Actor, input: unknown) {
 export async function unmatchedTenders(actor: Actor) {
   const tenant = tenantOf(actor)
   return withTenant(tenant, async (tx) => {
-    await need(tx, actor, 'manager')
+    const { outlet } = await need(tx, actor, 'manager')
     return rows<{ id: string; number: string; method: string; amountPaise: number; matchState: string }>(tx,
       sql`select t.id, b.number, t.method, t.amount_paise::float8 as "amountPaise", t.match_state as "matchState" from pos_tenders t join pos_bills b on b.id = t.bill_id
-        where t.match_state in ('unmatched', 'exception') order by t.created_at desc limit 100`)
+        where t.outlet_id = ${outlet.id} and t.match_state in ('unmatched', 'exception') order by t.created_at desc limit 100`)
   })
 }
