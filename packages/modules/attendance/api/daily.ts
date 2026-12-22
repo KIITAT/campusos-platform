@@ -110,7 +110,7 @@ export async function pupilsOf(tx: Tx, sectionId: string, onDate: string): Promi
            and e.entity_id = ${sectionId}::text and (e.detail->>'startedOn')::date <= ${onDate}::date)
        and not exists (
          select 1 from academic_section_members old_member
-           -- The id is turned into text behind "offset 0": under row security, Postgres 18.7 (and the newest 18.6) no
+           -- The id is turned into text behind "offset 0": under row security, Postgres 18.7 no
            -- longer put a cast of another table's column into the index condition, and read every section event (NEW-1650).
            join (select s.id, s.id::text as id_text, s.school_promoted_at from academic_sections s offset 0) src
              on src.id = old_member.section_id and src.school_promoted_at = m.created_at
