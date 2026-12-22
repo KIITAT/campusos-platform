@@ -7,9 +7,10 @@ import { AttendanceError, rulesOf, type Actor } from './operations'
 
 /**
  * A section's register, once a day, kept by its class teacher (P1-13a): the
- * school's roll call beside period attendance. One submission is the whole
- * section -- everyone not ticked absent is present -- and saving again
- * corrects it. Absentees and their guardians are told once.
+ * school's roll call beside period attendance. The old form is one submission
+ * for the whole section -- everyone not ticked absent is present. The grid
+ * (KAN-22) names a state per student: present, absent, late or on leave. Saving
+ * again corrects it. Absentees and their guardians are told once.
  */
 
 const MODULE = 'attendance'
@@ -27,16 +28,38 @@ const mayKeep = (r: Actor['role']) => isAdmin(r) || r === 'faculty' || r === 'ho
 // One array literal, not one parameter per element (as notices/api/operations.ts).
 const literal = (ids: string[]) => `{${ids.join(',')}}`
 
+/** Late counts as present; on leave is a label only: it grants no excuse (only an office excuse does). */
+export const DAY_STATES = ['present', 'absent', 'late', 'leave'] as const
+type State = (typeof DAY_STATES)[number]
+const isPresent = (s: State) => s === 'present' || s === 'late'
+const state = z.enum(['', ...DAY_STATES])
+/** The host leaves a blank cell out of a posted row, so a state not marked yet is spelled `none` in the loaded column and a blank select reads as ''. */
+const loaded = z.enum(['', 'none', ...DAY_STATES]).transform((v) => (v === 'none' ? '' : v))
+
+/** One row of the grid. A blank state is "not marked yet": only allowed where the row was blank when loaded. */
+const gridRow = z
+  .object({
+    studentId: z.string().min(1),
+    status: state.default(''),
+    /** What the grid showed when it was loaded; posted by the browser form, so a save can tell what this tab changed. */
+    wasStatus: loaded.optional(),
+  })
+  .refine((r) => r.status !== '' || r.wasStatus === '', { path: ['status'], message: 'choose a state for this student' })
+
 export const markDaySchema = z
   .object({
     sectionId: z.uuid(),
     onDate: z.iso.date(),
-    /** The students absent; everyone else in the section is present. */
+    /** The students absent; everyone else in the section is present. The old shape, kept as it was. */
     absent: z.preprocess(
       (v) => (v === undefined || v === null || v === '' ? [] : Array.isArray(v) ? v : [v]),
       z.array(z.string().min(1)).max(500),
     ),
+    /** The grid: a state per student named. Students not named are left as they are. */
+    marks: z.array(gridRow).min(1).max(500).optional(),
   })
+  .refine((d) => !d.marks || d.absent.length === 0, { path: ['marks'], message: 'send marks or absent, not both' })
+  .refine((d) => !d.marks || new Set(d.marks.map((m) => m.studentId)).size === d.marks.length, { path: ['marks'], message: 'a student is listed twice' })
   .meta({ id: 'AttendanceMarkDay' })
 
 const sheetQuery = z.object({ sectionId: z.uuid().nullable().optional(), onDate: z.iso.date().nullable().optional() })
@@ -44,7 +67,10 @@ const sheetQuery = z.object({ sectionId: z.uuid().nullable().optional(), onDate:
 interface Section { id: string; class_teacher_id: string | null; name: string }
 interface Pupil { id: string; name: string; roll_no: string | null }
 /** A mark saved in this register for a pupil who is no longer on its roster that day. */
-interface Kept { value: string; label: string; present: boolean }
+interface Kept { value: string; label: string; present: boolean; status: State }
+
+/** A stored mark's state: its status, or for a mark that predates it, its present flag. */
+const stateOf = (r: { present: boolean; status: string | null }): State => (r.status as State | null) ?? (r.present ? 'present' : 'absent')
 
 /** `lock` holds the section row against a promotion for the save that follows; a read needs none. */
 async function sectionFor(tx: Tx, actor: Actor, sectionId: string, lock = false): Promise<Section> {
@@ -93,7 +119,7 @@ export async function pupilsOf(tx: Tx, sectionId: string, onDate: string): Promi
      order by p.roll_no nulls last, name, u.id`)).rows as unknown as Pupil[]
 }
 
-/** Mark a section's day: everyone not listed absent is present (D10 to D12). */
+/** Mark a section's day: from the old list, everyone not listed absent is present (D10 to D12); from the grid, the students it names. */
 export async function markDay(actor: Actor, input: unknown) {
   const tenant = tenantOf(actor)
   if (!mayKeep(actor.role)) throw new AttendanceError(403, 'forbidden', 'not permitted')
@@ -110,22 +136,40 @@ export async function markDay(actor: Actor, input: unknown) {
     const pupils = await pupilsOf(tx, d.sectionId, d.onDate)
     if (pupils.length === 0) throw new AttendanceError(409, 'empty_section', 'the section has no students')
     const ids = new Set(pupils.map((p) => p.id))
-    if ([...absent].some((id) => !ids.has(id))) throw new AttendanceError(400, 'not_in_section', 'one of those students is not in this section')
+    if ([...absent, ...(d.marks ?? []).map((m) => m.studentId)].some((id) => !ids.has(id))) throw new AttendanceError(400, 'not_in_section', 'one of those students is not in this section')
     const before = new Map(
       ((await tx.execute(sql`
-        select student_id, present from attendance_daily_marks
-         where section_id = ${d.sectionId} and on_date = ${d.onDate}::date`)).rows as { student_id: string; present: boolean }[]).map((r) => [r.student_id, r.present]),
+        select student_id, present, status from attendance_daily_marks
+         where section_id = ${d.sectionId} and on_date = ${d.onDate}::date`)).rows as { student_id: string; present: boolean; status: string | null }[]).map((r) => [r.student_id, stateOf(r)]),
     )
-    const corrected = pupils.filter((p) => before.has(p.id) && before.get(p.id) !== !absent.has(p.id)).length
-    await tx.execute(sql`
-      insert into attendance_daily_marks (institution_id, section_id, on_date, student_id, present, marked_by)
-      select ${tenant}::uuid, ${d.sectionId}::uuid, ${d.onDate}::date, x.id, not (x.id = any(${literal([...absent])}::text[])), ${actor.id}
-        from unnest(${literal(pupils.map((p) => p.id))}::text[]) as x(id)
-      on conflict (section_id, on_date, student_id) do update
-         set present = excluded.present, marked_by = excluded.marked_by, marked_at = now()
-       where attendance_daily_marks.present is distinct from excluded.present`)
+    // The state each written student ends in. The old list says only absent or not: a late or on-leave mark that still fits it stays.
+    const target = new Map<string, State>()
+    if (d.marks) {
+      for (const m of d.marks) {
+        if (m.status === '' || m.status === m.wasStatus) continue // left as loaded, so a stale tab cannot undo another's mark
+        if (m.wasStatus !== undefined && (before.get(m.studentId) ?? '') !== m.wasStatus) {
+          throw new AttendanceError(409, 'stale_register', 'a mark on this register changed since you opened it: reload the register and mark it again')
+        }
+        target.set(m.studentId, m.status)
+      }
+    } else {
+      for (const p of pupils) {
+        const was = before.get(p.id)
+        target.set(p.id, absent.has(p.id) ? (was === 'leave' ? 'leave' : 'absent') : was === 'late' ? 'late' : 'present')
+      }
+    }
+    const corrected = [...target].filter(([id, st]) => before.has(id) && before.get(id) !== st).length
+    if (target.size) {
+      await tx.execute(sql`
+        insert into attendance_daily_marks (institution_id, section_id, on_date, student_id, present, status, marked_by)
+        select ${tenant}::uuid, ${d.sectionId}::uuid, ${d.onDate}::date, x.id, x.status in ('present', 'late'), x.status, ${actor.id}
+          from unnest(${literal([...target.keys()])}::text[], ${literal([...target.values()])}::text[]) as x(id, status)
+        on conflict (section_id, on_date, student_id) do update
+           set present = excluded.present, status = excluded.status, marked_by = excluded.marked_by, marked_at = now()
+         where coalesce(attendance_daily_marks.status, case when attendance_daily_marks.present then 'present' else 'absent' end) is distinct from excluded.status`)
+    }
 
-    const newlyAbsent = pupils.filter((p) => absent.has(p.id) && before.get(p.id) !== false)
+    const newlyAbsent = pupils.filter((p) => target.get(p.id) === 'absent' && before.get(p.id) !== 'absent')
     if (newlyAbsent.length) {
       const excused = new Set(
         ((await tx.execute(sql`
@@ -148,6 +192,9 @@ export async function markDay(actor: Actor, input: unknown) {
         })
       }
     }
+    const final = (id: string): State | '' => target.get(id) ?? before.get(id) ?? ''
+    const inState = (s: State) => pupils.filter((p) => final(p.id) === s).map((p) => p.id)
+    const tally = { absent: inState('absent'), late: inState('late'), leave: inState('leave') }
     await audit(tx, {
       institutionId: tenant,
       actorId: actor.id,
@@ -156,11 +203,18 @@ export async function markDay(actor: Actor, input: unknown) {
       action: 'attendance.daily_marked',
       entity: 'attendance_daily_marks',
       entityId: `${d.sectionId}:${d.onDate}`,
-      reason: `${absent.size} absent of ${pupils.length}; ${corrected} corrected`,
-      detail: { sectionId: d.sectionId, onDate: d.onDate, absent: [...absent], corrected },
+      reason: `${tally.absent.length} absent of ${pupils.length}; ${corrected} corrected`,
+      detail: { sectionId: d.sectionId, onDate: d.onDate, absent: tally.absent, late: tally.late, leave: tally.leave, corrected },
     })
-    const present = pupils.length - absent.size
-    return { sectionId: d.sectionId, onDate: d.onDate, present, absent: absent.size, corrected, notice: `Saved: ${present} present, ${absent.size} absent.` }
+    const n = { present: pupils.filter((p) => { const f = final(p.id); return f !== '' && isPresent(f) }).length, absent: tally.absent.length, late: tally.late.length, leave: tally.leave.length, unmarked: pupils.filter((p) => !final(p.id)).length }
+    const extra = [n.late && `${n.late} of them late`, n.leave && `${n.leave} on leave`, n.unmarked && `${n.unmarked} not marked`].filter(Boolean)
+    return {
+      sectionId: d.sectionId,
+      onDate: d.onDate,
+      ...n,
+      corrected,
+      notice: `Saved: ${n.present} present, ${n.absent} absent${extra.length ? `, ${extra.join(', ')}` : ''}.`,
+    }
   })
 }
 
@@ -179,10 +233,10 @@ export async function dailySheet(actor: Actor, sectionId?: string | null, onDate
     if (q.sectionId && !sections.some((s) => s.value === q.sectionId)) await sectionFor(tx, actor, q.sectionId)
     const id = q.sectionId ?? sections[0]?.value ?? null
     const day = q.onDate ?? now
-    if (!id) return { sections, sectionId: null, onDate: day, today: now, students: [], kept: [] as Kept[], absent: [] as string[], marked: false }
+    if (!id) return { sections, sectionId: null, onDate: day, today: now, students: [], kept: [] as Kept[], absent: [] as string[], statuses: {} as Record<string, State | ''>, marked: false }
     const pupils = await pupilsOf(tx, id, day)
     const marks = (await tx.execute(sql`
-      select student_id, present from attendance_daily_marks where section_id = ${id} and on_date = ${day}::date`)).rows as { student_id: string; present: boolean }[]
+      select student_id, present, status from attendance_daily_marks where section_id = ${id} and on_date = ${day}::date`)).rows as { student_id: string; present: boolean; status: string | null }[]
     // A mark kept across a late promotion belongs to this register but not to its roster: show it, read only.
     const onRoster = new Set(pupils.map((p) => p.id))
     const orphans = marks.filter((m) => !onRoster.has(m.student_id))
@@ -190,7 +244,7 @@ export async function dailySheet(actor: Actor, sectionId?: string | null, onDate
       ? ((await tx.execute(sql`select id, coalesce(name, email) as name from users where id = any(${literal(orphans.map((m) => m.student_id))}::text[])`)).rows as { id: string; name: string }[])
       : []
     const kept: Kept[] = orphans
-      .map((m) => ({ value: m.student_id, label: names.find((n) => n.id === m.student_id)?.name ?? m.student_id, present: m.present }))
+      .map((m) => ({ value: m.student_id, label: names.find((n) => n.id === m.student_id)?.name ?? m.student_id, present: m.present, status: stateOf(m) }))
       .sort((a, b) => a.label.localeCompare(b.label) || a.value.localeCompare(b.value))
     return {
       sections,
@@ -200,6 +254,8 @@ export async function dailySheet(actor: Actor, sectionId?: string | null, onDate
       students: pupils.map((p) => ({ value: p.id, label: p.roll_no ? `${p.name} (${p.roll_no})` : p.name })),
       kept,
       absent: marks.filter((m) => !m.present && onRoster.has(m.student_id)).map((m) => m.student_id),
+      /** Each student's state on the day; blank is not marked yet. */
+      statuses: Object.fromEntries(pupils.map((p) => [p.id, marks.find((m) => m.student_id === p.id) ? stateOf(marks.find((m) => m.student_id === p.id)!) : ''])) as Record<string, State | ''>,
       marked: marks.length > 0,
     }
   })

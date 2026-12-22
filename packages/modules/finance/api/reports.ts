@@ -3,7 +3,7 @@ import { withTenant } from '@campusos/db'
 import { cursorColumn, finishPage, keyset, orderKeys, readPage, type KeyColumn, type PageRequest } from '@campusos/module-framework'
 import { accounts, costCenters, funds } from '../schema'
 import { normalSide, cashFlowOf } from './chart'
-import { FinanceError, requireRead, type Actor, type Tx } from './core'
+import { FinanceError, requireRead, uuidOf, type Actor, type Tx } from './core'
 import { addMonths, daysBetween } from './numbers'
 import { treeOrder } from './operations'
 import { fiscalBounds, localToday, settingsWithin } from './years'
@@ -127,6 +127,7 @@ async function fyOf(tx: Tx, institutionId: string, on: string) {
 /** The trial balance for a period: opening, the period's debits and credits, and closing, account by account and group by group. */
 export async function trialBalanceReport(actor: Actor, input: { from?: string; to?: string; fundId?: string; costCenter?: string } = {}) {
   const tenant = requireRead(actor)
+  if (input.fundId) uuidOf(input.fundId, 'fundId')
   return withTenant(tenant, async (tx) => {
     const to = input.to ?? (await localToday(tx, tenant))
     const from = input.from ?? (await fyOf(tx, tenant, to)).startsOn
@@ -330,10 +331,11 @@ export const glPage = (req: Request, prefix: string) => readPage(req, prefix, { 
  */
 export async function generalLedger(
   actor: Actor,
-  input: { accountId: string; from?: string; to?: string; partyId?: string; costCenter?: string },
+  input: { accountId: string; from?: string; to?: string; partyId?: string; costCenter?: string; fundId?: string },
   page?: PageRequest,
 ) {
   const tenant = requireRead(actor)
+  for (const key of ['partyId', 'fundId'] as const) if (input[key]) uuidOf(input[key], key)
   return withTenant(tenant, async (tx) => {
     const [account] = await tx.select().from(accounts).where(eq(accounts.id, input.accountId))
     if (!account) throw new FinanceError(404, 'no_such_account', 'no such account')
@@ -348,7 +350,7 @@ export async function generalLedger(
       if (ids.length === 0) ids = [account.id]
     }
     const idList = sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)
-    const extra = sql`${input.partyId ? sql`and l.party_id = ${input.partyId}::uuid` : sql``} ${input.costCenter ? sql`and l.cost_center = ${input.costCenter}` : sql``}`
+    const extra = sql`${input.partyId ? sql`and l.party_id = ${input.partyId}::uuid` : sql``} ${input.costCenter ? sql`and l.cost_center = ${input.costCenter}` : sql``} ${input.fundId ? sql`and l.fund_id = ${input.fundId}::uuid` : sql``}`
     const inPeriod = sql`l.account_id in (${idList}) and e.posting_date between ${from}::date and ${to}::date ${extra}`
     const [open] = (
       await tx.execute(sql`

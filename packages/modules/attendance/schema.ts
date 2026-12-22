@@ -250,10 +250,13 @@ export const dailyMarks = pgTable(
     onDate: date('on_date').notNull(),
     studentId: text('student_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     present: boolean().notNull(),
+    /** present | absent | late | leave; null on a mark that predates it, read by `present`. Late counts as present; leave is an absence, excused only by an office excuse. */
+    status: text(),
     markedBy: text('marked_by').references(() => users.id, { onDelete: 'set null' }),
     markedAt: timestamp('marked_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    check('attendance_daily_marks_status', sql`status is null or (status in ('present', 'late') and present) or (status in ('absent', 'leave') and not present)`),
     primaryKey({ name: 'attendance_daily_marks_pk', columns: [t.sectionId, t.onDate, t.studentId] }),
     index('attendance_daily_marks_student').on(t.studentId, t.onDate),
     tenantPolicy('attendance_daily_marks'),

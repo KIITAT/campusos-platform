@@ -1,8 +1,8 @@
 import { formatPaise } from '@campusos/money'
-import { balanceSheet, cashMovements, dayBook, dayBookPage, generalLedger, glPage, incomeAndExpenditure, trialBalanceReport } from '../api'
+import { balanceSheet, cashMovements, dayBook, dayBookPage, generalLedger, fiscalYearsAround, glPage, incomeAndExpenditure, trialBalanceReport } from '../api'
 import { OFFICE, as } from './kit'
 import { extraReportLinks } from './extra-reports'
-import { ROOT, costFilter, csv, filters, fundFilter, ledgerColumn, money, partyChoices, pick, reportContext, reportLinks, reportTable, screen, treeColumns, values, withLedger } from './report-kit'
+import { ROOT, balanceNote, costFilter, csv, filters, fundFilter, ledgerColumn, money, partyChoices, pick, presetLinks, reportContext, reportLinks, reportTable, screen, sliceNote, treeColumns, values, withLedger } from './report-kit'
 
 export const reportPages = [
   screen({ path: '/reports', title: 'Financial reports', menu: 'Reports', roles: OFFICE, async load() { return {} }, sections: () => [{ kind: 'shortcuts', title: 'Statements and ledgers', items: reportLinks }, { kind: 'shortcuts', title: 'Parties, tax, stock and assets', items: extraReportLinks }] }),
@@ -11,10 +11,12 @@ export const reportPages = [
     async load(actor, request) {
       const data = await reportContext(actor, request)
       const report = await trialBalanceReport(as(actor), { from: data.from, to: data.to, fundId: data.query.fundId, costCenter: data.query.costCenter })
-      return { ...data, ...report, rows: withLedger(report.rows), totalsRow: { name: 'Period totals', debitPaise: report.totals.debitPaise, creditPaise: report.totals.creditPaise } }
+      return { ...data, ...report, years: await fiscalYearsAround(as(actor), data.today), rows: withLedger(report.rows), totalsRow: { name: 'Period totals', debitPaise: report.totals.debitPaise, creditPaise: report.totals.creditPaise } }
     },
     sections: data => [
       filters('/reports/trial-balance', data, [fundFilter(data), costFilter(data)]),
+      presetLinks('/reports/trial-balance', data),
+      data.query.fundId || data.query.costCenter ? sliceNote() : balanceNote(data.totals),
       { kind: 'figures', figures: [
         { label: 'Opening debits', value: formatPaise(data.totals.openingDebitPaise ?? 0) }, { label: 'Opening credits', value: formatPaise(data.totals.openingCreditPaise ?? 0) },
         { label: 'Closing debits', value: formatPaise(data.totals.closingDebitPaise ?? 0) }, { label: 'Closing credits', value: formatPaise(data.totals.closingCreditPaise ?? 0) },
@@ -81,11 +83,11 @@ export const reportPages = [
     path: '/reports/general-ledger', title: 'General ledger', roles: OFFICE,
     async load(actor, request) {
       const data = await reportContext(actor, request)
-      const [parties, report] = await Promise.all([partyChoices(actor), data.query.accountId ? generalLedger(as(actor), { accountId: data.query.accountId, from: data.from, to: data.to, partyId: data.query.partyId, costCenter: data.query.costCenter }, glPage(request, 'lines')) : null])
+      const [parties, report] = await Promise.all([partyChoices(actor), data.query.accountId ? generalLedger(as(actor), { accountId: data.query.accountId, from: data.from, to: data.to, partyId: data.query.partyId, costCenter: data.query.costCenter, fundId: data.query.fundId }, glPage(request, 'lines')) : null])
       return { ...data, partyOptions: parties, report, lines: report?.lines ?? [], linesPage: { total: report?.total ?? 0, next: report?.next ?? null } }
     },
     sections: data => [
-      filters('/reports/general-ledger', data, [pick('accountId', 'Account', 'accountOptions', data.query.accountId, false), pick('partyId', 'Party', 'partyOptions', data.query.partyId), costFilter(data)]),
+      filters('/reports/general-ledger', data, [pick('accountId', 'Account', 'accountOptions', data.query.accountId, false), pick('partyId', 'Party', 'partyOptions', data.query.partyId), fundFilter(data), costFilter(data)]),
       ...(data.report ? [
         { kind: 'figures' as const, figures: [{ label: 'Opening', value: formatPaise(data.report.openingPaise) }, { label: 'Closing', value: formatPaise(data.report.closingPaise) }, { label: 'Lines', value: String(data.report.total) }] },
         reportTable(`${data.report.account.code} · ${data.report.account.name}`, 'lines', [

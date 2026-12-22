@@ -5,9 +5,9 @@ import { pages } from './pages'
 import { archiveAccountSchema } from './api/schemas'
 
 const data = { office: true, admin: true, query: {}, from: '2026-10-01', to: '2026-10-05', on: '2026-10-05',
-  accounts: [], years: [], settings: {}, rows: [], income: [], expense: [], assets: [], liabilities: [], funds: [],
+  accounts: [], years: [], settings: { fiscalYearStartMonth: 4 }, today: '2026-10-05', rows: [], income: [], expense: [], assets: [], liabilities: [], funds: [],
   operating: { heads: [], netPaise: 0 }, investing: { heads: [], netPaise: 0 }, financing: { heads: [], netPaise: 0 },
-  totals: {}, report: null, counts: {}, months: [], compare: false,
+  totals: { debitPaise: 0, creditPaise: 0, closingDebitPaise: 0, closingCreditPaise: 0 }, report: null, counts: {}, months: [], compare: false,
 }
 const screen = (path: string) => {
   const page = pages.find(candidate => candidate.path === path)
