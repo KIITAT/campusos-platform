@@ -148,7 +148,7 @@ test('postingDay moves the journal and the number, not the printed day', async (
   await closePeriod(c.admin as never, { year: 2026, month: 3, override: true, overrideReason: 'closed for the gateway test' })
   await assert.rejects(gateway(c, { receivedAt: received }), code('period_closed'))
   const p = await gateway(c, { receivedAt: received, postingDay: '2026-04-02' })
-  assert.match(p.receiptNo, /\/26-27\//)
+  assert.match(p.receiptNo, /\/2627\//)
   assert.equal(p.receivedAt.toISOString(), received.toISOString())
   const [e] = (await withTenant(c.id, (tx) => tx.execute(sql`select posting_date::text as day from finance_journal_entries where source_ref = ${'payment:' + p.id}`))).rows
   assert.equal((e as { day: string }).day, '2026-04-02')
@@ -187,12 +187,12 @@ test('the Void form leaves a gateway receipt out, and the statement page warns',
   const c = await campus()
   const fb = await import('@campusos/module-finance/api')
   await fb.createBankAccount(c.admin as never, { accountId: await withTenant(c.id, (tx) => fb.accountFor(tx, c.id, 'bank')), bankName: 'SBI', accountNumber: '123456789' } as never)
-  const page = pages.find((p) => p.path === '/')!
+  const page = pages.find((p) => p.path === '/student')!
   const warned = async () => Boolean((await statementView(c.clerk) as { gateway?: boolean }).gateway)
   assert.equal(await warned(), false)
   const p = await gateway(c)
   assert.equal(await warned(), true)
-  const data = (await page.load!(c.admin as never, new Request(`https://x/m/fees?studentId=${c.studentId}&termId=${c.termId}`))) as Record<string, any>
+  const data = (await page.load!(c.admin as never, new Request(`https://x/m/fees/student?studentId=${c.studentId}&termId=${c.termId}`))) as Record<string, any>
   assert.deepEqual(data.voidable, [])
   assert.equal(data.receipts[0].value, p.id)
 })

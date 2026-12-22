@@ -56,6 +56,7 @@ export async function voidPayment(actor: Actor, input: unknown) {
 
   return withTenant(tenant, async (tx) => {
     const p = await livePayment(tx, data.paymentId)
+    if (p.clearingAccountId) throw new FeeError(409, 'gateway_receipt', "This money is real. Refund it at the gateway, then record the refund.")
     if ((await checkOtherPerson(tx, actor, tenant, { creatorId: p.recordedBy, act: 'refund', moduleId: MODULE, entity: 'fee_payments', entityId: p.id })) === 'refused') {
       throw new FeeError(403, 'separation_of_duties', 'you recorded this payment, so someone else must void it')
     }

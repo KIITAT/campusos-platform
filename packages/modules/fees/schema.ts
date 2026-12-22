@@ -20,6 +20,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { idempotencyKeysTable, institutions, tenantPolicy, users } from '@campusos/db'
 import { programs, terms } from '@campusos/module-academic/schema'
+import { accounts as financeAccounts } from '@campusos/module-finance/schema'
 
 /**
  * Fees and finance.
@@ -229,6 +230,8 @@ export const feePayments = pgTable(
     drawerAccount: text('drawer_account'),
     /** The fee heads at recording, as printed on the receipt (ACC-30). */
     breakup: jsonb().$type<{ heads: { label: string; chargedPaise: number; waivedPaise: number }[] }>(),
+    /** Where a gateway's money sits until it is settled (fees 0018); null: cash or the bank. */
+    clearingAccountId: uuid('clearing_account_id').references(() => financeAccounts.id, { onDelete: 'no action' }),
   },
   (t) => [
     uniqueIndex('fee_payments_receipt').on(t.institutionId, t.receiptNo),
@@ -246,6 +249,10 @@ export const feePayments = pgTable(
     index('fee_payments_student').on(t.studentId),
     index('fee_payments_term').on(t.termId),
     check('fee_payments_amount', sql`amount_paise > 0`),
+    check('fee_payments_clearing', sql`clearing_account_id IS NULL OR (method NOT IN ('cash', 'cheque') AND btrim(coalesce(reference, '')) <> '')`),
+    uniqueIndex('fee_payments_clearing_reference')
+      .on(t.institutionId, t.clearingAccountId, t.reference)
+      .where(sql`clearing_account_id IS NOT NULL AND status = 'live'`),
     check('fee_payments_status', sql`status IN ('live', 'voided', 'bounced')`),
     check(
       'fee_payments_void_shape',
