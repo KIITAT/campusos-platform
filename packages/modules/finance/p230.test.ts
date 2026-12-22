@@ -1,7 +1,7 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { authDb, institutions, users, withTenant } from '@campusos/db'
 import type { Role } from '@campusos/module-framework'
 import {
@@ -10,6 +10,12 @@ import {
   addCurrency,
   applyAdvances,
   bankAmount,
+  createBankAccount,
+  importStatement,
+  parseCamt053,
+  parseMt940,
+  parseStatement,
+  saveReceipt,
   createAssetCategory,
   createItem,
   createParty,
@@ -30,7 +36,7 @@ import {
 } from './api'
 import { pages } from './pages'
 import { specs } from './routes'
-import { invoices, partyLedger, receipts, receiptLines, assetCategories } from './schema'
+import { invoices, partyLedger, receipts, receiptLines, assetCategories, bankStatements } from './schema'
 import { object, type Data } from './screens/screen-kit'
 
 /** P2-30 cut 0: a decimal comma is refused (NEW-1569), and "today" is the institution's (NEW-1561). */
@@ -143,3 +149,122 @@ for (const zone of ['Pacific/Kiritimati', 'Pacific/Pago_Pago']) {
     assert.deepEqual([...new Set(applied.map(row => row.postingDate))], [day])
   })
 }
+
+test('a comma after a leading zero is not digit grouping (NEW-1596)', () => {
+  for (const bad of ['0,500', '0,125', '00,500', '05,000', '-0,500']) assert.equal(parseDecimal(bad, 4), null, bad)
+  assert.equal(parseDecimal('0', 2), 0)
+  assert.equal(parseDecimal('0.5', 2), 50)
+  assert.equal(parseDecimal('500', 2), 50000)
+  assert.equal(bankAmount('0,500'), null)
+  assert.equal(bankAmount('0,50'), 50)
+})
+
+test('bank amounts: what is read, what is refused (NEW-1598)', () => {
+  const read: [string, number][] = [
+    ['1,23,456.78', 12345678], ['+1,180.00', 118000], ['+500', 50000], ['1,180.00-', -118000], ['12,50-', -1250],
+    ['-1,180.00', -118000], ['1,180.00 Dr', -118000], ['1,180.00Cr.', 118000], ['(500.00)', -50000], ['₹ 2,500.00', 250000],
+    ['INR 1,00,000', 10000000], ['$1,234.50', 123450], ['€1.234,56', 123456], ['12,50', 1250], ['1.234,56', 123456],
+  ]
+  for (const [raw, paise] of read) assert.equal(bankAmount(raw), paise, raw)
+  for (const bad of ['+12,50', '+1.234,56', '12,34,56', '1,2345', '--5', '+-5', 'abc']) assert.equal(bankAmount(bad), null, bad)
+})
+
+const HEAD = 'Txn Date,Narration,Withdrawal Amt,Deposit Amt,Closing Balance'
+
+test('an unreadable row is named with its reason and never dropped silently (NEW-1598)', () => {
+  const csv = [
+    'Statement of account', '', HEAD,
+    '01/10/2026,Good,,"1,180.00","1,180.00"',
+    '02/10/2026,Plus comma,,"+12,50",',
+    '',
+    '03/10/2026,Bad debit,"12,34,56",5.00,',
+    '04/10/2026,Blank cells,₹ -,"200.00",nonsense',
+    '05/10/2026,Opening balance,-,,"1,380.00"',
+    '06/10/2026,Nil debit,NIL,10.00,',
+  ].join('\n')
+  const p = parseStatement(Buffer.from(csv), 'oct.csv')
+  assert.deepEqual(p.lines.map((l) => [l.description, l.depositPaise, l.balancePaise]), [['Good', 118000, 118000], ['Blank cells', 20000, null], ['Nil debit', 1000, null]])
+  assert.deepEqual(p.skipped, [
+    { row: 5, error: 'deposit "+12,50" is not an amount' },
+    { row: 7, error: 'withdrawal "12,34,56" is not an amount' },
+  ])
+  assert.throws(() => parseStatement(Buffer.from(HEAD + '\n01/10/2026,Bad,,abc,'), 'bad.csv'), /row 2: deposit "abc" is not an amount/)
+  const signed = parseStatement(Buffer.from('Date;Description;Amount\n01.12.2026;Gutschrift;+12,50\n02.12.2026;Lastschrift;12,50-'), 'de.csv')
+  assert.deepEqual(signed.lines.map((l) => [l.withdrawalPaise, l.depositPaise]), [[1250, 0]])
+  assert.deepEqual(signed.skipped, [{ row: 2, error: 'amount "+12,50" is not an amount' }])
+})
+
+test('a number cell of a spreadsheet keeps its value and its row number', () => {
+  const sheet = '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Date</t></is></c><c r="B1" t="inlineStr"><is><t>Description</t></is></c><c r="C1" t="inlineStr"><is><t>Amount</t></is></c></row>'
+    + '<row r="4"><c r="A4"><v>46296</v></c><c r="B4" t="inlineStr"><is><t>Float</t></is></c><c r="C4"><v>1180.5000000000002</v></c></row>'
+    + '<row r="9"><c r="A9"><v>46297</v></c><c r="B9" t="inlineStr"><is><t>Odd</t></is></c><c r="C9"><v>1.005</v></c></row></sheetData></worksheet>'
+  const p = parseStatement(zip('xl/worksheets/sheet1.xml', sheet), 'a.xlsx')
+  assert.deepEqual(p.lines.map((l) => l.depositPaise), [118050])
+  assert.deepEqual(p.skipped, [{ row: 9, error: 'amount "1.005" is not an amount' }])
+})
+
+/** One stored file in a zip: all that the workbook reader needs. */
+function zip(name: string, text: string): Buffer {
+  const data = Buffer.from(text), n = Buffer.from(name)
+  const local = Buffer.alloc(30), dir = Buffer.alloc(46), end = Buffer.alloc(22)
+  local.writeUInt32LE(0x04034b50, 0); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(n.length, 26)
+  dir.writeUInt32LE(0x02014b50, 0); dir.writeUInt32LE(data.length, 20); dir.writeUInt32LE(data.length, 24); dir.writeUInt16LE(n.length, 28)
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 10); end.writeUInt32LE(46 + n.length, 12); end.writeUInt32LE(30 + n.length + data.length, 16)
+  return Buffer.concat([local, n, data, dir, n, end])
+}
+
+test('MT940 and camt.053 amounts keep their own decimal mark, and an unreadable one fails by name', () => {
+  const mt = (amount: string) => parseMt940(':20:S\n:60F:C261001INR1000,\n:61:2610011001C' + amount + 'NTRFNONREF\n:62F:C261002INR2180,00\n-')
+  assert.equal(mt('1180,').lines[0]!.depositPaise, 118000)
+  assert.equal(mt('1180,5').openingPaise, 100000)
+  assert.throws(() => mt('1,180,00'), /could not be read: 2610011001C1,180,00/)
+  const camt = (amount: string) => parseCamt053('<Stmt><Ntry><Amt Ccy="INR">' + amount + '</Amt><CdtDbtInd>CRDT</CdtDbtInd><BookgDt><Dt>2026-10-01</Dt></BookgDt></Ntry></Stmt>')
+  assert.equal(camt('180.500').lines[0]!.depositPaise, 18050)
+  assert.throws(() => camt('12,50'), /entry 1: amount "12,50" is not an amount/)
+})
+
+test('the import answer lists the rows left out and takes no closing balance after one', async () => {
+  const b = await books()
+  const ba = (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: '1234567890', ifsc: 'SBIN0001234' })) as { id: string }
+  const csv = HEAD + '\n01/10/2026,Good,,500.00,500.00\n02/10/2026,Bad,,"+12,50",512.50'
+  const imp = (await importStatement(b.staff, { bankAccountId: ba.id, file: { name: 'oct.csv', type: 'text/csv', size: csv.length, base64: Buffer.from(csv).toString('base64') } })) as { lines: number; notice: string; skipped: unknown[] }
+  assert.equal(imp.lines, 1)
+  assert.deepEqual(imp.skipped, [{ row: 3, error: 'deposit "+12,50" is not an amount' }])
+  assert.equal(imp.notice, '1 line(s) imported, 0 matched to the books. NOT imported: 1 row(s). Row 3: deposit "+12,50" is not an amount. Import only the corrected row(s), or delete this statement and import the corrected file.')
+  const closing = await withTenant(b.id, async (tx) => (await tx.select().from(bankStatements).where(eq(bankStatements.bankAccountId, ba.id)))[0]!.closingPaise)
+  assert.equal(closing, null)
+})
+
+test('a typed exchange rate is stored as parsed, and a bad one is a 400 (NEW-1597)', async () => {
+  const b = await books()
+  await addCurrency(b.admin, { code: 'USD', name: 'US dollar', minorUnits: 2 })
+  const party = await createParty(b.staff, { code: 'BOTH', name: 'Both', isCustomer: true, isSupplier: true })
+  const paper = await createItem(b.staff, { code: 'PAPER', name: 'Paper' })
+  const bank = await withTenant(b.id, (tx) => accountFor(tx, b.id, 'bank'))
+  const invoice = (exchangeRate: string) => saveInvoice(b.staff, { kind: 'sales', partyId: party.id, currency: 'USD', exchangeRate, lines: [{ description: 'Hire', rate: '10' }] })
+  const order = (exchangeRate: string) => saveOrder(b.staff, { kind: 'purchase_order', partyId: party.id, currency: 'USD', exchangeRate, lines: [{ itemId: paper.id, qty: '1', rate: '10' }] })
+  const receipt = (exchangeRate: string) => saveReceipt(b.staff, { kind: 'purchase_receipt', partyId: party.id, currency: 'USD', exchangeRate, lines: [{ itemId: paper.id, qty: '1', rate: '10' }] })
+  const payment = (exchangeRate: string) => savePayment(b.staff, { kind: 'receive', partyId: party.id, accountId: bank, currency: 'USD', exchangeRate, amount: '10' })
+  const stored = (table: 'finance_invoices' | 'finance_orders' | 'finance_receipts' | 'finance_payments', id: string) =>
+    withTenant(b.id, async (tx) => ((await tx.execute(sql.raw('select exchange_rate from ' + table + " where id = '" + id + "'"))).rows[0] as { exchange_rate: string }).exchange_rate)
+
+  for (const [table, make] of [['finance_invoices', invoice], ['finance_orders', order], ['finance_receipts', receipt], ['finance_payments', payment]] as const) {
+    for (const [typed, kept] of [['1,083.25', '1083.2500000000'], ['₹83.25', '83.2500000000']] as const) {
+      const made = (await make(typed)) as { id: string }
+      assert.equal(await stored(table, made.id), kept, table + ' ' + typed)
+    }
+    for (const bad of ['83,25', '0', '-1', 'abc', '99999999999']) await assert.rejects(make(bad), refused('bad_rate'), table + ' ' + bad)
+  }
+  const [cash] = await withTenant(b.id, async (tx) => [await accountFor(tx, b.id, 'cash')])
+  const journal = (exchangeRate: string) => saveJournal(b.staff, { memo: 'Dollars in', lines: [{ accountId: bank, debit: '8325', currency: 'USD', amountFc: '100', exchangeRate }, { accountId: cash, credit: '8325' }] })
+  await journal('₹83.25')
+  await assert.rejects(journal('99999999999'), refused('bad_rate'))
+})
+
+test('an asset category residual outside 0 to 100 percent is a 400 (NEW-1597)', async () => {
+  const b = await books()
+  for (const residualPercent of ['-5', '101', '99999999']) {
+    await assert.rejects(createAssetCategory(b.admin, { name: 'Furniture', method: 'slm', lifeYears: '5', residualPercent }), refused('bad_number'), residualPercent)
+  }
+  await createAssetCategory(b.admin, { name: 'Furniture', method: 'slm', lifeYears: '5', residualPercent: '5' })
+})
