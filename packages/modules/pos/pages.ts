@@ -46,14 +46,14 @@ export const pages: PluginPage[] = [
     sections: (data) => {
       const o = data.outlet as Record<string, unknown> | null
       const v = (k: string) => (o?.[k] === null || o?.[k] === undefined ? undefined : String(o[k]))
-      const f = (name: string, label: string, kind?: Parameters<typeof field>[2], optional = false) => ({ ...field(name, label, kind, optional), ...(v(name) ? { value: v(name) } : {}) })
+      const f = (name: string, label: string, kind?: Parameters<typeof field>[2], optional = false) => ({ ...field(name, label, kind, optional), ...(v(name) && v(name) !== 'false' ? { value: v(name) } : {}) })
       return [
         form('Save outlet', '/outlet/save', [
-          ...(o ? [hidden('id', String(o.id))] : []), f('name', 'Outlet name'), f('code', 'Code (2 to 8 capitals or digits)'), f('address', 'Address', 'text', true), f('fsaiNo', 'FSSAI number (14 digits)', 'text', true),
+          ...(o ? [hidden('id', String(o.id))] : []), f('name', 'Outlet name'), f('code', 'Code (2 to 8 capitals or digits)'), f('address', 'Address', 'text', true), { ...field('fsaiNo', 'FSSAI number (14 digits)', 'text', true), ...(v('fssaiNo') ? { value: v('fssaiNo') } : {}) }, { ...select('taxProfile', 'Tax profile', choice(['regular_5_no_itc', 'regular_18_specified'])), ...(v('taxProfile') ? { value: v('taxProfile') } : {}) },
           f('seriesPrefix', 'Bill prefix (1 or 2 characters)'), f('taxTemplateId', 'Finance tax template id'), f('warehouseId', 'Finance warehouse id', 'text', true), f('costCenter', 'Cost centre code', 'text', true),
           f('cashAccountId', 'Cash account id', 'text', true), f('upiAccountId', 'UPI account id', 'text', true), f('cardAccountId', 'Card account id', 'text', true),
           f('approvalThresholdPaise', 'Discount approval threshold (paise)', 'number', true), f('maxDiscountBp', 'Largest discount (basis points)', 'number', true), f('billFooter', 'Bill footer', 'text', true),
-          { name: 'loyaltyEnabled', label: 'Loyalty points on', kind: 'checkbox', optional: true }, f('earnPointsPer100Rupees', 'Points per 100 rupees', 'number', true), f('redeemValuePaise', 'Paise per point', 'number', true),
+          f('loyaltyEnabled', 'Loyalty points on', 'checkbox', true), f('earnPointsPer100Rupees', 'Points per 100 rupees', 'number', true), f('redeemValuePaise', 'Paise per point', 'number', true),
           f('minRedeemPoints', 'Smallest redemption (points)', 'number', true), f('maxRedeemBp', 'Largest redemption (basis points of the bill)', 'number', true), f('pointsExpiryDays', 'Points expire after idle days', 'number', true),
         ], ADMIN),
         table('Registers', 'registers', [{ key: 'code', label: 'Code' }, { key: 'name', label: 'Name' }, { key: 'seriesCode', label: 'Series' }, { key: 'active', label: 'Active', kind: 'bool' }]),
