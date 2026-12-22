@@ -15,8 +15,6 @@ const A = (id: string, role: Actor['role']): Actor => ({ id, role, institutionId
 const ct = () => A(ids.ct, 'faculty')
 const admin = () => A(ids.adm, 'institution_admin')
 const today = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)
-const code = (e: unknown) => (e as { code: string }).code
-const status = (e: unknown) => (e as { status: number }).status
 
 const stored = async () =>
   Object.fromEntries(
