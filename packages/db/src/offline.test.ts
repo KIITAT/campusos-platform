@@ -61,6 +61,7 @@ test('a held row keeps its body until settled, and none after', async (t) => {
   const id = randomUUID()
   await assert.rejects(held(a, randomUUID(), a, null), code('23514'))
   await held(a, id)
+  await assert.rejects(inside(a, sql`update offline_held set outcome = 'not_needed', settled_at = now(), body = null where id = ${id}`), code('23514'))
   await assert.rejects(inside(a, sql`update offline_held set outcome = 'not_needed', settled_at = now(), settled_note = 'not needed now' where id = ${id}`), code('23514'))
   await inside(a, sql`update offline_held set outcome = 'not_needed', settled_at = now(), settled_note = 'not needed now', body = null where id = ${id}`)
 })
