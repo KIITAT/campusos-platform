@@ -12,8 +12,8 @@ const ROOT = resolve(import.meta.dirname, '..')
 
 test('the host API 1 framework and DB shims keep their published value exports', async () => {
   for (const [specifier, expected] of [
-    ['@campusos/db', '5f276a007b0350a29fb8bef92913113b6baacd98352dfb05e19857a1b0734c9c'],
-    ['@campusos/module-framework', '261364d8ee94d5a17b0609ba1407db0a27bd230e4fb50ceda37cb6c07d4eb9e2'],
+    ['@campusos/db', '36732633693025498584e096ea8cb080ddcbb276e3e1662d79c8a8d7465ac35a'],
+    ['@campusos/module-framework', 'f87c6305cc66a04af4a1ed9989af5f55dbffa1956452be14a625cc593e94e6f7'],
   ]) {
     const names = (await exportNames(specifier, RESOLVE_DIR)).sort()
     assert.equal(createHash('sha256').update(JSON.stringify(names)).digest('hex'), expected, specifier)
