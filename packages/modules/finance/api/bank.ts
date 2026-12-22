@@ -175,6 +175,7 @@ export async function importStatement(actor: Actor, input: unknown) {
         throw e
       }
       const skipped = parsed.skipped ?? []
+      const notes = parsed.notes ?? []
       const [st] = await tx
         .insert(bankStatements)
         .values({
@@ -217,11 +218,14 @@ export async function importStatement(actor: Actor, input: unknown) {
         lines: parsed.lines.length,
         matched,
         skipped,
+        notes,
         notice:
           `${parsed.lines.length} line(s) imported, ${matched} matched to the books.` +
           (skipped.length
-            ? ` NOT imported: ${skipped.length} row(s). ${listProblems(skipped)} Import only the corrected row(s), or delete this statement and import the corrected file.`
-            : ''),
+            ? ` NOT imported: ${skipped.length} row(s). ${listProblems(skipped)} Delete this statement and import the corrected file; if any of its lines is already matched or posted, import only the corrected row(s).`
+            : '') +
+          // Three fit beside the rows left out; the answer carries them all.
+          (notes.length ? ` ${notes.slice(0, 3).join(' ')}${notes.length > 3 ? ` And ${notes.length - 3} more note(s).` : ''}` : ''),
         next: `/m/finance/bank-account?id=${bank.id}`,
       }
     }),

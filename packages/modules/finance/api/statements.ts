@@ -29,6 +29,8 @@ export interface RowProblem {
 
 export interface ParsedStatement {
   skipped?: RowProblem[]
+  /** What else was passed over or left empty; the rows themselves were read. */
+  notes?: string[]
   format: 'csv' | 'xlsx' | 'mt940' | 'camt053'
   lines: StatementLine[]
   openingPaise?: number | null
@@ -40,6 +42,11 @@ export interface ParsedStatement {
 }
 
 export class StatementError extends Error {}
+
+/** A cell quoted back, cut so that five rows and the advice fit the notice (NEW-1764). */
+const clip = (s: string) => (s.length > 40 ? `${s.slice(0, 40)}...` : s)
+const unreadableBalance = (s: string) => `A balance could not be read and is left empty: ${clip(s)}.`
+const zeroNote = (n: number) => `${n} entry(ies) of zero amount left out.`
 
 /** The row's number in the file, kept beside the row because blank rows are dropped. */
 const rowNumbers = new WeakMap<string[], number>()
@@ -228,7 +235,7 @@ export function guessMapping(rows: string[][]): { headerAt: number; mapping: Col
  * (totals, notes) are passed over; a dated row whose amount cannot be read is
  * left out whole and named in `skipped`.
  */
-export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped: RowProblem[] = [], csv = false): StatementLine[] {
+export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped: RowProblem[] = [], csv = false, notes: string[] = []): StatementLine[] {
   const norm = (s: string) => s.trim().toLowerCase()
   const headerAt = rows.findIndex((r) => r.some((c) => norm(c) === norm(mapping.date)))
   if (headerAt < 0) throw new StatementError(`no column called "${mapping.date}" in that file`)
@@ -259,7 +266,7 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
     if (!date) {
       // A total has no digit in its date cell; a date written another way does (NEW-1765).
       const written = (row[at.date] ?? '').trim()
-      if (/\d/.test(written) && cells.some(([, c]) => bankAmount(row[c]))) skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `date "${written}" is not a date` })
+      if (/\d/.test(written) && cells.some(([, c]) => bankAmount(row[c]))) skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `date "${clip(written)}" is not a date` })
       continue
     }
     // An unquoted "1,180.00" is two cells and pushes the rest along (NEW-1767). A sheet's cells do not move.
@@ -270,7 +277,7 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
     }
     const bad = cells.find(([, c]) => !blank(row[c]) && bankAmount(row[c]) === null)
     if (bad) {
-      skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `${bad[0]} "${row[bad[1]]}" is not an amount` })
+      skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `${bad[0]} "${clip(row[bad[1]]!)}" is not an amount` })
       continue
     }
     let out_ = 0
@@ -282,7 +289,7 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
       const word = dc.replace(/\.$/, '')
       const debit = /^(d|dr|debit)$/.test(word)
       if (!debit && !marked && v && /debit|withdr/.test(dc)) {
-        skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `type "${row[at.drCr]}" is not Dr or Cr, and amount "${row[at.amount]}" has no sign` })
+        skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `type "${clip(row[at.drCr]!)}" is not Dr or Cr, and amount "${clip(row[at.amount]!)}" has no sign` })
         continue
       }
       const signed = debit ? -Math.abs(v) : /^(c|cr|credit)$/.test(word) ? Math.abs(v) : v
@@ -300,6 +307,8 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
       in_ = net > 0 ? net : 0
       if (!out_ && !in_) continue
     }
+    const balance = at.balance >= 0 ? bankAmount(row[at.balance]) : null
+    if (balance === null && !blank(row[at.balance])) notes.push(`Row ${rowNumbers.get(row) ?? i + 1}: balance "${clip(row[at.balance]!)}" could not be read and is left empty.`)
     out.push({
       txnDate: date,
       valueDate: at.valueDate >= 0 ? bankDate(row[at.valueDate], mapping.dateOrder) : null,
@@ -307,7 +316,7 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
       reference: at.reference >= 0 ? (row[at.reference] ?? '').trim() || null : null,
       withdrawalPaise: out_,
       depositPaise: in_,
-      balancePaise: at.balance >= 0 ? bankAmount(row[at.balance]) : null,
+      balancePaise: balance,
     })
   }
   return out
@@ -423,6 +432,8 @@ export function parseMt940(text: string): ParsedStatement {
     }
   }
   if (!fields.some(([t]) => t === '61')) throw new StatementError('no statement lines (:61:) in that MT940 file')
+  const notes: string[] = []
+  let zero = 0
   const swift = (v: string) => parseDecimal(v.replace(',', '.'), 2)
   const balance = (v: string) => {
     const m = /^([CD])(\d{6})([A-Z]{3})([\d,.]+)/.exec(v.trim())
@@ -450,6 +461,11 @@ export function parseMt940(text: string): ParsedStatement {
     const date = bankDate(yymmdd!.replace(/^(\d{2})(\d{2})(\d{2})$/, '20$1-$2-$3'))!
     const v = swift(amount!)
     if (v === null) throw new StatementError(`a statement line could not be read: ${first}`)
+    // The books take no line of nothing, and one must not fail the file (NEW-1768).
+    if (v === 0) {
+      zero++
+      continue
+    }
     // RC and RD are reversals: a reversed credit takes money out.
     const out = mark === 'D' || mark === 'RC'
     const [customerRef, bankRef] = (rest ?? '').split('//')
@@ -464,7 +480,8 @@ export function parseMt940(text: string): ParsedStatement {
       balancePaise: null,
     })
   }
-  return { format: 'mt940', lines, openingPaise: opening, closingPaise: closing }
+  if (zero) notes.push(zeroNote(zero))
+  return { notes, format: 'mt940', lines, openingPaise: opening, closingPaise: closing }
 }
 
 // --- CAMT.053 -----------------------------------------------------------------------
@@ -482,12 +499,19 @@ const camtAmount = (v: string | null) => parseDecimal((v ?? '').replace(/(\.\d\d
 export function parseCamt053(text: string): ParsedStatement {
   const stmt = tag(text, 'Stmt')
   if (!stmt) throw new StatementError('that is not a camt.053 statement')
+  const notes: string[] = []
+  const more = tags(text, 'Stmt').length - 1
+  if (more > 0) notes.push(`NOT imported: ${more} more statement(s) in this file; only the first was read.`)
+  let zero = 0
   let opening: number | null = null
   let closing: number | null = null
   for (const bal of tags(stmt, 'Bal')) {
     const code = tag(tag(bal, 'Tp') ?? '', 'Cd')
     const amt = camtAmount(tag(bal, 'Amt'))
-    if (amt === null) continue
+    if (amt === null) {
+      if (['OPBD', 'PRCD', 'CLBD'].includes(code ?? '')) notes.push(unreadableBalance(tag(bal, 'Amt') ?? ''))
+      continue
+    }
     const signed = tag(bal, 'CdtDbtInd') === 'DBIT' ? -amt : amt
     if (code === 'OPBD' || code === 'PRCD') opening ??= signed
     if (code === 'CLBD') closing = signed
@@ -495,7 +519,7 @@ export function parseCamt053(text: string): ParsedStatement {
   const lines: StatementLine[] = []
   for (const [i, e] of tags(stmt, 'Ntry').entries()) {
     const amt = camtAmount(tag(e, 'Amt'))
-    if (amt === null) throw new StatementError(`entry ${i + 1}: amount "${tag(e, 'Amt') ?? ''}" is not an amount`)
+    if (amt === null) throw new StatementError(`entry ${i + 1}: amount "${clip(tag(e, 'Amt') ?? '')}" is not an amount`)
     const debit = tag(e, 'CdtDbtInd') === 'DBIT'
     const reversal = tag(e, 'RvslInd') === 'true'
     const out = debit !== reversal
@@ -511,7 +535,14 @@ export function parseCamt053(text: string): ParsedStatement {
       .join(' ')
     const ref = tag(e, 'EndToEndId') ?? tag(e, 'AcctSvcrRef') ?? tag(e, 'InstrId')
     const date = bankDate(booked ?? value ?? '')
-    if (!date) continue
+    if (!date) {
+      notes.push(`Entry ${i + 1}: left out, it has no date that can be read.`)
+      continue
+    }
+    if (amt === 0) {
+      zero++
+      continue
+    }
     lines.push({
       txnDate: date,
       valueDate: value ? bankDate(value) : null,
@@ -522,7 +553,8 @@ export function parseCamt053(text: string): ParsedStatement {
       balancePaise: null,
     })
   }
-  return { format: 'camt053', lines, openingPaise: opening, closingPaise: closing }
+  if (zero) notes.push(zeroNote(zero))
+  return { notes, format: 'camt053', lines, openingPaise: opening, closingPaise: closing }
 }
 
 // --- any of them --------------------------------------------------------------------
@@ -531,11 +563,12 @@ export function parseCamt053(text: string): ParsedStatement {
 export function parseStatement(bytes: Buffer, fileName: string, mapping?: ColumnMapping | null): ParsedStatement {
   let parsed: ParsedStatement
   const skipped: RowProblem[] = []
+  const notes: string[] = []
   if (bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) {
     const rows = xlsxRows(bytes)
     const m = mapping ?? guessMapping(rows)?.mapping
     if (!m) throw new StatementError('could not find the date, narration and amount columns; set the columns for this bank first')
-    parsed = { format: 'xlsx', lines: linesFromGrid(rows, m, skipped), mapping: m }
+    parsed = { format: 'xlsx', lines: linesFromGrid(rows, m, skipped, false, notes), mapping: m, notes }
   } else if (bytes.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]))) {
     throw new StatementError('that is an old .xls workbook; save it as .xlsx or .csv and import that')
   } else {
@@ -546,7 +579,7 @@ export function parseStatement(bytes: Buffer, fileName: string, mapping?: Column
       const rows = parseCsv(text)
       const m = mapping ?? guessMapping(rows)?.mapping
       if (!m) throw new StatementError('could not find the date, narration and amount columns; set the columns for this bank first')
-      parsed = { format: 'csv', lines: linesFromGrid(rows, m, skipped, true), mapping: m }
+      parsed = { format: 'csv', lines: linesFromGrid(rows, m, skipped, true, notes), mapping: m, notes }
     }
   }
   if (parsed.lines.length === 0) {
