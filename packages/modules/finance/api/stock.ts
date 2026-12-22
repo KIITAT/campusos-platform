@@ -920,98 +920,117 @@ export const serialList = (s: string | undefined | null): string[] =>
       ]
     : []
 
+async function prepareAndSave(tx: Tx, actor: Actor, data: z.infer<typeof stockEntrySchema>, opts: { skipStores?: boolean } = {}): Promise<string> {
+  const tenant = tenantOf(actor)
+  const lines = data.lines.filter((l) => l.itemId && l.qty)
+  if (lines.length === 0) throw new FinanceError(400, 'no_lines', 'a stock entry needs at least one line')
+    let stockEntryId = data.stockEntryId
+    if (stockEntryId) {
+      const [entry] = await tx.select().from(stockEntries).where(eq(stockEntries.id, stockEntryId)).for('update')
+      if (!entry) throw new FinanceError(404, 'no_such_stock_entry', 'no such stock entry')
+      if (entry.docstatus !== 'draft') throw new FinanceError(409, 'not_a_draft', 'only a draft is edited')
+      const existingLines = await tx.select().from(stockEntryLines).where(eq(stockEntryLines.stockEntryId, stockEntryId))
+      if (!opts.skipStores) await requireStores(tx, actor, existingLines.flatMap(line => [line.fromWarehouseId, line.toWarehouseId]))
+    }
+    const today = await localToday(tx, tenant)
+    const fallback = await defaultWarehouse(tx, tenant)
+    const prepared = []
+    for (const [i, l] of lines.entries()) {
+      const item = await itemWithin(tx, l.itemId!)
+      if (!item.isStock) throw new FinanceError(400, 'not_stock', `${item.name} is not kept in the stores`)
+      const qty = parseQty(l.qty)
+      if (qty === null || qty < 0 || (qty === 0 && data.kind !== 'reconciliation')) {
+        throw new FinanceError(400, 'bad_qty', `line ${i + 1}: the quantity is not a quantity`)
+      }
+      const rate = l.rate ? parseDecimal(l.rate, 2) : null
+      if (l.rate && (rate === null || rate < 0)) {
+        throw new FinanceError(400, 'bad_amount', `line ${i + 1}: the rate is not an amount`)
+      }
+      const from = data.kind === 'issue' || data.kind === 'transfer' ? (l.fromWarehouseId ?? fallback) : null
+      const to = data.kind !== 'issue' ? (l.toWarehouseId ?? fallback) : null
+      if (data.kind === 'transfer' && from === to) {
+        throw new FinanceError(400, 'same_store', `line ${i + 1}: a transfer goes from one store to another`)
+      }
+      if (data.kind === 'reconciliation' && item.hasSerial) {
+        throw new FinanceError(400, 'serial_count', `${item.name} is kept by serial number; receive or issue it instead`)
+      }
+      let batchId: string | null = null
+      if (item.hasBatch) {
+        if (!l.batchNo) throw new FinanceError(400, 'batch_required', `${item.name} is kept by batch; say which`)
+        batchId =
+          data.kind === 'receipt'
+            ? await batchFor(tx, tenant, item.id, l.batchNo, { expiresOn: l.expiresOn })
+            : await batchFor(tx, tenant, item.id, l.batchNo)
+      }
+      const list = serialList(l.serials)
+      if (item.hasSerial && list.length * 1000 !== qty) {
+        throw new FinanceError(400, 'serials_required', `${item.name}: list one serial number for each unit`)
+      }
+      prepared.push({
+        institutionId: tenant,
+        seq: i + 1,
+        itemId: item.id,
+        fromWarehouseId: from,
+        toWarehouseId: to,
+        qtyMilli: qty,
+        ratePaise: rate,
+        batchId,
+        serials: list.length ? list : null,
+      })
+    }
+    if (!opts.skipStores) await requireStores(
+      tx,
+      actor,
+      prepared.flatMap((p) => [p.fromWarehouseId, p.toWarehouseId]),
+    )
+
+    const header = {
+      kind: data.kind,
+      postingDate: data.postingDate ?? today,
+      memo: data.memo ?? null,
+      costCenter: data.costCenter ?? null,
+      fundId: data.fundId ?? null,
+      accountId: data.accountId ?? null,
+      materialRequestId: data.materialRequestId ?? null,
+    }
+    if (stockEntryId) {
+      await tx.update(stockEntries).set(header).where(eq(stockEntries.id, stockEntryId))
+      await tx.delete(stockEntryLines).where(eq(stockEntryLines.stockEntryId, stockEntryId))
+    } else {
+      const [entry] = await tx
+        .insert(stockEntries)
+        .values({ ...header, institutionId: tenant, createdBy: actor.id })
+        .returning({ id: stockEntries.id })
+      stockEntryId = entry!.id
+    }
+  await tx.insert(stockEntryLines).values(prepared.map(line => ({ ...line, stockEntryId })))
+  return stockEntryId!
+}
+
 export async function createStockEntry(actor: Actor, input: unknown) {
   const tenant = tenantOf(actor)
   const data = stockEntrySchema.parse(input)
-  const lines = data.lines.filter((l) => l.itemId && l.qty)
-  if (lines.length === 0) throw new FinanceError(400, 'no_lines', 'a stock entry needs at least one line')
-
   return withTenant(tenant, (tx) =>
     named(async () => {
-      let stockEntryId = data.stockEntryId
-      if (stockEntryId) {
-        const [entry] = await tx.select().from(stockEntries).where(eq(stockEntries.id, stockEntryId)).for('update')
-        if (!entry) throw new FinanceError(404, 'no_such_stock_entry', 'no such stock entry')
-        if (entry.docstatus !== 'draft') throw new FinanceError(409, 'not_a_draft', 'only a draft is edited')
-        const existingLines = await tx.select().from(stockEntryLines).where(eq(stockEntryLines.stockEntryId, stockEntryId))
-        await requireStores(tx, actor, existingLines.flatMap(line => [line.fromWarehouseId, line.toWarehouseId]))
-      }
-      const today = await localToday(tx, tenant)
-      const fallback = await defaultWarehouse(tx, tenant)
-      const prepared = []
-      for (const [i, l] of lines.entries()) {
-        const item = await itemWithin(tx, l.itemId!)
-        if (!item.isStock) throw new FinanceError(400, 'not_stock', `${item.name} is not kept in the stores`)
-        const qty = parseQty(l.qty)
-        if (qty === null || qty < 0 || (qty === 0 && data.kind !== 'reconciliation')) {
-          throw new FinanceError(400, 'bad_qty', `line ${i + 1}: the quantity is not a quantity`)
-        }
-        const rate = l.rate ? parseDecimal(l.rate, 2) : null
-        if (l.rate && (rate === null || rate < 0)) {
-          throw new FinanceError(400, 'bad_amount', `line ${i + 1}: the rate is not an amount`)
-        }
-        const from = data.kind === 'issue' || data.kind === 'transfer' ? (l.fromWarehouseId ?? fallback) : null
-        const to = data.kind !== 'issue' ? (l.toWarehouseId ?? fallback) : null
-        if (data.kind === 'transfer' && from === to) {
-          throw new FinanceError(400, 'same_store', `line ${i + 1}: a transfer goes from one store to another`)
-        }
-        if (data.kind === 'reconciliation' && item.hasSerial) {
-          throw new FinanceError(400, 'serial_count', `${item.name} is kept by serial number; receive or issue it instead`)
-        }
-        let batchId: string | null = null
-        if (item.hasBatch) {
-          if (!l.batchNo) throw new FinanceError(400, 'batch_required', `${item.name} is kept by batch; say which`)
-          batchId =
-            data.kind === 'receipt'
-              ? await batchFor(tx, tenant, item.id, l.batchNo, { expiresOn: l.expiresOn })
-              : await batchFor(tx, tenant, item.id, l.batchNo)
-        }
-        const list = serialList(l.serials)
-        if (item.hasSerial && list.length * 1000 !== qty) {
-          throw new FinanceError(400, 'serials_required', `${item.name}: list one serial number for each unit`)
-        }
-        prepared.push({
-          institutionId: tenant,
-          seq: i + 1,
-          itemId: item.id,
-          fromWarehouseId: from,
-          toWarehouseId: to,
-          qtyMilli: qty,
-          ratePaise: rate,
-          batchId,
-          serials: list.length ? list : null,
-        })
-      }
-      await requireStores(
-        tx,
-        actor,
-        prepared.flatMap((p) => [p.fromWarehouseId, p.toWarehouseId]),
-      )
-
-      const header = {
-        kind: data.kind,
-        postingDate: data.postingDate ?? today,
-        memo: data.memo ?? null,
-        costCenter: data.costCenter ?? null,
-        fundId: data.fundId ?? null,
-        accountId: data.accountId ?? null,
-        materialRequestId: data.materialRequestId ?? null,
-      }
-      if (stockEntryId) {
-        await tx.update(stockEntries).set(header).where(eq(stockEntries.id, stockEntryId))
-        await tx.delete(stockEntryLines).where(eq(stockEntryLines.stockEntryId, stockEntryId))
-      } else {
-        const [entry] = await tx
-          .insert(stockEntries)
-          .values({ ...header, institutionId: tenant, createdBy: actor.id })
-          .returning({ id: stockEntries.id })
-        stockEntryId = entry!.id
-      }
-      await tx.insert(stockEntryLines).values(prepared.map(line => ({ ...line, stockEntryId })))
+      const stockEntryId = await prepareAndSave(tx, actor, data)
       if (data.submit) return submitStockWithin(tx, actor, stockEntryId)
       return { id: stockEntryId, notice: 'Saved as a draft.', next: `/m/finance/stock-entry?id=${stockEntryId}` }
     }),
   )
+}
+
+/**
+ * The seam a till writes ingredients off through (P2-24c, D2368): submitted in the caller's transaction,
+ * without the storekeeper appointment, which the caller replaces with its own check of the one store it names.
+ */
+export async function stockEntryWithin(tx: Tx, actor: Actor, input: z.input<typeof stockEntrySchema>, opts: { trustedStores: true }): Promise<{ id: string }> {
+  const data = stockEntrySchema.parse({ ...input, submit: true })
+  return named(async () => {
+    const skip = { skipStores: opts.trustedStores }
+    const id = await prepareAndSave(tx, actor, data, skip)
+    await submitStockWithin(tx, actor, id, skip)
+    return { id }
+  })
 }
 
 export async function submitStockEntry(actor: Actor, input: unknown) {
@@ -1020,7 +1039,7 @@ export async function submitStockEntry(actor: Actor, input: unknown) {
   return withTenant(tenant, (tx) => named(() => submitStockWithin(tx, actor, stockEntryId)))
 }
 
-async function submitStockWithin(tx: Tx, actor: Actor, id: string) {
+async function submitStockWithin(tx: Tx, actor: Actor, id: string, opts: { skipStores?: boolean } = {}) {
   const tenant = tenantOf(actor)
   const [entry] = await tx.select().from(stockEntries).where(eq(stockEntries.id, id)).for('update')
   if (!entry) throw new FinanceError(404, 'no_such_stock_entry', 'no such stock entry')
@@ -1030,7 +1049,7 @@ async function submitStockWithin(tx: Tx, actor: Actor, id: string) {
     .from(stockEntryLines)
     .where(eq(stockEntryLines.stockEntryId, id))
     .orderBy(asc(stockEntryLines.seq))
-  await requireStores(
+  if (!opts.skipStores) await requireStores(
     tx,
     actor,
     lines.flatMap((l) => [l.fromWarehouseId, l.toWarehouseId]),
