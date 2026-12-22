@@ -41,7 +41,8 @@ test('migration 0001 narrows a database where the host granted everything first'
   const statements = existsSync(file) ? readFileSync(file, 'utf8').split('--> statement-breakpoint') : []
   const rollback = new Error('rollback')
   await assert.rejects(authDb.transaction(async (tx) => {
-    const all = groups.flatMap(([tables]) => tables).map((t) => 'public.' + t).join(', ')
+    // Tables a later migration creates are narrowed there, which this replay does not run.
+    const all = groups.flatMap(([tables]) => tables).filter((t) => !/^pos_(recipe_lines|bill_consumption|wastage|stock_count)/.test(t)).map((t) => 'public.' + t).join(', ')
     await tx.execute(sql.raw(`grant select, insert, update, delete on ${all} to campusos_app`))
     for (const s of statements) if (s.trim()) await tx.execute(sql.raw(s))
     await check(tx)
