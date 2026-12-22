@@ -1,0 +1,131 @@
+import { after, test } from 'node:test'
+import assert from 'node:assert/strict'
+import * as ac from '@campusos/module-academic/api'
+import * as reg from './api'
+import { certificate, cleanup, closeOwner, college, completions, declare, owner, programme, student, type College } from './fixture'
+
+/**
+ * Past years, counted after the students have left (NEW-1219, EI-3, EI-8 of the P3-01 review). Every declaration here
+ * is ended the way the product ends one, which takes its primary flag away.
+ */
+
+const SLUG = 'reg-roll-'
+after(async () => {
+  await cleanup(SLUG)
+  await closeOwner()
+})
+const table = (ts: reg.ReturnTable[], id: string) => ts.find((t) => t.id === id)!
+const row = (ts: reg.ReturnTable[], id: string, first: string) => table(ts, id).rows.find((r) => r[0] === first)!
+const sum = (cells: (string | number)[]) => cells.reduce<number>((a, b) => a + Number(b), 0)
+
+const nirfType = (c: College, programId: string, type: string) =>
+  owner.query(`insert into regulator_program_facts (program_id, institution_id, nirf_type) values ($1,$2,$3)`, [programId, c.id, type])
+
+/** AISHE's `Total` rows of one measure, added up over the category by gender grid. */
+const aishe = async (c: College, id: 'enrolment' | 'examination_results', match: string) => {
+  const t = table(await reg.aisheReturn(c.admin, { surveyYear: 2024 }), id)
+  return sum(t.rows.filter((r) => r[2] === 'Total' && (id === 'enrolment' || r[1] === match)).flatMap((r) => r.slice(3)))
+}
+
+test('graduates and leavers stay in the years they studied (NEW-1219)', async () => {
+  const c = await college(SLUG)
+  const p = await programme(c, 'BSC', 'undergraduate', 6)
+  await nirfType(c, p, 'UG3')
+  const ids: string[] = []
+  for (let k = 0; k < 10; k++) {
+    ids.push(await student(c, { programId: p, declaredOn: '2022-07-10', ...(k < 8 ? { endedOn: '2025-06-30', status: 'completed' as const } : {}) }))
+  }
+  await completions(c, ids, '2025-01-06', '2025-05-20')
+
+  assert.equal(await aishe(c, 'enrolment', ''), 10)
+  assert.equal(await aishe(c, 'examination_results', 'Appeared'), 10)
+  const nirf = await reg.nirfReturn(c.admin, { rankingYear: 2026 })
+  assert.equal(row(nirf, 'student_strength', 'UG3')[3], 10)
+  assert.equal(row(nirf, 'placement_UG3', '2022-23')[2], 10)
+  const naac = await reg.naacReturn(c.admin, { lastYear: 2024 })
+  assert.equal(row(naac, '2.1.1', '2022-23')[2], 10)
+  for (const y of ['2022-23', '2023-24', '2024-25']) assert.equal(row(naac, '2.2.1', y)[1], 10, y)
+})
+
+test('re-entry, an exit award and a second degree are each counted once (NEW-1219)', async () => {
+  const c = await college(SLUG)
+  const p = await programme(c, 'BSC', 'undergraduate', 6)
+  const minor = await programme(c, 'MIN', 'undergraduate', 6)
+  const exit = await programme(c, 'DIP', 'diploma', 4)
+  const id = await student(c, { programId: p, declaredOn: '2022-07-10', endedOn: '2023-05-30' })
+  // An exit award is a completed declaration of no length (decision 2156).
+  await owner.query(`insert into academic_student_programs (institution_id, student_id, program_id, declared_on, ended_on, status, is_primary) values ($1,$2,$3,'2023-05-30','2023-05-30','completed',false)`, [c.id, id, exit])
+  await declare(c, id, p, '2024-07-01')
+  await ac.declareProgram(c.admin as ac.Actor, { studentId: id, programId: minor, declaredOn: '2024-08-01', isPrimary: false })
+  const naac = await reg.naacReturn(c.admin, { lastYear: 2025 })
+  // Two programmes first joined: BSC in 2022-23 (once, although re-entered) and MIN in 2024-25. The exit award is no admission.
+  assert.equal(row(naac, '2.1.1', '2022-23')[2], 1)
+  assert.equal(row(naac, '2.1.1', '2023-24')[2], 0)
+  assert.equal(row(naac, '2.1.1', '2024-25')[2], 1)
+  assert.equal(row(naac, '2.2.1', '2024-25')[1], 1)
+  assert.equal(await aishe(c, 'enrolment', ''), 1)
+})
+
+test('a student does not appear in a programme on the strength of another programme’s courses', async () => {
+  const c = await college(SLUG)
+  const a = await programme(c, 'AAA', 'undergraduate', 6)
+  const b = await programme(c, 'BBB', 'undergraduate', 6)
+  const id = await student(c, { programId: a, declaredOn: '2022-07-10', endedOn: '2023-05-30', status: 'transferred_out' })
+  await declare(c, id, b, '2023-07-01')
+  await completions(c, [id], '2025-01-06', '2025-05-20')
+  const t = table(await reg.aisheReturn(c.admin, { surveyYear: 2024 }), 'examination_results')
+  assert.equal(sum(t.rows.filter((r) => r[0] === 'AAA' && r[1] === 'Appeared' && r[2] === 'Total').flatMap((r) => r.slice(3))), 0)
+})
+
+test('a graduate is dated by finishing, not by the convocation (EI-3)', async () => {
+  const c = await college(SLUG)
+  const p = await programme(c, 'BSC', 'undergraduate', 6)
+  await nirfType(c, p, 'UG3')
+  const ids: string[] = []
+  // The declaration is ended on 30 June, which is already the next academic year.
+  for (let k = 0; k < 8; k++) ids.push(await student(c, { programId: p, declaredOn: '2022-07-10', endedOn: '2025-06-30', status: 'completed' }))
+  await completions(c, ids, '2025-01-06', '2025-05-20')
+  for (const id of ids) await certificate(c, id, p, '2025-11-20')
+  await owner.query(`insert into regulator_progressions (institution_id, student_id, academic_year, kind, detail) values ($1,$2,2025,'higher_studies','M.Sc.')`, [c.id, ids[0]])
+  // A programme recoded after the certificate was issued keeps its graduates (EI-7).
+  await owner.query(`update academic_programs set code = 'BSC2' where id = $1`, [p])
+
+  const naac = await reg.naacReturn(c.admin, { lastYear: 2025 })
+  assert.deepEqual(row(naac, '2.6.3', '2024-25').slice(1), [8, 8, '100.00'])
+  assert.deepEqual(row(naac, '2.6.3', '2025-26').slice(1, 3), [0, 0])
+  assert.equal(row(naac, '5.2.1', '2024-25')[1], 8)
+  assert.equal(row(naac, '5.2.2', '2024-25')[2], 1)
+  assert.equal(await aishe(c, 'examination_results', 'Passed'), 8)
+  const pl = row(await reg.nirfReturn(c.admin, { rankingYear: 2026 }), 'placement_UG3', '2022-23')
+  assert.equal(pl[4], 8)
+  assert.equal(pl[7], 1)
+})
+
+test('exit awards are counted through the parent, by cohort, and join no intake or strength row (EI-8)', async () => {
+  const c = await college(SLUG)
+  const parent = await programme(c, 'BTECH', 'undergraduate', 8)
+  const dip = await programme(c, 'DIP', 'diploma', 4)
+  await owner.query(`update academic_programs set exit_of_program_id = $1, exit_after_terms = 4 where id = $2`, [parent, dip])
+  await nirfType(c, parent, 'UG4')
+  const award = async (joined: string, left: string) => {
+    const id = await student(c, { programId: parent, declaredOn: joined, endedOn: left })
+    await owner.query(`insert into academic_student_programs (institution_id, student_id, program_id, declared_on, ended_on, status, is_primary) values ($1,$2,$3,$4,$4,'completed',false)`, [c.id, id, dip, left])
+    await certificate(c, id, dip, left)
+  }
+  await award('2020-07-10', '2022-05-30')
+  // Outside the 2026 template's cohorts (2019 to 2021 for UG4).
+  await award('2008-07-10', '2010-05-30')
+  let r = await reg.nirfReturn(c.admin, { rankingYear: 2026 })
+  assert.equal(row(r, 'exits_UG3_UG4', 'UG4')[2], 1)
+  assert.ok(!table(r, 'gaps').rows.some((x) => String(x[0]).includes('DIP')), 'an exit award needs no NIRF type of its own')
+
+  // Given a type of its own, its people still join no intake or strength row.
+  await nirfType(c, dip, 'UG4')
+  await owner.query(`insert into regulator_intakes (institution_id, program_id, academic_year, sanctioned) values ($1,$2,2024,30)`, [c.id, dip])
+  await student(c, { programId: dip, declaredOn: '2024-07-10' })
+  r = await reg.nirfReturn(c.admin, { rankingYear: 2026 })
+  assert.equal(row(r, 'exits_UG3_UG4', 'UG4')[2], 1)
+  assert.equal(row(r, 'student_strength', 'UG4')[3], 0)
+  const si = table(r, 'sanctioned_intake')
+  assert.equal(si.rows.find((x) => x[0] === 'UG4')![si.columns.indexOf('2024-25')], 'not held in CampusOS')
+})

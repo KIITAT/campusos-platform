@@ -55,6 +55,8 @@ export interface StudentSpec {
   programId: string
   declaredOn: string
   endedOn?: string
+  /** How an ended declaration ended; default `withdrawn`. */
+  status?: 'completed' | 'withdrawn' | 'transferred_out'
   category?: string
   gender?: string
   religion?: string
@@ -77,8 +79,41 @@ export async function student(c: College, spec: StudentSpec): Promise<string> {
       id, c.id, spec.gender ?? null, spec.religion ?? null, spec.pwbd ?? false, spec.nationality ?? 'IN',
     ])
   }
-  await owner.query(`insert into academic_student_programs (institution_id, student_id, program_id, declared_on, ended_on, status) values ($1,$2,$3,$4,$5, $6::academic_enrolment_status)`, [
-    c.id, id, spec.programId, spec.declaredOn, spec.endedOn ?? null, spec.endedOn ? 'withdrawn' : 'active',
-  ])
+  const declaration = await declare(c, id, spec.programId, spec.declaredOn)
+  // Ended the way the product ends one, which also takes the primary flag away (NEW-1219).
+  if (spec.endedOn) await ac.endStudentProgram(c.admin as ac.Actor, { studentProgramId: declaration, status: spec.status ?? 'withdrawn', endedOn: spec.endedOn })
   return id
+}
+
+export async function declare(c: College, studentId: string, programId: string, declaredOn: string): Promise<string> {
+  return (await owner.query(`insert into academic_student_programs (institution_id, student_id, program_id, declared_on) values ($1,$2,$3,$4) returning id`, [c.id, studentId, programId, declaredOn])).rows[0]!.id as string
+}
+
+/** A term and a passed course in it, for one or more students. */
+export async function completions(c: College, studentIds: string[], startsOn: string, endsOn: string): Promise<void> {
+  const k = ++s
+  const term = (await owner.query(`insert into academic_terms (institution_id, code, name, starts_on, ends_on) values ($1,$2,$2,$3,$4) returning id`, [c.id, `T${k}`, startsOn, endsOn])).rows[0]!.id
+  const course = (await owner.query(`insert into academic_courses (institution_id, department_id, code, title, credits) values ($1,$2,$3,$3,4) returning id`, [c.id, c.deptId, `C${k}`])).rows[0]!.id
+  await owner.query(
+    `insert into academic_course_completions (institution_id, student_id, course_id, term_id, credits, passed, source)
+     select $1, x, $2, $3, 4, true, 'internal' from unnest($4::text[]) x`,
+    [c.id, course, term, studentIds],
+  )
+}
+
+/** A submitted certificate for the student's declaration of a programme, conferred at a ceremony held that day. */
+export async function certificate(c: College, studentId: string, programId: string, conferredOn: string): Promise<void> {
+  const k = ++s
+  const d = (await owner.query(`select d.id, p.code from academic_student_programs d join academic_programs p on p.id = d.program_id where d.student_id = $1 and d.program_id = $2 order by d.declared_on desc limit 1`, [studentId, programId])).rows[0]!
+  const ceremony = (await owner.query(`insert into ceremony_events (institution_id, name, held_on, status) values ($1,$2,$3,'open') returning id`, [c.id, `Convocation ${k}`, conferredOn])).rows[0]!.id
+  const candidate = (await owner.query(
+    `insert into ceremony_candidates (institution_id, ceremony_id, student_id, student_program_id, program_code, program_name, credits_earned, eligible, audited_at)
+     values ($1,$2,$3,$4,$5,$5,4,true,now()) returning id`,
+    [c.id, ceremony, studentId, d.id, d.code],
+  )).rows[0]!.id
+  await owner.query(
+    `insert into ceremony_certificates (institution_id, candidate_id, ceremony_id, student_id, serial, verification_code, student_name, program_code, program_name, credits_earned, conferred_on, audit, docstatus)
+     values ($1,$2,$3,$4,$5,$5,'Name',$6,$6,4,$7,'{"complete":true}','submitted')`,
+    [c.id, candidate, ceremony, studentId, `${c.tag}-S${k}`, d.code, conferredOn],
+  )
 }
