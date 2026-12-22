@@ -62,6 +62,7 @@ export const MESSAGES = {
   menu_changed: [409, 'the menu changed since the guest ordered; reject and ask them to order again'],
   qr_off: [404, 'this table does not take orders online'],
   no_warehouse: [409, 'give the outlet a store in POS setup first'],
+  tracked_item: [400, 'this item is kept by batch or serial number; it cannot be used here'],
   unit_mismatch: [400, "use the item's own unit, or g/Kg or ml/Ltr"],
   recipe_conflict: [409, 'this item is sold from stock; remove the stock item first, or the recipe'],
   choose_outlet: [409, 'choose an outlet first'],

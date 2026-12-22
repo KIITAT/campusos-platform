@@ -65,6 +65,20 @@ test('a unit that cannot be converted is refused, and a recipe needs a store', a
   await assert.rejects(r.recipe('item', r.tikka, [{ financeItemId: r.rice, qty: '1' }]), is('no_warehouse'))
 })
 
+test('an item kept by batch or serial number cannot be used', async () => {
+  const r = await ready()
+  const batched = await idOf(createItem(r.o.admin, { code: 'MILK', name: 'Milk', uom: 'Ltr', nature: 'stock', hasBatch: true }))
+  await assert.rejects(r.recipe('item', r.tikka, [{ financeItemId: batched, qty: '1' }]), is('tracked_item'))
+  await assert.rejects(api.recordWastage(r.o.managerA, { financeItemId: batched, qty: '1', reason: 'spilt' }), is('tracked_item'))
+})
+
+test('a first count of an item never received posts with the rest', async () => {
+  const r = await ready()
+  await api.countStock(r.o.managerA, { lines: [{ financeItemId: r.cup, qty: '40' }, { financeItemId: r.rice, qty: '12' }] })
+  assert.equal((await posting(r, 'count')).status, 'posted')
+  assert.deepEqual([await bin(r, r.cup), await bin(r, r.rice)], [40000, 12000])
+})
+
 test('an item is sold from stock or by recipe, never both', async () => {
   const r = await ready()
   const item = { code: 'CUP', name: 'Cup', category: 'Drinks', pricePaise: 1000, stationId: r.o.kit }

@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm'
+import { sql, type SQL } from 'drizzle-orm'
 import * as z from 'zod'
 import { withTenant } from '@campusos/db'
 import { businessDate, fail, need, needAt, one, outletHint, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Outlet, type Tx } from './core'
@@ -61,7 +61,9 @@ export async function refuseRecipeForStock(tx: Tx, itemId: string, variantId?: s
 }
 
 async function stockItem(tx: Tx, id: string) {
-  return (await one<{ uom: string }>(tx, sql`select uom from finance_items where id = ${id} and is_stock and archived_at is null`)) ?? fail('no_such_record')
+  const item = (await one<{ uom: string; tracked: boolean }>(tx, sql`select uom, has_batch or has_serial as tracked from finance_items where id = ${id} and is_stock and archived_at is null`)) ?? fail('no_such_record')
+  // POS names no batch or serial, so finance would refuse the entry for good.
+  return item.tracked ? fail('tracked_item') : item
 }
 
 export async function saveRecipe(actor: Actor, input: unknown) {
@@ -111,13 +113,13 @@ export async function consumeWithin(tx: Tx, tenant: string, outletId: string, bi
 }
 
 /** What a credit note puts back, per order line and item: the credited share of what that line used (D2363). */
-export async function restockRows(tx: Tx, creditId: string) {
-  return rows<{ orderLineId: string; itemId: string; qtyMilli: number }>(tx, sql`with cr as (select bill_id from pos_credit_notes where id = ${creditId}),
-    billed as (select order_line_id, sum(qty_milli) as q from pos_bill_lines where bill_id = (select bill_id from cr) group by 1),
-    back as (select bl.order_line_id, sum(cl.qty_milli) as q from pos_credit_lines cl join pos_bill_lines bl on bl.id = cl.bill_line_id where cl.credit_id = ${creditId} group by 1)
-    select c.order_line_id as "orderLineId", c.finance_item_id as "itemId", (c.qty_milli * back.q::bigint / billed.q::bigint)::float8 as "qtyMilli"
-    from pos_bill_consumption c join back on back.order_line_id = c.order_line_id join billed on billed.order_line_id = c.order_line_id
-    where c.bill_id = (select bill_id from cr)`)
+export async function restockRows(tx: Tx, creditIds: SQL) {
+  return rows<{ creditId: string; orderLineId: string; itemId: string; qtyMilli: number }>(tx, sql`with cr as (select id, bill_id from pos_credit_notes where id in (${creditIds})),
+    billed as (select order_line_id, sum(qty_milli) as q from pos_bill_lines where bill_id in (select bill_id from cr) group by 1),
+    back as (select cr.id as credit_id, cr.bill_id, bl.order_line_id, sum(cl.qty_milli) as q from cr join pos_credit_lines cl on cl.credit_id = cr.id join pos_bill_lines bl on bl.id = cl.bill_line_id group by 1, 2, 3)
+    select back.credit_id as "creditId", c.order_line_id as "orderLineId", c.finance_item_id as "itemId", (c.qty_milli * back.q::bigint / billed.q::bigint)::float8 as "qtyMilli"
+    from back join pos_bill_consumption c on c.bill_id = back.bill_id and c.order_line_id = back.order_line_id join billed on billed.order_line_id = back.order_line_id
+    order by 1, 2`)
 }
 
 /** After the record commits: post it once, as a bill does; a failure leaves it in the queue. */
@@ -165,7 +167,7 @@ export type StockRow = { itemId: string; code: string; name: string; uom: string
 export async function stockChoices(actor: Actor, outletId?: string) {
   return withTenant(tenantOf(actor), async (tx) => {
     const { outlet } = await need(tx, actor, 'manager', outletId)
-    const items = await rows<{ id: string; label: string }>(tx, sql`select id, name || ' (' || code || ', ' || uom || ')' as label from finance_items where is_stock and archived_at is null order by code`)
+    const items = await rows<{ id: string; label: string }>(tx, sql`select id, name || ' (' || code || ', ' || uom || ')' as label from finance_items where is_stock and not has_batch and not has_serial and archived_at is null order by code`)
     const targets = await rows<{ kind: string; id: string; name: string; lines: number }>(tx, sql`select t.kind, t.id, t.name, (select count(*) from pos_recipe_lines r where r.target_kind = t.kind and r.target_id = t.id)::int as lines from (
         select 'item' as kind, id, name from pos_menu_items where outlet_id = ${outlet.id}
         union all select 'variant', v.id, i.name || ': ' || v.name from pos_variants v join pos_menu_items i on i.id = v.item_id where i.outlet_id = ${outlet.id}

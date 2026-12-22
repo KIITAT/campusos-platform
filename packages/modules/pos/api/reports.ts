@@ -151,18 +151,24 @@ async function consumptionValues(tx: Tx, d: Range, outlet: string) {
       done = upTo
     }
   }
-  const moved = (entry: unknown) => rows<{ itemId: string; paise: number }>(tx, sql`select item_id as "itemId", sum(value_change_paise)::float8 as paise
-    from finance_stock_ledger where voucher_type = 'stock_entry' and voucher_id = ${entry} group by 1`)
-  const entries = await rows<{ kind: string; sourceId: string; billId: string; entry: string }>(tx, sql`
-    select p.source_kind as kind, p.source_id as "sourceId", coalesce(c.bill_id, p.source_id) as "billId", p.finance_stock_entry_id as entry
-    from pos_postings p left join pos_credit_notes c on p.source_kind = 'restock' and c.id = p.source_id
-    where p.source_kind in ('consumption', 'restock') and p.status = 'posted' and p.finance_stock_entry_id is not null and coalesce(c.bill_id, p.source_id) in (${billed})`)
-  for (const e of entries) {
-    const used = e.kind === 'restock'
-      ? await restockRows(tx, e.sourceId)
-      : await rows<{ orderLineId: string; itemId: string; qtyMilli: number }>(tx, sql`select order_line_id as "orderLineId", finance_item_id as "itemId", qty_milli::float8 as "qtyMilli"
-          from pos_bill_consumption where bill_id = ${e.billId} order by order_line_id`)
-    for (const m of await moved(e.entry)) share(used.filter((u) => u.itemId === m.itemId), -Number(m.paise))
+  // A fixed number of queries, however many bills the range holds.
+  const posted = (kind: 'consumption' | 'restock') => sql`from pos_postings p left join pos_credit_notes c on p.source_kind = 'restock' and c.id = p.source_id
+    where p.source_kind = ${kind} and p.status = 'posted' and p.finance_stock_entry_id is not null and coalesce(c.bill_id, p.source_id) in (${billed})`
+  const consumed = await rows<{ sourceId: string; orderLineId: string; itemId: string; qtyMilli: number }>(tx, sql`
+    select bill_id as "sourceId", order_line_id as "orderLineId", finance_item_id as "itemId", qty_milli::float8 as "qtyMilli"
+    from pos_bill_consumption where bill_id in (${billed}) order by bill_id, order_line_id`)
+  const restocked = (await restockRows(tx, sql`select p.source_id ${posted('restock')}`)).map((r) => ({ ...r, sourceId: r.creditId }))
+  const used = new Map<string, { orderLineId: string; qtyMilli: number }[]>()
+  for (const r of [...consumed, ...restocked]) {
+    const key = `${r.sourceId}|${r.itemId}`
+    used.set(key, [...(used.get(key) ?? []), r])
+  }
+  for (const kind of ['consumption', 'restock'] as const) {
+    const moved = await rows<{ sourceId: string; itemId: string; paise: number }>(tx, sql`
+      select p.source_id as "sourceId", l.item_id as "itemId", sum(l.value_change_paise)::float8 as paise
+      from finance_stock_ledger l join (select p.source_id, p.finance_stock_entry_id ${posted(kind)}) p on l.voucher_type = 'stock_entry' and l.voucher_id = p.finance_stock_entry_id
+      group by 1, 2`)
+    for (const m of moved) share(used.get(`${m.sourceId}|${m.itemId}`) ?? [], -Number(m.paise))
   }
   return value
 }

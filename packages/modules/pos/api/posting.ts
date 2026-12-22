@@ -132,7 +132,7 @@ async function postRestockWithin(sp: Tx, tenant: string, outlet: Outlet, p: Post
     (select finance_stock_entry_id from pos_postings where source_kind = 'consumption' and source_id = c.bill_id and status = 'posted') as entry from pos_credit_notes c where c.id = ${p.sourceId}`))!
   if (!credit.entry) throw new Stop('consumption_not_posted', 'the bill has not left the stores yet')
   const back = new Map<string, number>()
-  for (const r of await restockRows(sp, p.sourceId)) back.set(r.itemId, (back.get(r.itemId) ?? 0) + Number(r.qtyMilli))
+  for (const r of await restockRows(sp, sql`select ${p.sourceId}::uuid`)) back.set(r.itemId, (back.get(r.itemId) ?? 0) + Number(r.qtyMilli))
   const left = await rows<{ itemId: string; qtyMilli: number; valuePaise: number }>(sp, sql`select item_id as "itemId", (-sum(qty_change_milli))::float8 as "qtyMilli", (-sum(value_change_paise))::float8 as "valuePaise"
     from finance_stock_ledger where voucher_type = 'stock_entry' and voucher_id = ${credit.entry} group by 1 order by 1`)
   const lines = left.filter((l) => back.get(l.itemId)).map((l) => ({ itemId: l.itemId, qtyMilli: back.get(l.itemId)!, rate: money(Math.round((Number(l.valuePaise) * 1000) / Number(l.qtyMilli))) }))
