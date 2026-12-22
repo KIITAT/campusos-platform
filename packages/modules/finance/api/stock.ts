@@ -1022,13 +1022,15 @@ export async function createStockEntry(actor: Actor, input: unknown) {
 /**
  * The seam a till writes ingredients off through (P2-24c, D2368): submitted in the caller's transaction,
  * without the storekeeper appointment, which the caller replaces with its own check of the one store it names.
+ * `itemExpense`: a receipt with no account credits each item's expense account, as an issue debits it, so
+ * goods coming back reverse what their issue charged (NEW-1454).
  */
-export async function stockEntryWithin(tx: Tx, actor: Actor, input: z.input<typeof stockEntrySchema>, opts: { trustedStores: true }): Promise<{ id: string }> {
+export async function stockEntryWithin(tx: Tx, actor: Actor, input: z.input<typeof stockEntrySchema>, opts: { trustedStores: true; itemExpense?: boolean }): Promise<{ id: string }> {
   const data = stockEntrySchema.parse({ ...input, submit: true })
   return named(async () => {
     const skip = { skipStores: opts.trustedStores }
     const id = await prepareAndSave(tx, actor, data, skip)
-    await submitStockWithin(tx, actor, id, skip)
+    await submitStockWithin(tx, actor, id, { ...skip, itemExpense: opts.itemExpense })
     return { id }
   })
 }
@@ -1039,7 +1041,7 @@ export async function submitStockEntry(actor: Actor, input: unknown) {
   return withTenant(tenant, (tx) => named(() => submitStockWithin(tx, actor, stockEntryId)))
 }
 
-async function submitStockWithin(tx: Tx, actor: Actor, id: string, opts: { skipStores?: boolean } = {}) {
+async function submitStockWithin(tx: Tx, actor: Actor, id: string, opts: { skipStores?: boolean; itemExpense?: boolean } = {}) {
   const tenant = tenantOf(actor)
   const [entry] = await tx.select().from(stockEntries).where(eq(stockEntries.id, id)).for('update')
   if (!entry) throw new FinanceError(404, 'no_such_stock_entry', 'no such stock entry')
@@ -1166,7 +1168,7 @@ async function submitStockWithin(tx: Tx, actor: Actor, id: string, opts: { skipS
   const issueCostCenter = entry.costCenter
   const otherSide = entry.accountId ?? (await accountFor(tx, tenant, 'stock_adjustment'))
   const glLines =
-    entry.kind === 'issue'
+    entry.kind === 'issue' || (entry.kind === 'receipt' && opts.itemExpense)
       ? await (async () => {
           const expense = new Map<string, string>()
           for (const m of moved) {

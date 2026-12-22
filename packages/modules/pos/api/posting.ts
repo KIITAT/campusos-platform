@@ -93,7 +93,7 @@ async function postRefundWithin(sp: Tx, tenant: string, outlet: Outlet, p: Posti
 }
 
 type StockLine = { itemId: string; qtyMilli: number; rate?: string }
-type StockMove = { kind: 'issue' | 'receipt' | 'reconciliation'; memo: string; by: string; accountId?: string | null; lines: StockLine[] }
+type StockMove = { kind: 'issue' | 'receipt' | 'reconciliation'; memo: string; by: string; accountId?: string | null; itemExpense?: boolean; lines: StockLine[] }
 const units = (milli: number) => (milli / 1000).toFixed(3)
 
 /**
@@ -116,7 +116,7 @@ async function moveStore(sp: Tx, tenant: string, outlet: Outlet, date: string, m
   const made = await stockEntryWithin(sp, actorOf(tenant, who), {
     kind: m.kind, postingDate, memo: m.memo, accountId: m.accountId ?? undefined,
     lines: m.lines.map((l) => ({ itemId: l.itemId, qty: units(l.qtyMilli), rate: l.rate, ...(m.kind === 'issue' ? { fromWarehouseId: store } : { toWarehouseId: store }) })),
-  }, { trustedStores: true })
+  }, { trustedStores: true, itemExpense: m.itemExpense })
   return { invoiceId: null, payments: [] as string[], stockEntryId: made.id as string | null }
 }
 
@@ -138,7 +138,10 @@ async function postRestockWithin(sp: Tx, tenant: string, outlet: Outlet, p: Post
   const left = await rows<{ itemId: string; qtyMilli: number; valuePaise: number }>(sp, sql`select item_id as "itemId", (-sum(qty_change_milli))::float8 as "qtyMilli", (-sum(value_change_paise))::float8 as "valuePaise"
     from finance_stock_ledger where voucher_type = 'stock_entry' and voucher_id = ${credit.entry} group by 1 order by 1`)
   const lines = left.filter((l) => back.get(l.itemId)).map((l) => ({ itemId: l.itemId, qtyMilli: back.get(l.itemId)!, rate: money(Math.round((Number(l.valuePaise) * 1000) / Number(l.qtyMilli))) }))
-  return moveStore(sp, tenant, outlet, date, { kind: 'receipt', memo: `POS restock ${credit.number}`, by: credit.issuedBy, accountId: outlet.cogsAccountId, lines })
+  // The account the sale's entry named, whatever the outlet says now; none means each item's expense account.
+  // ponytail: an item moved to another expense account between sale and credit is credited to the new one.
+  const sale = (await one<{ accountId: string | null }>(sp, sql`select account_id as "accountId" from finance_stock_entries where id = ${credit.entry}`))!
+  return moveStore(sp, tenant, outlet, date, { kind: 'receipt', memo: `POS restock ${credit.number}`, by: credit.issuedBy, accountId: sale.accountId, itemExpense: true, lines })
 }
 
 async function postWastageWithin(sp: Tx, tenant: string, outlet: Outlet, p: Posting, date: string) {
