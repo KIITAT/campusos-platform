@@ -204,38 +204,68 @@ const GUESS: [keyof ColumnMapping, RegExp][] = [
   ['date', /^(txn|tran|transaction|posting|post|book(ing)?)?\s*\.?\s*date$|^date$/i],
   ['description', /narration|description|particulars|details|remarks|transaction\s*details/i],
   ['reference', /ref|chq|cheque|check|utr|instrument/i],
+  ['balance', /balance|\bbal\b/i],
   ['withdrawal', /withdraw|debit|^dr\.?$|paid\s*out|money\s*out/i],
   ['deposit', /deposit|credit|^cr\.?$|paid\s*in|money\s*in/i],
-  ['balance', /balance/i],
   ['amount', /^(txn\s*|transaction\s*)?amount(\s*\(.*\))?$/i],
 ]
 
 const DRCR_HEADING = /^((dr|debit|d)\.?\s*[/|\\-]?\s*(cr|credit|c)|(cr|credit|c)\.?\s*[/|\\-]?\s*(dr|debit|d))\.?(\s*indicator)?$/i
 const TYPE_HEADING = /^((txn|tran|transaction)\s*)?type$/i
 
+const SET = 'under "Save column mapping", with Date and Description filled in'
+const named = (header: string[], cols: number[]) => cols.map((c) => `"${clip(header[c]!.trim())}"`).join(' and ')
+const filled = (rows: string[][], c: number) => rows.map((r) => (r[c] ?? '').trim()).filter(Boolean)
+/** A column of nothing but Dr and Cr. */
+const marks = (rows: string[][], c: number) => {
+  const values = filled(rows, c)
+  return values.length > 0 && values.every((v) => MARK_WORD.test(v))
+}
+/** A Dr/Cr column directly after a balance is the balance's own, never the side of the amount (NEW-1860). */
+const balanceMarks = (header: string[], rows: string[][]) =>
+  new Set(header.flatMap((h, c) => (/balance|\bbal\b/i.test(h) && (DRCR_HEADING.test((header[c + 1] ?? '').trim()) || marks(rows, c + 1)) ? [c + 1] : [])))
+
 /**
  * Find the header row -- net banking downloads put the account holder's name
- * and address above it -- and guess which column is which from its names.
+ * and address above it -- and say which column is which from its names. A
+ * money, side or balance column is taken only where one column alone fits.
  */
 export function guessMapping(rows: string[][]): { headerAt: number; mapping: ColumnMapping } | null {
   for (let r = 0; r < Math.min(rows.length, 40); r++) {
-    const header = rows[r]!
+    const header = rows[r]!.map((c) => c.trim())
+    const body = rows.slice(r + 1)
     const mapping: Partial<ColumnMapping> = {}
-    for (const cell of header) {
-      const name = cell.trim()
-      if (!name || DRCR_HEADING.test(name) || TYPE_HEADING.test(name)) continue
-      for (const [key, re] of GUESS) {
-        if (mapping[key] === undefined && re.test(name)) {
-          ;(mapping as Record<string, string>)[key] = name
-          break
-        }
+    const money = { balance: [] as number[], withdrawal: [] as number[], deposit: [] as number[], amount: [] as number[] }
+    let both: number | undefined
+    for (const [c, name] of header.entries()) {
+      if (!name) continue
+      const key = DRCR_HEADING.test(name) || TYPE_HEADING.test(name) ? undefined : GUESS.find(([k, re]) => (k in money || mapping[k] === undefined) && re.test(name))?.[0]
+      if (key && !(key in money)) {
+        ;(mapping as Record<string, string>)[key] = name
+        continue
       }
+      // A heading that names both sides, over figures, is not one side's column (NEW-1861).
+      const namesBoth = DRCR_HEADING.test(name) || (/debit|withdr|\bdr\b/i.test(name) && /credit|deposit|\bcr\b/i.test(name))
+      if (key !== 'balance' && namesBoth && filled(body, c).some((v) => /\d/.test(v) && bankAmount(v) !== null)) both ??= c
+      if (key && !marks(body, c)) money[key as keyof typeof money].push(c)
     }
-    const names = header.map((c) => c.trim())
-    mapping.drCr = names.find((c) => DRCR_HEADING.test(c)) ?? names.find((c) => TYPE_HEADING.test(c))
-    if (mapping.date && mapping.description && (mapping.amount || mapping.withdrawal || mapping.deposit)) {
-      return { headerAt: r, mapping: mapping as ColumnMapping }
+    if (!mapping.date || !mapping.description || !(money.amount.length || money.withdrawal.length || money.deposit.length || both !== undefined)) continue
+    if (both !== undefined) {
+      throw new StatementError(`column ${named(header, [both])} names both money out and money in, so it is not clear what its figures are. If each says its side by a sign or a Dr/Cr column, set it as Amount ${SET}.`)
     }
+    const after = balanceMarks(header, body)
+    const drcr = header.flatMap((h, c) => (DRCR_HEADING.test(h) && !after.has(c) ? [c] : []))
+    const types = header.flatMap((h, c) => (TYPE_HEADING.test(h) ? [c] : []))
+    // A Type column counts beside a Dr/Cr column only if all it holds are words for a side.
+    const says = (c: number) => filled(body, c).every((v) => [OUT_WORD, IN_WORD].some((w) => w.test(v.toLowerCase().replace(/\.$/, ''))))
+    const sides = drcr.length ? [...drcr, ...types.filter(says)] : types
+    const two = money.amount.length && (money.withdrawal.length || money.deposit.length)
+      ? [money.amount[0]!, (money.withdrawal[0] ?? money.deposit[0])!]
+      : [...Object.values(money), money.amount.length ? sides : []].find((cols) => cols.length > 1)
+    if (two) throw new StatementError(`columns ${named(header, two)} could each be the one to read. Set the columns to use ${SET}.`)
+    for (const [key, cols] of Object.entries(money)) if (cols.length) (mapping as Record<string, string>)[key] = header[cols[0]!]!
+    if (sides.length) mapping.drCr = header[sides[0]!]
+    return { headerAt: r, mapping: mapping as ColumnMapping }
   }
   return null
 }
@@ -250,7 +280,45 @@ const bare = (cell: unknown) => String(cell ?? '').replace(CURRENCY, '')
 const ownSign = (cell: unknown) => /^[-+(]|[-)]$|(dr|cr|d|c)\.?$/i.test(bare(cell))
 /** A figure of a summary where a date would be: "45000.00" is not a day of 2023. */
 const AMOUNT_AS_DATE = /^(([1-9]\d*|0)\.\d\d|\d{1,3}(,\d{2,3})+(\.\d\d)?)$/
-const SIDE_ADVICE = 'Rows without a certain side: set the column that says Dr or Cr as drCr under "Save column mapping"; in a file of money in only, name the amount column as deposit instead.'
+const SIDE_ADVICE = `Rows without a certain side: ${SET}, set "Dr Cr" to the column that says Dr or Cr; in a file of money in only, set Deposit to the amount column and leave Amount empty.`
+
+interface Anchor {
+  row: number
+  balance: number | null
+  /** What the row was read as; 0 where it was not stored. */
+  net: number
+}
+
+/**
+ * The running balance decides (NEW-1860). A row read as money in where the
+ * balance fell by exactly that much, or the reverse, refuses the file. Not
+ * judged: a row with no balance before it, or beside a gap; any other change.
+ */
+function checkBalances(chain: (Anchor | null)[], dates: string[]) {
+  const reading = (newestFirst: boolean) => {
+    let explained = 0
+    const wrong: [Anchor, number][] = []
+    for (const [i, row] of chain.entries()) {
+      const before = chain[newestFirst ? i + 1 : i - 1]?.balance
+      if (!row?.net || row.balance === null || before === null || before === undefined) continue
+      const change = row.balance - before
+      if (Math.abs(change) === Math.abs(row.net)) explained++
+      if (change === -row.net) wrong.push([row, before])
+    }
+    return { explained, wrong }
+  }
+  const [first, last] = [dates[0] ?? '', dates.at(-1) ?? '']
+  // One day throughout: the order is the one in which the balance adds up better.
+  const orders = first === last ? [reading(false), reading(true)] : [reading(first > last)]
+  const found = orders.sort((a, b) => b.explained - a.explained || a.wrong.length - b.wrong.length)[0]!.wrong[0]
+  if (!found) return
+  const [row, before] = found
+  const rupees = (p: number) => (p / 100).toFixed(2)
+  throw new StatementError(
+    `Row ${row.row}: the balance goes from ${rupees(before)} to ${rupees(row.balance!)}, but the row reads as money ${row.net > 0 ? 'in' : 'out'}. ` +
+      `Nothing was imported. Set the right columns ${SET}; if the balance column shows the amount owed, leave Balance empty.`,
+  )
+}
 
 /**
  * Rows read by a mapping into statement lines. Rows that are not transactions
@@ -275,6 +343,16 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
     balance: col(mapping.balance),
   }
   if (at.description < 0) throw new StatementError(`no column called "${mapping.description}" in that file`)
+  const after = balanceMarks(rows[headerAt]!, rows.slice(headerAt + 1))
+  for (const key of ['amount', 'withdrawal', 'deposit', 'drCr', 'balance'] as const) {
+    const name = mapping[key]
+    if (!name) continue
+    if (at[key] < 0) throw new StatementError(`no column called "${name}" in that file. Set the columns again ${SET}.`)
+    if (key !== 'drCr' && header.indexOf(norm(name)) !== header.lastIndexOf(norm(name))) throw new StatementError(`two columns are headed "${clip(name)}"; rename one in the file.`)
+  }
+  // Of two headed alike, the one that is not the balance's.
+  if (mapping.drCr) at.drCr = header.findIndex((h, c) => h === norm(mapping.drCr!) && !after.has(c))
+  if (mapping.drCr && at.drCr < 0) at.drCr = col(mapping.drCr)
   const cells = at.amount >= 0 ? ([['amount', at.amount]] as const) : ([['withdrawal', at.withdrawal], ['deposit', at.deposit]] as const)
   // A bank that ends every line with a comma gives every dated row the same empty cells past the header.
   const figure = (r: string[]) => csv && AMOUNT_AS_DATE.test((r[at.date] ?? '').trim())
@@ -286,30 +364,46 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
   // Not where a debit word stands beside a bare amount: there a bare amount can be a debit.
   const bareDebit = (r: string[]) => at.drCr >= 0 && OUT_WORD.test(norm(r[at.drCr] ?? '').replace(/\.$/, '')) && !ownSign(r[at.amount]) && !!bankAmount(r[at.amount])
   const signed = at.amount >= 0 && dated.some((r) => (bankAmount(r[at.amount]) ?? 0) < 0) && !dated.some(bareDebit)
-  // A column that writes every withdrawal with a minus says the side; one minus among plain figures may be a reversal.
-  const minusOut = at.withdrawal >= 0 && dated.every((r) => (bankAmount(r[at.withdrawal]) ?? 0) <= 0)
-  if (at.amount >= 0) {
-    if (mapping.drCr && at.drCr < 0) throw new StatementError(`no column called "${mapping.drCr}" in that file`)
-    const cell = (r: string[], c: number) => (r[c] ?? '').trim()
-    const marks = (c: number) => {
-      const values = dated.map((r) => cell(r, c)).filter(Boolean)
-      return values.length > 0 && values.every((v) => MARK_WORD.test(v))
+  // A column that writes every withdrawal with a minus says the side; a lone one may be a withdrawal given back (NEW-1864).
+  // "500 Dr" is a mark, not a minus.
+  const minus = (cell: unknown) => (bankAmount(cell) ?? 0) < 0 && !/(dr|d)\.?\)?$/i.test(bare(cell))
+  const minusOut =
+    at.withdrawal >= 0 &&
+    dated.filter((r) => minus(r[at.withdrawal])).length > 1 &&
+    dated.every((r) => blank(r[at.withdrawal]) || bankAmount(r[at.withdrawal]) === 0 || minus(r[at.withdrawal]))
+  // With one of the two columns alone, no other column may say a row went the other way (NEW-1862).
+  const lone = at.amount >= 0 || (at.withdrawal >= 0) === (at.deposit >= 0) ? null : at.deposit >= 0 ? ('deposit' as const) : ('withdrawal' as const)
+  if (lone) {
+    const other = lone === 'deposit' ? OUT_WORD : IN_WORD
+    for (const [c, h] of header.entries()) {
+      if (after.has(c) || !(DRCR_HEADING.test(h) || TYPE_HEADING.test(h) || marks(dated, c))) continue
+      if (dated.some((r) => other.test(norm(r[c] ?? '').replace(/\.$/, '')) && bankAmount(r[at[lone]]))) {
+        throw new StatementError(`column "${clip(rows[headerAt]![c]!.trim())}" says money ${lone === 'deposit' ? 'out' : 'in'} on rows of a file read as money ${lone === 'deposit' ? 'in' : 'out'} only. Set "Dr Cr" to it and Amount to the figures ${SET}.`)
+      }
     }
-    if (at.drCr < 0 || !marks(at.drCr)) {
+    notes.push(`Every amount was read as money ${lone === 'deposit' ? 'in' : 'out'}: only that column is set for this bank.`)
+  }
+  if (at.amount >= 0) {
+    const cell = (r: string[], c: number) => (r[c] ?? '').trim()
+    if (at.drCr < 0 || !marks(dated, at.drCr)) {
       // Never guess past a column that may say the side: a debit beside an unsigned amount would become a deposit (NEW-1816).
       for (let c = 0; c < Math.max(header.length, dated[0]?.length ?? 0); c++) {
-        if (c === at.amount || c === at.drCr || !marks(c)) continue
+        if (c === at.amount || c === at.drCr || after.has(c) || !marks(dated, c)) continue
         if (!dated.some((r) => /^d/i.test(cell(r, c)) && (bankAmount(r[at.amount]) ?? 0) > 0 && !ownSign(r[at.amount]))) continue
         const name = rows[headerAt]![c]?.trim()
         throw new StatementError(
           `${name ? `column "${clip(name)}"` : `column ${c + 1}`} says Dr or Cr, and amounts beside its Dr have no sign. ` +
-            `If it is the Dr/Cr column, ${name ? '' : 'give it a heading and '}set that heading as drCr under "Save column mapping"; if not, remove the column from the file.`,
+            `If it is the Dr/Cr column, ${name ? '' : 'give it a heading and '}set "Dr Cr" to that heading ${SET}; if not, remove the column from the file.`,
         )
       }
     }
   }
   const out: StatementLine[] = []
   let unsure = false
+  // The balance's own mark says whether it is overdrawn.
+  const balanceMark = after.has(at.balance + 1) && at.balance + 1 !== at.drCr && at.balance >= 0 ? at.balance + 1 : -1
+  const chain: (Anchor | null)[] = []
+  const chainDates: string[] = []
   for (const [i, row] of rows.entries()) {
     if (i <= headerAt) continue
     const date = dateOf(row)
@@ -317,15 +411,24 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
       if (lastDated >= 0 && i > lastDated && figure(row)) continue
       // A date written another way starts with a day, a month or a weekday (NEW-1765); "Total 1 rows" does not (NEW-1811).
       const written = (row[at.date] ?? '').trim()
-      if (/\d/.test(written) && DATE_START.test(written) && cells.some(([, c]) => bankAmount(row[c]))) skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `date "${clip(written)}" is not a date` })
+      if (/\d/.test(written) && DATE_START.test(written) && cells.some(([, c]) => bankAmount(row[c]))) {
+        skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `date "${clip(written)}" is not a date` })
+        chain.push(null)
+      }
       continue
     }
     // An unquoted "1,180.00" is two cells and pushes the rest along (NEW-1767). A sheet's cells do not move.
     // shortcut: not caught where every dated row is shifted and ends empty; a balance check would find it.
     if (csv && row.length > header.length && !trailing) {
       skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: 'it has more cells than the header; put quotes around a value with a comma, or give every column a heading' })
+      chain.push(null)
       continue
     }
+    const balance = at.balance >= 0 ? bankAmount(row[at.balance]) : null
+    const overdrawn = balanceMark >= 0 && /^d/i.test((row[balanceMark] ?? '').trim())
+    const anchor = { row: rowNumbers.get(row) ?? i + 1, balance: balance !== null && overdrawn ? -Math.abs(balance) : balance, net: 0 }
+    chain.push(anchor)
+    chainDates.push(date)
     const bad = cells.find(([, c]) => !blank(row[c]) && bankAmount(row[c]) === null)
     if (bad) {
       skipped.push({ row: rowNumbers.get(row) ?? i + 1, error: `${bad[0]} "${clip(row[bad[1]]!)}" is not an amount` })
@@ -378,7 +481,7 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
       in_ = net > 0 ? net : 0
       if (!out_ && !in_) continue
     }
-    const balance = at.balance >= 0 ? bankAmount(row[at.balance]) : null
+    anchor.net = in_ - out_
     if (balance === null && !blank(row[at.balance])) notes.push(`Row ${rowNumbers.get(row) ?? i + 1}: balance "${clip(row[at.balance]!)}" could not be read and is left empty.`)
     out.push({
       txnDate: date,
@@ -390,6 +493,7 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
       balancePaise: balance,
     })
   }
+  checkBalances(chain, chainDates)
   if (unsure) notes.unshift(SIDE_ADVICE)
   return out
 }

@@ -145,6 +145,12 @@ export const mappingSchema = z
   .refine((m) => m.amount || m.withdrawal || m.deposit, { message: 'name the amount column, or the withdrawal and deposit ones' })
   .meta({ id: 'FinanceBankCsvMapping' })
 
+/**
+ * The columns a person set for this bank. The form always sends a date order; a guess
+ * kept by an earlier version has none, and may be wrong, so it is not followed (NEW-1860).
+ */
+export const personMapping = (saved: unknown) => ((saved as ColumnMapping | null)?.dateOrder ? (saved as ColumnMapping) : null)
+
 /** Which column of this bank's downloads is which, when guessing gets it wrong. */
 export async function setMapping(actor: Actor, input: unknown) {
   const tenant = requireOperate(actor)
@@ -169,7 +175,7 @@ export async function importStatement(actor: Actor, input: unknown) {
       const bank = await bankWithin(tx, data.bankAccountId)
       let parsed
       try {
-        parsed = parseStatement(file.bytes, file.name, (bank.csvMapping as ColumnMapping | null) ?? null)
+        parsed = parseStatement(file.bytes, file.name, personMapping(bank.csvMapping))
       } catch (e) {
         if (e instanceof StatementError) throw new FinanceError(400, 'bad_statement', e.message)
         throw e
@@ -208,10 +214,6 @@ export async function importStatement(actor: Actor, input: unknown) {
           balancePaise: l.balancePaise ?? null,
         })),
       )
-      // A guess that read the file is kept, so the next file from this bank is read the same way.
-      if (!bank.csvMapping && parsed.mapping) {
-        await tx.update(bankAccounts).set({ csvMapping: parsed.mapping as unknown as Record<string, string> }).where(eq(bankAccounts.id, bank.id))
-      }
       const matched = await autoMatchWithin(tx, actor, bank.id)
       return {
         id: st!.id,
@@ -273,7 +275,7 @@ export async function deleteStatement(actor: Actor, input: unknown) {
 // --- matching -----------------------------------------------------------------------
 
 /** Postings on a bank's account that no statement line has claimed yet. */
-async function unclaimed(tx: Tx, accountId: string, opts: { on?: string } = {}) {
+async function unclaimed(tx: Tx, accountId: string, opts: { on?: string; auto?: boolean } = {}) {
   return tx
     .select({
       id: glLines.id,
@@ -291,6 +293,12 @@ async function unclaimed(tx: Tx, accountId: string, opts: { on?: string } = {}) 
         eq(glLines.accountId, accountId),
         opts.on ? lte(entries.postingDate, opts.on) : undefined,
         sql`not exists (select 1 from finance_bank_statement_lines s where s.matched_line_id = "finance_journal_lines"."id")`,
+        // An entry and its reversal, neither matched, are not money still to come: left for a person (NEW-1865).
+        opts.auto
+          ? sql`not exists (select 1 from finance_journal_entries p
+              where (p.reversal_of = "finance_journal_entries"."id" or p.id = "finance_journal_entries"."reversal_of")
+              and not exists (select 1 from finance_journal_lines pl join finance_bank_statement_lines s on s.matched_line_id = pl.id where pl.entry_id = p.id))`
+          : undefined,
       ),
     )
     .orderBy(asc(entries.postingDate))
@@ -319,7 +327,7 @@ async function autoMatchWithin(tx: Tx, actor: Actor, bankAccountId: string): Pro
     .where(and(eq(bankStatementLines.bankAccountId, bankAccountId), eq(bankStatementLines.status, 'unmatched')))
     .orderBy(asc(bankStatementLines.txnDate), asc(bankStatementLines.seq))
   if (open.length === 0) return 0
-  const postings = await unclaimed(tx, bank.accountId)
+  const postings = await unclaimed(tx, bank.accountId, { auto: true })
   // Payment references (cheque and UTR numbers) live on the payment, not the line.
   const refs = await tx.execute(sql`
     select 'payment:' || p.id as ref, coalesce(p.instrument_no, '') || ' ' || coalesce(p.reference, '') || ' ' || coalesce(p.number, '') as words

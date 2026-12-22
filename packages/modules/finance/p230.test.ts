@@ -601,14 +601,14 @@ test('a column of Dr and Cr under an unknown heading is refused, and nothing is 
     ['Date,Description,Amount,\n01/10/2026,a,500.00,DR\n02/10/2026,b,600.00,CR', /column 4/],
     ['Date,Type,Description,Amount,Ind\n01/10/2026,Deposit,a,500.00,DR', /column "Ind"/],
   ] as const) {
-    await assert.rejects(importStatement(b.staff, { bankAccountId: fresh.id, file: upload(csv) }), (e: Error) => column.test(e.message) && /drCr/.test(e.message), csv)
+    await assert.rejects(importStatement(b.staff, { bankAccountId: fresh.id, file: upload(csv) }), (e: Error) => column.test(e.message) && /"Dr Cr"/.test(e.message), csv)
   }
   assert.equal(await saved(fresh.id), null)
   // A guess saved before this fix took "Debit/Credit" for the withdrawals.
   const old = await account()
   await setMapping(b.staff, { bankAccountId: old.id, date: 'Date', description: 'Description', amount: 'Amount', withdrawal: 'Debit/Credit' })
   const file = upload('Date,Description,Amount,Debit/Credit\n01/10/2026,a,500.00,DR')
-  await assert.rejects(importStatement(b.staff, { bankAccountId: old.id, file }), /column "Debit\/Credit".*drCr/)
+  await assert.rejects(importStatement(b.staff, { bankAccountId: old.id, file }), /column "Debit\/Credit".*"Dr Cr"/)
   await setMapping(b.staff, { bankAccountId: old.id, date: 'Date', description: 'Description', amount: 'Amount', drCr: 'Debit/Credit' })
   await importStatement(b.staff, { bankAccountId: old.id, file })
   assert.equal((await statementLines(b.staff, { bankAccountId: old.id }))[0]!.withdrawalPaise, 50000)
@@ -620,7 +620,7 @@ test('a column of Dr and Cr under an unknown heading is refused, and nothing is 
 test('a refusal for the side says what to set (NEW-1819)', async () => {
   const b = await books()
   const ba = (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: '1234567890', ifsc: 'SBIN0001234' })) as { id: string }
-  await assert.rejects(importStatement(b.staff, { bankAccountId: ba.id, file: upload('Date,Description,Amount\n01/10/2026,a,500.00') }), /Row 2: amount "500.00" has no sign and no column says Dr or Cr.*drCr.*deposit/)
+  await assert.rejects(importStatement(b.staff, { bankAccountId: ba.id, file: upload('Date,Description,Amount\n01/10/2026,a,500.00') }), /Row 2: amount "500.00" has no sign and no column says Dr or Cr.*"Dr Cr".*Deposit/)
   const imp = (await importStatement(b.staff, { bankAccountId: ba.id, file: upload('Date,Description,Amount\n01/10/2026,a,500.00\n02/10/2026,b,+1.00') })) as { notice: string }
   assert.match(imp.notice, /Save column mapping/)
 })
