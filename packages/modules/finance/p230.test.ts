@@ -23,6 +23,7 @@ import {
   parseMt940,
   parseStatement,
   saveReceipt,
+  setMapping,
   createAssetCategory,
   createItem,
   createParty,
@@ -202,13 +203,13 @@ test('an unreadable row is named with its reason and never dropped silently (NEW
 })
 
 test('a number cell of a spreadsheet keeps its value and its row number', () => {
-  const sheet = '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Date</t></is></c><c r="B1" t="inlineStr"><is><t>Description</t></is></c><c r="C1" t="inlineStr"><is><t>Amount</t></is></c></row>'
+  const sheet = '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Date</t></is></c><c r="B1" t="inlineStr"><is><t>Description</t></is></c><c r="C1" t="inlineStr"><is><t>Deposit</t></is></c></row>'
     + '<row r="4"><c r="A4"><v>46296</v></c><c r="B4" t="inlineStr"><is><t>Float</t></is></c><c r="C4"><v>1180.5000000000002</v></c></row>'
     + '<row r="9"><c r="A9"><v>46297</v></c><c r="B9" t="inlineStr"><is><t>Odd</t></is></c><c r="C9"><v>1.0055</v></c></row>'
     + '<row r="10"><c r="A10"><v>46298</v></c><c r="B10" t="inlineStr"><is><t>Typed</t></is></c><c r="C10" t="n"><v>2360.0000000000005</v></c></row></sheetData></worksheet>'
   const p = parseStatement(zip('xl/worksheets/sheet1.xml', sheet), 'a.xlsx')
   assert.deepEqual(p.lines.map((l) => l.depositPaise), [118050, 236000])
-  assert.deepEqual(p.skipped, [{ row: 9, error: 'amount "1.0055" is not an amount' }])
+  assert.deepEqual(p.skipped, [{ row: 9, error: 'deposit "1.0055" is not an amount' }])
 })
 
 /** One stored file in a zip: all that the workbook reader needs. */
@@ -459,9 +460,9 @@ test('a total with a digit in its date cell keeps the closing balance (NEW-1811)
 
 test('the wording for extra cells fits a missing heading, a trailing comma and a narration (NEW-1812)', () => {
   for (const csv of [
-    'Date,Description,Amount\n01/10/2026,a,5.00,REF1\n02/10/2026,b,6.00,REF2',
-    'Date,Description,Amount\n01/10/2026,a,5.00\n02/10/2026,b,6.00,',
-    'Date,Amount,Description\n01/10/2026,5.00,a\n02/10/2026,6.00,fees, October',
+    'Date,Description,Amount\n01/10/2026,a,+5.00,REF1\n02/10/2026,b,+6.00,REF2',
+    'Date,Description,Amount\n01/10/2026,a,+5.00\n02/10/2026,b,+6.00,',
+    'Date,Amount,Description\n01/10/2026,+5.00,a\n02/10/2026,+6.00,fees, October',
   ]) {
     let error: string
     try { error = read(csv).skipped![0]!.error } catch (e) { error = (e as Error).message }
@@ -487,4 +488,156 @@ test('a line posted once and reversed does not stop the rules for the other line
   const booked = await withTenant(b.id, (tx) => tx.select().from(glLines).where(eq(glLines.accountId, charges)))
   // one, its reversal, three, and two by the rule.
   assert.equal(booked.length, 4)
+})
+
+// --- the side of an amount (NEW-1815 to NEW-1819) --------------------------------------
+// One table, written by hand from the rule: where the side is not certain, the row is named and left out.
+
+type Side = 'in' | 'out' | 'left'
+const OUT_WORDS = ['D', 'DR', 'Dr.', 'DB', 'DBIT', 'Debit', 'Withdrawal']
+const IN_WORDS = ['C', 'Cr', 'CRDT', 'Credit', 'Deposit', 'Direct credit', 'Cash deposit', 'Cheque deposit', 'Dividend']
+const WORDS = [...OUT_WORDS, ...IN_WORDS, 'NEFT', '']
+
+/** Imports one row for each case and says what became of it. The anchor rows keep the file from being empty. */
+async function sides(b: Awaited<ReturnType<typeof books>>, header: string, anchors: string[], cases: { key: string; cells: (description: string) => string }[]) {
+  const rows = cases.map((c, i) => '01/10/2026,' + c.cells('r' + i))
+  const r = await imported(b, [header, ...rows, ...anchors.map((a) => '01/10/2026,' + a)].join('\n'))
+  return Object.fromEntries(cases.map((c, i) => {
+    const paise = r.lines['r' + i]
+    if (paise === undefined) assert.ok(r.skipped.some((x) => x.row === i + 2), c.key + ' is neither stored nor named')
+    else assert.equal(Math.abs(paise), 50000, c.key)
+    return [c.key, paise === undefined ? 'left' : paise > 0 ? 'in' : 'out'] as [string, Side]
+  }))
+}
+
+test('the side table: a Dr/Cr column (NEW-1815, NEW-1818)', async () => {
+  const b = await books()
+  //                 cell        debit word, credit word, unknown or empty
+  const table: [string, Side, Side, Side][] = [
+    ['500', 'out', 'in', 'left'],
+    ['-500', 'out', 'left', 'out'],
+    ['+500', 'out', 'in', 'in'],
+    ['(500)', 'out', 'left', 'out'],
+    ['500-', 'out', 'left', 'out'],
+    ['500 Dr', 'out', 'left', 'out'],
+    ['500 Cr', 'out', 'in', 'in'],
+    ['-500 Dr', 'out', 'left', 'out'],
+    ['(500 Dr)', 'out', 'left', 'out'],
+  ]
+  for (const [cell, out, into, none] of table) {
+    const got = await sides(b, 'Date,Type,Description,Amount', ['CR,anchor,1.00'], WORDS.map((w) => ({ key: w, cells: (d) => w + ',' + d + ',' + cell })))
+    assert.deepEqual(got, Object.fromEntries(WORDS.map((w) => [w, OUT_WORDS.includes(w) ? out : IN_WORDS.includes(w) ? into : none])), cell)
+  }
+  // In a column that writes money out as negative, a bare amount came in, unless the word reads as a debit.
+  const words = ['NEFT', '', 'NEFT DR', 'Direct debit']
+  const got = await sides(b, 'Date,Type,Description,Amount', ['DR,anchor,-1.00'], words.map((w) => ({ key: w, cells: (d) => w + ',' + d + ',500' })))
+  assert.deepEqual(got, { NEFT: 'in', '': 'in', 'NEFT DR': 'left', 'Direct debit': 'left' })
+})
+
+test('the side table: one amount column and no side column (NEW-1816, NEW-1818)', async () => {
+  const b = await books()
+  const table: [string, Side][] = [['500', 'left'], ['-500', 'out'], ['+500', 'in'], ['(500)', 'out'], ['500-', 'out'], ['500 Dr', 'out'], ['500 Cr', 'in'], ['-500 Dr', 'out'], ['(500 Dr)', 'out']]
+  for (const [cell, side] of table) {
+    assert.deepEqual(await sides(b, 'Date,Description,Amount', ['anchor,+1.00'], [{ key: cell, cells: (d) => d + ',' + cell }]), { [cell]: side })
+  }
+  assert.deepEqual(await sides(b, 'Date,Description,Amount', ['anchor,-1.00'], [{ key: '500', cells: (d) => d + ',500' }]), { 500: 'in' })
+  // Signs that contradict each other are no amount.
+  for (const bad of ['-500.00 Cr', '(500.00) Cr', '(500.00 Cr)']) assert.equal(bankAmount(bad), null, bad)
+  for (const debit of ['-500.00 Dr', '(500.00 Dr)', '500.00- Dr', '(-500.00)']) assert.equal(bankAmount(debit), -50000, debit)
+})
+
+test('the side table: a withdrawal and a deposit column (NEW-1818)', async () => {
+  const b = await books()
+  const table: [string, Side, Side][] = [
+    ['500', 'out', 'in'],
+    ['-500', 'left', 'left'],
+    ['+500', 'out', 'in'],
+    ['(500)', 'left', 'left'],
+    ['500-', 'left', 'left'],
+    ['500 Dr', 'out', 'left'],
+    ['500 Cr', 'left', 'in'],
+    ['-500 Dr', 'out', 'left'],
+    ['(500 Dr)', 'out', 'left'],
+  ]
+  for (const [cell, withdrawal, deposit] of table) {
+    const cases = WORDS.flatMap((w) => [
+      { key: 'W ' + w, cells: (d: string) => w + ',' + d + ',' + cell + ',' },
+      { key: 'D ' + w, cells: (d: string) => w + ',' + d + ',,' + cell },
+    ])
+    const got = await sides(b, 'Date,Type,Description,Withdrawal,Deposit', [',anchor out,1.00,', ',anchor in,,1.00'], cases)
+    assert.deepEqual(got, Object.fromEntries(cases.map((c) => [c.key, c.key.startsWith('W') ? withdrawal : deposit])), cell)
+  }
+  // A column that writes every withdrawal with a minus says the side itself.
+  const all = await imported(b, HEAD + '\n01/10/2026,a,-500.00,,\n02/10/2026,b,-6.00,,\n03/10/2026,c,,7.00,')
+  assert.deepEqual([all.lines, all.skipped], [{ a: -50000, b: -600, c: 700 }, []])
+})
+
+test('the Dr/Cr column is found under the headings banks use, ahead of a Type column (NEW-1816, NEW-1819)', async () => {
+  const b = await books()
+  for (const h of ['Dr/Cr', 'D/C', 'Type', 'Debit/Credit', 'Credit/Debit', 'Credit/Debit Indicator', 'DR|CR', 'Dr./Cr.', 'Dr Cr', 'DrCr', 'Dr-Cr', 'C/D', 'Transaction Type', 'Txn Type']) {
+    const r = await imported(b, 'Date,Description,Amount(INR),' + h + '\n01/10/2026,a,500.00,DR\n02/10/2026,b,600.00,CR')
+    assert.deepEqual(r.lines, { a: -50000, b: 60000 }, h)
+  }
+  const both = await imported(b, 'Date,Type,Description,Amount,Dr/Cr\n01/10/2026,NEFT,a,500.00,DR\n02/10/2026,Deposit,b,600.00,DR')
+  assert.deepEqual(both.lines, { a: -50000, b: -60000 })
+  // A second Dr/Cr column, of the balance, changes nothing.
+  const two = await imported(b, 'Date,Description,Amount,Dr / Cr,Balance,Dr / Cr\n01/10/2026,a,500.00,CR,900.00,DR')
+  assert.deepEqual(two.lines, { a: 50000 })
+  // Nor does a balance marker beside amounts that carry their own sign.
+  const marked = await imported(b, 'Date,Description,Amount,Bal Ind\n01/10/2026,a,-500.00,DR\n02/10/2026,b,+600.00,DR')
+  assert.deepEqual(marked.lines, { a: -50000, b: 60000 })
+})
+
+test('a column of Dr and Cr under an unknown heading is refused, and nothing is saved (NEW-1816)', async () => {
+  const b = await books()
+  const account = async () => (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: String(Math.floor(Math.random() * 1e9)).padStart(9, '1'), ifsc: 'SBIN0001234' })) as { id: string }
+  const saved = (id: string) => withTenant(b.id, async (tx) => (await tx.execute(sql`select csv_mapping from finance_bank_accounts where id = ${id}`)).rows[0]!.csv_mapping)
+  const fresh = await account()
+  for (const [csv, column] of [
+    ['Date,Description,Amount,Indicator\n01/10/2026,a,500.00,DR\n02/10/2026,b,600.00,CR', /column "Indicator"/],
+    ['Date,Description,Amount,\n01/10/2026,a,500.00,DR\n02/10/2026,b,600.00,CR', /column 4/],
+    ['Date,Type,Description,Amount,Ind\n01/10/2026,Deposit,a,500.00,DR', /column "Ind"/],
+  ] as const) {
+    await assert.rejects(importStatement(b.staff, { bankAccountId: fresh.id, file: upload(csv) }), (e: Error) => column.test(e.message) && /drCr/.test(e.message), csv)
+  }
+  assert.equal(await saved(fresh.id), null)
+  // A guess saved before this fix took "Debit/Credit" for the withdrawals.
+  const old = await account()
+  await setMapping(b.staff, { bankAccountId: old.id, date: 'Date', description: 'Description', amount: 'Amount', withdrawal: 'Debit/Credit' })
+  const file = upload('Date,Description,Amount,Debit/Credit\n01/10/2026,a,500.00,DR')
+  await assert.rejects(importStatement(b.staff, { bankAccountId: old.id, file }), /column "Debit\/Credit".*drCr/)
+  await setMapping(b.staff, { bankAccountId: old.id, date: 'Date', description: 'Description', amount: 'Amount', drCr: 'Debit/Credit' })
+  await importStatement(b.staff, { bankAccountId: old.id, file })
+  assert.equal((await statementLines(b.staff, { bankAccountId: old.id }))[0]!.withdrawalPaise, 50000)
+  // A Dr/Cr column that was set and is not in the file.
+  await setMapping(b.staff, { bankAccountId: fresh.id, date: 'Date', description: 'Description', amount: 'Amount', drCr: 'Side' })
+  await assert.rejects(importStatement(b.staff, { bankAccountId: fresh.id, file: upload('Date,Description,Amount\n01/10/2026,a,-5.00') }), /no column called "Side"/)
+})
+
+test('a refusal for the side says what to set (NEW-1819)', async () => {
+  const b = await books()
+  const ba = (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: '1234567890', ifsc: 'SBIN0001234' })) as { id: string }
+  await assert.rejects(importStatement(b.staff, { bankAccountId: ba.id, file: upload('Date,Description,Amount\n01/10/2026,a,500.00') }), /Row 2: amount "500.00" has no sign and no column says Dr or Cr.*drCr.*deposit/)
+  const imp = (await importStatement(b.staff, { bankAccountId: ba.id, file: upload('Date,Description,Amount\n01/10/2026,a,500.00\n02/10/2026,b,+1.00') })) as { notice: string }
+  assert.match(imp.notice, /Save column mapping/)
+})
+
+test('the figures under an HDFC statement summary are not rows of the statement (NEW-1819)', async () => {
+  const b = await books()
+  for (const opening of ['100.00', '45000.00', '"1,45,000.00"']) {
+    const r = await imported(b, 'Date,Narration,Debit Amount,Credit Amount,Closing Balance\n01/10/26,a,5.00,0.00,95.00\nSTATEMENT SUMMARY :-\nOpening Balance,Dr Count,Cr Count,Debits,Credits,Closing Bal\n' + opening + ',1,0,5.00,0.00,95.00')
+    assert.deepEqual([r.lines, r.skipped, r.closing], [{ a: -500 }, [], 9500], opening)
+  }
+  // Between the transactions such a cell is still named.
+  const r = await imported(b, HEAD + '\n01/10/2026,a,5.00,,\n31.12,b,6.00,,\n02/10/2026,c,7.00,,')
+  assert.deepEqual(r.skipped.map((s) => s.row), [3])
+})
+
+test('a camt.053 reversal entry is on the side it says (NEW-1817)', () => {
+  const entry = (side: string, reversal: string) => parseCamt053('<Stmt><Ntry><Amt Ccy="INR">5.00</Amt>' + side + '<RvslInd>' + reversal + '</RvslInd><BookgDt><Dt>2026-10-01</Dt></BookgDt></Ntry></Stmt>')
+  for (const [code, reversal, expected] of [['CRDT', 'false', [0, 500]], ['CRDT', 'true', [0, 500]], ['DBIT', 'false', [500, 0]], ['DBIT', 'true', [500, 0]]] as const) {
+    const l = entry('<CdtDbtInd>' + code + '</CdtDbtInd>', reversal).lines[0]!
+    assert.deepEqual([l.withdrawalPaise, l.depositPaise], expected, code + ' ' + reversal)
+  }
+  assert.throws(() => entry('', 'false'), /entry 1: it does not say whether it is a credit or a debit/)
 })
