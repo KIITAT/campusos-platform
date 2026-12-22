@@ -599,7 +599,7 @@ export async function recordPaymentWithin(tx: Tx, tenant: string, actor: Actor, 
   }
 
   // No receipt for money that has not arrived yet (LOW-03, D18).
-  if (data.receivedAt.getTime() > Date.now() + FUTURE_SKEW_MS) {
+  if (Math.max(data.receivedAt.getTime(), data.offlineCapturedAt?.getTime() ?? 0) > Date.now() + FUTURE_SKEW_MS) {
     throw new FeeError(400, 'future_receipt', 'a receipt cannot be dated in the future')
   }
 
@@ -686,7 +686,6 @@ export async function recordPaymentWithin(tx: Tx, tenant: string, actor: Actor, 
         notes: data.notes,
         drawerIfsc: ifsc,
         drawerAccount: account,
-      ...(data.offlineRef && { offlineRef: data.offlineRef, offlineCapturedAt: data.offlineCapturedAt ?? null }),
         breakup,
         offlineRef: data.offlineRef ?? null,
         offlineCapturedAt: data.offlineCapturedAt ?? null,
@@ -717,6 +716,7 @@ export async function recordPaymentWithin(tx: Tx, tenant: string, actor: Actor, 
     entityId: row!.id,
     reason: `receipt ${receiptNo} for ${data.method}`,
     detail: {
+      ...(data.offlineRef && { offlineRef: data.offlineRef, offlineCapturedAt: data.offlineCapturedAt ?? null }),
       studentId: data.studentId,
       amountPaise: data.amountPaise,
       method: data.method,

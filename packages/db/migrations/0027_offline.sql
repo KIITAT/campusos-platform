@@ -2,8 +2,12 @@
 -- and browser, the key that encrypts what that browser keeps, so a forgotten PIN loses nothing. offline_held is a
 -- record of a command the server refused and its author could not resolve: read and settled by a person, never executed.
 --
--- New tables only. Rollback: a forward migration dropping the three, starting with a "-- campusos:contract <reason>"
--- line, after every row of offline_held is settled. Dropping offline_devices makes unsent commands on devices unreadable.
+-- New tables, their guards and their part of erasure and export. Rollback: a forward migration dropping
+-- dpdp_subject.erase_offline, dpdp_subject.offline_about, the three tables and the two guard functions, starting with
+-- a "-- campusos:contract <reason>" line, after every row of offline_held is settled. Dropping offline_devices makes unsent commands on devices unreadable.
+-- The foreign keys lock users and institutions against writes: give up rather than queue sign-ins (NEW-1787).
+SET LOCAL lock_timeout = '5s';
+--> statement-breakpoint
 DO $$ BEGIN
   IF to_regclass('public.users') IS NULL OR to_regclass('public.institutions') IS NULL
      OR to_regclass('public.offline_devices') IS NOT NULL THEN
@@ -95,3 +99,83 @@ CREATE POLICY "offline_held_tenant_isolation" ON "offline_held" AS PERMISSIVE FO
 REVOKE ALL ON public.offline_settings, public.offline_devices, public.offline_held FROM PUBLIC, campusos_app;
 --> statement-breakpoint
 GRANT SELECT, INSERT, UPDATE ON public.offline_settings, public.offline_devices, public.offline_held TO campusos_app;
+--> statement-breakpoint
+-- A device row records when it was seen and that it was removed; a removal is not undone. Its owner, code and key
+-- never change (NEW-1784): another key would make the entries waiting on that browser unreadable. The label goes when
+-- the owner is erased. Guards, not column grants: the web host's migrate grants every table again.
+CREATE FUNCTION offline_devices_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+DECLARE o jsonb := to_jsonb(OLD); n jsonb := to_jsonb(NEW);
+BEGIN
+  IF o - '{last_seen_at,revoked_at,label}'::text[] = n - '{last_seen_at,revoked_at,label}'::text[]
+     AND (OLD.revoked_at IS NULL OR NEW.revoked_at IS NOT DISTINCT FROM OLD.revoked_at)
+     AND (NEW.label = OLD.label OR public.campusos_erasure_allows(OLD.user_id, o, n, '{label,revoked_at}'))
+  THEN RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'a device keeps its owner, code, key and label' USING ERRCODE = 'check_violation', CONSTRAINT = 'offline_devices_fixed';
+END $$;
+--> statement-breakpoint
+CREATE TRIGGER offline_devices_guard BEFORE UPDATE ON "offline_devices" FOR EACH ROW EXECUTE FUNCTION offline_devices_guard();
+--> statement-breakpoint
+-- A held row is settled once and then never changes; while open, what was sent stays as sent (NEW-1784).
+CREATE FUNCTION offline_held_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+DECLARE o jsonb := to_jsonb(OLD); n jsonb := to_jsonb(NEW); ref text;
+BEGIN
+  IF o = n THEN RETURN NEW; END IF;
+  -- A foreign key's "set null", once the row it named is gone.
+  FOREACH ref IN ARRAY '{author_id,handed_by,settled_by,device_id}'::text[] LOOP
+    IF n ->> ref IS NULL AND o - ref = n - ref THEN
+      IF ref = 'device_id' THEN
+        IF NOT EXISTS (SELECT 1 FROM public.offline_devices d WHERE d.id = OLD.device_id) THEN RETURN NEW; END IF;
+      ELSIF NOT EXISTS (SELECT 1 FROM public.users u WHERE u.id = o ->> ref) THEN
+        RETURN NEW;
+      END IF;
+    END IF;
+  END LOOP;
+  IF OLD.outcome IS NULL THEN
+    IF NEW.outcome IS NOT NULL THEN
+      IF o - '{outcome,settled_by,settled_at,settled_note,body,summary,message}'::text[]
+         = n - '{outcome,settled_by,settled_at,settled_note,body,summary,message}'::text[] THEN RETURN NEW; END IF;
+    -- The erasure of a person the entry names: the words and the free text go, the entry stays to be settled.
+    ELSIF (NEW.body = OLD.body OR NEW.body = OLD.body - 'notes') AND EXISTS (
+      SELECT 1 FROM public.users u WHERE pg_catalog.strpos(OLD.body::text, to_jsonb(u.id)::text) > 0
+         AND public.campusos_erasure_allows(u.id, o, n, '{summary,message,body}')) THEN
+      RETURN NEW;
+    END IF;
+  END IF;
+  RAISE EXCEPTION 'a held entry keeps what was sent, and a settled one never changes' USING ERRCODE = 'check_violation', CONSTRAINT = 'offline_held_fixed';
+END $$;
+--> statement-breakpoint
+CREATE TRIGGER offline_held_guard BEFORE UPDATE ON "offline_held" FOR EACH ROW EXECUTE FUNCTION offline_held_guard();
+--> statement-breakpoint
+-- Erasure and export (NEW-1789, P1-08a). An open entry that names the person loses its words; the ids and the figures
+-- stay, as it may be the only record of money taken. Their own devices lose the label and are removed; the key stays,
+-- so that what is still waiting on the browser can be handed to the office.
+CREATE FUNCTION dpdp_subject.erase_offline(who text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog AS $$
+DECLARE n_held integer; n_devices integer;
+BEGIN
+  UPDATE public.offline_held SET summary = 'erased', message = '', body = body - 'notes'
+   WHERE body IS NOT NULL AND pg_catalog.strpos(body::text, to_jsonb(who)::text) > 0
+     AND (summary <> 'erased' OR message <> '' OR body ? 'notes');
+  GET DIAGNOSTICS n_held = ROW_COUNT;
+  UPDATE public.offline_devices SET label = 'erased', revoked_at = coalesce(revoked_at, now())
+   WHERE user_id = who AND label <> 'erased';
+  GET DIAGNOSTICS n_devices = ROW_COUNT;
+  RETURN jsonb_build_object('offline_held', n_held, 'offline_devices', n_devices);
+END $$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION dpdp_subject.erase_offline(text) FROM PUBLIC;
+--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION dpdp_subject.erase_offline(text) TO campusos_app;
+--> statement-breakpoint
+-- A held entry that names the person only inside what was sent. A register names other pupils, so no body or words.
+CREATE VIEW dpdp_subject.offline_about WITH (security_invoker = true) AS
+  SELECT u.id AS subject_id, 'offline_held'::text AS source, to_jsonb(h) - 'body' - 'summary' - 'message' AS row_data
+    FROM public.users u
+    JOIN public.offline_held h ON h.institution_id = u.institution_id AND pg_catalog.strpos(h.body::text, to_jsonb(u.id)::text) > 0;
+--> statement-breakpoint
+REVOKE ALL ON dpdp_subject.offline_about FROM PUBLIC;
+--> statement-breakpoint
+GRANT SELECT ON dpdp_subject.offline_about TO campusos_app;

@@ -259,7 +259,7 @@ export const feePayments = pgTable(
       .where(sql`offline_ref IS NOT NULL AND status = 'live'`),
     check(
       'fee_payments_offline_shape',
-      sql`(offline_ref IS NULL OR offline_ref ~ '^[A-Z0-9]{4}-[0-9]{1,6}$') AND (offline_captured_at IS NULL OR offline_ref IS NOT NULL)`,
+      sql`(offline_ref IS NULL OR offline_ref ~ '^[A-Z0-9]{4}-([0-9]{4}|[1-9][0-9]{4,5})$') AND (offline_captured_at IS NULL OR offline_ref IS NOT NULL)`,
     ),
     check('fee_payments_bounce_cheque', sql`status <> 'bounced' OR method = 'cheque'`),
     check(

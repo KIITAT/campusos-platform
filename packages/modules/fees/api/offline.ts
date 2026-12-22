@@ -10,7 +10,7 @@ const MAX_PROGRAMS = 10
 const MAX_PAYERS = 5_000
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-export async function offlinePayers(actor: Actor, programIds: string[]) {
+export async function offlinePayers(actor: Actor, programIds: string[], reportLimit = 20_000) {
   const tenant = requireFinance(actor)
   if (programIds.length > MAX_PROGRAMS || !programIds.every((p) => UUID.test(p))) {
     throw new FeeError(400, 'bad_programmes', `choose up to ${MAX_PROGRAMS} programmes`)
@@ -24,7 +24,7 @@ export async function offlinePayers(actor: Actor, programIds: string[]) {
   const term = head.term
   // The same figures as the dues page and as assertWithinDue: no second sum of what is owed.
   // ponytail: prices the whole term for one list; add a programme filter to duesReport if a term passes 20,000 payers.
-  const report = await duesReport(actor, term.id, { ...duesPage(new Request('https://x/'), ''), limit: 20_000 })
+  const report = await duesReport(actor, term.id, { ...duesPage(new Request('https://x/'), ''), limit: reportLimit })
   const due = new Map(report.rows.map((r) => [r.studentId, Math.max(0, r.outstandingPaise - r.overpaidPaise + r.notYetInvoicedPaise)]))
   return withTenant(tenant, async (tx) => {
     const list = `{${programIds.join(',')}}`
@@ -47,7 +47,8 @@ export async function offlinePayers(actor: Actor, programIds: string[]) {
       reason: `${students.length} payers of ${programIds.length} programmes for offline use`,
       detail: { programIds, students: students.length },
     })
-    return { ...head, students, truncated: owing.length > MAX_PAYERS }
+    // Also when the report itself was cut: a payer it left out would look as if nothing were owed (NEW-1783).
+    return { ...head, students, truncated: owing.length > MAX_PAYERS || report.total > report.rows.length }
   })
 }
 

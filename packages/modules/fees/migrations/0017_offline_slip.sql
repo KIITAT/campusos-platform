@@ -20,7 +20,7 @@ ALTER TABLE "fee_payments" ADD COLUMN "offline_ref" text;
 --> statement-breakpoint
 ALTER TABLE "fee_payments" ADD COLUMN "offline_captured_at" timestamp with time zone;
 --> statement-breakpoint
-ALTER TABLE "fee_payments" ADD CONSTRAINT "fee_payments_offline_shape" CHECK ((offline_ref IS NULL OR offline_ref ~ '^[A-Z0-9]{4}-[0-9]{1,6}$') AND (offline_captured_at IS NULL OR offline_ref IS NOT NULL)) NOT VALID;
+ALTER TABLE "fee_payments" ADD CONSTRAINT "fee_payments_offline_shape" CHECK ((offline_ref IS NULL OR offline_ref ~ '^[A-Z0-9]{4}-([0-9]{4}|[1-9][0-9]{4,5})$') AND (offline_captured_at IS NULL OR offline_ref IS NOT NULL)) NOT VALID;
 --> statement-breakpoint
 ALTER TABLE "fee_payments" VALIDATE CONSTRAINT "fee_payments_offline_shape";
 --> statement-breakpoint

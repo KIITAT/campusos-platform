@@ -95,6 +95,8 @@ export const revokeWaiverSchema = z
 
 /** The number printed on a provisional slip: the device's code and its counter (P2-34). */
 export const slipRef = z.string().trim().toUpperCase().regex(/^[A-Z0-9]{4}-[0-9]{1,6}$/, 'a slip number looks like A7K2-0007')
+  // One printed form: A7K2-7, typed by hand, is the slip A7K2-0007 (NEW-1781).
+  .overwrite((ref) => ref.replace(/-0*(\d+)$/, (_, n: string) => '-' + n.padStart(4, '0')))
 
 export const recordPaymentSchema = z
   .object({

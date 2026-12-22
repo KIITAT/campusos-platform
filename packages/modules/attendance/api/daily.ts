@@ -110,10 +110,13 @@ export async function pupilsOf(tx: Tx, sectionId: string, onDate: string): Promi
            and e.entity_id = ${sectionId}::text and (e.detail->>'startedOn')::date <= ${onDate}::date)
        and not exists (
          select 1 from academic_section_members old_member
-           join academic_sections src on src.id = old_member.section_id and src.school_promoted_at = m.created_at
+           -- The id is turned into text behind "offset 0": under row security, Postgres 18.7 (and the newest 18.6) no
+           -- longer put a cast of another table's column into the index condition, and read every section event (NEW-1650).
+           join (select s.id, s.id::text as id_text, s.school_promoted_at from academic_sections s offset 0) src
+             on src.id = old_member.section_id and src.school_promoted_at = m.created_at
            -- offset 0 keeps the entity_id lookup an index condition per source section, not a filter over every tenant's events
            cross join lateral (select e0.detail from audit_log e0 where e0.entity = 'academic_sections'
-             and e0.entity_id = src.id::text and e0.action = 'school.section_promoted' offset 0) e
+             and e0.entity_id = src.id_text and e0.action = 'school.section_promoted' offset 0) e
           where old_member.user_id = m.user_id
             and m.section_id::text in (e.detail->>'promotedSectionId', e.detail->>'detainedSectionId')
             and ((e.detail->>'startedOn')::date > ${onDate}::date or exists (
