@@ -36,7 +36,7 @@ export const DISCIPLINES = [
   'Others',
 ] as const
 
-interface Person {
+export interface Person {
   studentId: string
   programId: string
   category: string | null
@@ -46,7 +46,7 @@ interface Person {
   nationality: string
 }
 
-interface Prog {
+export interface Prog {
   id: string
   code: string
   name: string
@@ -78,7 +78,7 @@ export async function enrolledOn(tx: Tx, asOn: string): Promise<Person[]> {
   }))
 }
 
-async function programmes(tx: Tx): Promise<Prog[]> {
+export async function programmes(tx: Tx): Promise<Prog[]> {
   const r = await tx.execute(sql`
     select p.id, p.code, p.name, p.level::text as level, p.duration_terms, f.aishe_level, f.discipline, coalesce(f.mode, 'regular') as mode
       from academic_programs p left join regulator_program_facts f on f.program_id = p.id
@@ -159,47 +159,11 @@ export async function aisheReturn(actor: Actor, input: { surveyYear: number; asO
       }),
     }
 
-    // Examination results: appeared (final-year cohort with a completion in the survey's academic year) and passed (certificates).
-    const finals = new Map<string, Person[]>()
-    const allDecl = (await tx.execute(sql`
-      select sp.student_id, sp.program_id, p.category, f.gender, f.religion, coalesce(f.pwbd, false) as pwbd, coalesce(f.nationality, 'IN') as nationality
-        from academic_student_programs sp
-        left join academic_student_profiles p on p.student_id = sp.student_id
-        left join regulator_student_facts f on f.student_id = sp.student_id
-       where sp.is_primary`)).rows as { student_id: string; program_id: string; category: string | null; gender: string | null; religion: string | null; pwbd: boolean; nationality: string }[]
-    const declCohorts = await cohortYearsOf(tx, [...new Set(allDecl.map((x) => x.student_id))])
-    const doneIds = new Set(
-      ((await tx.execute(sql`select distinct c.student_id from academic_course_completions c join academic_terms t on t.id = c.term_id where ${TERM_YEAR} = ${surveyYear}`)).rows as { student_id: string }[]).map((r) => r.student_id),
-    )
-    for (const x of allDecl) {
-      const p = byId.get(x.program_id)
-      if (!p || !doneIds.has(x.student_id)) continue
-      if (declCohorts.get(`${x.student_id}:${x.program_id}`) !== surveyYear - p.duration + 1) continue
-      if (!finals.has(p.id)) finals.set(p.id, [])
-      finals.get(p.id)!.push({ studentId: x.student_id, programId: x.program_id, category: x.category, gender: x.gender, religion: x.religion, pwbd: x.pwbd, nationality: x.nationality })
-    }
-    const haveCerts = await hasTable(tx, 'ceremony_certificates')
-    const passedBy = new Map<string, Person[]>()
-    if (haveCerts) {
-      const rows = (await tx.execute(sql`
-        select c.program_code, p.category, f.gender, f.religion, coalesce(f.pwbd, false) as pwbd, c.student_id
-          from ceremony_certificates c
-          left join academic_student_profiles p on p.student_id = c.student_id
-          left join regulator_student_facts f on f.student_id = c.student_id
-         where c.docstatus = 'submitted'
-           and (extract(year from c.conferred_on)::int - (extract(month from c.conferred_on)::int < 6)::int) = ${surveyYear}`)).rows as {
-        program_code: string; category: string | null; gender: string | null; religion: string | null; pwbd: boolean; student_id: string
-      }[]
-      for (const r of rows) {
-        const p = progs.find((x) => x.code === r.program_code)
-        if (!p) continue
-        if (!passedBy.has(p.id)) passedBy.set(p.id, [])
-        passedBy.get(p.id)!.push({ studentId: r.student_id, programId: p.id, category: r.category, gender: r.gender, religion: r.religion, pwbd: r.pwbd, nationality: 'IN' })
-      }
-    }
+    const { finals, passedBy } = await finalYear(tx, progs, surveyYear)
+    const haveCerts = passedBy !== null
     const resultRows: (string | number)[][] = []
     for (const p of progs) {
-      for (const [measure, list] of [['Appeared', finals.get(p.id) ?? []], ['Passed', haveCerts ? (passedBy.get(p.id) ?? []) : null]] as const) {
+      for (const [measure, list] of [['Appeared', finals.get(p.id) ?? []], ['Passed', passedBy ? (passedBy.get(p.id) ?? []) : null]] as const) {
         for (const kind of ROW_KINDS) {
           if (list === null) {
             resultRows.push([p.code, measure, kind, ...gridColumns().map(() => GAP)])
@@ -234,6 +198,51 @@ export async function aisheReturn(actor: Actor, input: { surveyYear: number; asO
     ])
     return [programmeTable, enrolment, foreignTable, results, ...staff.tables, gaps]
   })
+}
+
+/**
+ * The final year of each programme in an academic year (AISHE and NAAC 2.6.3): who appeared (the final-year cohort
+ * with a completion that year) and who passed (certificates conferred that year; null without Ceremonies).
+ */
+export async function finalYear(tx: Tx, progs: Prog[], year: number): Promise<{ finals: Map<string, Person[]>; passedBy: Map<string, Person[]> | null }> {
+  const byId = new Map(progs.map((p) => [p.id, p]))
+  const finals = new Map<string, Person[]>()
+  const allDecl = (await tx.execute(sql`
+    select sp.student_id, sp.program_id, p.category, f.gender, f.religion, coalesce(f.pwbd, false) as pwbd, coalesce(f.nationality, 'IN') as nationality
+      from academic_student_programs sp
+      left join academic_student_profiles p on p.student_id = sp.student_id
+      left join regulator_student_facts f on f.student_id = sp.student_id
+     where sp.is_primary`)).rows as { student_id: string; program_id: string; category: string | null; gender: string | null; religion: string | null; pwbd: boolean; nationality: string }[]
+  const declCohorts = await cohortYearsOf(tx, [...new Set(allDecl.map((x) => x.student_id))])
+  const doneIds = new Set(
+    ((await tx.execute(sql`select distinct c.student_id from academic_course_completions c join academic_terms t on t.id = c.term_id where ${TERM_YEAR} = ${year}`)).rows as { student_id: string }[]).map((r) => r.student_id),
+  )
+  for (const x of allDecl) {
+    const p = byId.get(x.program_id)
+    if (!p || !doneIds.has(x.student_id)) continue
+    if (declCohorts.get(`${x.student_id}:${x.program_id}`) !== year - p.duration + 1) continue
+    if (!finals.has(p.id)) finals.set(p.id, [])
+    finals.get(p.id)!.push({ studentId: x.student_id, programId: x.program_id, category: x.category, gender: x.gender, religion: x.religion, pwbd: x.pwbd, nationality: x.nationality })
+  }
+  const passedBy = (await hasTable(tx, 'ceremony_certificates')) ? new Map<string, Person[]>() : null
+  if (passedBy) {
+    const rows = (await tx.execute(sql`
+      select c.program_code, p.category, f.gender, f.religion, coalesce(f.pwbd, false) as pwbd, c.student_id
+        from ceremony_certificates c
+        left join academic_student_profiles p on p.student_id = c.student_id
+        left join regulator_student_facts f on f.student_id = c.student_id
+       where c.docstatus = 'submitted'
+         and (extract(year from c.conferred_on)::int - (extract(month from c.conferred_on)::int < 6)::int) = ${year}`)).rows as {
+      program_code: string; category: string | null; gender: string | null; religion: string | null; pwbd: boolean; student_id: string
+    }[]
+    for (const r of rows) {
+      const p = progs.find((x) => x.code === r.program_code)
+      if (!p) continue
+      if (!passedBy.has(p.id)) passedBy.set(p.id, [])
+      passedBy.get(p.id)!.push({ studentId: r.student_id, programId: p.id, category: r.category, gender: r.gender, religion: r.religion, pwbd: r.pwbd, nationality: 'IN' })
+    }
+  }
+  return { finals, passedBy }
 }
 
 async function staffTables(tx: Tx, asOn: string): Promise<{ present: boolean; tables: ReturnTable[] }> {

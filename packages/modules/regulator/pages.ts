@@ -2,7 +2,7 @@ import type { PluginField, PluginPage } from '@campusos/module-framework'
 import { listStructure } from '@campusos/module-academic/api'
 import { returnPage } from './return-pages'
 import { academicYearOf } from './api/years'
-import { aisheReturn, nirfReturn, udiseReturn, batchBlocked, getSettings, listBatches, listProgrammes, listRecords, listStudentFacts, studentFacts, type Actor } from './api'
+import { aisheReturn, nirfReturn, udiseReturn, naacReturn, batchBlocked, getSettings, listBatches, listProgrammes, listRecords, listStudentFacts, studentFacts, type Actor } from './api'
 
 const ADMIN = ['institution_admin', 'super_admin'] as const
 
@@ -32,6 +32,7 @@ export const pages: PluginPage[] = [
   returnPage({ path: '/aishe', title: 'AISHE return', menu: 'AISHE', name: 'aishe', yearParam: 'surveyYear', note: 'AISHE DCF-1 (University Form) 2024-25 blocks. Enter the figures on the AISHE web form; add &asOn=YYYY-MM-DD to change the reference date (default 30 September). ' + NOTE, defaultYear: () => new Date().getUTCFullYear() - 1, build: (a, y, req) => aisheReturn(a, { surveyYear: y, asOn: new URL(req.url).searchParams.get('asOn') || undefined }), extraParams: ['asOn'] }),
   returnPage({ path: '/nirf', title: 'NIRF return', menu: 'NIRF', name: 'nirf', yearParam: 'rankingYear', note: 'NIRF data capture (Overall template), ranking year as chosen. ' + NOTE, defaultYear: () => new Date().getUTCFullYear(), build: (a, y) => nirfReturn(a, { rankingYear: y }) }),
   returnPage({ path: '/udise', title: 'UDISE+ return', menu: 'UDISE+', name: 'udise', yearParam: 'academicYear', note: 'UDISE+ 2025-26 student profile (Section 4) and teachers, for a school. The year is the one the session starts in; set the UDISE code under Returns first. ' + NOTE, defaultYear: () => academicYearOf(new Date().toISOString().slice(0, 10)), build: (a, y) => udiseReturn(a, { academicYear: y }) }),
+  returnPage({ path: '/naac', title: 'NAAC metric tables', menu: 'NAAC', name: 'naac', yearParam: 'lastYear', note: 'NAAC RAF 2020 (affiliated colleges) quantitative metrics, five academic years ending in the one chosen. ' + NOTE, defaultYear: () => academicYearOf(new Date().toISOString().slice(0, 10)) - 1, build: (a, y) => naacReturn(a, { lastYear: y }) }),
 
   {
     path: '/',

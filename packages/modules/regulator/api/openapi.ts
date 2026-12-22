@@ -76,5 +76,7 @@ export const paths: Record<string, unknown> = {
   [`${base}/returns/nirf/csv`]: get('One NIRF table as CSV (audited)', [{ name: 'rankingYear', required: true, description: 'Ranking year' }, { name: 'table', required: true, description: 'The table id' }]),
   [`${base}/returns/udise`]: get('UDISE+ student profile and teachers for an academic year (administrator)', [{ name: 'academicYear', required: true, description: 'The year the session starts in' }]),
   [`${base}/returns/udise/csv`]: get('One UDISE+ table as CSV (audited)', [{ name: 'academicYear', required: true, description: 'Session start year' }, { name: 'table', required: true, description: 'The table id' }]),
+  [`${base}/returns/naac`]: get('NAAC RAF 2020 metric tables for five years (administrator)', [{ name: 'lastYear', required: true, description: 'The last academic year of the five, by the year it starts in' }]),
+  [`${base}/returns/naac/csv`]: get('One NAAC metric table as CSV (audited)', [{ name: 'lastYear', required: true, description: 'Last academic year' }, { name: 'table', required: true, description: 'The metric number, or gaps' }]),
   [`${base}/account-heads`]: post('Map a finance account to a NIRF expenditure head, or clear it', accountHeadSchema),
 }

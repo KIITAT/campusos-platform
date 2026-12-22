@@ -5,6 +5,7 @@ import {
   batchBlocked,
   nirfReturn,
   udiseReturn,
+  naacReturn,
   batchFile,
   buildBatch,
   closeBatch,
@@ -72,6 +73,7 @@ export const routes: PluginRoute[] = [
     { name: 'aishe', build: (a, req) => { const surveyYear = yearParam(req, 'surveyYear'); return { year: surveyYear, run: () => aisheReturn(a, { surveyYear, asOn: optionalParam(req, 'asOn') }) } } },
     { name: 'nirf', build: (a, req) => { const rankingYear = yearParam(req, 'rankingYear'); return { year: rankingYear, run: () => nirfReturn(a, { rankingYear }) } } },
     { name: 'udise', build: (a, req) => { const academicYear = yearParam(req, 'academicYear'); return { year: academicYear, run: () => udiseReturn(a, { academicYear }) } } },
+    { name: 'naac', build: (a, req) => { const lastYear = yearParam(req, 'lastYear'); return { year: lastYear, run: () => naacReturn(a, { lastYear }) } } },
   ]),
   { method: 'GET', path: '/nad/batches/blocked', handler: (a, req) => batchBlocked(a as Actor, requiredParam(req, 'batchId')) },
 ]

@@ -23,6 +23,7 @@ test('every table downloads as CSV with the header row first', async () => {
   await student(c, { programId: p, declaredOn: '2024-07-10', category: 'sc', gender: 'M' })
   await reg.saveSettings(c.admin, { udiseCode: '07010100101' })
   for (const [name, qs, tables] of [
+    ['naac', 'lastYear=2025', await reg.naacReturn(c.admin, { lastYear: 2025 })],
     ['udise', 'academicYear=2025', await reg.udiseReturn(c.admin, { academicYear: 2025 })],
     ['aishe', 'surveyYear=2024', await reg.aisheReturn(c.admin, { surveyYear: 2024 })],
     ['nirf', 'rankingYear=2026', await reg.nirfReturn(c.admin, { rankingYear: 2026 })],
