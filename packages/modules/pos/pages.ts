@@ -19,6 +19,8 @@ const usable = <T>(rows: T[], ok: (r: T) => unknown, saved: unknown, value: (r: 
 const coded = (r: { code: string; name: string }) => `${r.code} ${r.name}`
 const taxOptions = async (actor: Parameters<typeof listTaxes>[0], saved?: unknown) =>
   usable((await listTaxes(actor)).templates, (t) => !t.archived && t.kind === 'gst', saved, (t) => t.id, (t) => t.name)
+/** Amounts are typed in paise until the routes take rupees (NEW-1631). */
+const paise = (name: string, label: string, optional = false, value?: string): PluginField => ({ ...field(name, label, 'number', optional, 'In paise, not rupees: for ₹120 type 12000.'), value })
 const status = (key = 'status') => ({ key, label: 'Status', kind: 'status' as const })
 
 export const pages: PluginPage[] = [
@@ -89,28 +91,43 @@ export const pages: PluginPage[] = [
   screen({
     path: '/menu', title: 'Menu', menu: 'Menu', roles: [...ADMIN],
     load: async (actor, request) => {
-      const itemId = when(request).get('itemId') ?? ''
+      const p = when(request)
+      const itemId = p.get('itemId') ?? ''
       const m = await api.getMenu(actor)
       const flat = m.items.flatMap((i) => i.variants.map((v) => ({ ...v, item: i.name })))
       const open = m.items.find((i) => i.id === itemId)
+      // A save replaces the whole row, so the fields this form does not show are sent back from the last revision.
+      const last = async (entity: 'item' | 'variant', id?: string) => (id ? ((await api.menuHistory(actor, { entity, id }))[0]?.snapshot as Record<string, unknown> | undefined) : undefined) ?? null
+      const modifiers = [...new Map(m.items.flatMap((i) => i.groups.flatMap((g) => g.modifiers.map((x) => [x.id, { ...x, group: g.name }] as const)))).values()]
       const linked = open?.groups.map((g) => g.id).join(',') ?? ''
       const groups = options((await api.listGroups(actor)).map((g) => ({ id: g.id, label: g.name })))
-      return { itemId: open?.id ?? '', linked, groupOptions: groups, linkOptions: [...groups, { value: 'none', label: 'None of them' }], taxOptions: await taxOptions(actor),
+      return { openItem: await last('item', open?.id), openVariant: await last('variant', flat.find((v) => v.id === p.get('variantId'))?.id), openModifier: modifiers.find((x) => x.id === p.get('modifierId')) ?? null, modifiers,
+        itemId: open?.id ?? '', linked, groupOptions: groups, linkOptions: [...groups, { value: 'none', label: 'None of them' }], taxOptions: await taxOptions(actor),
         financeItemOptions: options((await listItems(actor)).map((i) => ({ id: i.id, label: coded(i) }))), items: m.items, variants: flat, combos: m.combos, groups: m.items.flatMap((i) => i.groups), history: await api.menuHistory(actor, {}),
         itemOptions: options(m.items.map((i) => ({ id: i.id, label: i.name }))), stationOptions: options((await api.getLayout(actor)).stations.map((s) => ({ id: s.id as string, label: s.name as string }))) }
     },
-    sections: (data) => [
+    sections: (data) => {
+      const item = data.openItem as Record<string, unknown> | null
+      const variant = data.openVariant as Record<string, unknown> | null
+      const modifier = data.openModifier as Record<string, unknown> | null
+      const v = (x: unknown) => String(x ?? '')
+      return [
       table('Items', 'items', [{ key: 'code', label: 'Code' }, { key: 'name', label: 'Item', href: '/m/pos/menu?itemId={id}' }, { key: 'category', label: 'Category' }, { key: 'pricePaise', label: 'Price', kind: 'money' }, { key: 'rev', label: 'Revision' }]),
-      form('Save item', '/item/save', [field('code', 'Code'), field('name', 'Name'), field('category', 'Category'), field('pricePaise', 'Price (paise, before tax)', 'number'), select('stationId', 'Station', 'stationOptions'), field('hsnSac', 'HSN or SAC', 'text', true), select('taxTemplateId', 'Tax template (blank: the outlet’s)', 'taxOptions', true), select('financeItemId', 'Finance item', 'financeItemOptions', true)], ADMIN),
-      table('Variants', 'variants', [{ key: 'item', label: 'Item' }, { key: 'name', label: 'Variant' }, { key: 'pricePaise', label: 'Price', kind: 'money' }]),
-      form('Save variant', '/variant/save', [select('itemId', 'Item', 'itemOptions'), field('name', 'Name'), field('pricePaise', 'Price (paise)', 'number')], ADMIN),
+      form('Save item', '/item/save', [field('code', 'Code'), field('name', 'Name'), field('category', 'Category'), paise('pricePaise', 'Price (paise, before tax)'), select('stationId', 'Station', 'stationOptions'), field('hsnSac', 'HSN or SAC', 'text', true), select('taxTemplateId', 'Tax template (blank: the outlet’s)', 'taxOptions', true), select('financeItemId', 'Finance item', 'financeItemOptions', true)], ADMIN),
+      ...(item ? [form('Correct item', '/item/save', [hidden('id', v(item.id)), hidden('code', v(item.code)), hidden('category', v(item.category)), hidden('stationId', v(item.station_id)), hidden('hsnSac', v(item.hsn_sac)), hidden('taxTemplateId', v(item.tax_template_id)), hidden('financeItemId', v(item.finance_item_id)), hidden('position', v(item.position)), { ...field('name', 'Name'), value: v(item.name) }, paise('pricePaise', 'Price (paise, before tax)', false, v(item.price_paise))], ADMIN)] : []),
+      table('Variants', 'variants', [{ key: 'item', label: 'Item' }, { key: 'name', label: 'Variant', href: '/m/pos/menu?variantId={id}' }, { key: 'pricePaise', label: 'Price', kind: 'money' }]),
+      form('Save variant', '/variant/save', [select('itemId', 'Item', 'itemOptions'), field('name', 'Name'), paise('pricePaise', 'Price (paise)')], ADMIN),
+      ...(variant ? [form('Correct variant', '/variant/save', [hidden('id', v(variant.id)), hidden('itemId', v(variant.item_id)), hidden('financeItemId', v(variant.finance_item_id)), { ...field('name', 'Name'), value: v(variant.name) }, paise('pricePaise', 'Price (paise)', false, v(variant.price_paise))], ADMIN)] : []),
       form('Save modifier group', '/group/save', [field('name', 'Name'), field('minSelect', 'Fewest to choose', 'number', true), field('maxSelect', 'Most to choose', 'number', true)], ADMIN),
-      form('Save modifier', '/modifier/save', [select('groupId', 'Group', 'groupOptions'), field('name', 'Name'), field('deltaPaise', 'Extra price (paise)', 'number', true)], ADMIN),
+      form('Save modifier', '/modifier/save', [select('groupId', 'Group', 'groupOptions'), field('name', 'Name'), paise('deltaPaise', 'Extra price (paise)', true)], ADMIN),
+      table('Modifiers', 'modifiers', [{ key: 'group', label: 'Group' }, { key: 'name', label: 'Modifier', href: '/m/pos/menu?modifierId={id}' }, { key: 'deltaPaise', label: 'Extra price', kind: 'money' }]),
+      ...(modifier ? [form('Correct modifier', '/modifier/save', [hidden('id', v(modifier.id)), hidden('groupId', v(modifier.groupId)), { ...field('name', 'Name'), value: v(modifier.name) }, paise('deltaPaise', 'Extra price (paise)', false, v(modifier.deltaPaise))], ADMIN)] : []),
       // Only for an opened item: saving replaces its groups, so the boxes must start as that item's.
       !data.itemId ? { kind: 'note', text: 'Open an item in the list to choose its modifier groups.' } : form('Link groups to an item', '/item/groups', [hidden('itemId', String(data.itemId)), { name: 'groupIds', label: 'Modifier groups', kind: 'checkboxes', options: 'linkOptions', optional: true, value: String(data.linked), hint: 'What is ticked replaces the item’s groups; to clear them, tick only “None of them”.' }], ADMIN),
       table('Combos', 'combos', [{ key: 'code', label: 'Code' }, { key: 'name', label: 'Combo' }, { key: 'pricePaise', label: 'Price', kind: 'money' }]),
       table('Revision history', 'history', [{ key: 'entity', label: 'Kind' }, { key: 'rev', label: 'Revision' }, { key: 'changedAt', label: 'Changed', kind: 'when' }]),
-    ] as PluginSection[],
+      ] as PluginSection[]
+    },
   }),
   screen({
     path: '/orders', title: 'Orders and kitchen', menu: 'Orders', roles: [...STAFF],
@@ -171,11 +188,11 @@ export const pages: PluginPage[] = [
     },
     sections: (data) => [
       table('Your register', 'current', [{ key: 'registerCode', label: 'Register' }, { key: 'businessDate', label: 'Trading day', kind: 'date' }, { key: 'openingFloatPaise', label: 'Opening float', kind: 'money' }, status()]),
-      form('Open register', '/session/open', [select('registerId', 'Register', 'registerOptions'), field('openingFloatPaise', 'Opening float (paise)', 'number', true)]),
-      form('Cash in', '/session/cash', [hidden('sessionId', String(data.sessionId)), hidden('kind', 'pay_in'), field('amountPaise', 'Amount (paise)', 'number'), field('reason', 'Reason')]),
-      form('Cash out', '/session/cash', [hidden('sessionId', String(data.sessionId)), hidden('kind', 'pay_out'), field('amountPaise', 'Amount (paise)', 'number'), field('reason', 'Reason')]),
-      form('Cash deposit', '/session/cash', [hidden('sessionId', String(data.sessionId)), hidden('kind', 'deposit'), field('amountPaise', 'Amount (paise)', 'number'), field('reason', 'Reason')]),
-      form('Count cash', '/session/count', [hidden('sessionId', String(data.sessionId)), field('countedCashPaise', 'Cash counted (paise)', 'number')]),
+      form('Open register', '/session/open', [select('registerId', 'Register', 'registerOptions'), paise('openingFloatPaise', 'Opening float (paise)', true)]),
+      form('Cash in', '/session/cash', [hidden('sessionId', String(data.sessionId)), hidden('kind', 'pay_in'), paise('amountPaise', 'Amount (paise)'), field('reason', 'Reason')]),
+      form('Cash out', '/session/cash', [hidden('sessionId', String(data.sessionId)), hidden('kind', 'pay_out'), paise('amountPaise', 'Amount (paise)'), field('reason', 'Reason')]),
+      form('Cash deposit', '/session/cash', [hidden('sessionId', String(data.sessionId)), hidden('kind', 'deposit'), paise('amountPaise', 'Amount (paise)'), field('reason', 'Reason')]),
+      form('Count cash', '/session/count', [hidden('sessionId', String(data.sessionId)), paise('countedCashPaise', 'Cash counted (paise)')]),
       form('Close register', '/session/close', [hidden('sessionId', String(data.sessionId)), field('varianceReason', 'Reason for a difference', 'text', true)]),
       form('Match a digital payment', '/tender/match', [select('tenderId', 'Payment', 'tenderOptions'), select('state', 'Result', choice(['matched', 'exception'])), field('note', 'Note')]),
       table('All registers today', 'rollupRows', [{ key: 'code', label: 'Register' }, { key: 'bills', label: 'Bills' }, { key: 'totalPaise', label: 'Net of credits', kind: 'money' }, status('state')]),

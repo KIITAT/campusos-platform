@@ -911,7 +911,7 @@ GET /api/v1/modules/placement/imports                                    SIHF...
 GET /api/v1/modules/placement/imports/template                           SIHF...... gate
 POST /api/v1/modules/placement/imports/run                               SIHF...... gate
 
-## pos 0.1.0
+## pos 0.1.1
 GET /api/v1/modules/pos/outlet                                           SIHFALO... op
 GET /api/v1/modules/pos/layout                                           SIHFALO... op
 GET /api/v1/modules/pos/menu                                             SIHFALO... op
