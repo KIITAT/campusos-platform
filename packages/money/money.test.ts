@@ -63,3 +63,15 @@ test('the plain form is locale-independent and always two decimals', () => {
   assert.equal(plainPaise(123456), '1234.56')
   assert.equal(plainPaise(-105), '-1.05')
 })
+
+// --- decimal comma (P2-30 cut 0, NEW-1569) ---------------------------------
+
+test('a comma that is not digit grouping is refused', () => {
+  for (const bad of ['12,50', '2,5', '12,34,56', '1,2345', ',500', '1,000,', '1.234,56']) {
+    assert.equal(parseRupeesToPaise(bad), null, bad)
+  }
+  assert.equal(parseRupeesToPaise('1,234'), 123400)
+  assert.equal(parseRupeesToPaise('1,00,000'), 10000000)
+  assert.equal(parseRupeesToPaise('100,000.50'), 10000050)
+  assert.equal(parseRupeesToPaise('₹ 2,500.00'), 250000)
+})
