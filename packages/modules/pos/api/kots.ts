@@ -60,7 +60,7 @@ export async function getKds(actor: Actor, input: unknown = {}) {
   return run(actor, feedSchema, input ?? {}, async (tx, d) => {
     const { outlet } = await need(tx, actor, 'kitchen', d.outletId)
     const kots = await rows(tx, sql`select k.id, k.kot_no as "kotNo", k.kind, k.status, s.code as "stationCode", k.table_code as "tableCode", k.channel, k.order_no as "orderNo", k.register_code as "registerCode",
-        'till' as source, extract(epoch from now() - k.created_at)::int as "ageSeconds",
+        case when exists (select 1 from pos_kot_lines kl join pos_order_lines ol on ol.id = kl.order_line_id where kl.kot_id = k.id and ol.table_order_id is not null) then 'qr' else 'till' end as source, extract(epoch from now() - k.created_at)::int as "ageSeconds",
         case when k.status = 'ready' then extract(epoch from now() - k.status_at)::int end as "readySeconds", ${lineAgg} as lines
       from pos_kots k join pos_stations s on s.id = k.station_id
       where k.outlet_id = ${outlet.id} and (${d.stationId ?? null}::uuid is null or k.station_id = ${d.stationId ?? null}::uuid)

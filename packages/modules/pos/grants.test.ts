@@ -8,7 +8,7 @@ import { authDb } from '@campusos/db'
 const SIU = ['pos_outlets', 'pos_registers', 'pos_floors', 'pos_tables', 'pos_stations', 'pos_menu_items', 'pos_variants', 'pos_modifier_groups',
   'pos_modifiers', 'pos_combos', 'pos_orders', 'pos_kots', 'pos_series_counters', 'pos_sessions', 'pos_approvals', 'pos_checkouts', 'pos_postings',
   'pos_receipt_emails', 'pos_idempotency_keys']
-const SIUD = ['pos_order_lines', 'pos_tenders', 'pos_refunds', 'pos_guests', 'pos_staff']
+const SIUD = ['pos_table_orders', 'pos_order_lines', 'pos_tenders', 'pos_refunds', 'pos_guests', 'pos_staff']
 const SID = ['pos_item_groups', 'pos_combo_components', 'pos_loyalty_ledger']
 const SI = ['pos_menu_history', 'pos_kot_lines', 'pos_cash_movements', 'pos_bills', 'pos_bill_lines', 'pos_bill_taxes', 'pos_credit_notes',
   'pos_credit_lines', 'pos_credit_taxes', 'pos_prints']

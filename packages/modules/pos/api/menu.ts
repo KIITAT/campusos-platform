@@ -20,6 +20,8 @@ export const itemSchema = z.object({
   taxTemplateId: optId,
   hsnSac: z.string().regex(/^[0-9]{4,8}$/).default('9963'),
   financeItemId: optId,
+  description: z.preprocess((v) => (v === '' || v === null ? undefined : v), z.string().trim().max(200).optional()),
+  diet: z.preprocess((v) => (v === '' || v === null ? undefined : v), z.enum(['veg', 'non_veg', 'egg']).optional()),
   active,
   position: z.coerce.number().int().min(0).max(999).default(0),
   ...outletHint,
@@ -64,12 +66,12 @@ export async function saveItem(actor: Actor, input: unknown) {
       const cur = await one(tx, sql`select 1 as x from pos_menu_items where id = ${id} for update`)
       if (!cur) fail('no_such_record')
       await tx.execute(sql`update pos_menu_items set code = ${d.code}, name = ${d.name}, category = ${d.category}, price_paise = ${d.pricePaise}, station_id = ${d.stationId},
-        tax_template_id = ${d.taxTemplateId ?? null}, hsn_sac = ${d.hsnSac}, finance_item_id = ${d.financeItemId ?? null}, active = ${d.active}, position = ${d.position}, rev = rev + 1 where id = ${id}`)
+        tax_template_id = ${d.taxTemplateId ?? null}, hsn_sac = ${d.hsnSac}, finance_item_id = ${d.financeItemId ?? null}, description = ${d.description ?? null}, diet = ${d.diet ?? null}, active = ${d.active}, position = ${d.position}, rev = rev + 1 where id = ${id}`)
     } else {
       const n = await one<{ n: number }>(tx, sql`select count(*)::int as n from pos_menu_items where outlet_id = ${outlet.id}`)
       if (n!.n >= LIMIT_ITEMS) fail('limit_reached')
-      id = (await one<{ id: string }>(tx, sql`insert into pos_menu_items (institution_id, outlet_id, code, name, category, price_paise, station_id, tax_template_id, hsn_sac, finance_item_id, active, position)
-        values (${tenant}, ${outlet.id}, ${d.code}, ${d.name}, ${d.category}, ${d.pricePaise}, ${d.stationId}, ${d.taxTemplateId ?? null}, ${d.hsnSac}, ${d.financeItemId ?? null}, ${d.active}, ${d.position}) returning id`))!.id
+      id = (await one<{ id: string }>(tx, sql`insert into pos_menu_items (institution_id, outlet_id, code, name, category, price_paise, station_id, tax_template_id, hsn_sac, finance_item_id, active, position, description, diet)
+        values (${tenant}, ${outlet.id}, ${d.code}, ${d.name}, ${d.category}, ${d.pricePaise}, ${d.stationId}, ${d.taxTemplateId ?? null}, ${d.hsnSac}, ${d.financeItemId ?? null}, ${d.active}, ${d.position}, ${d.description ?? null}, ${d.diet ?? null}) returning id`))!.id
     }
     return revised(tx, actor, outlet.id, 'item', 'pos_menu_items', id!)
   })
@@ -222,8 +224,8 @@ export async function copyMenu(actor: Actor, input: unknown) {
       ids.set(s.id, (have ?? (await one<{ id: string }>(tx, sql`insert into pos_stations (institution_id, outlet_id, code, name, active) values (${tenant}, ${to.id}, ${s.code}, ${s.name}, ${s.active}) returning id`))!).id)
     }
     for (const i of await rows<{ id: string; stationId: string }>(tx, sql`select id, station_id as "stationId" from pos_menu_items where outlet_id = ${from.id} order by position, name`)) {
-      await add('item', 'pos_menu_items', i.id, sql`insert into pos_menu_items (institution_id, outlet_id, code, name, category, price_paise, station_id, tax_template_id, hsn_sac, finance_item_id, active, position)
-        select institution_id, ${to.id}, code, name, category, price_paise, ${ids.get(i.stationId)!}, tax_template_id, hsn_sac, finance_item_id, active, position from pos_menu_items where id = ${i.id} returning id`)
+      await add('item', 'pos_menu_items', i.id, sql`insert into pos_menu_items (institution_id, outlet_id, code, name, category, price_paise, station_id, tax_template_id, hsn_sac, finance_item_id, active, position, description, diet)
+        select institution_id, ${to.id}, code, name, category, price_paise, ${ids.get(i.stationId)!}, tax_template_id, hsn_sac, finance_item_id, active, position, description, diet from pos_menu_items where id = ${i.id} returning id`)
     }
     for (const v of await rows<{ id: string; itemId: string }>(tx, sql`select v.id, v.item_id as "itemId" from pos_variants v join pos_menu_items i on i.id = v.item_id where i.outlet_id = ${from.id}`)) {
       await add('variant', 'pos_variants', v.id, sql`insert into pos_variants (institution_id, item_id, name, price_paise, finance_item_id, active)

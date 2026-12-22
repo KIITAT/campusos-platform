@@ -27,7 +27,7 @@ const menuFor = (r: Ready, token = r.token) => pub(r, (tx) => api.tablePublic.me
 const place = (r: Ready, lines: Record<string, unknown>[], extra: Record<string, unknown> = {}) => pub(r, (tx) => api.tablePublic.place(tx, r.token, { lines, ...extra }))
 const status = (r: Ready, ref: string) => pub(r, (tx) => api.tablePublic.status(tx, ref))
 const tea = (r: Ready) => ({ itemId: r.m.tea, variantId: null, modifierIds: [], qty: 1 })
-const pending = async (r: Ready) => (await api.listTableOrders(r.o.cashierA, {})) as { id: string; tableCode: string; guestName: string | null; lines: { name: string; qty: number }[] }[]
+const pending = async (r: Ready) => (await api.listTableOrders(r.o.cashierA, {})) as unknown as { id: string; tableCode: string; guestName: string | null; lines: { name: string; qty: number }[] }[]
 
 test('rotate gives a working token once', async () => {
   const r = await ready()
@@ -155,7 +155,7 @@ test('the job expires an order nobody answered for 30 minutes', async () => {
   const old = await aged(r, '31 minutes', 'pending')
   const fresh = await aged(r, '29 minutes', 'pending')
   const job = jobs.find((j) => j.kind === 'pos.table-orders-expire')!
-  await withTenant(r.o.id, (tx) => job.run(r.o.admin, tx))
+  await withTenant(r.o.id, (tx) => job.run(r.o.admin, tx, {}))
   assert.deepEqual([(await row(old))!.status, (await row(fresh))!.status], ['expired', 'pending'])
 })
 
@@ -167,7 +167,7 @@ test('purge clears the guest name after 30 days and deletes unaccepted rows afte
   const gone = await aged(r, '91 days', 'rejected')
   const kept = await aged(r, '91 days', 'accepted', ord.id)
   await q(sql`update pos_order_lines set table_order_id = ${kept} where order_id = ${ord.id}`)
-  const result = await withTenant(r.o.id, async (tx) => ((await tx.execute(sql`select dpdp_retention.purge_pos(${r.o.id}) as j`)).rows[0] as { j: Record<string, number> }).j)
+  const result = (await q<{ j: Record<string, number> }>(sql`select dpdp_retention.purge_pos(${r.o.id}::uuid) as j`))[0]!.j
   assert.ok(Number(result.pos_table_orders) >= 3)
   assert.equal((await row(named))!.guest, null)
   assert.equal(await row(gone), undefined)

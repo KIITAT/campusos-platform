@@ -31,6 +31,7 @@ export const posOutlets = pgTable('pos_outlets', {
   maxRedeemBp: integer('max_redeem_bp').notNull().default(5000),
   pointsExpiryDays: integer('points_expiry_days'),
   pricesIncludeTax: boolean('prices_include_tax').notNull().default(false),
+  qrOrdering: boolean('qr_ordering').notNull().default(false),
   kdsWarnMinutes: integer('kds_warn_minutes').notNull().default(10),
   kdsLateMinutes: integer('kds_late_minutes').notNull().default(20),
   active: boolean('active').notNull().default(true),
@@ -74,7 +75,25 @@ export const posTables = pgTable('pos_tables', {
   code: text('code').notNull(),
   seats: integer('seats').notNull().default(2),
   active: boolean('active').notNull().default(true),
+  qrTokenHash: text('qr_token_hash'),
+  qrRotatedAt: timestamp('qr_rotated_at', { withTimezone: true }),
 }, () => [tenantPolicy('pos_tables')])
+
+export const posTableOrders = pgTable('pos_table_orders', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  institutionId: uuid('institution_id').notNull(),
+  outletId: uuid('outlet_id').notNull(),
+  tableId: uuid('table_id').notNull(),
+  status: text('status').notNull().default('pending'),
+  lines: jsonb('lines').notNull(),
+  guestName: text('guest_name'),
+  refHash: text('ref_hash').notNull(),
+  orderId: uuid('order_id'),
+  decidedBy: text('decided_by'),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+  rejectReason: text('reject_reason'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, () => [tenantPolicy('pos_table_orders')])
 
 export const posStations = pgTable('pos_stations', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -97,6 +116,8 @@ export const posMenuItems = pgTable('pos_menu_items', {
   taxTemplateId: uuid('tax_template_id'),
   hsnSac: text('hsn_sac').notNull().default('9963'),
   financeItemId: uuid('finance_item_id'),
+  description: text('description'),
+  diet: text('diet'),
   active: boolean('active').notNull().default(true),
   position: integer('position').notNull().default(0),
   rev: integer('rev').notNull().default(1),
@@ -289,6 +310,7 @@ export const posOrderLines = pgTable('pos_order_lines', {
   status: text('status').notNull().default('active'),
   kotSent: boolean('kot_sent').notNull().default(false),
   cancelSent: boolean('cancel_sent').notNull().default(false),
+  tableOrderId: uuid('table_order_id'),
   createdBy: text('created_by').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, () => [tenantPolicy('pos_order_lines')])
