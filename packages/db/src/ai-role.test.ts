@@ -11,8 +11,13 @@ const pg = createRequire(import.meta.url)('pg') as typeof import('pg')
  * schema or function that it can reach fails here by name. It never skips: without the role it fails.
  * To let it read something: a row in ai_read_allowlist by a migration, and the same columns here, in one reviewed commit.
  */
-const READ: Record<string, string[]> = {}
-const PROPOSE: Record<string, string[]> = {}
+const READ: Record<string, string[]> = {
+  ai_settings: ['institution_id', 'agent', 'enabled'],
+  ai_runs: ['institution_id', 'id', 'agent', 'status'],
+}
+const PROPOSE: Record<string, string[]> = {
+  ai_proposals: ['institution_id', 'run_id', 'kind', 'subject', 'inputs', 'inputs_digest', 'command', 'reason', 'code_version'],
+}
 /** Ordinary functions every login may run. They read with the caller's own rights, so they show this login nothing. */
 const PUBLIC_FUNCTIONS = ['academic_class_busy', 'chat_owner_acts', 'exam_mark_snapshot', 'finance_doc_creator', 'finance_single_officer', 'pos_series_gaps']
 const NEVER = /(care|counsel|apaar|aadhaar|pan|identity|account_number|ifsc|email|phone|token|password|secret|name|address|dob|birth)/

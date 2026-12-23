@@ -196,6 +196,26 @@
     "UPDATE"
    ]
   },
+  "public.ai_proposals": {
+   "campusos_app": [
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.ai_runs": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.ai_settings": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
   "public.alumni_events": {
    "campusos_app": [
     "DELETE",
