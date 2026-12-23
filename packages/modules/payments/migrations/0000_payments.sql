@@ -154,9 +154,12 @@ BEGIN
      OR (OLD.gateway_ref IS NOT NULL AND NEW.gateway_ref IS DISTINCT FROM OLD.gateway_ref) THEN
     RAISE EXCEPTION 'what was asked for never changes' USING ERRCODE = 'check_violation', CONSTRAINT = 'payments_attempt_fixed';
   END IF;
-  -- D2635: an old answer never undoes a new one.
+  -- D2635: an old answer never undoes a new one, and one attempt never creates a second checkout.
+  -- processing to open stays possible: a payment that failed may be tried again on the same checkout.
   IF (OLD.state IN ('paid', 'attention') AND NEW.state NOT IN ('paid', 'attention'))
-     OR (OLD.state IN ('expired', 'failed') AND NEW.state NOT IN (OLD.state, 'paid', 'attention')) THEN
+     OR (OLD.state IN ('expired', 'failed') AND NEW.state NOT IN (OLD.state, 'paid', 'attention'))
+     OR (OLD.state <> 'new' AND NEW.state = 'new')
+     OR (OLD.state IN ('open', 'processing') AND NEW.state = 'creating') THEN
     RAISE EXCEPTION 'an old answer never undoes a new one' USING ERRCODE = 'check_violation', CONSTRAINT = 'payments_attempt_state_back';
   END IF;
   RETURN NEW;
