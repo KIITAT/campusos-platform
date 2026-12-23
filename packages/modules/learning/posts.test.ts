@@ -14,6 +14,9 @@ const tomorrow = () => `${new Date(Date.now() + 86_400_000).toISOString().slice(
 const homework = (r: Room, over: Record<string, unknown> = {}) => ({ target: `offering:${r.offering}`, kind: 'homework', title: 'Sums', body: 'Page 4', forDate: today(), dueAt: tomorrow(), timeZone: 'UTC', ...over })
 const refused = (status: number, code: string) => (e: { status?: number; code?: string }) => e.status === status && e.code === code
 
+/** A refusal the host can put beside the form field, keeping what was typed. */
+const invalid = (field: string) => (e: { name?: string; issues?: { path: unknown[] }[] }) => e.name === 'ZodError' && e.issues?.[0]?.path[0] === field
+
 async function rows(text: string, values: unknown[]) {
   const owner = await ownerClient()
   try {
@@ -109,11 +112,11 @@ test("a due time is read in the post's zone", async () => {
   const r = await classroom()
   await createPost(r.actor('teacher'), homework(r, { dueAt: '2031-03-09T17:00', timeZone: 'America/New_York' }))
   assert.equal(((await posts(r))[0]!.due_at as Date).toISOString(), '2031-03-09T21:00:00.000Z')
-  await assert.rejects(createPost(r.actor('teacher'), homework(r, { timeZone: 'Nowhere/City' })), refused(400, 'bad_time_zone'))
-  await assert.rejects(createPost(r.actor('teacher'), homework(r, { dueAt: '2020-01-01T10:00' })), refused(400, 'due_in_past'))
+  await assert.rejects(createPost(r.actor('teacher'), homework(r, { timeZone: 'Nowhere/City' })), invalid('timeZone'))
+  await assert.rejects(createPost(r.actor('teacher'), homework(r, { dueAt: '2020-01-01T10:00' })), invalid('dueAt'))
   await assert.rejects(createPost(r.actor('teacher'), homework(r, { dueAt: undefined })), refused(400, 'due_required'))
   await assert.rejects(createPost(r.actor('teacher'), homework(r, { kind: 'diary' })), refused(400, 'due_not_allowed'))
-  await assert.rejects(createPost(r.actor('teacher'), homework(r, { forDate: '2001-01-01' })), refused(400, 'bad_day'))
+  await assert.rejects(createPost(r.actor('teacher'), homework(r, { forDate: '2001-01-01' })), invalid('forDate'))
 })
 
 test('an old page cannot overwrite a correction', async () => {
@@ -135,7 +138,7 @@ test('links', async () => {
   const { createPost } = await api()
   const r = await classroom()
   for (const link of ['http://a.example', 'https://user:pw@a.example', 'https://localhost', 'javascript:alert(1)', 'https://a.example/a b']) {
-    await assert.rejects(createPost(r.actor('teacher'), homework(r, { link })), refused(400, 'bad_link'), link)
+    await assert.rejects(createPost(r.actor('teacher'), homework(r, { link })), invalid('link'), link)
   }
   await createPost(r.actor('teacher'), homework(r, { link: 'https://a.example/x?y=1' }))
   assert.deepEqual((await posts(r)).map((p) => p.link_url), ['https://a.example/x?y=1'])
@@ -160,4 +163,36 @@ test('a wrong link can be removed', async () => {
   assert.equal(detail.old.link, 'https://a.example/wrong')
   assert.equal(detail.old.body, 'Page 4')
   await assert.rejects(updatePost(r.actor('teacher'), { postId: id, revision: 2, title: 'Sums' }), refused(400, 'due_required'))
+})
+
+test('a link in another script is stored and opened in its encoded form', async () => {
+  const { createPost } = await api()
+  const { openLink } = await import('./api/read')
+  const r = await classroom()
+  for (const link of ['https://hi.wikipedia.org/wiki/गणित', 'https://उदाहरण.भारत/पाठ', 'https://a.example/ü']) {
+    const { id } = await createPost(r.actor('teacher'), homework(r, { link }))
+    const location = (await openLink(r.actor('student'), id)).headers.get('location')
+    assert.equal(location, new URL(link).href)
+    assert.match(location!, /^[\x21-\x7e]+$/)
+  }
+  // 2,000 characters is counted on what is stored.
+  await assert.rejects(createPost(r.actor('teacher'), homework(r, { link: `https://a.example/${'ग'.repeat(300)}` })), invalid('link'))
+})
+
+test('a date that does not exist, is too far off or lies before the lesson is refused beside its field', async () => {
+  const { createPost, updatePost, withdrawPost } = await api()
+  const r = await classroom()
+  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
+  for (const dueAt of ['2027-02-31T10:00', '2027-13-45T99:99', '2027-13-01T10:00Z', '2027-02-28T24:00', `${day(400)}T10:00`]) {
+    await assert.rejects(createPost(r.actor('teacher'), homework(r, { dueAt })), invalid('dueAt'), dueAt)
+  }
+  await assert.rejects(createPost(r.actor('teacher'), homework(r, { forDate: day(3), dueAt: `${day(2)}T10:00` })), invalid('dueAt'))
+  await assert.rejects(createPost(r.actor('teacher'), homework(r, { timeZone: '+05:30' })), invalid('timeZone'))
+  await assert.rejects(createPost(r.actor('teacher'), homework(r, { title: 'Su\u0000ms' })), invalid('title'))
+  await assert.rejects(createPost(r.actor('teacher'), homework(r, { body: 'a\u0000' })), invalid('body'))
+  assert.equal((await posts(r)).length, 0)
+
+  const { id } = await createPost(r.actor('teacher'), homework(r, { body: 'line\r\n\tline' }))
+  await assert.rejects(updatePost(r.actor('teacher'), { postId: id, revision: 1, title: 'Sums', dueAt: '9999-01-01T10:00' }), invalid('dueAt'))
+  await assert.rejects(withdrawPost(r.actor('teacher'), { postId: id, reason: 'set by \u0000 mistake' }), invalid('reason'))
 })
