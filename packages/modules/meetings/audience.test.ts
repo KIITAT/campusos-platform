@@ -261,7 +261,7 @@ test('the pages offer a class to those who teach one, and say the notices', asyn
   assert.deepEqual(names(teacher), parents ? ['sectionId', 'students', 'parents', 'studentId'] : ['sectionId', 'students'])
   assert.equal(teacher.note, CREATOR)
   // A member of staff without a class sees no class fields.
-  await owner.query(`update users set role = 'librarian' where id = $1`, [s.id(2)])
+  await owner.query(`update users set role = 'accounts_staff' where id = $1`, [s.id(2)])
   await owner.query('update academic_offerings set faculty_user_id = null where faculty_user_id = $1', [s.id(2)])
   assert.deepEqual(names(await formOf(s, 2)), [])
   const id = await make(s, 1, { sectionId: s.section, students: true })

@@ -23,6 +23,8 @@ export const MESSAGES = {
   link_personal: [400, 'This link belongs to one person. Copy the invitation link that you would send to a guest.'],
   bad_time: [400, 'Choose an end after the start, at most 12 hours long, within the next 365 days.'],
   bad_time_zone: [400, 'Choose a time zone from the list.'],
+  not_your_section: [403, 'You can invite only the classes that you teach.'],
+  not_your_student: [403, 'You can invite only the parents of students you teach.'],
   nobody_invited: [400, 'Choose who to invite.'],
   too_many_people: [400, 'Invite at most 200 people by address.'],
   forbidden: [403, 'Your role cannot do this.'],
@@ -77,7 +79,7 @@ export async function zoneOf(tx: Tx, institutionId: string): Promise<string> {
 }
 
 /** Parents owns this function; without its migrations nobody is a guardian. */
-async function guardiansInstalled(tx: Tx): Promise<boolean> {
+export async function guardiansInstalled(tx: Tx): Promise<boolean> {
   const [ok] = (await tx.execute(sql`select to_regprocedure('public.campusos_guardians_of(text[])') is not null as ok`)).rows as { ok: boolean }[]
   return ok?.ok === true
 }
@@ -97,7 +99,7 @@ export async function childrenIds(tx: Tx, userId: string): Promise<string[]> {
  */
 export const staffAccount = (u: SQL) => sql`(${u}.erased_at is null and ${u}.role::text = any(${ids(STAFF)}::text[]))`
 
-const todayIn = (zone: string) => sql`(now() at time zone ${zone})::date`
+export const todayIn = (zone: string) => sql`(now() at time zone ${zone})::date`
 
 /**
  * SQL over `meetings m`: why this person may see the row: 'host', 'invited', 'admin', or null.

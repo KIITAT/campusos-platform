@@ -4,9 +4,10 @@ import type { Role } from '@campusos/module-framework'
 import { notify } from '@campusos/module-notices/api'
 import { holdsAddress, parseMeetingLink, type Provider } from './links'
 import {
-  ADMIN, OPEN_AFTER_MIN, OPEN_BEFORE_MIN, PROVIDER_LABEL, STAFF, childrenIds, currentRole, displayName, findZone, ids, isAdmin, isUuid,
+  ADMIN, OPEN_AFTER_MIN, OPEN_BEFORE_MIN, PROVIDER_LABEL, STAFF, childrenIds, currentRole, displayName, findZone, guardiansInstalled, ids, isAdmin, isUuid,
   logMeeting, reasonSql, recipients, refusal, staffAccount, tenant, unknownPeople, withoutLink, zoneOf, type Actor, type Tx,
 } from './core'
+import { mayInviteParentsOf, mayInviteSection } from './audience'
 import { createSchema, inviteSchema, meetingIdSchema, settingsSchema, uninviteSchema, updateSchema } from './schemas'
 
 // ---- time zone ------------------------------------------------------------
@@ -39,11 +40,14 @@ export async function settingsChoices(actor: Actor) {
 }
 
 /** What a page needs to decide which forms to offer. The operations check again. */
-export async function formState(actor: Actor): Promise<{ staff: boolean; admin: boolean; hasZone: boolean }> {
+export async function formState(actor: Actor): Promise<{ staff: boolean; admin: boolean; hasZone: boolean; parents: boolean; picker: boolean }> {
   const inst = tenant(actor)
   return withTenant(inst, async (tx) => {
     const role = await currentRole(tx, actor)
-    return { staff: STAFF.includes(role), admin: isAdmin(role), hasZone: (await findZone(tx, inst)) !== null }
+    return {
+      staff: STAFF.includes(role), admin: isAdmin(role), hasZone: (await findZone(tx, inst)) !== null,
+      parents: await guardiansInstalled(tx), picker: isAdmin(role) || role === 'hod' || role === 'faculty',
+    }
   })
 }
 
@@ -104,17 +108,27 @@ function assertNoAddress(...texts: (string | undefined)[]) {
 
 // ---- invitations ------------------------------------------------------------
 
+type Audience = { emails?: string; allStaff?: boolean; sectionId?: string; students?: boolean; parents?: boolean; studentId?: string }
+
 /**
  * Writes the invitations asked for. A colleague is named by e-mail address; an address without one is reported by
- * its place in the list, never repeated: the host puts the message into the page's address.
+ * its place in the list, never repeated: the host puts the message into the page's address. A student is never
+ * invited by name: only as one of a class, and one student only through the parents (decision 2773). Any row for a
+ * class or for parents makes the meeting safeguarded, for good.
  */
-async function addInvites(tx: Tx, actor: Actor, role: Role, meetingId: string, hostId: string, input: { emails?: string; allStaff?: boolean }): Promise<number> {
+async function addInvites(tx: Tx, actor: Actor, role: Role, zone: string, meetingId: string, hostId: string, input: Audience): Promise<number> {
   if (input.allStaff && !isAdmin(role)) throw refusal('forbidden')
   const inst = actor.institutionId!
   const typed = (input.emails ?? '').split(/[,;\s]+/).filter(Boolean).map((a) => a.toLowerCase())
   const wanted = [...new Set(typed)]
-  if (wanted.length === 0 && !input.allStaff) throw refusal('nobody_invited')
+  const classKinds = [...(input.students ? ['section' as const] : []), ...(input.parents ? ['section_parents' as const] : [])]
+  // A class without a tick, or a tick without a class, is nobody.
+  if (Boolean(input.sectionId) !== classKinds.length > 0) throw refusal('nobody_invited')
+  if (wanted.length === 0 && !input.allStaff && !input.sectionId && !input.studentId) throw refusal('nobody_invited')
+  if ((input.parents || input.studentId) && !(await guardiansInstalled(tx))) throw refusal('nobody_invited')
   if (wanted.length > 50) throw refusal('too_many_people')
+  if (input.sectionId) await mayInviteSection(tx, actor, role, input.sectionId, zone)
+  if (input.studentId) await mayInviteParentsOf(tx, actor, role, input.studentId, zone)
   const found = wanted.length === 0 ? [] : (await tx.execute(sql`select id, lower(email) as email from users
       where institution_id = ${inst} and erased_at is null and role::text = any(${ids(STAFF)}::text[])
         and lower(email) in (select jsonb_array_elements_text(${JSON.stringify(wanted)}::jsonb))`)).rows as { id: string; email: string }[]
@@ -122,12 +136,15 @@ async function addInvites(tx: Tx, actor: Actor, role: Role, meetingId: string, h
   const places = typed.flatMap((address, i) => (known.has(address) ? [] : [i + 1]))
   if (places.length > 0) throw unknownPeople(places)
   let added = 0
-  const add = async (kind: 'user' | 'all_staff', userId: string | null) => {
-    added += (await tx.execute(sql`insert into meetings_invites (institution_id, meeting_id, kind, user_id, added_by)
-      values (${inst}, ${meetingId}, ${kind}, ${userId}, ${actor.id}) on conflict do nothing returning id`)).rows.length
+  const add = async (kind: 'user' | 'all_staff' | 'section' | 'section_parents' | 'student_parents', who: { user?: string; section?: string; student?: string } = {}) => {
+    added += (await tx.execute(sql`insert into meetings_invites (institution_id, meeting_id, kind, user_id, section_id, student_id, added_by)
+      values (${inst}, ${meetingId}, ${kind}, ${who.user ?? null}, ${who.section ?? null}, ${who.student ?? null}, ${actor.id}) on conflict do nothing returning id`)).rows.length
   }
-  for (const f of found) if (f.id !== hostId) await add('user', f.id)
-  if (input.allStaff) await add('all_staff', null)
+  for (const f of found) if (f.id !== hostId) await add('user', { user: f.id })
+  if (input.allStaff) await add('all_staff')
+  for (const kind of classKinds) await add(kind, { section: input.sectionId })
+  if (input.studentId) await add('student_parents', { student: input.studentId })
+  if (input.sectionId || input.studentId) await tx.execute(sql`update meetings set safeguarded = true where id = ${meetingId}`)
   const [n] = (await tx.execute(sql`select count(*)::int as n from meetings_invites where meeting_id = ${meetingId} and kind = 'user'`)).rows as { n: number }[]
   if (n!.n > 200) throw refusal('too_many_people')
   return added
@@ -151,13 +168,11 @@ export async function createMeeting(actor: Actor, input: unknown): Promise<{ id:
       values (${inst}, ${data.title}, ${data.note?.trim() || null}, ${actor.id}, ${link.provider}, ${link.url}, ${t.start}::timestamptz, ${t.end}::timestamptz,
         ${t.soon ? sql`now()` : sql`null`}) returning id`))
     const id = (made.rows[0] as { id: string }).id
-    const count = await addInvites(tx, actor, role, id, actor.id, data)
+    const count = await addInvites(tx, actor, role, zone, id, actor.id, data)
     if (count === 0) throw refusal('nobody_invited')
     await logMeeting(tx, actor, 'meeting.created', id, { provider: link.provider, invites: count })
-    await notify(tx, inst, {
-      userIds: await recipients(tx, id, zone), moduleId: 'meetings', link: meetingLink(id),
-      title: `Online meeting on ${await whenOf(tx, id, zone)}`, body: `${await displayName(tx, actor.id)} invites you. Open it in Pixan to join.`,
-    })
+    // A class may have nobody in it today.
+    await tell(tx, inst, id, await recipients(tx, id, zone), `Online meeting on ${await whenOf(tx, id, zone)}`, `${await displayName(tx, actor.id)} invites you. Open it in Pixan to join.`)
     return { id, notice: 'Saved. The people you invited have been told.', next: meetingLink(id) }
   })
 }
@@ -260,7 +275,7 @@ export async function invite(actor: Actor, input: unknown): Promise<{ notice: st
     const { inst, role, zone, meeting, hostId } = await locked(tx, actor, data.meetingId)
     assertOpen(meeting)
     const before = new Set(await recipients(tx, data.meetingId, zone))
-    const added = await addInvites(tx, actor, role, data.meetingId, hostId, data)
+    const added = await addInvites(tx, actor, role, zone, data.meetingId, hostId, data)
     if (added > 0) await logMeeting(tx, actor, 'meeting.invited', data.meetingId, { invites: added })
     const fresh = (await recipients(tx, data.meetingId, zone)).filter((id) => !before.has(id))
     await tell(tx, inst, data.meetingId, fresh, `Online meeting on ${await whenOf(tx, data.meetingId, zone)}`, `${await displayName(tx, hostId)} invites you. Open it in Pixan to join.`)
@@ -299,7 +314,7 @@ export type MeetingView = MeetingRow & {
 type Found = MeetingRow & { note: string | null; reason: Reason; hasLink: boolean; safeguarded: boolean; ended: boolean }
 
 /** Meetings this person may see, with why. Never selects the link, only whether there is one. */
-async function visible(tx: Tx, actor: Actor, role: Role, zone: string, where: SQL): Promise<Found[]> {
+async function visible(tx: Tx, actor: Actor, role: Role, zone: string, where: SQL, past = false): Promise<Found[]> {
   const children = role === 'parent' ? await childrenIds(tx, actor.id) : []
   const rows = (await tx.execute(sql`select * from (
       select m.id, m.title, m.note, m.safeguarded,
@@ -311,7 +326,8 @@ async function visible(tx: Tx, actor: Actor, role: Role, zone: string, where: SQ
         now() <= m.ends_at + make_interval(mins => ${OPEN_AFTER_MIN}) as "notOver", m.ends_at <= now() as ended,
         ${reasonSql(actor.id, role, children, zone)} as reason
       from meetings m join users h on h.id = m.host_id where ${where}
-    ) v where reason is not null order by starts_at, id limit 200`)).rows as (Omit<Found, 'canJoin'> & { begun: boolean; notOver: boolean })[]
+    ) v where reason is not null
+      ${past ? sql`and reason in ('host', 'admin') order by starts_at desc, id limit 100` : sql`order by starts_at, id limit 200`}`)).rows as (Omit<Found, 'canJoin'> & { begun: boolean; notOver: boolean })[]
   return rows.map((r) => ({
     id: r.id, title: r.title, note: r.note, when: r.when, until: r.until, zone: r.zone, host: r.host,
     provider: PROVIDER_LABEL[r.provider as Provider], status: r.status, reason: r.reason, hasLink: r.hasLink, safeguarded: r.safeguarded, ended: r.ended,
@@ -319,13 +335,15 @@ async function visible(tx: Tx, actor: Actor, role: Role, zone: string, where: SQ
   }))
 }
 
-export async function listMeetings(actor: Actor): Promise<MeetingRow[]> {
+/** `past`: meetings that are over, for the host and, when children were invited, the administrators. */
+export async function listMeetings(actor: Actor, options: { past?: boolean } = {}): Promise<MeetingRow[]> {
   const inst = tenant(actor)
   return withTenant(inst, async (tx) => {
     const role = await currentRole(tx, actor)
     const zone = await findZone(tx, inst)
     if (!zone) return [] // Nothing can have been created yet.
-    const rows = await visible(tx, actor, role, zone, sql`m.ends_at > now() - make_interval(mins => ${OPEN_AFTER_MIN})`)
+    const over = sql`m.ends_at <= now() - make_interval(mins => ${OPEN_AFTER_MIN})`
+    const rows = await visible(tx, actor, role, zone, options.past ? over : sql`not (${over})`, options.past)
     return rows.map((r) => ({ id: r.id, title: r.title, when: r.when, until: r.until, zone: r.zone, host: r.host, provider: r.provider, status: r.status, canJoin: r.canJoin }))
   })
 }
@@ -342,9 +360,11 @@ export async function meetingView(actor: Actor, meetingId: string): Promise<Meet
     const invites = (await tx.execute(sql`select i.id, case
           when i.kind = 'all_staff' then 'All staff'
           when i.kind = 'user' then coalesce(u.email, u.name)
-          else coalesce(s.label, st.name, 'Invited') end as who
+          when i.kind = 'section' then 'Students of ' || p.code || ' ' || s.label || ' (' || s.admission_year || ')'
+          when i.kind = 'section_parents' then 'Parents of ' || p.code || ' ' || s.label || ' (' || s.admission_year || ')'
+          else 'Parents of ' || coalesce(nullif(btrim(st.name), ''), 'a student') end as who
         from meetings_invites i left join users u on u.id = i.user_id left join users st on st.id = i.student_id
-          left join academic_sections s on s.id = i.section_id
+          left join academic_sections s on s.id = i.section_id left join academic_programs p on p.id = s.program_id
         where i.meeting_id = ${meetingId} order by i.added_at, who`)).rows as { id: string; who: string }[]
     const opens = (await tx.execute(sql`select coalesce(nullif(btrim(u.name), ''), 'Someone') as name, ${wallSql(sql`o.first_at`, zone!)} as first, o.times
         from meetings_opens o join users u on u.id = o.user_id where o.meeting_id = ${meetingId} order by o.first_at, name`)).rows as { name: string; first: string; times: number }[]
