@@ -7,6 +7,7 @@ import * as wf from '@campusos/db/workflow'
 import { createBankAccount, importStatement, matchLine, postEntry, reverseEntry, unmatchLine, type Actor } from './api'
 import { bankMatch, bankMatchKind, listBankMatches, onlyPairs, runNow, switchAgent, JOB } from './api/ai-bank-match'
 import { jobs } from './jobs'
+import { pages } from './pages'
 import { specs } from './routes'
 import { bankAccounts } from './schema'
 
@@ -382,4 +383,17 @@ test('a worker without the login ends the run and says so', async () => {
     publishAiPool(aiUrl)
   }
   assert.deepEqual(await runs(b), [{ trigger: 'person', by: b.clerk.id, status: 'failed', outcome: 'not_set_up' }])
+})
+
+test('the two pages load, and bank text reaches them as text', async () => {
+  const b = await books()
+  await received(b, 10_100)
+  await statement(b, [10_100], '<script>alert(1)</script>')
+  await look(b)
+  const [p] = await proposals(b)
+  const load = (path: string, query = '') => pages.find((x) => x.path === path)!.load(b.admin, new Request(`https://finance.internal/m/finance${path}${query}`))
+  const list = (await load('/ai-proposals')) as { proposals: unknown[]; state: { enabled: boolean } }
+  assert.deepEqual([list.proposals.length, list.state.enabled], [1, true])
+  const one = (await load('/ai-proposal', `?id=${p!.id}`)) as { lines: { description: string }[] }
+  assert.equal(one.lines[0]!.description, '<script>alert(1)</script> 0')
 })
