@@ -148,11 +148,11 @@ test('correcting the words leaves a due time in a repeated clock hour alone', as
 test('the classes of the current term are offered first', async () => {
   const { classChoices } = await api()
   const r = await classroom()
-  const [term] = await rows(`insert into academic_terms (institution_id, code, name, starts_on, ends_on) values ($1, 'T0', 'Past', current_date - 400, current_date - 200) returning id`, [r.id])
-  // The past class sorts first by name, so only the term can put it last.
-  const [course] = await rows(`insert into academic_courses (institution_id, department_id, code, title, credits) values ($1, $2, 'A0', 'Older', 3) returning id`, [r.id, r.dept])
-  const [old] = await rows(`insert into academic_offerings (institution_id, term_id, course_id, section_id, faculty_user_id) values ($1, $2, $3, $4, $5) returning id`, [r.id, term!.id, course!.id, r.section, r.people.teacher.id])
-  assert.deepEqual((await classChoices(r.actor('teacher'))).map((c) => c.value), [`offering:${r.offering}`, `offering:${old!.id}`])
+  const [term] = await rows(`insert into academic_terms (institution_id, code, name, starts_on, ends_on) values ($1, 'T2', 'Next', current_date + 200, current_date + 300) returning id`, [r.id])
+  // The next term's class sorts first by name and starts later: only being current puts the other one first.
+  const [course] = await rows(`insert into academic_courses (institution_id, department_id, code, title, credits) values ($1, $2, 'A0', 'Ahead', 3) returning id`, [r.id, r.dept])
+  const [ahead] = await rows(`insert into academic_offerings (institution_id, term_id, course_id, section_id, faculty_user_id) values ($1, $2, $3, $4, $5) returning id`, [r.id, term!.id, course!.id, r.section, r.people.teacher.id])
+  assert.deepEqual((await classChoices(r.actor('teacher'))).map((c) => c.value), [`offering:${r.offering}`, `offering:${ahead!.id}`])
 })
 
 test("a pupil's list runs from the soonest due to the newest lesson", async () => {
