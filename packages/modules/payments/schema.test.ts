@@ -269,6 +269,19 @@ test('NEW-1834: what an attempt asked for is fixed, and a later answer is never 
   }
 })
 
+test('NEW-1837: an attempt never goes back to where a second checkout would be made', async () => {
+  const b = await base()
+  const c = await seeded(b)
+  const { add, set } = appRole(b)
+  for (const [from, refused] of [['creating', ['new']], ['open', ['new', 'creating']], ['processing', ['new', 'creating']]] as const) {
+    const a = attempt(b, c, { term_id: randomUUID(), state: from, gateway_ref: from === 'creating' ? null : 'gw-1' })
+    await add('payments_attempts', a)
+    for (const s of refused) await refuses(set('payments_attempts', a.id, sql`state = ${s}`), 'payments_attempt_state_back')
+    // A failed payment may be tried again on the same checkout.
+    if (from === 'processing') await set('payments_attempts', a.id, sql`state = 'open'`)
+  }
+})
+
 test('NEW-1834: a gateway name is lower case, so one gateway cannot be two', async () => {
   const b = await base()
   for (const gateway of ['Razorpay', 'razor pay', 'razorpay ', '-razorpay', '']) {
