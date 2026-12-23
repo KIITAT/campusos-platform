@@ -93,6 +93,7 @@ test('statuses, bodies that are not JSON, and what is logged', async (t) => {
   t.mock.method(console, 'warn', (...a: unknown[]) => lines.push(a.join(' ')))
   let next: [number, string] = [200, '']
   const s = await served((res) => res.writeHead(next[0]).end(next[1]))
+  t.after(s.close)
   const get = () => s.conn.call('GET', '/a?x=private')
   assert.deepEqual(await get(), { status: 200, json: null })
   next = [400, '{"error":{"code":"BAD_REQUEST_ERROR","description":"name of a person"}}']
@@ -112,7 +113,6 @@ test('statuses, bodies that are not JSON, and what is logged', async (t) => {
   next = [200, '<html>']
   await assert.rejects(get(), fails('bad_answer'))
   assert.ok(!lines.join('\n').includes(SECRET) && !lines.join('\n').includes('private'))
-  await s.close()
 })
 
 test('NEW-1836: an error code reaches the log only in a safe form', async (t) => {
