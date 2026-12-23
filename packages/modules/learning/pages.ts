@@ -40,7 +40,7 @@ const home: PluginPage = {
       more,
       target,
       zone,
-      zones: zone ? zones : [{ value: '', label: 'Choose a time zone' }, ...zones],
+      zones,
       posts: posts.map((p: StaffPost) => ({ ...p, kindWord: KIND_WORDS[p.kind], title: p.withdrawn ? `${p.title} (withdrawn)` : p.title })),
     }
   },
@@ -147,7 +147,8 @@ const item: PluginPage = {
                 label: 'State',
                 kind: 'select',
                 optional: true,
-                options: [{ value: '', label: '' }, ...Object.entries(WORDS).map(([value, label]) => ({ value, label }))],
+                // The host draws the empty first choice itself.
+                options: Object.entries(WORDS).map(([value, label]) => ({ value, label })),
               },
             ],
           },
