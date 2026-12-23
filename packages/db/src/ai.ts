@@ -5,7 +5,7 @@ import { Pool } from 'pg'
 import { audit } from './audit'
 import { withTenant, withTenantBatch } from './client'
 import { dbTlsOptions } from './db-tls'
-import { openRequest, withdrawRequest, type Tx, type WfActor } from './workflow'
+import { decide, markDone, openRequest, withdrawRequest, type Tx, type WfActor } from './workflow'
 
 /**
  * Proposals by the assistant's own database login (P2-31, decisions D2520 to D2549).
@@ -163,4 +163,55 @@ export async function intake(tx: Tx, institutionId: string, kind: ProposalKind):
     opened++
   }
   return opened
+}
+
+const refusalOf = (e: unknown) => {
+  const x = e as { status?: unknown; code?: unknown; message?: unknown }
+  return typeof x?.status === 'number' && x.status >= 400 && x.status < 500 && typeof x.code === 'string' ? { code: x.code } : null
+}
+
+export async function decideProposal(institutionId: string, actor: WfActor, kind: ProposalKind, input: { proposalId: string; decision: 'approved' | 'rejected'; note?: string; step?: number }): Promise<{ notice: string }> {
+  let phase: 'decide' | 'stale' | 'command' = 'decide'
+  const after = (action: string, reason: string, detail: Record<string, unknown>, work: (tx: Tx) => Promise<unknown> = async () => undefined) =>
+    withTenant(institutionId, async (tx) => {
+      await work(tx)
+      await audit(tx, { institutionId, actorId: actor.id, actorEmail: actor.email ?? null, moduleId: 'core', action: `${kind.kind}.${action}`, entity: kind.kind, entityId: input.proposalId, reason, detail })
+    })
+  try {
+    return await withTenantBatch(institutionId, async () => {
+      const step = await withTenant(institutionId, async (tx) => {
+        const [p] = await rows<Proposal>(tx, sql`select ${COLUMNS} from ai_proposals p where p.id = ${input.proposalId}::uuid and p.kind = ${kind.kind} for update`)
+        if (!p) throw new AiError(404, 'no_such_proposal', 'no such proposal')
+        if (p.status !== 'waiting') throw new AiError(409, 'already_decided', 'this proposal was already decided')
+        const out = await decide(tx, institutionId, actor, { requestId: p.requestId!, decision: input.decision, note: input.note, step: input.step })
+        if (input.decision === 'rejected') { await close(tx, p.id, 'refused'); return { p, done: true } }
+        phase = 'stale'
+        if (!(await fresh(tx, kind, p))) throw new AiError(409, 'ai_stale', 'the records changed after this was proposed, so nothing was done; run the agent again')
+        return { p, done: out.status !== 'approved' }
+      })
+      if (input.decision === 'rejected') return { notice: 'Refused.' }
+      if (step.done) return { notice: 'Approved. The next person can now decide.' }
+      phase = 'command'
+      await kind.carryOut(actor, step.p.command)
+      await withTenant(institutionId, async (tx) => {
+        await markDone(tx, step.p.requestId!)
+        await close(tx, step.p.id, 'carried_out')
+        await audit(tx, { institutionId, actorId: actor.id, actorEmail: actor.email ?? null, moduleId: 'core', action: `${kind.kind}.carried_out`, entity: kind.kind, entityId: step.p.id, reason: input.note?.trim() || 'approved', detail: { requestId: step.p.requestId, inputsDigest: step.p.inputsDigest } })
+      })
+      return { notice: 'Approved and carried out.' }
+    })
+  } catch (e) {
+    if (e instanceof AiError && e.code === 'ai_stale') {
+      await after('stale', 'the records changed after the proposal', {}, async (tx) => {
+        const [p] = await rows<Proposal>(tx, sql`select ${COLUMNS} from ai_proposals p where p.id = ${input.proposalId}::uuid and p.status = 'waiting' for update`)
+        if (!p) return
+        await withdrawRequest(tx, p.kind, p.id)
+        await close(tx, p.id, 'stale')
+      })
+    } else if ((phase as string) === 'command') {
+      const refusal = refusalOf(e)
+      if (refusal) await after('command_refused', 'the module refused the command', refusal)
+    }
+    throw e
+  }
 }
