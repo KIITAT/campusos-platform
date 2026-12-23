@@ -602,3 +602,41 @@ test('hostel 0006 applies as an upgrade: the mess and request tables are isolate
     await c.query('delete from institutions where id in ($1, $2)', [a, b])
   })
 })
+
+// Role names belong to the whole server, so nothing else may use this server while this test runs.
+test('a hub without the assistant\'s login upgrades, and can add the login later (P2-31)', { skip: !url && 'MIGRATION_DATABASE_URL is not set' }, async () => {
+  const hub = `${base}_no_ai`
+  const server = (sql) => withClient(at('postgres'), (c) => c.query(sql))
+  await server(`drop database if exists "${hub}"`)
+  await server(`create database "${hub}"`)
+  await server('alter role campusos_ai rename to campusos_ai_away')
+  let away = true
+  try {
+    await withClient(at(hub), async (c) => {
+      const one = async (sql) => (await c.query(sql)).rows[0]
+      await c.query('grant usage on schema public to campusos_app')
+      await c.query('alter default privileges in schema public grant select, insert, update, delete on tables to campusos_app')
+      await migrateCore(c, Number.MAX_SAFE_INTEGER)
+      await applyModules(c, () => true)
+      const policies = async () => (await one("select count(*)::int as n from pg_policy where polname like 'campusos\\_ai\\_%'")).n
+      assert.equal((await one('select public.campusos_ai_apply() as n')).n, -1)
+      assert.equal(await policies(), 0)
+      await c.query('begin')
+      await c.query('set local role campusos_app')
+      await c.query("select set_config('app.institution_id', gen_random_uuid()::text, true)")
+      assert.equal((await one('select count(*)::int as n from users')).n, 0)
+      await c.query('rollback')
+
+      await server('alter role campusos_ai_away rename to campusos_ai')
+      away = false
+      const listed = (await one("select count(*)::int as n from ai_read_allowlist where to_regclass(format('public.%I', table_name)) is not null")).n
+      assert.equal((await one('select public.campusos_ai_apply() as n')).n, listed)
+      const after = await policies()
+      assert.equal((await one('select public.campusos_ai_apply() as n')).n, listed)
+      assert.equal(await policies(), after)
+    })
+  } finally {
+    if (away) await server('alter role campusos_ai_away rename to campusos_ai')
+    await server(`drop database if exists "${hub}" with (force)`)
+  }
+})
