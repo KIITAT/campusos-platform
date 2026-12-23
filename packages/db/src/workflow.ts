@@ -506,6 +506,8 @@ export async function decide(
   institutionId: string,
   actor: WfActor,
   input: { requestId: string; decision: 'approved' | 'rejected'; note?: string; step?: number },
+  /** Set only by the module that also carries the act out (`decide_in_module`). Not part of `input`, which holds a user's fields. */
+  from: { inModule?: boolean } = {},
 ): Promise<{ status: string; step: number }> {
   const [row] = await rows<RequestRow>(tx, sql`select ${REQUEST_COLUMNS} from workflow_requests where id = ${input.requestId}::uuid for update`)
   if (!row) throw new WorkflowError(404, 'no_such_request', 'no such request')
@@ -514,6 +516,8 @@ export async function decide(
     throw new WorkflowError(409, 'not_pending', 'this is no longer waiting for a decision')
   }
   const dt = await docType(tx, req.docType)
+  // An approval given anywhere else would be recorded and never carried out.
+  if (dt.decideInModule && !from.inModule) throw new WorkflowError(409, 'decide_in_module', 'open the proposal and decide it there')
   const st = await stateOf(tx, institutionId, req)
   const note = input.note?.trim() || undefined
   let at = st.step

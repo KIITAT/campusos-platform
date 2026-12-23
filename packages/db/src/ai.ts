@@ -5,7 +5,7 @@ import { Pool } from 'pg'
 import { audit } from './audit'
 import { withTenant, withTenantBatch } from './client'
 import { dbTlsOptions } from './db-tls'
-import { decide, markDone, openRequest, withdrawRequest, type Tx, type WfActor } from './workflow'
+import { decide, docType, markDone, openRequest, withdrawRequest, type Tx, type WfActor } from './workflow'
 
 /**
  * Proposals by the assistant's own database login (P2-31, decisions D2520 to D2549).
@@ -131,8 +131,37 @@ const close = (tx: Tx, id: string, status: string) => tx.execute(sql`update ai_p
 const fresh = async (tx: Tx, kind: ProposalKind, p: Proposal) =>
   digestOf({ inputs: await kind.rebuild(tx, p.command), command: p.command }) === p.inputsDigest
 
+/**
+ * The switch, locked until the transaction ends: a switch-off at the same moment waits for us, or has won. Taken before
+ * any other lock and before any audit row, in the order `setAgent` uses.
+ */
+async function switchedOn(tx: Tx, kind: string): Promise<boolean> {
+  const [row] = await rows<{ enabled: boolean }>(tx, sql`select enabled from ai_settings where agent = ${kind.slice('ai_'.length)} for share`)
+  return row?.enabled ?? false
+}
+
+/** Trouble with the database itself (deadlock, timeout, lost connection, no room), which says nothing about a proposal. */
+const databaseTrouble = (e: unknown): boolean => {
+  for (let x: unknown = e; x instanceof Error; x = (x as { cause?: unknown }).cause) {
+    const code = (x as { code?: unknown }).code
+    if (typeof code === 'string' && /^(08|40|53|55|57|58|XX)[0-9A-Z]{3}$/.test(code)) return true
+  }
+  return false
+}
+
+/** An older proposal that this version of its agent cannot read touches nothing. */
+const touchedBy = (kind: ProposalKind, command: Record<string, unknown>): string[] => {
+  try {
+    return kind.touches(command)
+  } catch {
+    return []
+  }
+}
+
 /** As the application, after the assistant's transaction committed. Checks what was proposed and asks for approval. */
 export async function intake(tx: Tx, institutionId: string, kind: ProposalKind): Promise<number> {
+  if (!(await switchedOn(tx, kind.kind))) return 0 // they stay 'new' until the agent is on again
+  if (!(await docType(tx, kind.kind)).mandatory) throw new Error(`${kind.kind} must be a mandatory document type`)
   // The same order as decideProposal: proposals first, then the records they rest on.
   await tx.execute(sql`select id from ai_proposals where kind = ${kind.kind} and status in ('new', 'waiting') order by id for update`)
   const waiting = await rows<Proposal & { startedBy: string }>(tx, sql`
@@ -141,26 +170,41 @@ export async function intake(tx: Tx, institutionId: string, kind: ProposalKind):
   let opened = 0
   for (const p of waiting) {
     if (opened >= 100) break // the rest stay 'new'; the next intake takes them
-    const note = (action: string, reason: string) => audit(tx, { institutionId, actorId: null, actorEmail: 'ai intake', moduleId: 'core', action: `${p.kind}.${action}`, entity: p.kind, entityId: p.id, reason })
-    if (!kind.valid(p) || digestOf({ inputs: p.inputs, command: p.command }) !== p.inputsDigest || !(await fresh(tx, kind, p))) {
+    const note = (sp: Tx, action: string, reason: string, id = p.id, detail?: Record<string, unknown>) =>
+      audit(sp, { institutionId, actorId: null, actorEmail: 'ai intake', moduleId: 'core', action: `${p.kind}.${action}`, entity: p.kind, entityId: id, reason, detail })
+    const takeIn = async (sp: Tx): Promise<boolean> => {
+      if (!kind.valid(p) || digestOf({ inputs: p.inputs, command: p.command }) !== p.inputsDigest || !(await fresh(sp, kind, p))) return false
+      // Batches of one run share no line, so a proposal opened in this intake is not withdrawn by the next one.
+      const mine = new Set(kind.touches(p.command))
+      const older = (await rows<{ id: string; subject: string; command: Record<string, unknown> }>(sp, sql`
+        select id::text as id, subject, command from ai_proposals where kind = ${p.kind} and status = 'waiting' order by id for update`))
+        .filter((o) => o.subject === p.subject || touchedBy(kind, o.command).some((x) => mine.has(x)))
+      for (const o of older) {
+        await withdrawRequest(sp, p.kind, o.id)
+        await close(sp, o.id, 'withdrawn')
+        await note(sp, 'withdrawn', 'replaced by a newer proposal', o.id, { by: p.id })
+      }
+      const request = await openRequest(sp, institutionId, { docType: p.kind, docId: p.id, fingerprint: p.inputsDigest, amountPaise: kind.amountPaise(p), creatorId: p.startedBy, title: kind.title(p), link: kind.link(p.id) })
+      await sp.execute(sql`update ai_proposals set status = 'waiting', request_id = ${request!.id}::uuid where id = ${p.id}::uuid`)
+      return true
+    }
+    // A savepoint each: one that cannot be read is closed, and does not take the others with it.
+    let taken = false
+    await tx.execute(sql`savepoint ai_intake`)
+    try {
+      taken = await takeIn(tx)
+      await tx.execute(sql`release savepoint ai_intake`)
+    } catch (e) {
+      if (databaseTrouble(e)) throw e
+      await tx.execute(sql`rollback to savepoint ai_intake`)
+      await tx.execute(sql`release savepoint ai_intake`)
+    }
+    if (taken) {
+      opened++
+    } else {
       await close(tx, p.id, 'invalid')
-      await note('invalid', 'the proposal does not agree with the records')
-      continue
+      await note(tx, 'invalid', 'the proposal does not agree with the records')
     }
-    // Batches of one run share no line, so a proposal opened in this intake is not withdrawn by the next one.
-    const mine = new Set(kind.touches(p.command))
-    const older = (await rows<{ id: string; subject: string; command: Record<string, unknown> }>(tx, sql`
-      select id::text as id, subject, command from ai_proposals where kind = ${p.kind} and status = 'waiting' order by id for update`))
-      .filter((o) => o.subject === p.subject || kind.touches(o.command).some((x) => mine.has(x)))
-    for (const o of older) {
-      await withdrawRequest(tx, p.kind, o.id)
-      await close(tx, o.id, 'withdrawn')
-      await audit(tx, { institutionId, actorId: null, actorEmail: 'ai intake', moduleId: 'core', action: `${p.kind}.withdrawn`, entity: p.kind, entityId: o.id, reason: 'replaced by a newer proposal', detail: { by: p.id } })
-    }
-    const request = await openRequest(tx, institutionId, { docType: p.kind, docId: p.id, fingerprint: p.inputsDigest, amountPaise: kind.amountPaise(p), creatorId: p.startedBy, title: kind.title(p), link: kind.link(p.id) })
-    if (!request) throw new Error(`${p.kind} must be a mandatory document type`)
-    await tx.execute(sql`update ai_proposals set status = 'waiting', request_id = ${request.id}::uuid where id = ${p.id}::uuid`)
-    opened++
   }
   return opened
 }
@@ -180,10 +224,12 @@ export async function decideProposal(institutionId: string, actor: WfActor, kind
   try {
     return await withTenantBatch(institutionId, async () => {
       const step = await withTenant(institutionId, async (tx) => {
+        const on = input.decision === 'approved' && (await switchedOn(tx, kind.kind))
         const [p] = await rows<Proposal>(tx, sql`select ${COLUMNS} from ai_proposals p where p.id = ${input.proposalId}::uuid and p.kind = ${kind.kind} for update`)
         if (!p) throw new AiError(404, 'no_such_proposal', 'no such proposal')
         if (p.status !== 'waiting') throw new AiError(409, 'already_decided', 'this proposal was already decided')
-        const out = await decide(tx, institutionId, actor, { requestId: p.requestId!, decision: input.decision, note: input.note, step: input.step })
+        if (input.decision === 'approved' && !on) throw new AiError(409, 'ai_off', 'this agent is switched off, so nothing it proposed can be approved; it can still be refused')
+        const out = await decide(tx, institutionId, actor, { requestId: p.requestId!, decision: input.decision, note: input.note, step: input.step }, { inModule: true })
         if (input.decision === 'rejected') { await close(tx, p.id, 'refused'); return { p, done: true } }
         phase = 'stale'
         if (!(await fresh(tx, kind, p))) throw new AiError(409, 'ai_stale', 'the records changed after this was proposed, so nothing was done; run the agent again')
@@ -210,7 +256,8 @@ export async function decideProposal(institutionId: string, actor: WfActor, kind
       })
     } else if ((phase as string) === 'command') {
       const refusal = refusalOf(e)
-      if (refusal) await after('command_refused', 'the module refused the command', refusal)
+      // The person sees what happened to the command, also when this row cannot be written.
+      await after('command_refused', refusal ? 'the module refused the command' : 'the command failed', refusal ?? { code: 'unexpected' }).catch(() => undefined)
     }
     throw e
   }
