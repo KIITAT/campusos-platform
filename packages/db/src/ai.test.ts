@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { like, sql } from 'drizzle-orm'
-import { agentState, AiError, closeAiPool, digestOf, publishAiPool, setAgent, withAi } from './ai'
+import { agentState, AiError, closeAiPool, digestOf, endRun, publishAiPool, setAgent, withAi } from './ai'
 import { authDb, withTenant } from './client'
 import { auditLog } from './audit'
+import { fixtures } from './ai-fixtures'
+import * as wf from './workflow'
 import { institutions, users } from './schema'
 import type { WfActor } from './workflow'
 
@@ -80,4 +82,95 @@ test('the digest ignores key order and nothing else', () => {
   assert.equal(digestOf({ a: 1, b: [2, 3] }), digestOf({ b: [2, 3], a: 1 }))
   assert.notEqual(digestOf([2, 3]), digestOf([3, 2]))
   assert.match(digestOf(null), /^[0-9a-f]{64}$/)
+})
+
+const x = fixtures('airun')
+before(x.setup)
+after(x.teardown)
+const request = async (institutionId: string, id: string) =>
+  (await authDb.execute(sql`select creator_id, doc_id, status, amount_paise::int as amount from workflow_requests where institution_id = ${institutionId}::uuid and id = ${id}::uuid`)).rows[0]
+
+test('a run needs the switch, and only one runs at a time', async () => {
+  const f = await x.office(false)
+  await assert.rejects(x.start(f), codeIs('ai_off'))
+  await setAgent(f.id, f.admin, { agent: 'test_agent', enabled: true })
+  const first = await x.start(f)
+  await assert.rejects(x.start(f), codeIs('ai_running'))
+  await authDb.execute(sql`update ai_runs set created_at = now() - interval '2 hours' where id = ${first}::uuid`)
+  const second = await x.start(f)
+  assert.notEqual(second, first)
+  const [old] = (await authDb.execute(sql`select status, outcome from ai_runs where id = ${first}::uuid`)).rows
+  assert.deepEqual(old, { status: 'failed', outcome: 'stopped' })
+})
+
+test('the starter is the creator of the request', async () => {
+  const f = await x.office()
+  const r = await x.record(500)
+  const run = await x.start(f, f.admin)
+  await x.say(f, run, [r])
+  assert.equal(await x.take(f), 1)
+  const [p] = await x.proposals(f)
+  assert.equal(p!.status, 'waiting')
+  assert.deepEqual(await request(f.id, p!.requestId!), { creator_id: f.admin.id, doc_id: p!.id, status: 'pending', amount: 500 })
+  const inbox = (who: WfActor) => withTenant(f.id, async (tx) => (await wf.inbox(tx, f.id, who)).map((row) => row.docId))
+  assert.deepEqual(await inbox(f.admin), [])
+  assert.deepEqual(await inbox(f.admin2), [p!.id])
+})
+
+test('a proposal that disagrees with the records is not sent for approval', async () => {
+  const f = await x.office()
+  const run = await x.start(f)
+  const r = await x.record(500)
+  await x.say(f, run, [r], 'lied', [{ ...r, amount: 5 }])
+  // A digest of the true rows over a lowered amount, written by hand with the assistant's login.
+  const true_ = await x.record(700)
+  const command = { ids: [true_.id] }
+  await withAi(f.id, (ai) => ai.execute(sql`
+    insert into ai_proposals (institution_id, run_id, kind, subject, inputs, inputs_digest, command, reason, code_version)
+    values (${f.id}::uuid, ${run}::uuid, 'ai_test_agent', 'forged', ${JSON.stringify([{ ...true_, amount: 1 }])}::jsonb,
+            ${digestOf({ inputs: [true_], command })}, ${JSON.stringify(command)}::jsonb, 'because', 'test/1')`))
+  assert.equal(await x.take(f), 0)
+  const all = await x.proposals(f)
+  assert.deepEqual(all.map((p) => [p.status, p.requestId]), [['invalid', null], ['invalid', null]])
+  const audits = await authDb.select({ action: auditLog.action }).from(auditLog).where(sql`${auditLog.institutionId} = ${f.id}::uuid and ${auditLog.action} = 'ai_test_agent.invalid'`)
+  assert.equal(audits.length, 2)
+})
+
+test('a newer proposal replaces the older one, for the same subject or a shared record', async () => {
+  const f = await x.office()
+  const [one, two, three] = [await x.record(1), await x.record(2), await x.record(3)]
+  let run = await x.start(f)
+  await x.say(f, run, [one, two], 'first')
+  await x.say(f, run, [three], 'other')
+  assert.equal(await x.take(f), 2)
+  await x.end(f, run)
+  run = await x.start(f)
+  await x.say(f, run, [two], 'second') // another subject, the same record
+  await x.change(three.id, 30)
+  await x.say(f, run, [{ ...three, amount: 30 }], 'other')
+  assert.equal(await x.take(f), 2)
+  const all = await x.proposals(f)
+  assert.deepEqual(all.map((p) => [p.subject, p.status]).sort(), [['first', 'withdrawn'], ['other', 'waiting'], ['other', 'withdrawn'], ['second', 'waiting']])
+  for (const p of all) assert.equal((await request(f.id, p.requestId!))!.status, p.status === 'withdrawn' ? 'withdrawn' : 'pending')
+})
+
+test('a proposal left by a crashed run is taken in by the next, in the first starter\'s name', async () => {
+  const f = await x.office()
+  const run = await x.start(f, f.clerk)
+  await x.say(f, run, [await x.record(9)])
+  await withTenant(f.id, (tx) => endRun(tx, run, 'failed', 'crashed'))
+  await x.start(f, f.admin)
+  assert.equal(await x.take(f), 1)
+  const [p] = await x.proposals(f)
+  assert.equal((await request(f.id, p!.requestId!))!.creator_id, f.clerk.id)
+})
+
+test('the 101st proposal waits for the next intake', async () => {
+  const f = await x.office()
+  const run = await x.start(f)
+  for (let i = 0; i < 101; i++) await x.say(f, run, [await x.record(1)])
+  assert.equal(await x.take(f), 100)
+  assert.equal((await x.proposals(f)).filter((p) => p.status === 'new').length, 1)
+  assert.equal(await x.take(f), 1)
+  assert.equal((await x.proposals(f)).filter((p) => p.status === 'waiting').length, 101)
 })
