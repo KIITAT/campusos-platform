@@ -3,6 +3,7 @@
 -- Rollback (nothing else depends on these; dump first in production):
 --   DROP FUNCTION dpdp_subject.erase_meetings(text), dpdp_retention.purge_meetings(uuid);
 --   DROP TABLE meetings_opens, meetings_invites, meetings, meetings_settings;
+--   and this file's row in plugin_migrations, or installing again would skip it.
 DO $$ BEGIN
   IF to_regclass('public.meetings') IS NOT NULL OR to_regclass('public.meetings_settings') IS NOT NULL
      OR to_regclass('public.meetings_invites') IS NOT NULL OR to_regclass('public.meetings_opens') IS NOT NULL THEN
@@ -114,7 +115,7 @@ BEGIN
   END IF;
   UPDATE meetings m SET title = '[erased]', note = NULL
    WHERE (m.host_id = who OR EXISTS (SELECT 1 FROM meetings_invites x WHERE x.meeting_id = m.id AND x.student_id = who))
-     AND m.title <> '[erased]';
+     AND (m.title <> '[erased]' OR m.note IS NOT NULL);
   GET DIAGNOSTICS n = ROW_COUNT;
   UPDATE meetings SET status = 'cancelled', url = NULL WHERE host_id = who AND status = 'scheduled' AND ends_at > now();
   UPDATE meetings SET url = NULL WHERE host_id = who AND url IS NOT NULL;

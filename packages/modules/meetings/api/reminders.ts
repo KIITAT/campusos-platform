@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { notify } from '@campusos/module-notices/api'
-import { entitled, findZone, recipients, type Tx } from './core'
+import { entitled, findZone, recipients, staffAccount, type Tx } from './core'
 import { meetingLink } from './meetings'
 
 /**
@@ -15,11 +15,11 @@ export async function tick(tx: Tx, institutionId: string): Promise<{ reminded: n
   // `skip locked`: a second tick leaves a meeting that another one is announcing.
   const due = (await tx.execute(sql`select id, host_id, to_char(starts_at at time zone ${zone}, 'HH24:MI') as time from meetings
     where institution_id = ${institutionId} and status = 'scheduled' and reminded_at is null
+      and exists (select 1 from users h where h.id = meetings.host_id and ${staffAccount(sql`h`)})
       and starts_at > now() and starts_at <= now() + interval '15 minutes'
     order by starts_at limit 100 for update skip locked`)).rows as { id: string; host_id: string; time: string }[]
   for (const m of due) {
-    const host = (await tx.execute(sql`select 1 from users where id = ${m.host_id} and erased_at is null and role <> 'pending'`)).rows.length > 0
-    const userIds = [...(host ? [m.host_id] : []), ...(await recipients(tx, m.id, zone))]
+    const userIds = [m.host_id, ...(await recipients(tx, m.id, zone))]
     if (userIds.length > 0) {
       await notify(tx, institutionId, {
         userIds, moduleId: 'meetings', link: meetingLink(m.id),
