@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { after, test } from 'node:test'
+import type { PluginActor, PluginForm, PluginSection } from '@campusos/module-framework'
+import { classroom, cleanup, ownerClient } from './fixtures.test'
+
+after(cleanup)
+
+type Room = Awaited<ReturnType<typeof classroom>>
+const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
+
+async function open(actor: PluginActor, path: string, query = '') {
+  const { pages } = await import('./pages')
+  const page = pages.find((p) => p.path === path)!
+  assert.ok(page.roles.includes(actor.role), `${actor.role} may not open ${path}`)
+  const data = await page.load(actor, new Request(`http://x.example/m/learning${path}${query}`))
+  return page.sections(data)
+}
+const forms = (sections: PluginSection[]) => sections.filter((s): s is PluginForm => s.kind === 'form')
+const changing = (sections: PluginSection[]) => forms(sections).filter((f) => f.method !== 'GET').map((f) => f.title ?? f.submit)
+
+async function posted() {
+  const { createPost } = await import('./api')
+  const r = await classroom()
+  const { id } = await createPost(r.actor('teacher'), { target: `offering:${r.offering}`, kind: 'homework', title: 'Sums', body: 'Page 4', link: 'https://a.example/x', forDate: day(0), dueAt: `${day(1)}T17:00`, timeZone: 'Europe/Paris' })
+  return { r, id }
+}
+
+test('every page loads for each of its roles', async () => {
+  await import('./plugin')
+  const { r, id } = await posted()
+  for (const who of ['teacher', 'stranger', 'admin', 'classTeacher'] as const) assert.ok((await open(r.actor(who), '/')).length > 0, who)
+  assert.deepEqual(changing(await open(r.actor('stranger'), '/')), [])
+  for (const who of ['teacher', 'student', 'parent'] as const) assert.ok((await open(r.actor(who), '/item', `?postId=${id}`)).length > 0, who)
+  assert.ok((await open(r.actor('student'), '/me')).length > 0)
+  const staff = await open(r.actor('teacher'), '/item', `?postId=${id}`)
+  assert.deepEqual(changing(staff), ['Who did it', 'Correct', 'Withdraw'])
+  const guardian = JSON.stringify(await open(r.actor('parent'), '/item', `?postId=${id}&studentId=${r.people.student.id}`))
+  assert.ok(guardian.includes('Not checked yet') && guardian.includes(`/api/v1/modules/learning/link?postId=${id}`) && guardian.includes('Open a.example'), guardian)
+})
+
+test('the ticks grid shows 200 students at a time', async () => {
+  const { r, id } = await posted()
+  const owner = await ownerClient()
+  try {
+    await owner.query(`with made as (insert into users (id, institution_id, role, email, name)
+        select gen_random_uuid()::text, $1, 'student', 'x' || n || '@' || $2 || '.test', 'Zed ' || lpad(n::text, 3, '0') from generate_series(1, 258) n returning id)
+      insert into academic_section_members (institution_id, section_id, user_id) select $1, $3, id from made`, [r.id, r.slug, r.section])
+  } finally {
+    await owner.end()
+  }
+  const { pages } = await import('./pages')
+  const item = pages.find((p) => p.path === '/item')!
+  for (const [from, rows] of [['', 200], ['&from=200', 60]] as const) {
+    const data = await item.load(r.actor('teacher'), new Request(`http://x.example/m/learning/item?postId=${id}${from}`))
+    assert.equal((data.tickRows as unknown[]).length, rows)
+    const links = item.sections(data).find((s) => s.kind === 'links' && s.title === 'Students')
+    assert.ok(links?.kind === 'links')
+    assert.deepEqual(links.links.map((l) => l.label), ['1 to 200', '201 to 260'])
+  }
+})
+
+test('a teacher with one class sees the form at once', async () => {
+  const r = await classroom()
+  const sections = await open(r.actor('teacher'), '/')
+  assert.deepEqual(changing(sections), ['New homework', 'New diary entry'])
+  const homework = forms(sections).find((f) => f.title === 'New homework')!
+  assert.deepEqual(homework.fields.filter((f) => f.kind !== 'hidden').map((f) => f.name), ['title', 'body', 'dueAt', 'link', 'forDate', 'timeZone'])
+  assert.equal(homework.fields.find((f) => f.name === 'target')!.value, `offering:${r.offering}`)
+  // No post yet in this institution: the zone and the day are left to the teacher.
+  assert.equal(homework.fields.find((f) => f.name === 'timeZone')!.value, '')
+  assert.equal(homework.fields.find((f) => f.name === 'forDate')!.value, '')
+  assert.deepEqual(changing(await open(r.actor('classTeacher'), '/')), [], 'with two classes one is chosen first')
+})
+
+test('the student page never offers a form that changes anything', async () => {
+  const { r, id } = await posted()
+  for (const who of ['student', 'parent'] as const) assert.deepEqual(changing(await open(r.actor(who), '/item', `?postId=${id}`)), [], who)
+  assert.deepEqual(changing(await open(r.actor('student'), '/me')), [])
+})
+
+test('no page names a fixed zone', () => {
+  assert.ok(!readFileSync(new URL('./pages.ts', import.meta.url), 'utf8').includes('Asia/'))
+})
