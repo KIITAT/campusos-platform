@@ -43,7 +43,7 @@ export async function saveTicks(actor: Actor, input: unknown): Promise<{ id: str
         const count = Object.values(changed).reduce((a, b) => a + b, 0)
         // No student id: the trail outlives the 400 days the ticks are kept (D2744).
         if (count > 0) await audit(tx, { ...who(actor, tenant), action: 'learning.ticked', entity: 'learn_posts', entityId: post.id, reason: 'homework ticked', detail: changed })
-        return { id: post.id, notice: `Saved for ${count} students.` }
+        return { id: post.id, notice: count === 0 ? 'No tick changed.' : `Saved for ${count} ${count === 1 ? 'student' : 'students'}.` }
       },
       async (id) => ({ id, notice: 'Saved.' }),
     )

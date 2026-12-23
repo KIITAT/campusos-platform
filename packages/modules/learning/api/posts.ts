@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { audit, withIdempotencyKey, withTenant } from '@campusos/db'
 import { LearnError, fieldError, loadPost, notYourClass, parseTarget, safeLink, sectionOf, spaceFor, targetText, teachesTarget, tenantOf, who, type Actor, type Tx } from './core'
-import { alertClass, forgetAlerts } from './alerts'
+import { alertClass, forgetAlerts, pupils } from './alerts'
 import { learnKeys } from '../schema'
 import { postSchema, updatePostSchema, withdrawSchema } from './schemas'
 import { assertZone, instant, localInput } from './time'
@@ -41,7 +41,10 @@ function dayRule(forDate: string) {
   if (!(Math.abs(Date.parse(forDate) - Date.now()) <= YEAR)) throw fieldError('forDate', 'Choose a day within a year.')
 }
 
-const posted = (id: string, kind: string): Result => ({ id, notice: kind === 'diary' ? 'Diary entry posted.' : 'Homework posted.' })
+const posted = (id: string, kind: string, empty = false): Result => ({
+  id,
+  notice: `${kind === 'diary' ? 'Diary entry posted.' : 'Homework posted.'}${empty ? ' No pupil is in this class on that day, so nobody can see it.' : ''}`,
+})
 const named = (kind: string) => (kind === 'diary' ? 'diary entry' : 'homework')
 
 export async function createPost(actor: Actor, input: unknown): Promise<Result> {
@@ -74,7 +77,9 @@ export async function createPost(actor: Actor, input: unknown): Promise<Result> 
           detail: { kind: data.kind, target: targetText(target), forDate: data.forDate, dueAt: dueAt?.toISOString() ?? null },
         })
         if (data.kind === 'homework') await alertClass(tx, tenant, sectionId, data.forDate)
-        return posted(id, data.kind)
+        // A promoted section is still offered through its course: say that nobody is there, and post all the same.
+        const there = await tx.execute(sql`select 1 from (${pupils(sectionId, data.forDate)}) p limit 1`)
+        return posted(id, data.kind, there.rows.length === 0)
       },
       async (id) => posted(id, data.kind),
     )
