@@ -35,7 +35,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Restaurant POS](#pos) | 0.3.0 | 10 | 72 | finance |
 | [Projects and timesheets](#projects) | 0.11.0 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.20.0 | 7 | 22 | academic |
-| [Government returns](#regulator) | 0.1.0 | 10 | 32 | academic |
+| [Government returns](#regulator) | 0.1.1 | 10 | 32 | academic |
 | [Reports](#reports) | 0.14.1 | 5 | 10 | notices |
 | [Skills](#skills) | 0.7.0 | 5 | 12 | None |
 | [Timetable](#timetable) | 0.23.0 | 12 | 42 | academic |
