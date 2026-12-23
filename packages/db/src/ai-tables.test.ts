@@ -141,15 +141,15 @@ test('what was proposed cannot be changed, added or deleted by the application',
   assert.equal((await change()).constraint, 'ai_proposal_fixed')
   assert.equal((await add()).code, '42501')
   assert.equal((await remove()).code, '42501')
-  // As the web's migrate leaves it until part d: the application holds every table right.
-  await owner.query('grant select, insert, update, delete on all tables in schema public to campusos_app')
+  // As the web's migrate leaves it until part d: the application holds every right on the table. Only this table, so
+  // that the rights other migrations took back stay taken.
+  await owner.query('grant select, insert, update, delete on ai_proposals to campusos_app')
   try {
     assert.equal((await change()).constraint, 'ai_proposal_fixed')
     assert.equal((await add()).code, '42501') // no policy adds a row
     assert.equal((await remove()).rowCount, 0) // and none deletes one
   } finally {
-    await owner.query('revoke insert, delete on ai_proposals from campusos_app; revoke delete on ai_settings, ai_runs from campusos_app')
-    await owner.query('revoke select, insert, update, delete on ai_read_allowlist from campusos_app')
+    await owner.query('revoke insert, delete on ai_proposals from campusos_app')
   }
 })
 
