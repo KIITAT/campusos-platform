@@ -1,5 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { sql } from 'drizzle-orm'
+import { authDb, withTenant } from '@campusos/db'
+import * as wf from '@campusos/db/workflow'
 import type { PluginForm } from '@campusos/module-framework'
 import { setRule } from './api'
 import { paths } from './api/openapi'
@@ -45,4 +48,25 @@ test('a request page shows the decision forms to someone who may decide it', asy
   assert.deepEqual(forms.map((f) => f.title), ['Approve', 'Refuse'])
   const empty = await detail.load(c.clerk, new Request(`http://college.test/m/approvals/request?id=${rows[0]!.requestId}`))
   assert.equal(detail.sections(empty).filter((s) => s.kind === 'form').length, 0)
+})
+
+/** A request of a type that only its own module's page may decide, as the assistant's proposals are (P2-31). */
+async function proposed(c: Awaited<ReturnType<typeof institution>>) {
+  await authDb.execute(sql`
+    insert into workflow_doc_types (doc_type, module_id, label, mandatory, decide_in_module)
+    values ('ai_test_page', 'approvals', 'Test proposal', true, true) on conflict (doc_type) do nothing`)
+  return (await withTenant(c.admin.institutionId!, (tx) => wf.openRequest(tx, c.admin.institutionId!, {
+    docType: 'ai_test_page', docId: crypto.randomUUID(), fingerprint: 'x', amountPaise: 0, creatorId: c.clerk.id, title: 'A proposal', link: '/m/approvals',
+  })))!
+}
+
+test('the page of an assistant proposal has no decision form and says where to decide', async () => {
+  const c = await institution()
+  const request = await proposed(c)
+  const detail = pages[1]!
+  const data = await detail.load(c.admin, new Request(`http://college.test/m/approvals/request?id=${request.id}`))
+  const sections = detail.sections(data)
+  assert.equal(sections.filter((s) => s.kind === 'form').length, 0)
+  assert.ok(sections.some((s) => s.kind === 'note' && s.text === 'Open the document to decide. It is carried out as soon as it is approved.'))
+  assert.ok(sections.some((s) => s.kind === 'shortcuts'), 'the way to the document stays')
 })
