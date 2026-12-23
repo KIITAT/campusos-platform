@@ -356,3 +356,50 @@ test('the e-mail copy of a notice carries no link', async () => {
     else process.env.CAMPUSOS_NOTIFICATION_EMAIL = before
   }
 })
+
+const ADDRESSES = [
+  'https://zoom.us/j/123456789?pwd=x', 'zoom.us/j/123456789', 'HTTPS://US02WEB.ZOOM.US/J/123456789', 'us02web.zoom.us/s/123456789',
+  'zoom.us/my/asha', 'zoom.us:443/j/123456789', 'https://%7Aoom.us/j/123456789', 'zoom.us\\j\\123456789', 'www.zoom.us%2Fj%2F123456789',
+  'zoom\u00ad.us/j/123456789', 'ｚｏｏｍ．ｕｓ／j／123456789', 'Meet.Google.com/abc-defg-hij', 'meet.google.com/lookup/abc',
+  'teams.microsoft.com/l/meetup-join/19%3ameeting_AbC%40thread.v2/0', 'TEAMS.MICROSOFT.COM/meet/123456789012?p=Abc',
+  'Asha is inviting you.\nJoin Zoom Meeting\nhttps://us02web.zoom.us/j/123456789?pwd=x\nMeeting ID: 123 456 789',
+]
+const elsewhere = (e: unknown) => {
+  assert.ok(refused(400, 'link_in_text')(e), String((e as Error).message))
+  assert.equal((e as Error).message, 'Put the link in the link field, not here.')
+  return true
+}
+
+test('an address of a provider in the title or the note is refused, on create and on change', async () => {
+  const c = await ready()
+  const made = await createMeeting(c.actor(1), form(c, { note: 'Bring the plan' }))
+  const before = (await owner.query('select title, note from meetings where id = $1', [made.id])).rows[0]
+  for (const address of ADDRESSES) {
+    const text = `Join ${address}`.slice(0, 140)
+    for (const field of ['title', 'note'] as const) {
+      await assert.rejects(createMeeting(c.actor(1), form(c, { [field]: text })), elsewhere, `create ${field} ${address}`)
+      await assert.rejects(updateMeeting(c.actor(1), { meetingId: made.id, [field]: text }), elsewhere, `change ${field} ${address}`)
+    }
+  }
+  assert.equal(await count('meetings', c), 1)
+  assert.deepEqual((await owner.query('select title, note from meetings where id = $1', [made.id])).rows[0], before)
+})
+
+test('a title or note that only names a provider is allowed', async () => {
+  const c = await ready()
+  for (const text of ['Zoom call at 5, 100% sure', 'We use zoom.us. Bring notes', 'Teams or meet.google.com, we will see', 'Google Meet / Zoom', 'evilzoom.us/j/1 is not ours']) {
+    const made = await createMeeting(c.actor(1), form(c, { title: text, note: text }))
+    assert.equal((await meetingView(c.actor(1), made.id)).note, text)
+  }
+})
+
+test('a start before 1900 is refused as bad_time, on create and on change', async () => {
+  const c = await ready()
+  const made = await createMeeting(c.actor(1), form(c))
+  for (const startsAt of ['0000-01-01T09:00', '1899-12-31T09:00']) {
+    const times = { startsAt, endsAt: startsAt.replace('09:00', '10:00') }
+    await assert.rejects(createMeeting(c.actor(1), form(c, times)), refused(400, 'bad_time'), startsAt)
+    await assert.rejects(updateMeeting(c.actor(1), { meetingId: made.id, ...times }), refused(400, 'bad_time'), startsAt)
+    await assert.rejects(updateMeeting(c.actor(1), { meetingId: made.id, endsAt: times.endsAt }), refused(400, 'bad_time'), startsAt)
+  }
+})

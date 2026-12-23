@@ -100,3 +100,11 @@ test('without the entitlement the job does nothing', async () => {
   assert.deepEqual(await run(c), { reminded: 0, cleared: 0 })
   assert.deepEqual(await reminders(c), [])
 })
+
+test('nobody is reminded once the organiser is not staff', async () => {
+  const c = await ready()
+  await move(await create(c), 10)
+  await owner.query(`update users set role = 'parent' where id = $1`, [c.people[1]!.id])
+  assert.deepEqual(await run(c), { reminded: 0, cleared: 0 })
+  assert.deepEqual(await reminders(c), [])
+})

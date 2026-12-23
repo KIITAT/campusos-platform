@@ -51,3 +51,7 @@ test('a link that grows past 2,000 characters is refused', () => {
   assert.ok(raw.length < 2000)
   check(raw, refused)
 })
+
+test('a Zoom address with a label the table cannot hold is refused', () => {
+  for (const raw of ['https://a_b.zoom.us/j/123456789', 'https://.zoom.us/j/123456789', 'https://a,b.zoom.us/j/123456789', 'https://a..zoom.us/j/123456789']) check(raw, refused)
+})
