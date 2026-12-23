@@ -92,6 +92,13 @@ test('the due time only moves later', async () => {
   } finally { await s.owner.end() }
 })
 
+test('the lesson day of a post cannot be changed', async () => {
+  const s = await seed()
+  try {
+    await assert.rejects(asApp(s.r.id, `update learn_posts set for_date = for_date - 1 where id = '${s.postId}'`), constraint('learn_post_fixed'))
+  } finally { await s.owner.end() }
+})
+
 test('a withdrawn post is final', async () => {
   const s = await seed()
   try {
