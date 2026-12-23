@@ -5,6 +5,7 @@ import { authDb, institutions, users, withTenant } from '@campusos/db'
 import * as wf from '@campusos/db/workflow'
 import * as academic from '@campusos/module-academic/api'
 import { setSingleOfficer } from '@campusos/module-finance/api'
+import { statementSql } from './api/ledger-statement'
 import { awardScholarship, chargeStudent, createFeeItem, createScholarship, grantWaiver, issueInvoices, recordPayment, refundPayment, studentLedger, type Actor } from './api'
 import { pages } from './pages'
 
@@ -342,4 +343,102 @@ test('the Statement shows up to 500 rows, and says so rather than footing a cut 
   assert.equal((table({}).find((s) => s.kind === 'table') as { pageSize?: number }).pageSize, 500)
   const cut = table({ statementCut: 612 }).find((s) => s.kind === 'note' && /500/.test(s.text)) as { text: string } | undefined
   assert.match(cut!.text, /612/)
+})
+
+const waiverOf = async (c: Campus) =>
+  (await authDb.execute<{ id: string }>(sql`select id from fee_waivers where student_id = ${c.s1}`)).rows[0]!.id
+
+test('a void takes the earlier waiver revisions with it, before and after the term is issued again (NEW-1883)', async () => {
+  const c = await campus()
+  const item = await charge(c, 'Tuition', '45000')
+  await issueInvoices(c.admin, { termId: c.termId })
+  await grantWaiver(c.admin, { studentId: c.s1, feeItemId: item.id, amount: '3000', reason: 'merit concession' })
+  await api.voidInvoice(c.admin, { studentId: c.s1, termId: c.termId, reason: 'issued against the wrong term' })
+  const voided = await statement(c)
+  assert.deepEqual(voided.rows, [])
+  assert.equal(voided.reconciled, true)
+
+  await issueInvoices(c.admin, { termId: c.termId })
+  const again = await statement(c)
+  assert.deepEqual(again.rows.map((r: { drPaise: number | null }) => r.drPaise), [4_500_000, null])
+  assert.deepEqual(again.rows.map((r: { crPaise: number | null }) => r.crPaise), [null, 300_000])
+  assert.equal(again.reconciled, true)
+})
+
+test('a returned cheque is left out and the fees are owed again', async () => {
+  const c = await campus()
+  await charge(c, 'Tuition', '45000')
+  await issueInvoices(c.admin, { termId: c.termId })
+  const p = await recordPayment(c.clerk, { studentId: c.s1, termId: c.termId, amount: '45000', method: 'cheque', reference: '000123' })
+  await api.bouncePayment(c.admin, { paymentId: p.id, bouncedOn: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }), reason: 'insufficient funds' })
+  const s = await statement(c)
+  assert.deepEqual(s.rows.map((r: { balancePaise: number }) => r.balancePaise), [4_500_000])
+  assert.equal(s.reconciled, true)
+})
+
+test('a revoked waiver leaves no row and the charge is owed in full', async () => {
+  const c = await campus()
+  const item = await charge(c, 'Tuition', '45000')
+  await issueInvoices(c.admin, { termId: c.termId })
+  await grantWaiver(c.admin, { studentId: c.s1, feeItemId: item.id, amount: '5000', reason: 'merit concession' })
+  await api.revokeWaiver(c.admin, { waiverId: await waiverOf(c), reason: 'granted to the wrong pupil' })
+  const s = await statement(c)
+  assert.deepEqual(s.rows.map((r: { balancePaise: number }) => r.balancePaise), [4_500_000])
+  assert.equal(s.reconciled, true)
+})
+
+test('a full waiver closes the statement at nothing', async () => {
+  const c = await campus()
+  const item = await charge(c, 'Tuition', '45000')
+  await issueInvoices(c.admin, { termId: c.termId })
+  await grantWaiver(c.admin, { studentId: c.s1, feeItemId: item.id, amount: '45000', reason: 'full scholarship seat' })
+  const s = await statement(c)
+  assert.deepEqual(s.rows.map((r: { balancePaise: number }) => r.balancePaise), [4_500_000, 0])
+  assert.equal(s.reconciled, true)
+})
+
+type Plan = { 'Relation Name'?: string; 'Index Name'?: string; 'Actual Rows': number; 'Actual Loops': number; 'Rows Removed by Filter'?: number; 'Rows Removed by Join Filter'?: number; Plans?: Plan[] }
+/** The most journal rows any one step reads, or any join throws away, over all its loops. */
+const rowsRead = (p: Plan): number => {
+  const journal = /^finance_(journal|lines_|entries_)/.test(p['Relation Name'] ?? p['Index Name'] ?? '')
+  const scanned = journal ? p['Actual Rows'] + (p['Rows Removed by Filter'] ?? 0) : 0
+  return Math.max((scanned + (p['Rows Removed by Join Filter'] ?? 0)) * p['Actual Loops'], ...(p.Plans ?? []).map(rowsRead))
+}
+
+test('the statement reads its own journal entries, not the books (NEW-1884)', async () => {
+  const c = await campus()
+  const item = await charge(c, 'Tuition', '45000')
+  await issueInvoices(c.admin, { termId: c.termId })
+  await grantWaiver(c.admin, { studentId: c.s1, feeItemId: item.id, amount: '3000', reason: 'merit concession' })
+  await chargeStudent(c.clerk, { studentId: c.s1, termId: c.termId, label: 'Lab fee', amount: '2000' })
+  await issueInvoices(c.admin, { termId: c.termId })
+  const worst = async () => {
+    const { rows } = await withTenant(c.id, (tx) => tx.execute(sql`explain (analyze, format json) ${statementSql('Asia/Kolkata', c.s1, c.termId)}`))
+    return rowsRead((rows[0] as { 'QUERY PLAN': { Plan: Plan }[] })['QUERY PLAN'][0]!.Plan)
+  }
+  const tables = ['finance_journal_entries', 'finance_journal_lines']
+  const each = async (what: (t: string) => string) => { for (const t of tables) await authDb.execute(sql.raw(what(t))) }
+  await each((t) => `alter table ${t} set (autovacuum_enabled = false)`)
+  try {
+    await each((t) => `analyze ${t}`)
+    // 5,000 more entries in this institution's books, first unknown to the statistics, then known.
+    await authDb.execute(sql`
+      with e as (
+        insert into finance_journal_entries (institution_id, posting_date, memo, source_module, source_ref)
+        select ${c.id}, current_date, 'Noise ' || g, 'fees', 'noise:' || g from generate_series(1, 5000) g returning id, institution_id
+      )
+      insert into finance_journal_lines (institution_id, entry_id, account_id, debit_paise, credit_paise)
+      select e.institution_id, e.id, a.id, v.dr, v.cr
+        from e
+        cross join (values ('cash', 100, 0), ('fee_income', 0, 100)) v(purpose, dr, cr)
+        join finance_accounts a on a.institution_id = e.institution_id and a.purpose = v.purpose`)
+    const stale = await worst()
+    await each((t) => `analyze ${t}`)
+    const known = await worst()
+    console.log({ stale, known })
+    assert.ok(stale < 500, `statistics behind: ${stale} rows`)
+    assert.ok(known < 500, `statistics current: ${known} rows`)
+  } finally {
+    await each((t) => `alter table ${t} reset (autovacuum_enabled)`)
+  }
 })
