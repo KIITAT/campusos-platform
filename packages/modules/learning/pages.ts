@@ -18,9 +18,9 @@ function newFields(kind: 'homework' | 'diary', target: string, zone: string): Pl
     hidden('kind', kind),
     { name: 'title', label: 'Title' },
     { name: 'body', label: kind === 'homework' ? 'What to do' : 'What was done', kind: 'textarea', rows: 4, optional: true },
-    ...(kind === 'homework' ? [{ name: 'dueAt', label: 'Due', kind: 'datetime' as const }] : []),
+    ...(kind === 'homework' ? [{ name: 'dueAt', label: 'Due', kind: 'datetime' as const, hint: 'Ahead of now, within a year.' }] : []),
     { name: 'link', label: 'Link', optional: true, hint: 'Starts with https://' },
-    { name: 'forDate', label: 'Lesson day', kind: 'date', value: zone ? today(zone) : '' },
+    { name: 'forDate', label: 'Lesson day', kind: 'date', value: zone ? today(zone) : '', hint: 'Within a year of today.' },
     { name: 'timeZone', label: 'Time zone', kind: 'select', options: 'zones', value: zone },
   ]
 }
