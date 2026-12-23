@@ -189,7 +189,7 @@ test('the whole product still answers the same number of endpoints', () => {
   // P2-24: +72 (pos: outlet, menu, orders, kitchen, billing, credits, registers, reports, print, guests, posting)
   // P2-28b: +6 (chat: attachment download, retention settings read and write, safeguarded review list, messages and CSV export; the send route gains files, no new route)
   // P2-40a: +11 (meetings)
-  assert.equal(total, 1065, `expected 1065 endpoints across all modules, found ${total}`)
+  assert.equal(total, 1069, `expected 1069 endpoints across all modules, found ${total}`)
 })
 
 test('a longer path is never swallowed by a shorter one', () => {

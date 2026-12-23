@@ -260,7 +260,7 @@ test('a cancelled or ended meeting takes no change and no invitation', async () 
   await ended(past)
   for (const [id, code] of [[cancelled, 'meeting_cancelled'], [past, 'meeting_not_open']] as const) {
     const [invited] = (await owner.query('select id from meetings_invites where meeting_id = $1', [id])).rows
-    for (const attempt of [updateMeeting(c.actor(1), { meetingId: id, link: LINK }), invite(c.actor(1), { meetingId: id, emails: email(c, 3) }), uninvite(c.actor(1), { inviteId: invited!.id })]) {
+    for (const attempt of [() => updateMeeting(c.actor(1), { meetingId: id, link: LINK }), () => invite(c.actor(1), { meetingId: id, emails: email(c, 3) }), () => uninvite(c.actor(1), { inviteId: invited!.id })]) {
       await assert.rejects(attempt, refused(409, code))
     }
   }
@@ -285,12 +285,21 @@ test('invite tells only the new people; uninvite takes the meeting away again', 
 test('two invitations at once cannot pass the limit of 200', async () => {
   const c = await staffOf()
   const { id } = await createMeeting(c.actor(1), form(c))
-  await owner.query(`with p as (insert into users (institution_id, email, role, name)
-      select $1, 'bulk' || n || '@' || $2, 'faculty', 'Bulk' from generate_series(1, 198) n returning id)
+  await owner.query(`with p as (insert into users (id, institution_id, email, role, name)
+      select gen_random_uuid()::text, $1, 'bulk' || n || '@' || $2, 'faculty', 'Bulk' from generate_series(1, 198) n returning id)
     insert into meetings_invites (institution_id, meeting_id, kind, user_id, added_by) select $1, $3, 'user', id, $4 from p`, [c.id, `${c.slug}.test`, id, c.people[1]!.id])
-  const results = await Promise.allSettled([3, 0].map((i) => invite(c.actor(1), { meetingId: id, emails: email(c, i) })))
-  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected'])
-  assert.ok(refused(400, 'too_many_people')((results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason))
+  // The 200th invitation is written and not yet committed: a second one must wait for it, not count past it.
+  const other = await ownerClient()
+  try {
+    await other.query('begin')
+    await other.query(`insert into meetings_invites (institution_id, meeting_id, kind, user_id, added_by) values ($1, $2, 'user', $3, $4)`, [c.id, id, c.people[3]!.id, c.people[1]!.id])
+    const attempt = assert.rejects(invite(c.actor(1), { meetingId: id, emails: email(c, 0) }), refused(400, 'too_many_people'))
+    await new Promise((done) => setTimeout(done, 400))
+    await other.query('commit')
+    await attempt
+  } finally {
+    await other.end()
+  }
 })
 
 test('a change is logged by field name, never with a title or a link', async () => {
