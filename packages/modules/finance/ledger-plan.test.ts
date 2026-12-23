@@ -2,7 +2,7 @@ import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { like, sql } from 'drizzle-orm'
 import { authDb, corePool, institutions, users, withTenant } from '@campusos/db'
-import { cashMovements, dayBook, dayBookPage, fundBalances, fundStatement, generalLedger, glPage, type Actor } from './api'
+import { cashMovements, costCenterReport, dayBook, dayBookPage, fundBalances, fundStatement, generalLedger, glPage, type Actor } from './api'
 
 /**
  * NEW-1960: a report that joins journal lines to entries must not read lines
@@ -13,7 +13,7 @@ import { cashMovements, dayBook, dayBookPage, fundBalances, fundStatement, gener
  */
 
 const SLUG = 'fin-plan-'
-const ENTRIES = 1000
+const ENTRIES = 5100
 
 after(async () => {
   await authDb.delete(institutions).where(like(institutions.slug, `${SLUG}%`))
@@ -46,12 +46,21 @@ async function books(tag: string, n: number) {
   return { actor, cash, fund }
 }
 
-type Plan = { 'Actual Rows': number; 'Actual Loops': number; 'Rows Removed by Filter'?: number; 'Rows Removed by Join Filter'?: number; Plans?: Plan[] }
-const rowsRead = (p: Plan): number =>
-  Math.max(
-    (p['Actual Rows'] + (p['Rows Removed by Filter'] ?? 0) + (p['Rows Removed by Join Filter'] ?? 0)) * p['Actual Loops'],
-    ...(p.Plans ?? []).map(rowsRead),
-  )
+type Plan = {
+  'Relation Name'?: string
+  'Index Name'?: string
+  'Actual Rows': number
+  'Actual Loops': number
+  'Rows Removed by Filter'?: number
+  'Rows Removed by Join Filter'?: number
+  Plans?: Plan[]
+}
+/** The most journal rows any one step reads, or any join throws away, over all its loops. */
+const rowsRead = (p: Plan): number => {
+  const journal = /^finance_(journal|lines_|entries_)/.test(p['Relation Name'] ?? p['Index Name'] ?? '')
+  const scanned = journal ? p['Actual Rows'] + (p['Rows Removed by Filter'] ?? 0) : 0
+  return Math.max((scanned + (p['Rows Removed by Join Filter'] ?? 0)) * p['Actual Loops'], ...(p.Plans ?? []).map(rowsRead))
+}
 
 /** The most rows any step of any statement `run` sends has to go through, replayed as the app role in the same transaction settings. */
 async function worst(run: () => Promise<unknown>) {
@@ -92,8 +101,8 @@ test('reports over journal lines read lines, not lines times entries, on stale s
   // Autovacuum would analyse in between and let a bad plan pass.
   await each((t) => `alter table ${t} set (autovacuum_enabled = false)`)
   try {
-    for (let i = 0; i < 10; i++) await books(`${SLUG}old-${i}`, 100)
-    await each((t) => `analyze ${t}`)
+    for (let i = 0; i < 40; i++) await books(`${SLUG}old-${i}`, 500)
+    for (const t of [...tables, 'institutions', 'finance_accounts', 'finance_funds']) await authDb.execute(sql.raw(`analyze ${t}`))
     const { actor, cash, fund } = await books(`${SLUG}new`, ENTRIES)
     const day = { from: '2026-10-01', to: '2026-10-01' }
     const ledger = { accountId: cash, ...day }
@@ -104,6 +113,7 @@ test('reports over journal lines read lines, not lines times entries, on stale s
       ['general ledger, second page', () => generalLedger(actor, ledger, second)],
       ['day book page', () => dayBook(actor, day, dayBookPage(new Request('https://x/?n=50'), ''))],
       ['day book, whole', () => dayBook(actor, day)],
+      ['cost centres', () => costCenterReport(actor, day)],
       ['receipts and payments', () => cashMovements(actor, day)],
       ['fund statement', () => fundStatement(actor, { fundId: fund, ...day })],
       ['fund balances', () => fundBalances(actor, { on: day.to })],
@@ -111,7 +121,7 @@ test('reports over journal lines read lines, not lines times entries, on stale s
     const read: Record<string, number> = {}
     for (const [name, run] of reports) read[name] = await worst(run)
     console.log(read)
-    // 2,000 lines were written for this institution and 2,000 for the others.
+    // This institution has the 5,100 entries of the report that failed, and 10,200 lines.
     for (const [name, rows] of Object.entries(read)) assert.ok(rows <= 10 * ENTRIES, `${name} went through ${rows} rows`)
   } finally {
     await each((t) => `alter table ${t} reset (autovacuum_enabled)`)
