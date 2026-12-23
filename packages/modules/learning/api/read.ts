@@ -3,7 +3,6 @@ import { withTenant } from '@campusos/db'
 import { assertCanAccessStudent } from '@campusos/module-framework'
 import { sectionRosterOn } from '@campusos/module-academic/api'
 import { loadPost, noPost, notYourClass, parseTarget, teachesTarget, tenantOf, withdrawn, type Actor, type PostRow, type Tx } from './core'
-import { pupils } from './alerts'
 import { wallClock } from './time'
 
 export type TickState = 'done' | 'not_done' | 'excused'
