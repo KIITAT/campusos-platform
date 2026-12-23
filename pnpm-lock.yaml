@@ -108,6 +108,9 @@ importers:
       '@campusos/module-library':
         specifier: workspace:*
         version: link:../modules/library
+      '@campusos/module-meetings':
+        specifier: workspace:*
+        version: link:../modules/meetings
       '@campusos/module-mentoring':
         specifier: workspace:*
         version: link:../modules/mentoring
