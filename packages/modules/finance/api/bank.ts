@@ -170,15 +170,17 @@ export async function importStatement(actor: Actor, input: unknown) {
   const tenant = requireOperate(actor)
   const data = z.object({ bankAccountId: z.uuid(), file: z.unknown() }).parse(input)
   const file = readUpload(data.file, { what: 'the statement', maxBytes: 5 * 1024 * 1024 })
-  return withTenant(tenant, (tx) =>
+  let forget: StatementError['forget']
+  const done = withTenant(tenant, (tx) =>
     named(async () => {
       const bank = await bankWithin(tx, data.bankAccountId)
       let parsed
       try {
         parsed = parseStatement(file.bytes, file.name, personMapping(bank.csvMapping))
       } catch (e) {
-        if (e instanceof StatementError) throw new FinanceError(400, 'bad_statement', e.message)
-        throw e
+        if (!(e instanceof StatementError)) throw e
+        forget = e.forget
+        throw new FinanceError(400, 'bad_statement', e.message)
       }
       const skipped = parsed.skipped ?? []
       const notes = parsed.notes ?? []
@@ -232,6 +234,19 @@ export async function importStatement(actor: Actor, input: unknown) {
       }
     }),
   )
+  return done.catch(async (e) => {
+    // After the refusal has rolled back. A mapping with no money column left is not one.
+    if (forget) {
+      const rest = sql`${bankAccounts.csvMapping} - ${forget}::text`
+      await withTenant(tenant, (tx) =>
+        tx
+          .update(bankAccounts)
+          .set({ csvMapping: sql`case when (${rest}) ?| array['amount', 'withdrawal', 'deposit'] then ${rest} end` })
+          .where(eq(bankAccounts.id, data.bankAccountId)),
+      )
+    }
+    throw e
+  })
 }
 
 export async function deleteStatement(actor: Actor, input: unknown) {

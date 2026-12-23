@@ -41,7 +41,10 @@ export interface ParsedStatement {
   mapping?: ColumnMapping
 }
 
-export class StatementError extends Error {}
+export class StatementError extends Error {
+  /** A column of the saved mapping that can never be right: it is emptied, so that the form does not offer it again. */
+  forget?: 'drCr' | 'withdrawal' | 'deposit'
+}
 
 /** A cell quoted back, cut so that five rows and the advice fit the notice (NEW-1764). */
 const clip = (s: string) => (s.length > 40 ? `${s.slice(0, 40)}...` : s)
@@ -221,6 +224,14 @@ const marks = (rows: string[][], c: number) => {
   const values = filled(rows, c)
   return values.length > 0 && values.every((v) => MARK_WORD.test(v))
 }
+/** A heading that names both sides, over figures, is not one side's column (NEW-1861). */
+function bothSides(name: string, body: string[][], c: number) {
+  if (!DRCR_HEADING.test(name) && !(/debit|withdr|\bdr\b/i.test(name) && /credit|deposit|\bcr\b/i.test(name))) return false
+  const values = filled(body, c)
+  // Beside a Dr or Cr a figure is a shifted row or a footer, which is that row's fault.
+  return !values.some((v) => MARK_WORD.test(v)) && values.some((v) => /\d/.test(v) && bankAmount(v) !== null)
+}
+
 /** A Dr/Cr column directly after a balance is the balance's own, never the side of the amount (NEW-1860). */
 const balanceMarks = (header: string[], rows: string[][]) =>
   new Set(header.flatMap((h, c) => (/balance|\bbal\b/i.test(h) && (DRCR_HEADING.test((header[c + 1] ?? '').trim()) || marks(rows, c + 1)) ? [c + 1] : [])))
@@ -244,11 +255,7 @@ export function guessMapping(rows: string[][]): { headerAt: number; mapping: Col
         ;(mapping as Record<string, string>)[key] = name
         continue
       }
-      // A heading that names both sides, over figures, is not one side's column (NEW-1861).
-      const namesBoth = DRCR_HEADING.test(name) || (/debit|withdr|\bdr\b/i.test(name) && /credit|deposit|\bcr\b/i.test(name))
-      const values = namesBoth ? filled(body, c) : []
-      // Beside a Dr or Cr a figure is a shifted row or a footer, which is that row's fault.
-      if (key !== 'balance' && !values.some((v) => MARK_WORD.test(v)) && values.some((v) => /\d/.test(v) && bankAmount(v) !== null)) both ??= c
+      if (key !== 'balance' && bothSides(name, body, c)) both ??= c
       if (key && !marks(body, c)) money[key as keyof typeof money].push(c)
     }
     if (!mapping.date || !mapping.description || !(money.amount.length || money.withdrawal.length || money.deposit.length || both !== undefined)) continue
@@ -355,6 +362,15 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
   // Of two headed alike, the one that is not the balance's.
   if (mapping.drCr) at.drCr = header.findIndex((h, c) => h === norm(mapping.drCr!) && !after.has(c))
   if (mapping.drCr && at.drCr < 0) at.drCr = col(mapping.drCr)
+  // Refused whoever saved them: a saved guess cannot be told from a person's choice.
+  const never = (key: NonNullable<StatementError['forget']>, why: string) => {
+    const label = { drCr: 'Dr Cr', withdrawal: 'Withdrawal', deposit: 'Deposit' }[key]
+    throw Object.assign(new StatementError(`column "${clip(rows[headerAt]![at[key]]!.trim())}" ${why} "${label}" has been emptied for this bank. ${key === 'drCr' ? 'Set it to the column that says Dr or Cr for the amount, or leave it empty if amounts carry their own sign,' : 'If each figure says its side by a sign or a Dr/Cr column, set it as Amount'} ${SET}.`), { forget: key })
+  }
+  if (at.amount >= 0 && after.has(at.drCr) && !TYPE_HEADING.test(header[at.drCr]!)) never('drCr', 'is the balance\'s own Dr or Cr, not the amount\'s.')
+  for (const key of ['withdrawal', 'deposit'] as const) {
+    if (at[key] >= 0 && bothSides(rows[headerAt]![at[key]]!.trim(), rows.slice(headerAt + 1), at[key])) never(key, 'names both money out and money in.')
+  }
   const cells = at.amount >= 0 ? ([['amount', at.amount]] as const) : ([['withdrawal', at.withdrawal], ['deposit', at.deposit]] as const)
   // A bank that ends every line with a comma gives every dated row the same empty cells past the header.
   const figure = (r: string[]) => csv && AMOUNT_AS_DATE.test((r[at.date] ?? '').trim())
