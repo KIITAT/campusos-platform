@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
-import { fail, isManager, need, one, rejectCardNumber, rows, run, writeAudit, type Actor, type Tx } from './core'
+import { withTenant } from '@campusos/db'
+import { fail, isManager, need, one, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Tx } from './core'
 import { expectedCash } from './sessions'
 
 export const countSchema = z.object({ sessionId: z.uuid(), countedCashPaise: z.coerce.number().int().min(0).max(1_000_000_000) }).meta({ id: 'PosSessionCount' })
@@ -122,5 +123,16 @@ export async function matchTender(actor: Actor, input: unknown) {
     await tx.execute(sql`update pos_tenders set match_state = ${d.state}, matched_by = ${actor.id}, matched_at = now(), match_note = ${d.note} where id = ${d.tenderId}`)
     await writeAudit(tx, actor, 'pos.tender_matched', 'pos_tenders', d.tenderId, null, { state: d.state })
     return { notice: 'Recorded.' }
+  })
+}
+
+/** The digital payments still to be matched, for a manager to choose from. */
+export async function unmatchedTenders(actor: Actor) {
+  const tenant = tenantOf(actor)
+  return withTenant(tenant, async (tx) => {
+    const { outlet } = await need(tx, actor, 'manager')
+    return rows<{ id: string; number: string; method: string; amountPaise: number; matchState: string }>(tx,
+      sql`select t.id, b.number, t.method, t.amount_paise::float8 as "amountPaise", t.match_state as "matchState" from pos_tenders t join pos_bills b on b.id = t.bill_id
+        where t.outlet_id = ${outlet.id} and t.match_state in ('unmatched', 'exception') order by t.created_at desc limit 100`)
   })
 }

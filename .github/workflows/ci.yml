@@ -21,7 +21,7 @@ env:
 
 jobs:
   platform-quality:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -43,7 +43,7 @@ jobs:
         run: git diff --exit-code -- packages/api-contracts/openapi.json
 
   platform-tests:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 100
     services:
       postgres:
@@ -96,7 +96,7 @@ jobs:
       - run: node --import ./packages/db/node_modules/tsx/dist/loader.mjs --test scripts/staging-anonymise.test.ts
 
   platform-migrations:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 45
     services:
       postgres:
@@ -140,7 +140,7 @@ jobs:
       - run: node --test --test-concurrency=1 scripts/install-alone.test.mjs scripts/migration-upgrade.test.mjs
 
   platform-archives:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
     timeout-minutes: 35
     steps:
       # The base-commit fetch in ci-verify-archives.sh needs the read-only job token now that the repository is private.
@@ -161,8 +161,5 @@ jobs:
       # Immutable module versions (P1-15g.1): a module whose packed bytes differ from the latest shipped tag must carry a
       # higher version. The baseline SHA is printed so the run records what it compared against.
       - name: archive version gate
-        run: |
-          tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
-          if [ -z "$tag" ]; then echo "no shipped tag yet; nothing to compare"; exit 0; fi
-          node scripts/archive-version-gate.mjs --baseline-ref "$tag"
-      - run: node --test scripts/archive-security.test.mjs
+        run: node scripts/archive-version-gate.mjs --latest-release
+      - run: node --test scripts/archive-security.test.mjs scripts/archive-version-gate.test.mjs

@@ -5,9 +5,9 @@ import { pathToFileURL } from 'node:url'
 
 /**
  * Compare every shipped plugin archive member by member (NEW-601).
- * Members are the uncompressed plugin.json, server.mjs and migrations; the
- * outer tar metadata is ignored. A changed, added or removed member needs a
- * higher advertised version.
+ * Members are plugin.json, server.mjs and migrations. Ignore the pack-time
+ * version in plugin.json and the outer tar metadata. A changed, added or
+ * removed member needs a higher advertised version.
  */
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex')
 
@@ -16,8 +16,14 @@ export function hashArchiveMembers(names, read) {
   let version = null
   for (const name of names) {
     const bytes = read(name)
-    members[name] = sha256(bytes)
-    if (name === 'plugin.json') version = JSON.parse(bytes.toString('utf8')).manifest?.version ?? null
+    if (name === 'plugin.json') {
+      const plugin = JSON.parse(bytes.toString('utf8'))
+      version = plugin.manifest?.version ?? null
+      delete plugin.version
+      members[name] = sha256(JSON.stringify(plugin))
+    } else {
+      members[name] = sha256(bytes)
+    }
   }
   return { version, members }
 }

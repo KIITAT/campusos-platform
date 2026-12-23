@@ -1,4 +1,5 @@
-import type { PluginPage, PluginSection } from '@campusos/module-framework'
+import type { PluginField, PluginPage, PluginSection } from '@campusos/module-framework'
+import { listAccounts, listCostCenters, listItems, listTaxes, listWarehouses } from '@campusos/module-finance/api'
 import * as api from './api'
 import { ADMIN, STAFF, choice, field, form, hidden, screen, select, table } from './ui'
 
@@ -11,6 +12,15 @@ const range = (request: Request) => {
   return { from, to, registerId: p.get('registerId') || undefined }
 }
 const options = (rows: { id: string; label: string }[]) => rows.map((r) => ({ value: r.id, label: r.label }))
+const rs = (paise: unknown) => '₹' + (Number(paise) / 100).toFixed(2)
+/** Choices from finance records: the usable ones, and the saved one even if no longer usable, so saving again does not drop it. */
+const usable = <T>(rows: T[], ok: (r: T) => unknown, saved: unknown, value: (r: T) => string, label: (r: T) => string) =>
+  rows.filter((r) => ok(r) || value(r) === saved).map((r) => ({ value: value(r), label: ok(r) ? label(r) : `${label(r)} (not in use)` }))
+const coded = (r: { code: string; name: string }) => `${r.code} ${r.name}`
+const taxOptions = async (actor: Parameters<typeof listTaxes>[0], saved?: unknown) =>
+  usable((await listTaxes(actor)).templates, (t) => !t.archived && t.kind === 'gst', saved, (t) => t.id, (t) => t.name)
+/** Amounts are typed in paise until the routes take rupees (NEW-1631). */
+const paise = (name: string, label: string, optional = false, value?: string): PluginField => ({ ...field(name, label, 'number', optional, 'In paise, not rupees: for ₹120 type 12000.'), value })
 const status = (key = 'status') => ({ key, label: 'Status', kind: 'status' as const })
 
 export const pages: PluginPage[] = [
@@ -41,26 +51,35 @@ export const pages: PluginPage[] = [
       const o = await api.getOutlet(actor).catch(() => null)
       const layout = o ? await api.getLayout(actor) : { floors: [], tables: [], stations: [] }
       const staff = o ? await api.listStaff(actor) : []
-      return { outlet: o?.outlet ?? null, registers: o?.registers ?? [], floors: layout.floors, tables: layout.tables, stations: layout.stations, staff, floorOptions: options(layout.floors.map((f) => ({ id: f.id as string, label: f.name as string }))) }
+      const saved = o?.outlet
+      const accounts = await listAccounts(actor)
+      const account = (kind: 'cash' | 'bank', id: unknown) => usable(accounts, (a) => !a.isGroup && !a.archivedAt && (a.subtype === kind || a.purpose === kind), id, (a) => a.id, coded)
+      return { taxOptions: await taxOptions(actor, saved?.taxTemplateId), cashOptions: account('cash', saved?.cashAccountId), upiOptions: account('bank', saved?.upiAccountId), cardOptions: account('bank', saved?.cardAccountId),
+        warehouseOptions: usable(await listWarehouses(actor), (w) => !w.archivedAt && !w.isGroup, saved?.warehouseId, (w) => w.id, coded),
+        costCenterOptions: usable(await listCostCenters(actor), (c) => !c.archivedAt, saved?.costCenter, (c) => c.code, coded),
+        staffOptions: (await api.staffChoices(actor)).map((u) => ({ value: u.id, label: `${u.name ?? u.email} · ${u.role}` })),
+        appointedOptions: staff.map((s) => ({ value: String(s.userId), label: `${s.name ?? s.email} · ${s.capability}` })),
+        outlet: o?.outlet ?? null, registers: o?.registers ?? [], floors: layout.floors, tables: layout.tables, stations: layout.stations, staff, floorOptions: options(layout.floors.map((f) => ({ id: f.id as string, label: f.name as string }))) }
     },
     sections: (data) => {
       const o = data.outlet as Record<string, unknown> | null
       const v = (k: string) => (o?.[k] === null || o?.[k] === undefined ? undefined : String(o[k]))
-      const f = (name: string, label: string, kind?: Parameters<typeof field>[2], optional = false) => ({ ...field(name, label, kind, optional), ...(v(name) ? { value: v(name) } : {}) })
+      const f = (name: string, label: string, kind?: Parameters<typeof field>[2], optional = false) => ({ ...field(name, label, kind, optional), ...(v(name) && v(name) !== 'false' ? { value: v(name) } : {}) })
+      const s = (name: string, label: string, list: string, optional = false) => ({ ...select(name, label, list, optional), ...(v(name) ? { value: v(name) } : {}) })
       return [
         form('Save outlet', '/outlet/save', [
-          ...(o ? [hidden('id', String(o.id))] : []), f('name', 'Outlet name'), f('code', 'Code (2 to 8 capitals or digits)'), f('address', 'Address', 'text', true), f('fsaiNo', 'FSSAI number (14 digits)', 'text', true),
-          f('seriesPrefix', 'Bill prefix (1 or 2 characters)'), f('taxTemplateId', 'Finance tax template id'), f('warehouseId', 'Finance warehouse id', 'text', true), f('costCenter', 'Cost centre code', 'text', true),
-          f('cashAccountId', 'Cash account id', 'text', true), f('upiAccountId', 'UPI account id', 'text', true), f('cardAccountId', 'Card account id', 'text', true),
+          ...(o ? [hidden('id', String(o.id))] : []), f('name', 'Outlet name'), f('code', 'Code (2 to 8 capitals or digits)'), f('address', 'Address', 'text', true), { ...field('fsaiNo', 'FSSAI number (14 digits)', 'text', true), ...(v('fssaiNo') ? { value: v('fssaiNo') } : {}) }, { ...select('taxProfile', 'Tax profile', choice(['regular_5_no_itc', 'regular_18_specified'])), ...(v('taxProfile') ? { value: v('taxProfile') } : {}) },
+          f('seriesPrefix', 'Bill prefix (1 or 2 characters)'), s('taxTemplateId', 'Tax template', 'taxOptions'), s('warehouseId', 'Warehouse', 'warehouseOptions', true), s('costCenter', 'Cost centre', 'costCenterOptions', true),
+          s('cashAccountId', 'Cash account', 'cashOptions', true), s('upiAccountId', 'UPI account', 'upiOptions', true), s('cardAccountId', 'Card account', 'cardOptions', true),
           f('approvalThresholdPaise', 'Discount approval threshold (paise)', 'number', true), f('maxDiscountBp', 'Largest discount (basis points)', 'number', true), f('billFooter', 'Bill footer', 'text', true),
-          { name: 'loyaltyEnabled', label: 'Loyalty points on', kind: 'checkbox', optional: true }, f('earnPointsPer100Rupees', 'Points per 100 rupees', 'number', true), f('redeemValuePaise', 'Paise per point', 'number', true),
+          f('loyaltyEnabled', 'Loyalty points on', 'checkbox', true), f('earnPointsPer100Rupees', 'Points per 100 rupees', 'number', true), f('redeemValuePaise', 'Paise per point', 'number', true),
           f('minRedeemPoints', 'Smallest redemption (points)', 'number', true), f('maxRedeemBp', 'Largest redemption (basis points of the bill)', 'number', true), f('pointsExpiryDays', 'Points expire after idle days', 'number', true),
         ], ADMIN),
         table('Registers', 'registers', [{ key: 'code', label: 'Code' }, { key: 'name', label: 'Name' }, { key: 'seriesCode', label: 'Series' }, { key: 'active', label: 'Active', kind: 'bool' }]),
         form('Save register', '/register/save', [hidden('registerId', ''), field('code', 'Code'), field('name', 'Name'), field('seriesCode', 'Series character')], ADMIN),
         table('Staff', 'staff', [{ key: 'name', label: 'Name' }, { key: 'email', label: 'E-mail' }, { key: 'capability', label: 'Role at the outlet' }]),
-        form('Appoint staff', '/staff/appoint', [field('userId', 'User id'), select('capability', 'Role at the outlet', choice(['cashier', 'manager']))], ADMIN),
-        form('Remove appointment', '/staff/remove', [field('userId', 'User id')], ADMIN),
+        form('Appoint staff', '/staff/appoint', [select('userId', 'Person', 'staffOptions'), select('capability', 'Role at the outlet', choice(['cashier', 'manager']))], ADMIN),
+        form('Remove appointment', '/staff/remove', [select('userId', 'Person', 'appointedOptions')], ADMIN),
         table('Tables', 'tables', [{ key: 'code', label: 'Table' }, { key: 'seats', label: 'Seats' }, { key: 'active', label: 'Active', kind: 'bool' }]),
         form('Save floor', '/floor/save', [field('name', 'Floor name')], ADMIN),
         form('Save table', '/table/save', [select('floorId', 'Floor', 'floorOptions'), field('code', 'Table code'), field('seats', 'Seats', 'number', true)], ADMIN),
@@ -71,32 +90,56 @@ export const pages: PluginPage[] = [
   }),
   screen({
     path: '/menu', title: 'Menu', menu: 'Menu', roles: [...ADMIN],
-    load: async (actor) => {
+    load: async (actor, request) => {
+      const p = when(request)
+      const itemId = p.get('itemId') ?? ''
       const m = await api.getMenu(actor)
       const flat = m.items.flatMap((i) => i.variants.map((v) => ({ ...v, item: i.name })))
-      return { items: m.items, variants: flat, combos: m.combos, groups: m.items.flatMap((i) => i.groups), history: await api.menuHistory(actor, {}),
+      const open = m.items.find((i) => i.id === itemId)
+      // A save replaces the whole row, so the fields this form does not show are sent back from the last revision.
+      const last = async (entity: 'item' | 'variant', id?: string) => (id ? ((await api.menuHistory(actor, { entity, id }))[0]?.snapshot as Record<string, unknown> | undefined) : undefined) ?? null
+      const modifiers = [...new Map(m.items.flatMap((i) => i.groups.flatMap((g) => g.modifiers.map((x) => [x.id, { ...x, group: g.name }] as const)))).values()]
+      const linked = open?.groups.map((g) => g.id).join(',') ?? ''
+      const groups = options((await api.listGroups(actor)).map((g) => ({ id: g.id, label: g.name })))
+      return { openItem: await last('item', open?.id), openVariant: await last('variant', flat.find((v) => v.id === p.get('variantId'))?.id), openModifier: modifiers.find((x) => x.id === p.get('modifierId')) ?? null, modifiers,
+        itemId: open?.id ?? '', linked, groupOptions: groups, linkOptions: [...groups, { value: 'none', label: 'None of them' }], taxOptions: await taxOptions(actor),
+        financeItemOptions: options((await listItems(actor)).map((i) => ({ id: i.id, label: coded(i) }))), items: m.items, variants: flat, combos: m.combos, groups: m.items.flatMap((i) => i.groups), history: await api.menuHistory(actor, {}),
         itemOptions: options(m.items.map((i) => ({ id: i.id, label: i.name }))), stationOptions: options((await api.getLayout(actor)).stations.map((s) => ({ id: s.id as string, label: s.name as string }))) }
     },
-    sections: () => [
-      table('Items', 'items', [{ key: 'code', label: 'Code' }, { key: 'name', label: 'Item' }, { key: 'category', label: 'Category' }, { key: 'pricePaise', label: 'Price', kind: 'money' }, { key: 'rev', label: 'Revision' }]),
-      form('Save item', '/item/save', [field('code', 'Code'), field('name', 'Name'), field('category', 'Category'), field('pricePaise', 'Price (paise, before tax)', 'number'), select('stationId', 'Station', 'stationOptions'), field('hsnSac', 'HSN or SAC', 'text', true), field('taxTemplateId', 'Tax template id', 'text', true), field('financeItemId', 'Finance item id', 'text', true)], ADMIN),
-      table('Variants', 'variants', [{ key: 'item', label: 'Item' }, { key: 'name', label: 'Variant' }, { key: 'pricePaise', label: 'Price', kind: 'money' }]),
-      form('Save variant', '/variant/save', [select('itemId', 'Item', 'itemOptions'), field('name', 'Name'), field('pricePaise', 'Price (paise)', 'number')], ADMIN),
+    sections: (data) => {
+      const item = data.openItem as Record<string, unknown> | null
+      const variant = data.openVariant as Record<string, unknown> | null
+      const modifier = data.openModifier as Record<string, unknown> | null
+      const v = (x: unknown) => String(x ?? '')
+      return [
+      table('Items', 'items', [{ key: 'code', label: 'Code' }, { key: 'name', label: 'Item', href: '/m/pos/menu?itemId={id}' }, { key: 'category', label: 'Category' }, { key: 'pricePaise', label: 'Price', kind: 'money' }, { key: 'rev', label: 'Revision' }]),
+      form('Save item', '/item/save', [field('code', 'Code'), field('name', 'Name'), field('category', 'Category'), paise('pricePaise', 'Price (paise, before tax)'), select('stationId', 'Station', 'stationOptions'), field('hsnSac', 'HSN or SAC', 'text', true), select('taxTemplateId', 'Tax template (blank: the outlet’s)', 'taxOptions', true), select('financeItemId', 'Finance item', 'financeItemOptions', true)], ADMIN),
+      ...(item ? [form('Correct item', '/item/save', [hidden('id', v(item.id)), hidden('code', v(item.code)), hidden('category', v(item.category)), hidden('stationId', v(item.station_id)), hidden('hsnSac', v(item.hsn_sac)), hidden('taxTemplateId', v(item.tax_template_id)), hidden('financeItemId', v(item.finance_item_id)), hidden('position', v(item.position)), { ...field('name', 'Name'), value: v(item.name) }, paise('pricePaise', 'Price (paise, before tax)', false, v(item.price_paise))], ADMIN)] : []),
+      table('Variants', 'variants', [{ key: 'item', label: 'Item' }, { key: 'name', label: 'Variant', href: '/m/pos/menu?variantId={id}' }, { key: 'pricePaise', label: 'Price', kind: 'money' }]),
+      form('Save variant', '/variant/save', [select('itemId', 'Item', 'itemOptions'), field('name', 'Name'), paise('pricePaise', 'Price (paise)')], ADMIN),
+      ...(variant ? [form('Correct variant', '/variant/save', [hidden('id', v(variant.id)), hidden('itemId', v(variant.item_id)), hidden('financeItemId', v(variant.finance_item_id)), { ...field('name', 'Name'), value: v(variant.name) }, paise('pricePaise', 'Price (paise)', false, v(variant.price_paise))], ADMIN)] : []),
       form('Save modifier group', '/group/save', [field('name', 'Name'), field('minSelect', 'Fewest to choose', 'number', true), field('maxSelect', 'Most to choose', 'number', true)], ADMIN),
-      form('Save modifier', '/modifier/save', [field('groupId', 'Group id'), field('name', 'Name'), field('deltaPaise', 'Extra price (paise)', 'number', true)], ADMIN),
-      form('Link groups to an item', '/item/groups', [select('itemId', 'Item', 'itemOptions'), field('groupIds', 'Group ids, one per line', 'textarea', true)], ADMIN),
+      form('Save modifier', '/modifier/save', [select('groupId', 'Group', 'groupOptions'), field('name', 'Name'), paise('deltaPaise', 'Extra price (paise)', true)], ADMIN),
+      table('Modifiers', 'modifiers', [{ key: 'group', label: 'Group' }, { key: 'name', label: 'Modifier', href: '/m/pos/menu?modifierId={id}' }, { key: 'deltaPaise', label: 'Extra price', kind: 'money' }]),
+      ...(modifier ? [form('Correct modifier', '/modifier/save', [hidden('id', v(modifier.id)), hidden('groupId', v(modifier.groupId)), { ...field('name', 'Name'), value: v(modifier.name) }, paise('deltaPaise', 'Extra price (paise)', false, v(modifier.deltaPaise))], ADMIN)] : []),
+      // Only for an opened item: saving replaces its groups, so the boxes must start as that item's.
+      !data.itemId ? { kind: 'note', text: 'Open an item in the list to choose its modifier groups.' } : form('Link groups to an item', '/item/groups', [hidden('itemId', String(data.itemId)), { name: 'groupIds', label: 'Modifier groups', kind: 'checkboxes', options: 'linkOptions', optional: true, value: String(data.linked), hint: 'What is ticked replaces the item’s groups; to clear them, tick only “None of them”.' }], ADMIN),
       table('Combos', 'combos', [{ key: 'code', label: 'Code' }, { key: 'name', label: 'Combo' }, { key: 'pricePaise', label: 'Price', kind: 'money' }]),
       table('Revision history', 'history', [{ key: 'entity', label: 'Kind' }, { key: 'rev', label: 'Revision' }, { key: 'changedAt', label: 'Changed', kind: 'when' }]),
-    ] as PluginSection[],
+      ] as PluginSection[]
+    },
   }),
   screen({
     path: '/orders', title: 'Orders and kitchen', menu: 'Orders', roles: [...STAFF],
-    load: async (actor) => ({ orders: await api.listOrders(actor, {}), kots: await api.listKots(actor, {}) }),
+    load: async (actor) => {
+      const kots = await api.listKots(actor, {})
+      return { orders: await api.listOrders(actor, {}), kots, kotOptions: kots.filter((k) => k.status !== 'served').map((k) => ({ value: String(k.id), label: `KOT ${k.kotNo} · ${k.stationCode} · ${k.tableCode ?? k.channel} · ${k.status}` })) }
+    },
     sections: () => [
       table('Open orders', 'orders', [{ key: 'orderNo', label: 'Token' }, { key: 'tableCode', label: 'Table' }, { key: 'channel', label: 'Channel' }, { key: 'registerCode', label: 'Opened on' }, { key: 'checkoutRegisterCode', label: 'Paying on' },
         { key: 'lineCount', label: 'Lines' }, { key: 'previewPaise', label: 'Before tax', kind: 'money' }, { ...status(), alertWhen: 'paymentUnknown' }]),
       table('Kitchen tickets', 'kots', [{ key: 'kotNo', label: 'KOT' }, { key: 'stationCode', label: 'Station' }, { key: 'tableCode', label: 'Table' }, { key: 'kind', label: 'Kind' }, status()]),
-      form('Set ticket status', '/kot/status', [field('kotId', 'Ticket id'), select('status', 'Status', choice(['ready', 'served']))]),
+      form('Set ticket status', '/kot/status', [select('kotId', 'Ticket', 'kotOptions'), select('status', 'Status', choice(['ready', 'served']))]),
     ],
   }),
   screen({
@@ -106,10 +149,18 @@ export const pages: PluginPage[] = [
       const list = await api.listBills(actor, { q: p.get('q') ?? undefined, from: p.get('from') ?? undefined, to: p.get('to') ?? undefined, registerId: p.get('registerId') ?? undefined })
       const id = p.get('billId')
       const detail = id ? await api.getBill(actor, id) : null
-      return { bills: list.items, detail: detail ? { ...detail, billLines: detail.lines } : null, posted: (detail?.bill.postingStatus as string | undefined) === 'posted', billId: id ?? '', tenders: detail?.tenders ?? [], credits: detail?.credits ?? [], lines: detail?.lines ?? [] }
+      // The accounts office reads bills but has no part in till approvals: an empty list, not a refused page.
+      const approved = id ? await api.listApprovals(actor, { status: 'approved' }).catch(() => []) : []
+      const dayAgo = Date.now() - 86_400_000
+      const refunds = id ? await api.listCredits(actor, { billId: id }) : []
+      return { billLineOptions: (detail?.lines ?? []).map((l) => ({ value: String(l.id), label: `${l.seq}. ${l.name}${l.detail ? ` (${l.detail})` : ''} × ${Number(l.qtyMilli) / 1000}` })),
+        approvalOptions: approved.filter((a) => a.kind === 'credit' && a.targetId === id && new Date(a.requestedAt).getTime() > dayAgo).map((a) => ({ value: a.id, label: `${a.reason} · ${rs(a.amountPaise)}` })),
+        refundOptions: refunds.filter((c) => c.refundStatus === 'pending_external').map((c) => ({ value: String(c.refundId), label: `${c.number} · ${c.refundMethod} · ${rs(c.totalPaise)}` })),
+        bills: list.items, detail: detail ? { ...detail, billLines: detail.lines } : null, posted: (detail?.bill.postingStatus as string | undefined) === 'posted', billId: id ?? '', tenders: detail?.tenders ?? [], credits: detail?.credits ?? [], lines: detail?.lines ?? [] }
     },
     sections: (data) => {
       const id = data.billId as string
+      const credited: PluginField = { name: 'lines', label: 'Lines to credit', kind: 'lines', lineCount: Math.max((data.lines as unknown[]).length, 1), columns: [select('billLineId', 'Line', 'billLineOptions'), field('qtyMilli', 'Quantity (thousandths)', 'number')] }
       return [
         { ...form('Search bills', '/bills', [field('q', 'Bill number starts with', 'text', true), field('from', 'From', 'date', true), field('to', 'To', 'date', true)]), method: 'GET' as const },
         table('Bills', 'bills', [{ key: 'number', label: 'Number', kind: 'code', href: '/m/pos/bills?billId={id}' }, { key: 'businessDate', label: 'Date', kind: 'date' }, { key: 'channel', label: 'Channel' }, { key: 'totalPaise', label: 'Total', kind: 'money' },
@@ -119,9 +170,9 @@ export const pages: PluginPage[] = [
           table('Payments', 'tenders', [{ key: 'method', label: 'Method' }, { key: 'amountPaise', label: 'Amount', kind: 'money' }, { key: 'matchState', label: 'Matched', kind: 'status' }]),
           table('Credit notes', 'credits', [{ key: 'number', label: 'Number', kind: 'code' }, { key: 'totalPaise', label: 'Total', kind: 'money' }, { key: 'postingStatus', label: 'Books', kind: 'status' }]),
           { kind: 'shortcuts' as const, items: [{ label: 'Print receipt', href: `/m/pos/print?kind=receipt&id=${id}`, description: 'An 80 mm receipt; later prints are marked DUPLICATE' }] },
-          form('Request credit approval', '/approval/request', [hidden('kind', 'credit'), hidden('targetId', id), field('reason', 'Reason'), field('lines', 'Lines as billLineId:thousandths, one per line', 'textarea')]),
-          ...(data.posted ? [form('Create credit note', '/credit/create', [hidden('billId', id), field('lines', 'Lines as billLineId:thousandths, one per line', 'textarea'), field('reason', 'Reason (10 to 300 characters)', 'textarea'), field('approvalId', 'Approval id'), select('refundMethod', 'Refund by', choice(['cash', 'upi', 'card'])), field('reference', 'Reference', 'text', true)])] : []),
-          form('Record a digital refund', '/refund/settle', [field('refundId', 'Refund id'), field('reference', 'Reference')]),
+          form('Request credit approval', '/approval/request', [hidden('kind', 'credit'), hidden('targetId', id), field('reason', 'Reason'), credited]),
+          ...(data.posted ? [form('Create credit note', '/credit/create', [hidden('billId', id), credited, field('reason', 'Reason (10 to 300 characters)', 'textarea'), select('approvalId', 'Approval', 'approvalOptions'), select('refundMethod', 'Refund by', choice(['cash', 'upi', 'card'])), field('reference', 'Reference', 'text', true)])] : []),
+          form('Record a digital refund', '/refund/settle', [select('refundId', 'Refund', 'refundOptions'), field('reference', 'Reference')]),
         ] : []),
       ] as PluginSection[]
     },
@@ -132,46 +183,54 @@ export const pages: PluginPage[] = [
       const s = await api.getSession(actor, {})
       const roll = await api.rollup(actor, {}).catch(() => ({ registers: [] as unknown[] }))
       const reg = await api.getOutlet(actor)
-      return { session: s.session, current: s.session ? [s.session] : [], rollupRows: roll.registers, registerOptions: options(reg.registers.map((r) => ({ id: r.id, label: r.name }))), sessionId: (s.session as { id?: string } | null)?.id ?? '' }
+      const tenders = await api.unmatchedTenders(actor).catch(() => [])
+      return { tenderOptions: tenders.map((t) => ({ value: t.id, label: `${t.number} · ${t.method} · ${rs(t.amountPaise)} · ${t.matchState}` })), session: s.session, current: s.session ? [s.session] : [], rollupRows: roll.registers, registerOptions: options(reg.registers.map((r) => ({ id: r.id, label: r.name }))), sessionId: (s.session as { id?: string } | null)?.id ?? '' }
     },
     sections: (data) => [
       table('Your register', 'current', [{ key: 'registerCode', label: 'Register' }, { key: 'businessDate', label: 'Trading day', kind: 'date' }, { key: 'openingFloatPaise', label: 'Opening float', kind: 'money' }, status()]),
-      form('Open register', '/session/open', [select('registerId', 'Register', 'registerOptions'), field('openingFloatPaise', 'Opening float (paise)', 'number', true)]),
-      form('Cash in', '/session/cash', [hidden('sessionId', String(data.sessionId)), hidden('kind', 'pay_in'), field('amountPaise', 'Amount (paise)', 'number'), field('reason', 'Reason')]),
-      form('Cash out', '/session/cash', [hidden('sessionId', String(data.sessionId)), hidden('kind', 'pay_out'), field('amountPaise', 'Amount (paise)', 'number'), field('reason', 'Reason')]),
-      form('Cash deposit', '/session/cash', [hidden('sessionId', String(data.sessionId)), hidden('kind', 'deposit'), field('amountPaise', 'Amount (paise)', 'number'), field('reason', 'Reason')]),
-      form('Count cash', '/session/count', [hidden('sessionId', String(data.sessionId)), field('countedCashPaise', 'Cash counted (paise)', 'number')]),
+      form('Open register', '/session/open', [select('registerId', 'Register', 'registerOptions'), paise('openingFloatPaise', 'Opening float (paise)', true)]),
+      form('Cash in', '/session/cash', [hidden('sessionId', String(data.sessionId)), hidden('kind', 'pay_in'), paise('amountPaise', 'Amount (paise)'), field('reason', 'Reason')]),
+      form('Cash out', '/session/cash', [hidden('sessionId', String(data.sessionId)), hidden('kind', 'pay_out'), paise('amountPaise', 'Amount (paise)'), field('reason', 'Reason')]),
+      form('Cash deposit', '/session/cash', [hidden('sessionId', String(data.sessionId)), hidden('kind', 'deposit'), paise('amountPaise', 'Amount (paise)'), field('reason', 'Reason')]),
+      form('Count cash', '/session/count', [hidden('sessionId', String(data.sessionId)), paise('countedCashPaise', 'Cash counted (paise)')]),
       form('Close register', '/session/close', [hidden('sessionId', String(data.sessionId)), field('varianceReason', 'Reason for a difference', 'text', true)]),
-      form('Match a digital payment', '/tender/match', [field('tenderId', 'Payment id'), select('state', 'Result', choice(['matched', 'exception'])), field('note', 'Note')]),
+      form('Match a digital payment', '/tender/match', [select('tenderId', 'Payment', 'tenderOptions'), select('state', 'Result', choice(['matched', 'exception'])), field('note', 'Note')]),
       table('All registers today', 'rollupRows', [{ key: 'code', label: 'Register' }, { key: 'bills', label: 'Bills' }, { key: 'totalPaise', label: 'Net of credits', kind: 'money' }, status('state')]),
     ],
   }),
   screen({
     path: '/approvals', title: 'Approvals', menu: undefined, roles: [...STAFF],
-    load: async (actor) => ({ approvals: await api.listApprovals(actor, { status: 'pending' }) }),
+    load: async (actor) => {
+      const approvals = await api.listApprovals(actor, { status: 'pending' })
+      return { approvals, approvalOptions: approvals.map((a) => ({ value: a.id, label: `${a.kind} · ${rs(a.amountPaise)} · ${a.reason}` })) }
+    },
     sections: () => [
       table('Waiting for a manager', 'approvals', [{ key: 'kind', label: 'Kind' }, { key: 'amountPaise', label: 'Amount', kind: 'money' }, { key: 'reason', label: 'Reason' }, { key: 'requestedAt', label: 'Asked', kind: 'when' }, { key: 'id', label: 'Id', kind: 'code' }]),
-      form('Approve', '/approval/decide', [field('approvalId', 'Approval id'), hidden('decision', 'approve'), field('note', 'Note', 'text', true)]),
-      form('Reject', '/approval/decide', [field('approvalId', 'Approval id'), hidden('decision', 'reject'), field('note', 'Note', 'text', true)]),
+      form('Approve', '/approval/decide', [select('approvalId', 'Request', 'approvalOptions'), hidden('decision', 'approve'), field('note', 'Note', 'text', true)]),
+      form('Reject', '/approval/decide', [select('approvalId', 'Request', 'approvalOptions'), hidden('decision', 'reject'), field('note', 'Note', 'text', true)]),
     ],
   }),
   screen({
     path: '/postings', title: 'Posting queue', menu: undefined, roles: [...STAFF],
-    load: async (actor) => ({ postings: await api.listPostings(actor, {}) }),
+    load: async (actor) => {
+      const postings = await api.listPostings(actor, {})
+      return { postings, postingOptions: postings.map((x) => ({ value: String(x.id), label: `${x.number} · ${x.sourceKind} · ${x.status}` })) }
+    },
     sections: () => [
       table('Not yet in the books', 'postings', [{ key: 'number', label: 'Document', kind: 'code' }, { key: 'sourceKind', label: 'Kind' }, status(), { key: 'exceptionCode', label: 'Reason' }, { key: 'attempts', label: 'Tries' }, { key: 'nextTryAt', label: 'Next try', kind: 'when' }, { key: 'id', label: 'Id', kind: 'code' }]),
-      form('Retry', '/posting/retry', [field('postingId', 'Posting id')]),
-      form('Retry on a date', '/posting/retry-on-date', [field('postingId', 'Posting id'), field('date', 'Post on', 'date'), field('reason', 'Reason (10 to 300 characters)', 'textarea')], ADMIN),
+      form('Retry', '/posting/retry', [select('postingId', 'Document', 'postingOptions')]),
+      form('Retry on a date', '/posting/retry-on-date', [select('postingId', 'Document', 'postingOptions'), field('date', 'Post on', 'date'), field('reason', 'Reason (10 to 300 characters)', 'textarea')], ADMIN),
     ],
   }),
   screen({
     path: '/reports', title: 'POS reports', menu: 'POS reports', roles: [...STAFF],
     load: async (actor, request) => {
       const r = range(request)
-      return { ...r, sales: await api.salesReport(actor, r), items: await api.itemsReport(actor, r), tenders: (await api.tendersReport(actor, r)).methods, tax: await api.taxReport(actor, r), series: await api.seriesReport(actor, { registerId: r.registerId }), loyalty: [await api.loyaltyReport(actor, { from: r.from, to: r.to })] }
+      const registers = (await api.getOutlet(actor)).registers
+      return { ...r, registerOptions: options(registers.map((x) => ({ id: x.id, label: x.name }))), sales: await api.salesReport(actor, r), items: await api.itemsReport(actor, r), tenders: (await api.tendersReport(actor, r)).methods, tax: await api.taxReport(actor, r), series: await api.seriesReport(actor, { registerId: r.registerId }), loyalty: [await api.loyaltyReport(actor, { from: r.from, to: r.to })] }
     },
-    sections: () => [
-      { ...form('Date range', '/reports', [field('from', 'From', 'date', true), field('to', 'To', 'date', true), field('registerId', 'Register id', 'text', true)]), method: 'GET' as const },
+    sections: (data) => [
+      { ...form('Date range', '/reports', [field('from', 'From', 'date', true), field('to', 'To', 'date', true), { ...select('registerId', 'Register', 'registerOptions', true), ...(data.registerId ? { value: String(data.registerId) } : {}) }]), method: 'GET' as const },
       table('Sales', 'sales', [{ key: 'date', label: 'Date', kind: 'date' }, { key: 'channel', label: 'Channel' }, { key: 'register', label: 'Register' }, { key: 'bills', label: 'Bills' }, { key: 'totalPaise', label: 'Total', kind: 'money' }, { key: 'creditPaise', label: 'Credits', kind: 'money' }, { key: 'netOfCreditsPaise', label: 'Net of credits', kind: 'money' }]),
       table('Items', 'items', [{ key: 'name', label: 'Item' }, { key: 'qtyMilli', label: 'Quantity (thousandths)' }, { key: 'netPaise', label: 'Value', kind: 'money' }]),
       table('Tenders', 'tenders', [{ key: 'date', label: 'Date', kind: 'date' }, { key: 'register', label: 'Register' }, { key: 'method', label: 'Method' }, { key: 'amountPaise', label: 'Amount', kind: 'money' }, { key: 'unmatched', label: 'Unmatched' }]),

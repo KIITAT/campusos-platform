@@ -1,3 +1,4 @@
+import { ZodError } from 'zod'
 import { and, asc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm'
 import { audit, auditLog, users, withTenant } from '@campusos/db'
 import { notify } from '@campusos/module-notices/api'
@@ -341,8 +342,15 @@ export async function enterMarks(actor: Actor, input: unknown) {
     }
 
     const max = Number(exam.maxMarks)
-    for (const m of data.marks) {
+    for (const [i, m] of data.marks.entries()) {
       if (m.obtained != null && m.obtained > max) {
+        // The browser form (it carries wasAbsent) gets a field issue so the row is marked;
+        // the JSON API keeps its above_max code.
+        if (m.wasAbsent !== undefined) {
+          throw new ZodError([
+            { code: 'too_big', origin: 'number', maximum: max, inclusive: true, path: ['marks', i, 'obtained'], message: `exceeds the maximum of ${max}` },
+          ])
+        }
         throw new ExamError(
           400,
           'above_max',
@@ -358,7 +366,22 @@ export async function enterMarks(actor: Actor, input: unknown) {
       throw new ExamError(404, 'not_enrolled', 'a listed student is not in this cohort')
     }
 
+    const held = new Map(
+      (await tx.select().from(examMarks).where(eq(examMarks.examId, data.examId))).map((r) => [r.studentId, r]),
+    )
+    const same = (a: number | null, b: number | null) => a === b
     for (const m of data.marks) {
+      if (m.wasAbsent !== undefined) {
+        const now = m.absent ? null : (m.obtained ?? null)
+        const was = m.wasAbsent ? null : (m.wasObtained ?? null)
+        // Untouched since the sheet was loaded: leave it, so a stale tab cannot null someone else's mark.
+        if (m.absent === m.wasAbsent && same(now, was)) continue
+        const cur = held.get(m.studentId)
+        const curObtained = cur?.obtained == null ? null : Number(cur.obtained)
+        if ((cur?.absent ?? false) !== m.wasAbsent || !same(curObtained, was)) {
+          throw new ExamError(409, 'stale_marks', 'a mark on this sheet changed since you opened it — reload the sheet and enter it again')
+        }
+      }
       await tx
         .insert(examMarks)
         .values({
