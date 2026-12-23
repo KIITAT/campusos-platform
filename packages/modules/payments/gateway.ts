@@ -134,12 +134,18 @@ async function exchange(send: typeof fetch, url: string, init: RequestInit): Pro
   }
 }
 
-/** The gateway's own error code, when it looks like one and is not one of our values. */
+/**
+ * The gateway's own error code for the log, only when it looks like `BAD_REQUEST_ERROR` or `card_declined`: short,
+ * one case, no digit (so no encoded key and no telephone number), and not part of one of our values.
+ */
 function errorCode(json: unknown, values: Readonly<Record<string, string>>): string {
   const j = json as { code?: unknown; error?: { code?: unknown } } | null
   const code = j?.error?.code ?? j?.code
-  if (typeof code !== 'string' || !/^[A-Za-z0-9_.-]{1,64}$/.test(code)) return ''
-  return Object.values(values).some((v) => v.includes(code) || code.includes(v)) ? '' : ` ${code}`
+  if (typeof code !== 'string') return ''
+  const c = code.toLowerCase()
+  const safe = /^(?:[a-z_]{1,40}|[A-Z_]{1,40})$/.test(code) &&
+    !Object.values(values).some((v) => v.toLowerCase().includes(c) || c.includes(v.toLowerCase()))
+  return safe ? ` ${code}` : ' unrecognised'
 }
 
 /**
