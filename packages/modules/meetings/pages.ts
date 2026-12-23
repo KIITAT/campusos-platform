@@ -67,7 +67,7 @@ function meetingSections(m: MeetingView, admin: boolean, families: Offered): Plu
         { name: 'note', label: 'Note', kind: 'textarea', value: m.note ?? '', optional: true },
       ] },
       { kind: 'form', title: 'Replace the link', submit: 'Replace the link', path: '/meetings/update', placement: 'inline', note: `${m.provider} link set.`, fields: [id, { name: 'link', label: 'New link', hint: LINK_HINT }] },
-      { kind: 'form', title: 'Invite more', submit: 'Invite', path: '/invite', placement: 'inline', fields: [id, EMAILS, ...(admin ? [ALL_STAFF] : []), ...familyFields(families)] },
+      { kind: 'form', title: 'Invite more', submit: 'Invite', path: '/invite', placement: 'inline', note: creatorNotice, fields: [id, EMAILS, ...(admin ? [ALL_STAFF] : []), ...familyFields(families)] },
     )
     if (m.invites.length > 0) {
       sections.push({ kind: 'form', title: 'Remove an invitation', submit: 'Remove', path: '/uninvite', placement: 'inline', fields: [

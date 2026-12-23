@@ -327,7 +327,7 @@ async function visible(tx: Tx, actor: Actor, role: Role, zone: string, where: SQ
         ${reasonSql(actor.id, role, children, zone)} as reason
       from meetings m join users h on h.id = m.host_id where ${where}
     ) v where reason is not null
-      ${past ? sql`and reason in ('host', 'admin') order by starts_at desc, id limit 100` : sql`order by starts_at, id limit 200`}`)).rows as (Omit<Found, 'canJoin'> & { begun: boolean; notOver: boolean })[]
+      ${past ? sql`and (reason in ('host', 'admin') or (safeguarded and ${isAdmin(role)}::boolean)) order by starts_at desc, id limit 100` : sql`order by starts_at, id limit 200`}`)).rows as (Omit<Found, 'canJoin'> & { begun: boolean; notOver: boolean })[]
   return rows.map((r) => ({
     id: r.id, title: r.title, note: r.note, when: r.when, until: r.until, zone: r.zone, host: r.host,
     provider: PROVIDER_LABEL[r.provider as Provider], status: r.status, reason: r.reason, hasLink: r.hasLink, safeguarded: r.safeguarded, ended: r.ended,
