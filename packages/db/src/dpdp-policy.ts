@@ -365,6 +365,13 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   reports_reports: 'export',
   reports_runs: 'exclude',
 
+  // learning (P2-39)
+  learn_alerts: 'exclude',
+  learn_idempotency_keys: 'exclude',
+  learn_posts: { only: ['id', 'kind', 'title', 'for_date', 'created_at'] },
+  learn_spaces: 'exclude',
+  learn_ticks: 'export',
+
   // quiz
   quiz_attempts: 'export',
   quiz_extensions: 'export',
