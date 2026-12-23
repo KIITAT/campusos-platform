@@ -337,3 +337,22 @@ test('a database failure while replacing the link does not carry it in its error
     await owner.query('alter table meetings drop constraint meetings_boom')
   }
 })
+
+test('the e-mail copy of a notice carries no link', async () => {
+  const c = await ready()
+  const before = process.env.CAMPUSOS_NOTIFICATION_EMAIL
+  process.env.CAMPUSOS_NOTIFICATION_EMAIL = '1'
+  try {
+    const { id } = await createMeeting(c.actor(1), form(c))
+    await cancelMeeting(c.actor(1), { meetingId: id })
+    // The job names only the notice; the worker writes the mail from that row.
+    const mails = (await owner.query(`select j.payload, n.title, n.body, n.link from background_jobs j join notifications n on n.id = (j.payload->>'notificationId')::uuid
+      where j.institution_id = $1 and j.kind = 'notices.email'`, [c.id])).rows
+    assert.equal(mails.length, 2)
+    assert.ok(mails.every((m) => Object.keys(m.payload as object).join() === 'notificationId'))
+    assert.ok(!JSON.stringify(mails).includes(MARK) && !JSON.stringify(mails).includes(NUMBER))
+  } finally {
+    if (before === undefined) delete process.env.CAMPUSOS_NOTIFICATION_EMAIL
+    else process.env.CAMPUSOS_NOTIFICATION_EMAIL = before
+  }
+})
