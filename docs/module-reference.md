@@ -27,7 +27,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Hostel](#hostel) | 0.35.0 | 16 | 81 | academic, notices |
 | [HR & Payroll](#hr) | 0.40.0 | 18 | 134 | finance, notices |
 | [Library](#library) | 0.35.0 | 7 | 26 | academic, notices |
-| [Meetings](#meetings) | 0.1.0 | 0 | 9 | academic, notices |
+| [Meetings](#meetings) | 0.1.0 | 0 | 11 | academic, notices |
 | [Mentoring](#mentoring) | 0.53.0 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.25.0 | 4 | 14 | academic |
 | [Parent Portal](#parents) | 0.53.0 | 4 | 13 | academic |
@@ -1477,6 +1477,8 @@ Source: `campusos-platform/packages/modules/meetings/`.
 | `POST /api/v1/modules/meetings/meetings/cancel` | Cancel a meeting and remove its link | `meetingId` |
 | `POST /api/v1/modules/meetings/invite` | Invite more colleagues | `meetingId`, `emails`, `allStaff` |
 | `POST /api/v1/modules/meetings/uninvite` | Remove an invitation | `inviteId` |
+| `GET /api/v1/modules/meetings/join` | Join: redirect to the meeting provider (binary response) | `id` (query) |
+| `POST /api/v1/modules/meetings/join` | Join: the address of the meeting, for the app | `meetingId` |
 | `GET /api/v1/modules/meetings/settings` | The time zone meetings are shown in | See runtime OpenAPI schema |
 | `POST /api/v1/modules/meetings/settings` | Choose the time zone | `timeZone` |
 

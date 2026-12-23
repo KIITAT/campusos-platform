@@ -850,6 +850,8 @@ POST /api/v1/modules/meetings/meetings/update                            SIHFALO
 POST /api/v1/modules/meetings/meetings/cancel                            SIHFALO... op
 POST /api/v1/modules/meetings/invite                                     SIHFALO... op
 POST /api/v1/modules/meetings/uninvite                                   SIHFALO... op
+GET /api/v1/modules/meetings/join                                        SIHFALOsp. op
+POST /api/v1/modules/meetings/join                                       SIHFALOsp. op
 GET /api/v1/modules/meetings/settings                                    SI........ op
 POST /api/v1/modules/meetings/settings                                   SI........ op
 

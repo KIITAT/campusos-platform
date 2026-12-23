@@ -107,7 +107,7 @@ test('pressing Join writes no audit row, an administrator of a safeguarded meeti
 test('a stored link to another host is not handed out', async () => {
   const { c, id } = await ready()
   await move(id, 5, 65)
-  const [check] = (await owner.query(`select conname, pg_get_constraintdef(oid) as def from pg_constraint where conrelid = 'public.meetings'::regclass and pg_get_constraintdef(oid) like '%zoom%'`)).rows
+  const [check] = (await owner.query(`select conname, pg_get_constraintdef(oid) as def from pg_constraint where conrelid = 'public.meetings'::regclass and conname = 'meetings_url_check'`)).rows
   await owner.query(`alter table meetings drop constraint ${check!.conname}`)
   try {
     await owner.query(`update meetings set url = 'https://evil.test/' where id = $1`, [id])
