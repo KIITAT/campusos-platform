@@ -1,0 +1,124 @@
+import { sql } from 'drizzle-orm'
+import { audit, withIdempotencyKey, withTenant } from '@campusos/db'
+import { LearnError, loadPost, notYourClass, parseTarget, safeLink, sectionOf, spaceFor, targetText, teachesTarget, tenantOf, who, type Actor, type Tx } from './core'
+import { learnKeys } from '../schema'
+import { postSchema, updatePostSchema, withdrawSchema } from './schemas'
+import { assertZone, instant, localInput } from './time'
+
+type Result = { id: string; notice: string }
+
+function zone(name: string): string {
+  try {
+    return assertZone(name)
+  } catch {
+    throw new LearnError(400, 'bad_time_zone', 'Choose a time zone from the list.')
+  }
+}
+
+/** The due instant, to the minute: what the form shows and sends back. */
+const dueInstant = (value: string, timeZone: string) => new Date(Math.floor(instant(value, timeZone).getTime() / 60_000) * 60_000)
+
+/** Homework has a due time, a diary entry has none. */
+function dueRule(kind: 'homework' | 'diary', dueAt: string | undefined) {
+  if (kind === 'homework' && !dueAt) throw new LearnError(400, 'due_required', 'Homework needs a due time.')
+  if (kind === 'diary' && dueAt) throw new LearnError(400, 'due_not_allowed', 'A diary entry has no due time.')
+}
+
+/** The lesson day lies within 366 days of today: a wrong year would hide the post and move its purge. */
+function dayRule(forDate: string) {
+  if (!(Math.abs(Date.parse(forDate) - Date.now()) <= 366 * 86_400_000)) throw new LearnError(400, 'bad_day', 'Choose a day within a year.')
+}
+
+const posted = (id: string, kind: string): Result => ({ id, notice: kind === 'diary' ? 'Diary entry posted.' : 'Homework posted.' })
+const named = (kind: string) => (kind === 'diary' ? 'diary entry' : 'homework')
+
+export async function createPost(actor: Actor, input: unknown): Promise<Result> {
+  const data = postSchema.parse(input)
+  const tenant = tenantOf(actor)
+  const timeZone = zone(data.timeZone)
+  const link = data.link ? safeLink(data.link) : null
+  const target = parseTarget(data.target)
+  return withTenant(tenant, async (tx) => {
+    const { value } = await withIdempotencyKey(
+      tx,
+      learnKeys,
+      { institutionId: tenant, actorId: actor.id, operation: 'post', key: actor.idempotencyKey, request: data },
+      async () => {
+        await sectionOf(tx, target)
+        if (!(await teachesTarget(tx, actor, target))) throw notYourClass()
+        dueRule(data.kind, data.dueAt)
+        dayRule(data.forDate)
+        const dueAt = data.dueAt ? dueInstant(data.dueAt, timeZone) : null
+        if (dueAt && dueAt.getTime() <= Date.now()) throw new LearnError(400, 'due_in_past', 'The due time has already passed.')
+        const spaceId = await spaceFor(tx, actor, target)
+        const made = await tx.execute<{ id: string }>(sql`
+          insert into learn_posts (institution_id, space_id, kind, title, body, link_url, for_date, due_at, time_zone, created_by)
+          values (${tenant}, ${spaceId}, ${data.kind}, ${data.title}, ${data.body}, ${link}, ${data.forDate}, ${dueAt?.toISOString() ?? null}, ${timeZone}, ${actor.id})
+          returning id`)
+        const id = made.rows[0]!.id
+        await audit(tx, {
+          ...who(actor, tenant), action: 'learning.posted', entity: 'learn_posts', entityId: id, reason: `${named(data.kind)} posted`,
+          detail: { kind: data.kind, target: targetText(target), forDate: data.forDate, dueAt: dueAt?.toISOString() ?? null },
+        })
+        return posted(id, data.kind)
+      },
+      async (id) => posted(id, data.kind),
+    )
+    return value
+  })
+}
+
+/** The post, locked, for somebody who may change it. */
+async function forChange(tx: Tx, actor: Actor, postId: string) {
+  const post = await loadPost(tx, postId, true)
+  if (!(await teachesTarget(tx, actor, post.target))) throw notYourClass()
+  if (post.withdrawnAt) throw new LearnError(409, 'withdrawn', 'This was withdrawn and cannot be changed.')
+  return post
+}
+
+export async function updatePost(actor: Actor, input: unknown): Promise<Result> {
+  const data = updatePostSchema.parse(input)
+  const tenant = tenantOf(actor)
+  const link = data.link ? safeLink(data.link) : null
+  return withTenant(tenant, async (tx) => {
+    const post = await forChange(tx, actor, data.postId)
+    if (post.revision !== data.revision) throw new LearnError(409, 'changed_since', 'Someone changed this since you opened it. Reload the page.')
+    dueRule(post.kind, data.dueAt)
+    let dueAt = post.dueAt
+    // The same wall-clock minute as stored is no change, also in the hour a clock repeats.
+    if (data.dueAt && post.dueAt && data.dueAt !== localInput(post.dueAt, post.timeZone)) {
+      dueAt = dueInstant(data.dueAt, post.timeZone)
+      if (dueAt < post.dueAt) throw new LearnError(409, 'due_only_later', 'The due time can only move later. Withdraw this and post it again to make it earlier.')
+    }
+    await tx.execute(sql`update learn_posts set title = ${data.title}, body = ${data.body}, link_url = ${link}, due_at = ${dueAt?.toISOString() ?? null}
+      where id = ${post.id}`)
+    await audit(tx, {
+      ...who(actor, tenant), action: 'learning.corrected', entity: 'learn_posts', entityId: post.id, reason: `${named(post.kind)} corrected`,
+      detail: {
+        old: { title: post.title, body: post.body, link: post.linkUrl, dueAt: post.dueAt?.toISOString() ?? null },
+        new: { title: data.title, body: data.body, link, dueAt: dueAt?.toISOString() ?? null },
+      },
+    })
+    return { id: post.id, notice: 'Saved.' }
+  })
+}
+
+export async function withdrawPost(actor: Actor, input: unknown): Promise<Result> {
+  const data = withdrawSchema.parse(input)
+  const tenant = tenantOf(actor)
+  return withTenant(tenant, async (tx) => {
+    const post = await forChange(tx, actor, data.postId)
+    await tx.execute(sql`update learn_posts set withdrawn_at = now(), withdrawn_by = ${actor.id}, withdraw_reason = ${data.reason} where id = ${post.id}`)
+    await audit(tx, { ...who(actor, tenant), action: 'learning.withdrawn', entity: 'learn_posts', entityId: post.id, reason: data.reason })
+    return { id: post.id, notice: 'Withdrawn.' }
+  })
+}
+
+/** The zone to offer: this person's last post, else the institution's last, else null (D2722). */
+export async function zoneFor(tx: Tx, actor: Actor): Promise<string | null> {
+  const found = await tx.execute<{ time_zone: string }>(
+    sql`select time_zone from learn_posts order by (created_by is not distinct from ${actor.id}) desc, created_at desc limit 1`,
+  )
+  return found.rows[0]?.time_zone ?? null
+}
+

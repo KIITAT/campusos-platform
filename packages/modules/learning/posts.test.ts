@@ -127,7 +127,7 @@ test('an old page cannot overwrite a correction', async () => {
   await assert.rejects(updatePost(r.actor('teacher'), { postId: id, revision: 3, title: 'Third', dueAt: tomorrow() }), refused(409, 'withdrawn'))
   await assert.rejects(withdrawPost(r.actor('teacher'), { postId: id, reason: 'set by mistake' }), refused(409, 'withdrawn'))
   await assert.rejects(withdrawPost(r.actor('teacher'), { postId: randomUUID(), reason: 'set by mistake' }), refused(404, 'no_such_post'))
-  const audits = await rows(`select action, reason from audit_log where institution_id = $1 and module_id = 'learning' order by seq`, [r.id])
+  const audits = await rows(`select action, reason from audit_log where institution_id = $1 and module_id = 'learning' order by at`, [r.id])
   assert.deepEqual(audits.map((a) => [a.action, a.reason]), [['learning.posted', 'homework posted'], ['learning.corrected', 'homework corrected'], ['learning.withdrawn', 'set by mistake']])
 })
 
