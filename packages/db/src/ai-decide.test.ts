@@ -77,7 +77,7 @@ test('whoever started it cannot approve, and neither can one they delegate to or
   await x.say(f, run, [record])
   await x.take(f)
   await x.end(f, run)
-  const [{ id }] = await x.proposals(f) as [{ id: string }]
+  const id = (await x.proposals(f))[0]!.id
   await assert.rejects(approve(f, f.admin, id), code('separation_of_duties', 403))
   await assert.rejects(approve(f, f.clerk, id), (e) => (e as { status?: number }).status === 403)
   await withTenant(f.id, (tx) => tx.execute(sql`

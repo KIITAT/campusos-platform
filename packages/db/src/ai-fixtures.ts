@@ -34,7 +34,7 @@ export function fixtures(prefix: string) {
     rebuild: async (tx, command) => {
       const found: unknown[] = []
       for (const id of command.ids as string[]) {
-        const [r] = (await tx.execute(sql`select id, amount::int as amount, done from ${table} where id = ${id} for update`)).rows
+        const [r] = ((await tx.execute(sql`select id, amount::int as amount, done from ${table} where id = ${id} for update`)) as unknown as { rows: unknown[] }).rows
         found.push(r ?? null)
       }
       return found
@@ -92,7 +92,7 @@ export function fixtures(prefix: string) {
   const end = (f: Office, runId: string) => withTenant(f.id, (tx) => endRun(tx, runId, 'finished', 'done'))
   type Record_ = Awaited<ReturnType<typeof record>>
   /** As the assistant's login: one proposal about some records. */
-  const say = (f: Office, runId: string, records: Record_[], subject = records[0]!.id, inputs: unknown[] = records) =>
+  const say = (f: Office, runId: string, records: Record_[], subject: string = records[0]!.id, inputs: unknown[] = records) =>
     withAi(f.id, (ai) => propose(ai, { institutionId: f.id, runId, agent: AGENT, subject, inputs, command: { ids: records.map((r) => r.id) }, reason: 'because', codeVersion: 'test/1' }))
   const take = (f: Office) => withTenant(f.id, (tx) => intake(tx, f.id, kind))
   const proposals = async (f: Office) => (await authDb.execute(sql`
