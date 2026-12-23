@@ -25,12 +25,13 @@ async function joinRedirect(actor: api.Actor, request: Request): Promise<Respons
 }
 
 export const specs: RouteSpec[] = [
-  { method: 'GET', path: '/meetings', summary: 'Meetings the caller hosts or is invited to', handler: (actor) => api.listMeetings(actor) },
+  { method: 'GET', path: '/meetings', summary: 'Meetings the caller hosts or is invited to', query: [{ name: 'past' }], handler: (actor, request) => api.listMeetings(actor, { past: param(request, 'past') === '1' }) },
   { method: 'GET', path: '/meeting', summary: 'One meeting, without its link', query: [{ name: 'id', format: 'uuid', required: true }], handler: (actor, request) => api.meetingView(actor, param(request, 'id')) },
   { method: 'POST', path: '/meetings', summary: 'Create a meeting with a link from Zoom, Google Meet or Teams', body: api.createSchema, handler: async (actor, request) => api.createMeeting(actor, await jsonBody(request)) },
   { method: 'POST', path: '/meetings/update', summary: 'Change a meeting or replace its link', body: api.updateSchema, handler: async (actor, request) => api.updateMeeting(actor, await jsonBody(request)) },
   { method: 'POST', path: '/meetings/cancel', summary: 'Cancel a meeting and remove its link', body: api.meetingIdSchema, handler: async (actor, request) => api.cancelMeeting(actor, await jsonBody(request)) },
-  { method: 'POST', path: '/invite', summary: 'Invite more colleagues', body: api.inviteSchema, handler: async (actor, request) => api.invite(actor, await jsonBody(request)) },
+  { method: 'GET', path: '/student-choices', summary: 'Find a student the caller teaches, to invite the parents', lookup: 'picker', query: [{ name: 'q', required: true }], handler: (actor, request) => api.studentChoices(actor, request) },
+  { method: 'POST', path: '/invite', summary: 'Invite more colleagues, a class or parents', body: api.inviteSchema, handler: async (actor, request) => api.invite(actor, await jsonBody(request)) },
   { method: 'POST', path: '/uninvite', summary: 'Remove an invitation', body: api.uninviteSchema, handler: async (actor, request) => api.uninvite(actor, await jsonBody(request)) },
   { method: 'GET', path: '/join', summary: 'Join: redirect to the meeting provider', raw: true, query: [{ name: 'id', format: 'uuid', required: true }], handler: joinRedirect },
   { method: 'POST', path: '/join', summary: 'Join: the address of the meeting, for the app', body: api.meetingIdSchema, handler: async (actor, request) => api.joinMeeting(actor, await jsonBody(request)) },

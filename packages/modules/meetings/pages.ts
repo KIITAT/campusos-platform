@@ -1,5 +1,5 @@
 import type { PluginActor, PluginField, PluginPage, PluginSection } from '@campusos/module-framework'
-import { ADMIN, MEMBERS, MESSAGES, MeetingError, STAFF, formState, listMeetings, meetingView, settingsChoices, type MeetingRow, type MeetingView } from './api'
+import { ADMIN, MEMBERS, MESSAGES, MeetingError, STAFF, formState, listMeetings, meetingView, sectionChoices, settingsChoices, type MeetingRow, type MeetingView } from './api'
 
 const API = '/api/v1/modules/meetings'
 const NOT_HERE = 'In the Pixan phone app, Join needs the newest version. Until then open Pixan in your phone’s browser.'
@@ -8,6 +8,23 @@ const creatorNotice = 'Keep the waiting room on. Do not record children unless y
 const LINK_HINT = 'Make the meeting in Zoom, Google Meet or Teams and paste the invitation link. Do not use your personal room.'
 const EMAILS: PluginField = { name: 'emails', label: 'Colleagues', kind: 'textarea', hint: 'E-mail addresses, one on each line.', optional: true }
 const ALL_STAFF: PluginField = { name: 'allStaff', label: 'Invite all staff', kind: 'checkbox', optional: true }
+
+/** The class and parent fields: for those who have a class to invite, and only with what is installed. */
+function familyFields(o: { classes: boolean; parents: boolean; picker: boolean }): PluginField[] {
+  const fields: PluginField[] = []
+  if (o.classes) {
+    fields.push({ name: 'sectionId', label: 'Class', kind: 'select', options: 'sectionOptions', optional: true }, { name: 'students', label: 'Students', kind: 'checkbox', optional: true })
+    if (o.parents) fields.push({ name: 'parents', label: 'Parents of this class', kind: 'checkbox', optional: true })
+  }
+  if (o.parents && o.picker) fields.push({ name: 'studentId', label: 'Parents of one student', hint: 'Search by roll number, registration number or name.', lookup: { path: '/student-choices' }, optional: true })
+  return fields
+}
+type Offered = { classes: boolean; parents: boolean; picker: boolean }
+/** The select's choices, with none chosen first. */
+async function offered(actor: PluginActor, state: { staff: boolean; parents: boolean; picker: boolean }) {
+  const sections = state.staff ? await sectionChoices(actor) : []
+  return { classes: sections.length > 0, sectionOptions: [{ value: '', label: 'No class' }, ...sections], parents: state.parents, picker: state.picker }
+}
 
 /** A refusal is the page's content; any other error goes up. */
 async function orRefusal<T>(read: () => Promise<T>): Promise<T | { refusal: string }> {
@@ -23,7 +40,7 @@ const note = (text: string, tone: 'info' | 'warn' = 'info'): PluginSection => ({
 /** The fixed words for a `refused` code in the page's address; anything else is shown as nothing. */
 const refusedText = (code: string | null) => (code && Object.hasOwn(MESSAGES, code) ? MESSAGES[code as keyof typeof MESSAGES][1] : null)
 
-function meetingSections(m: MeetingView, admin: boolean): PluginSection[] {
+function meetingSections(m: MeetingView, admin: boolean, families: Offered): PluginSection[] {
   const sections: PluginSection[] = [
     { kind: 'figures', title: m.title, figures: [
       { label: 'When', value: `${m.when} to ${m.until}`, hint: m.zone },
@@ -50,7 +67,7 @@ function meetingSections(m: MeetingView, admin: boolean): PluginSection[] {
         { name: 'note', label: 'Note', kind: 'textarea', value: m.note ?? '', optional: true },
       ] },
       { kind: 'form', title: 'Replace the link', submit: 'Replace the link', path: '/meetings/update', placement: 'inline', note: `${m.provider} link set.`, fields: [id, { name: 'link', label: 'New link', hint: LINK_HINT }] },
-      { kind: 'form', title: 'Invite more', submit: 'Invite', path: '/invite', placement: 'inline', fields: [id, EMAILS, ...(admin ? [ALL_STAFF] : [])] },
+      { kind: 'form', title: 'Invite more', submit: 'Invite', path: '/invite', placement: 'inline', fields: [id, EMAILS, ...(admin ? [ALL_STAFF] : []), ...familyFields(families)] },
     )
     if (m.invites.length > 0) {
       sections.push({ kind: 'form', title: 'Remove an invitation', submit: 'Remove', path: '/uninvite', placement: 'inline', fields: [
@@ -71,16 +88,24 @@ export const pages: PluginPage[] = [
   {
     path: '/', title: 'Meetings', menu: 'Meetings', roles: [...MEMBERS],
     load: async (actor: PluginActor) => {
-      const list = await orRefusal(async () => ({ rows: await listMeetings(actor), ...(await formState(actor)) }))
-      return 'refusal' in list ? list : { meetings: list.rows.map((m: MeetingRow) => ({ ...m, status: m.status === 'cancelled' ? 'Cancelled' : 'Scheduled' })), staff: list.staff, admin: list.admin, hasZone: list.hasZone }
+      return orRefusal(async () => {
+        const state = await formState(actor)
+        const shown = (rows: MeetingRow[]) => rows.map((m) => ({ ...m, status: m.status === 'cancelled' ? 'Cancelled' : 'Scheduled' }))
+        return {
+          meetings: shown(await listMeetings(actor)), past: shown(await listMeetings(actor, { past: true })),
+          staff: state.staff, admin: state.admin, hasZone: state.hasZone, ...(await offered(actor, state)),
+        }
+      })
     },
     sections: (data) => {
       if (typeof data.refusal === 'string') return [note(data.refusal, 'warn')]
+      const columns = [
+        { key: 'when', label: 'When' }, { key: 'title', label: 'Title', href: '/m/meetings/meeting?id={id}' }, { key: 'host', label: 'With' },
+        { key: 'provider', label: 'On' }, { key: 'status', label: 'Status' },
+      ]
       const sections: PluginSection[] = [
-        { kind: 'table', title: 'Meetings', rows: 'meetings', empty: 'No meetings. You see one here when somebody invites you.', fixedOrder: true, columns: [
-          { key: 'when', label: 'When' }, { key: 'title', label: 'Title', href: '/m/meetings/meeting?id={id}' }, { key: 'host', label: 'With' },
-          { key: 'provider', label: 'On' }, { key: 'status', label: 'Status' },
-        ] },
+        { kind: 'table', title: 'Meetings', rows: 'meetings', empty: 'No meetings. You see one here when somebody invites you.', fixedOrder: true, columns },
+        ...((data.past as unknown[]).length > 0 ? [{ kind: 'table', title: 'Past meetings', rows: 'past', empty: '', fixedOrder: true, columns } satisfies PluginSection] : []),
       ]
       if (!data.staff) return sections
       if (!data.hasZone) {
@@ -88,13 +113,14 @@ export const pages: PluginPage[] = [
         if (data.admin) sections.push({ kind: 'shortcuts', items: [{ label: 'Choose the time zone', href: '/m/meetings/settings' }] })
         return sections
       }
-      sections.push(note(creatorNotice), { kind: 'form', title: 'New meeting', submit: 'Create', path: '/meetings', placement: 'action', roles: [...STAFF], fields: [
+      sections.push({ kind: 'form', title: 'New meeting', submit: 'Create', path: '/meetings', placement: 'action', roles: [...STAFF], note: creatorNotice, fields: [
         { name: 'title', label: 'Title' },
         { name: 'startsAt', label: 'Starts', kind: 'datetime' },
         { name: 'endsAt', label: 'Ends', kind: 'datetime' },
         { name: 'link', label: 'Meeting link', hint: LINK_HINT },
         EMAILS,
         ...(data.admin ? [ALL_STAFF] : []),
+        ...familyFields(data as unknown as Offered),
         { name: 'note', label: 'Note', kind: 'textarea', optional: true },
       ] })
       return sections
@@ -108,12 +134,12 @@ export const pages: PluginPage[] = [
       const found = await orRefusal(async () => ({ meeting: await meetingView(actor, params.get('id') ?? ''), ...(await formState(actor)) }))
       if ('refusal' in found) return { ...found, refused }
       const { meeting, admin } = found
-      return { meeting, admin, refused, invites: meeting.invites ?? [], opens: meeting.opens ?? [], inviteOptions: (meeting.invites ?? []).map((i) => ({ value: i.id, label: i.who })) }
+      return { meeting, admin, refused, ...(meeting.invites ? await offered(actor, found) : {}), invites: meeting.invites ?? [], opens: meeting.opens ?? [], inviteOptions: (meeting.invites ?? []).map((i) => ({ value: i.id, label: i.who })) }
     },
     sections: (data) => {
       const refused = typeof data.refused === 'string' ? data.refused : null
       if (typeof data.refusal === 'string') return [note(data.refusal, 'warn'), ...(refused && refused !== data.refusal ? [note(refused, 'warn')] : [])]
-      return [...(refused ? [note(refused, 'warn')] : []), ...meetingSections(data.meeting as MeetingView, data.admin === true)]
+      return [...(refused ? [note(refused, 'warn')] : []), ...meetingSections(data.meeting as MeetingView, data.admin === true, data as unknown as Offered)]
     },
   },
   {
