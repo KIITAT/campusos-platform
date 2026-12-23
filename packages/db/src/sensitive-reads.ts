@@ -23,11 +23,13 @@ export type SensitiveReadKind =
   | 'hostel.student_record'
   | 'chat.conversation'
   | 'meetings.recording'
+  | 'regulator.facts'
 
 export type SensitiveRead = {
   institutionId: string
   readerId: string
-  subjectId: string
+  /** Null for a person with no login (a staff member with no account). */
+  subjectId: string | null
   moduleId: string
   kind: SensitiveReadKind
   entity: string
@@ -57,6 +59,7 @@ export const KIND_LABELS: Record<SensitiveReadKind, string> = {
   'hostel.student_record': 'A resident’s hostel record: late-coming, discipline, leave',
   'chat.conversation': 'A parent or student conversation, opened for safeguarding review',
   'meetings.recording': 'A recording of a meeting with students, parents or guests',
+  'regulator.facts': "A student's or staff member's statutory details: gender, religion, disability",
 }
 
 /** One row, in the read's own transaction; a failure to log fails the read. */

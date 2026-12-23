@@ -39,6 +39,15 @@ export const createProgramSchema = z
   })
   .meta({ id: 'AcademicCreateProgram' })
 
+/** A programme becomes the exit award of another after some terms of it, or stops being one (P3-01b). */
+export const setProgramExitSchema = z
+  .object({
+    programId: uuid,
+    exitOfProgramId: z.preprocess((v) => (v === '' || v === undefined ? null : v), uuid.nullable()),
+    exitAfterTerms: z.preprocess((v) => (v === '' || v === undefined || v === null ? null : Number(v)), z.number().int().min(1).max(23).nullable()),
+  })
+  .meta({ id: 'AcademicSetProgramExit' })
+
 export const createCourseSchema = z
   .object({
     departmentId: uuid,
@@ -286,6 +295,24 @@ export const endStudentProgramSchema = z
   })
   .meta({ id: 'AcademicEndStudentProgram' })
 
+export const exitOptionsQuerySchema = z
+  .object({ studentProgramId: uuid })
+  .meta({ id: 'AcademicExitOptionsQuery' })
+
+export const exitWithAwardSchema = z
+  .object({
+    studentProgramId: uuid,
+    exitProgramId: uuid,
+    /** The day the student leaves; today at the institution when omitted. */
+    endedOn: z.iso.date().optional(),
+    reason: z.string().trim().min(10).max(300),
+  })
+  .meta({ id: 'AcademicExitWithAward' })
+
+export const reenterProgrammeSchema = z
+  .object({ exitStudentProgramId: uuid, reason: z.string().trim().min(10).max(300) })
+  .meta({ id: 'AcademicReenterProgramme' })
+
 export const recordCompletionSchema = z
   .object({
     studentId: z.string().min(1),
@@ -403,3 +430,6 @@ export const degreeAuditSchema = z
   .meta({ id: 'AcademicDegreeAudit' })
 
 export type DegreeAudit = z.infer<typeof degreeAuditSchema>
+
+/** What one curriculum says of one student: the part of a degree audit that exit awards share (decision 2157). */
+export type CurriculumAudit = Pick<DegreeAudit, 'catalogYear' | 'totalCredits' | 'creditsEarned' | 'creditsRemaining' | 'complete' | 'requirements'>

@@ -11,7 +11,11 @@ import { test } from 'node:test'
  */
 
 const modules = join(import.meta.dirname, '..', 'packages', 'modules')
-const allowed = (path) => path.startsWith(`academic${sep}`) || path === join('parents', 'pages.ts') || path === join('parents', 'guardians.test.ts')
+// Government reports: the NAD files carry the APAAR ID, read through academic's `apaarIdsWithin` only
+// (decisions 2165, 2166, 2191). Exact files, never the folder; regulator/nad.test.ts keeps any source from naming the column, its field or `p.*`.
+const nad = [join('regulator', 'api', 'nad.ts'), join('regulator', 'pages.ts'), join('regulator', 'nad.test.ts')]
+const allowed = (path) =>
+  path.startsWith(`academic${sep}`) || path === join('parents', 'pages.ts') || path === join('parents', 'guardians.test.ts') || nad.includes(path)
 
 function* sources(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

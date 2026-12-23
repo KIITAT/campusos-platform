@@ -18,6 +18,18 @@ export const setOfferingLimitSchema = z
   })
   .meta({ id: 'EnrollmentSetOfferingLimit' })
 
+export const setCreditLimitSchema = z
+  .object({
+    /** Null (or empty, from a form) is every programme. */
+    programId: z.preprocess((v) => (v === '' || v === undefined ? null : v), uuid.nullable()),
+    termKind: z.enum(['regular', 'summer', 'winter']),
+    minCredits: z.coerce.number().int().min(0).max(60).default(0),
+    maxCredits: z.coerce.number().int().min(1).max(60),
+  })
+  .meta({ id: 'EnrollmentSetCreditLimit' })
+
+export const deleteCreditLimitSchema = z.object({ id: uuid }).meta({ id: 'EnrollmentDeleteCreditLimit' })
+
 export const registerSchema = z
   .object({
     /** Omitted means the caller; only staff may name somebody else. */
@@ -28,7 +40,8 @@ export const registerSchema = z
      * entering last Friday's paper slip enters last Friday.
      */
     effectiveOn: z.iso.date().optional(),
-    reason: z.string().max(500).trim().optional(),
+    /** Staff past a credit limit must say why, 10 to 300 characters (decision 2154). */
+    reason: z.string().trim().max(300).optional(),
   })
   .meta({ id: 'EnrollmentRegister' })
 
@@ -90,6 +103,9 @@ export const creditLoadSchema = z
     /** Registered only. A waitlisted course is not a credit anyone is carrying. */
     credits: z.number().int(),
     courses: z.number().int(),
+    /** The term's credit limits for this student (decision 2154); null when no row applies. */
+    minCredits: z.number().int().nullable(),
+    maxCredits: z.number().int().nullable(),
   })
   .meta({ id: 'EnrollmentCreditLoad' })
 
