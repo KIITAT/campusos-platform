@@ -52,7 +52,7 @@ async function reach(c: Client): Promise<string[]> {
     union all
     select format('sequence %s.%s', n.nspname, c.relname)
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
-     where ${OWN} and c.relkind = 'S' and has_sequence_privilege('campusos_ai', c.oid, 'USAGE, SELECT, UPDATE')
+     where ${OWN} and case when c.relkind = 'S' then has_sequence_privilege('campusos_ai', c.oid, 'USAGE, SELECT, UPDATE') else false end
     union all
     select format('schema %s: %s', n.nspname, p.name) from pg_namespace n cross join unnest(array['USAGE','CREATE']) as p(name)
      where ${OWN} and has_schema_privilege('campusos_ai', n.oid, p.name)
