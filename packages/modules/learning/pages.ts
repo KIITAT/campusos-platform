@@ -1,6 +1,6 @@
 import { param, requiredParam, TEACHING, type PluginActor, type PluginField, type PluginPage, type PluginSection } from '@campusos/module-framework'
 import { withTenant } from '@campusos/db'
-import { classList, classPosts, postView, studentPosts, tenantOf, zoneChoices, zoneFor, type Choice, type PostItem, type PostView, type StaffPost, type TickState } from './api'
+import { classList, classPosts, postView, studentPosts, tenantOf, zoneChoices, zoneFor, type Choice, type PostView, type StaffPost, type TickState } from './api'
 import { localInput } from './api/time'
 
 const PAGE = 200
@@ -51,7 +51,7 @@ const home: PluginPage = {
     const sections: PluginSection[] = [
       { kind: 'form', method: 'GET', path: '/', submit: 'Show', fields: [{ name: 'target', label: 'Class', kind: 'select', options: 'classes', value: target || undefined }] },
     ]
-    if (data.more) sections.push({ kind: 'note', text: 'Showing 300 classes. Open one from a teacher\u2019s account or narrow by term.' })
+    if (data.more) sections.push({ kind: 'note', text: 'Showing 300 classes. Open any other from its teacher\u2019s account.' })
     if (!target) return sections
     sections.push({
       kind: 'table',
@@ -141,7 +141,7 @@ const item: PluginPage = {
             columns: [
               { name: 'studentId', label: 'Student id', kind: 'hidden' },
               { name: 'wasState', label: 'Loaded state', kind: 'hidden' },
-              { name: 'studentName', label: 'Student', readonly: true },
+              // The choice comes before the name: on a phone the second column is what can be seen.
               {
                 name: 'state',
                 label: 'State',
@@ -150,6 +150,7 @@ const item: PluginPage = {
                 // The host draws the empty first choice itself.
                 options: Object.entries(WORDS).map(([value, label]) => ({ value, label })),
               },
+              { name: 'studentName', label: 'Student', readonly: true },
             ],
           },
         ],
@@ -188,24 +189,21 @@ const mine: PluginPage = {
   menu: 'My homework',
   roles: ['student'],
   async load(actor: PluginActor) {
-    const items = await studentPosts(actor, actor.id)
-    // Homework with the soonest due time first, then the diary, newest first.
-    const due = (p: PostItem) => p.dueAt ?? ''
-    const homework = items.filter((p) => p.kind === 'homework').sort((a, b) => due(a).localeCompare(due(b)))
-    const rows = [...homework, ...items.filter((p) => p.kind === 'diary')]
-    return { items: rows.map((p) => ({ ...p, state: p.kind === 'homework' ? word(p.state) : '', due: p.dueText || 'Diary' })) }
+    const { items, more } = await studentPosts(actor, actor.id)
+    return { more, items: items.map((p) => ({ ...p, state: p.kind === 'homework' ? word(p.state) : '', due: p.dueText || `Diary, ${p.forDate}` })) }
   },
-  sections() {
-    return [{
+  sections(data) {
+    const note: PluginSection[] = data.more ? [{ kind: 'note', text: 'Older entries are not shown. Homework that is still due comes first.' }] : []
+    return [...note, {
       kind: 'table',
       rows: 'items',
       empty: 'Nothing set in the last two weeks.',
       fixedOrder: true,
       columns: [
-        { key: 'subject', label: 'Subject' },
         { key: 'title', label: 'Title', href: '/m/learning/item?postId={postId}' },
         { key: 'due', label: 'Due' },
         { key: 'state', label: 'State' },
+        { key: 'subject', label: 'Subject' },
       ],
     }]
   },

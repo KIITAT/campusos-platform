@@ -11,7 +11,7 @@ export const MODULE = 'learning'
 
 export class LearnError extends Error {
   constructor(
-    readonly status: 400 | 403 | 404 | 409,
+    readonly status: 400 | 403 | 404 | 409 | 410,
     readonly code: string,
     message: string,
   ) {
@@ -21,6 +21,8 @@ export class LearnError extends Error {
 
 export const noClass = () => new LearnError(404, 'no_such_class', 'No such class.')
 export const noPost = () => new LearnError(404, 'no_such_post', 'No such homework or diary entry.')
+/** For a pupil or guardian who could have read it, and nothing else of the post. */
+export const withdrawn = () => new LearnError(410, 'post_withdrawn', 'The teacher withdrew this.')
 export const notYourClass = () => new LearnError(403, 'not_your_class', 'You do not teach this class.')
 
 export function tenantOf(actor: Actor): string {

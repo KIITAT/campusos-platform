@@ -13,7 +13,7 @@ const MESSAGES = {
 }
 
 /** The students of a section on a lesson day. */
-const pupils = (sectionId: string, forDate: string) => sql`
+export const pupils = (sectionId: string, forDate: string) => sql`
   select m.user_id from academic_section_members m
     join users u on u.id = m.user_id and u.role = 'student' and u.erased_at is null
    where m.section_id = ${sectionId} and ${sectionRosterOn(sql`m.section_id`, sql`${forDate}::date`)}`

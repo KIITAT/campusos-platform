@@ -2,7 +2,8 @@ import { sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import { assertCanAccessStudent } from '@campusos/module-framework'
 import { sectionRosterOn } from '@campusos/module-academic/api'
-import { loadPost, noPost, notYourClass, parseTarget, teachesTarget, tenantOf, type Actor, type PostRow, type Tx } from './core'
+import { loadPost, noPost, notYourClass, parseTarget, teachesTarget, tenantOf, withdrawn, type Actor, type PostRow, type Tx } from './core'
+import { pupils } from './alerts'
 import { wallClock } from './time'
 
 export type TickState = 'done' | 'not_done' | 'excused'
@@ -78,7 +79,11 @@ export async function classPosts(actor: Actor, target: string): Promise<StaffPos
              count(k.*) filter (where k.state = 'excused')::int as excused
         from learn_posts p
         join learn_spaces s on s.id = p.space_id
-        left join learn_ticks k on k.post_id = p.id
+        left join academic_offerings o on o.id = s.offering_id
+        -- only the pupils who are still in the class are counted
+        left join learn_ticks k on k.post_id = p.id and exists (
+          select 1 from academic_section_members m join users u on u.id = m.user_id and u.role = 'student' and u.erased_at is null
+           where m.user_id = k.student_id and m.section_id = coalesce(s.section_id, o.section_id) and ${sectionRosterOn(sql`m.section_id`, sql`p.for_date`)})
        where ${t.kind === 'class' ? sql`s.offering_id = ${t.offeringId}` : sql`s.section_id = ${t.sectionId}`}
        group by p.id
        order by p.for_date desc, p.created_at desc, p.id
@@ -99,11 +104,17 @@ export async function classPosts(actor: Actor, target: string): Promise<StaffPos
   })
 }
 
-/** The course of a class post; a section's post is its diary. */
-const subject = sql`coalesce((select c.code || ' ' || c.title from academic_offerings o join academic_courses c on c.id = o.course_id where o.id = s.offering_id), 'Class diary')`
+/** The course of a class post; a section's post belongs to the class as a whole. */
+const subject = sql`coalesce((select c.code || ' ' || c.title from academic_offerings o join academic_courses c on c.id = o.course_id where o.id = s.offering_id),
+  case p.kind when 'homework' then 'Class homework' else 'Class diary' end)`
 
-/** The posts of one student: due from 14 days ago on, or a lesson day in the last 14 days; newest first, at most 60. */
-export async function studentPosts(actor: Actor, studentId: string): Promise<PostItem[]> {
+const SHOWN = 60
+
+/**
+ * The posts of one student: due from 14 days ago on, or a lesson day in the last 14 days. Homework still due comes
+ * first, soonest first, then the rest, newest lesson first; `more` when rows are left out after the first 60.
+ */
+export async function studentPosts(actor: Actor, studentId: string): Promise<{ items: PostItem[]; more: boolean }> {
   return withTenant(tenantOf(actor), async (tx) => {
     await assertCanAccessStudent(tx, actor, studentId, 'academic_record')
     const found = await tx.execute<Row>(sql`
@@ -116,9 +127,9 @@ export async function studentPosts(actor: Actor, studentId: string): Promise<Pos
        where p.withdrawn_at is null
          and (p.due_at >= now() - interval '14 days' or p.for_date >= current_date - 14)
          and ${sectionRosterOn(sql`m.section_id`, sql`p.for_date`)}
-       order by p.for_date desc, p.created_at desc, p.id
-       limit 60`)
-    return found.rows.map((r) => ({
+       order by coalesce(p.due_at >= now(), false) desc, case when p.due_at >= now() then p.due_at end, p.for_date desc, p.created_at desc, p.id
+       limit ${SHOWN + 1}`)
+    const items = found.rows.slice(0, SHOWN).map((r) => ({
       postId: r.id!,
       kind: r.kind as PostItem['kind'],
       subject: r.subject!,
@@ -128,6 +139,7 @@ export async function studentPosts(actor: Actor, studentId: string): Promise<Pos
       timeZone: r.time_zone!,
       state: (r.state ?? null) as TickState | null,
     }))
+    return { items, more: found.rows.length > SHOWN }
   })
 }
 
@@ -144,20 +156,28 @@ export async function rosterOn(tx: Tx, post: PostRow): Promise<Pupil[]> {
 
 type Reader = { as: 'staff'; roster: Pupil[] } | { as: 'student'; pupil: Pupil } | { as: 'guardian'; children: Pupil[] }
 
-/** Who is reading: staff of the class, a student of it on the lesson day, or such a student's guardian; else 404. */
-async function reader(tx: Tx, actor: Actor, post: PostRow): Promise<Reader> {
+/**
+ * Who is reading: staff of the class, a student of it on the lesson day, or such a student's guardian; else 404. The
+ * last two are told when the post was withdrawn.
+ */
+async function reader(tx: Tx, actor: Actor, post: PostRow, studentId?: string): Promise<Reader> {
   if (await teachesTarget(tx, actor, post.target)) return { as: 'staff', roster: await rosterOn(tx, post) }
-  if (post.withdrawnAt) throw noPost()
   const roster = await rosterOn(tx, post)
   const self = roster.find((p) => p.studentId === actor.id)
-  if (self) return { as: 'student', pupil: self }
+  if (self) {
+    if (post.withdrawnAt) throw withdrawn()
+    return { as: 'student', pupil: self }
+  }
   // The parents module owns the function; without its migrations nobody is a guardian.
   const [known] = (await tx.execute<{ ok: boolean }>(sql`select to_regprocedure('public.campusos_guardians_of(text[])') is not null as ok`)).rows
   if (known?.ok && roster.length > 0) {
     const ids = sql.join(roster.map((p) => sql`${p.studentId}`), sql`, `)
     const mine = await tx.execute<{ student_id: string }>(sql`select student_id from public.campusos_guardians_of(array[${ids}]::text[]) where guardian_id = ${actor.id}`)
     const children = roster.filter((p) => mine.rows.some((r) => r.student_id === p.studentId))
-    if (children.length > 0) return { as: 'guardian', children }
+    if (children.length > 0 && (!studentId || children.some((c) => c.studentId === studentId))) {
+      if (post.withdrawnAt) throw withdrawn()
+      return { as: 'guardian', children }
+    }
   }
   throw noPost()
 }
@@ -166,7 +186,7 @@ async function reader(tx: Tx, actor: Actor, post: PostRow): Promise<Reader> {
 export async function postView(actor: Actor, postId: string, studentId?: string): Promise<PostView> {
   return withTenant(tenantOf(actor), async (tx) => {
     const post = await loadPost(tx, postId)
-    const as = await reader(tx, actor, post)
+    const as = await reader(tx, actor, post, studentId)
     const found = await tx.execute<{ subject: string }>(sql`select ${subject} as subject from learn_posts p join learn_spaces s on s.id = p.space_id where p.id = ${post.id}`)
     const view: PostView = {
       postId: post.id,
@@ -185,7 +205,6 @@ export async function postView(actor: Actor, postId: string, studentId?: string)
     if (as.as === 'student') return { ...view, mine: as.pupil.state, studentId: as.pupil.studentId }
     const child = studentId ? as.children.find((c) => c.studentId === studentId) : as.children.length === 1 ? as.children[0] : undefined
     if (child) return { ...view, mine: child.state, studentId: child.studentId }
-    if (studentId) throw noPost()
     return { ...view, chooseChild: true }
   })
 }
