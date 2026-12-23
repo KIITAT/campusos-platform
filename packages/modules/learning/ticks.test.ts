@@ -53,8 +53,8 @@ test('the same wanted state from two pages is no conflict', async () => {
 test('one bad student id saves nothing', async () => {
   const { saveTicks, withdrawPost } = await api()
   const { r, id, student, stored } = await posted()
-  const more = await rows(`insert into users (institution_id, role, email, name)
-    select $1, 'student', 'extra' || n || '@' || $2 || '.test', 'Extra ' || n from generate_series(1, 29) n returning id`, [r.id, r.slug])
+  const more = await rows(`insert into users (id, institution_id, role, email, name)
+    select gen_random_uuid()::text, $1, 'student', 'extra' || n || '@' || $2 || '.test', 'Extra ' || n from generate_series(1, 29) n returning id`, [r.id, r.slug])
   for (const m of more) await rows('insert into academic_section_members (institution_id, section_id, user_id) values ($1, $2, $3)', [r.id, r.section, m.id])
   const good = [student, ...more.map((m) => m.id as string)].map((studentId) => ({ studentId, state: 'done' }))
   assert.equal(good.length, 30)
