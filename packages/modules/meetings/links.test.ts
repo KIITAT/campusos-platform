@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseMeetingLink } from './api/links'
+import { holdsAddress, parseMeetingLink } from './api/links'
 
 const ok = (provider: string, url: string) => ({ provider, url })
 const refused = { problem: 'link_not_allowed' }
@@ -54,4 +54,15 @@ test('a link that grows past 2,000 characters is refused', () => {
 
 test('a Zoom address with a label the table cannot hold is refused', () => {
   for (const raw of ['https://a_b.zoom.us/j/123456789', 'https://.zoom.us/j/123456789', 'https://a,b.zoom.us/j/123456789', 'https://a..zoom.us/j/123456789']) check(raw, refused)
+})
+
+test('every address the link check accepts is also found inside a text', () => {
+  for (const raw of [
+    'https://zoom.us/j/123456789', 'https://US02WEB.ZOOM.US:443/j/123456789', 'https://@zoom.us/j/123456789', 'https://%7Aoom.us/j/123456789',
+    'https://zoom%2Eus/j/123456789', 'https://zoom%E3%80%82us/j/123456789', 'https://%EF%BD%9Aoom.us/j/123456789', 'https://zo%C2%ADom.us/j/123456789',
+    'https://zoom.us%2Fj/123456789', 'https://meet%E3%80%82google%E3%80%82com/abc-defg-hij', 'https://teams.microsoft%EF%BC%8Ecom/meet/123456789012',
+  ]) {
+    if ('problem' in parseMeetingLink(raw)) continue
+    assert.ok(holdsAddress(`Join ${raw} today, 100% sure`), raw)
+  }
 })
