@@ -401,7 +401,7 @@ test('a statement with a matched or posted line is not deleted (NEW-1762)', asyn
 /** Imports one CSV into a new bank account, so no column mapping is carried between header shapes. */
 async function imported(b: Awaited<ReturnType<typeof books>>, csv: string) {
   const ba = (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: String(Date.now()).slice(-9) + Math.floor(Math.random() * 1000), ifsc: 'SBIN0001234' })) as { id: string }
-  const imp = (await importStatement(b.staff, { bankAccountId: ba.id, file: upload(csv) })) as { id: string; skipped: { row: number; error: string }[] }
+  const imp = (await importStatement(b.staff, { bankAccountId: ba.id, file: upload(csv) })) as { id: string; skipped: { row: number; error: string }[]; notes?: string[] }
   const lines = await statementLines(b.staff, { bankAccountId: ba.id })
   const st = await withTenant(b.id, async (tx) => (await tx.select().from(bankStatements).where(eq(bankStatements.id, imp.id)))[0]!)
   return { ba, ...imp, closing: st.closingPaise, lines: Object.fromEntries(lines.map((l) => [l.description, l.depositPaise - l.withdrawalPaise])) }
@@ -850,9 +850,39 @@ test('a column that names both sides is refused as Withdrawal or Deposit, and em
       await setMapping(b.staff, { bankAccountId: ba.id, date: 'Date', description: 'Description', [key]: h })
       await assert.rejects(importStatement(b.staff, { bankAccountId: ba.id, file: upload(csvOf('Date,Description,' + h, rows)) }), /column "Debit\/Credit Amount" names both.*set it as Amount.*Save column mapping/, key)
       assert.equal((await statementLines(b.staff, { bankAccountId: ba.id })).length, 0)
-      // No money column is left, so nothing is offered again.
+      // The wrong column goes; the rest of the form stays.
       const [account] = await withTenant(b.id, (tx) => tx.select().from(bankAccounts).where(eq(bankAccounts.id, ba.id)))
-      assert.equal(account!.csvMapping, null)
+      assert.deepEqual(account!.csvMapping, { date: 'Date', description: 'Description', dateOrder: 'dmy' })
     }
   }
+})
+
+test('emptying a wrong column keeps the date order, also for the next guess (NEW-1908)', async () => {
+  const b = await books()
+  const ba = (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: '5550001115', ifsc: 'SBIN0001234' })) as { id: string }
+  await setMapping(b.staff, { bankAccountId: ba.id, date: 'Date', description: 'Description', withdrawal: 'Debit/Credit Amount', dateOrder: 'mdy' })
+  await assert.rejects(importStatement(b.staff, { bankAccountId: ba.id, file: upload('Date,Description,Debit/Credit Amount\n03/04/2026,a,500.00') }), /names both/)
+  const [account] = await withTenant(b.id, (tx) => tx.select().from(bankAccounts).where(eq(bankAccounts.id, ba.id)))
+  assert.deepEqual(account!.csvMapping, { date: 'Date', description: 'Description', dateOrder: 'mdy' })
+  await importStatement(b.staff, { bankAccountId: ba.id, file: upload('Date,Description,Amount\n03/04/2026,a,-500.00') })
+  assert.equal((await statementLines(b.staff, { bankAccountId: ba.id }))[0]!.txnDate, '2026-03-04')
+})
+
+test('one amount column with no balance and no side mark is imported with a note to check (NEW-1905)', async () => {
+  const b = await books()
+  const card = /purchases and refunds are on the right side/
+  for (const [csv, want] of [
+    ['Date,Description,Amount\n01/10/2026,a,500.00\n02/10/2026,b,-50.00', true],
+    ['Date,Description,Amount,Dr/Cr\n01/10/2026,a,500.00,DR', false],
+    ['Date,Description,Amount,Balance\n01/10/2026,a,-500.00,900.00', false],
+  ] as const) {
+    const notes = (await imported(b, csv)).notes ?? []
+    assert.equal(notes.some((n: string) => card.test(n)), want, csv)
+  }
+})
+
+test('the balance refusal also says what to do when the file is right (NEW-1907)', async () => {
+  const b = await books()
+  const csv = 'Date,Description,Withdrawal,Deposit,Balance\n01/10/2026,a,500.00,,9500.00\n02/10/2026,b,600.00,,10100.00'
+  await layout(b, csv, 'none', undefined, /If the file is right.*Balance empty.*import again.*closing balance/, 'right file')
 })
