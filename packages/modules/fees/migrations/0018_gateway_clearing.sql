@@ -2,12 +2,15 @@
 -- clearing account, which its journal entry debits instead of the bank. The gateway's payment id is its reference
 -- and is receipted once, and the account never changes. Nor does what the receipt says (NEW-1870), and the gateway's refund
 -- id is recorded once per clearing account, however it is typed (NEW-1871): each refund carries its receipt's account,
--- filled by the database, so that a unique index can hold it.
+-- filled by the database, so that a unique index can hold it. A gateway refund's id is printable ASCII without spaces
+-- (NEW-1877), and the refund is never changed or deleted, apart from the person who made it (NEW-1876).
 --
 -- Both columns are nullable and no existing payment or refund has one. 0017 belongs to P2-34 (offline slips); the two are independent.
 -- Rollback, while no payment has a clearing account (SELECT count(*) FROM fee_payments WHERE clearing_account_id IS NOT NULL
 -- is 0; otherwise restore the backup): run the fee_payments_guard_amend function from 0013 and the
 -- fee_refunds_within_payment function from 0002 again, then
+--   DROP TRIGGER IF EXISTS fee_refunds_guard_gateway ON public.fee_refunds;
+--   DROP FUNCTION IF EXISTS fee_refunds_guard_gateway();
 --   ALTER TABLE public.fee_refunds DROP COLUMN IF EXISTS clearing_account_id;  -- takes fee_refunds_clearing_reference with it
 --   DROP INDEX IF EXISTS public.fee_payments_clearing_reference;
 --   ALTER TABLE public.fee_payments DROP COLUMN IF EXISTS clearing_account_id;  -- takes fee_payments_clearing with it
@@ -36,6 +39,9 @@ CREATE UNIQUE INDEX fee_payments_clearing_reference ON public.fee_payments (inst
 --> statement-breakpoint
 
 ALTER TABLE public.fee_refunds ADD COLUMN clearing_account_id uuid;
+--> statement-breakpoint
+ALTER TABLE public.fee_refunds ADD CONSTRAINT fee_refunds_clearing
+  CHECK (clearing_account_id IS NULL OR coalesce(reference, '') ~ '^[!-~]+$');
 --> statement-breakpoint
 CREATE UNIQUE INDEX fee_refunds_clearing_reference ON public.fee_refunds (institution_id, clearing_account_id, upper(btrim(reference)))
   WHERE clearing_account_id IS NOT NULL;
@@ -69,6 +75,31 @@ END;
 $$ LANGUAGE plpgsql;
 --> statement-breakpoint
 
+-- A gateway refund is money the gateway has paid out. Its row changes only where its person is cleared, and goes only
+-- with its institution (a cascade, so deeper than one trigger). An ordinary refund is as free as before, except that it
+-- cannot be moved onto a gateway receipt and so become one.
+CREATE FUNCTION fee_refunds_guard_gateway() RETURNS trigger AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.clearing_account_id IS NULL OR pg_trigger_depth() > 1 THEN RETURN OLD; END IF;
+  ELSIF OLD.clearing_account_id IS NULL THEN
+    IF NEW.payment_id = OLD.payment_id
+       OR NOT EXISTS (SELECT 1 FROM fee_payments p WHERE p.id = NEW.payment_id AND p.clearing_account_id IS NOT NULL)
+    THEN
+      RETURN NEW;
+    END IF;
+  ELSIF to_jsonb(NEW) - 'refunded_by' = to_jsonb(OLD) - 'refunded_by' THEN
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'a gateway refund is never changed or deleted'
+    USING ERRCODE = 'check_violation', CONSTRAINT = 'fee_refund_gateway_fixed';
+END;
+$$ LANGUAGE plpgsql;
+--> statement-breakpoint
+CREATE TRIGGER fee_refunds_guard_gateway BEFORE UPDATE OR DELETE ON public.fee_refunds
+  FOR EACH ROW EXECUTE FUNCTION fee_refunds_guard_gateway();
+--> statement-breakpoint
+
 -- Same body as 0013 apart from the clearing account and what a gateway receipt says, which no reason can change.
 CREATE OR REPLACE FUNCTION fee_payments_guard_amend() RETURNS trigger AS $$
 DECLARE
@@ -87,7 +118,8 @@ BEGIN
 
   -- The gateway has the money under these facts: no reason changes them (NEW-1870).
   IF OLD.clearing_account_id IS NOT NULL AND (
-       NEW.status IS DISTINCT FROM OLD.status
+       NEW.id IS DISTINCT FROM OLD.id
+       OR NEW.status IS DISTINCT FROM OLD.status
        OR NEW.reference IS DISTINCT FROM OLD.reference
        OR NEW.amount_paise IS DISTINCT FROM OLD.amount_paise
        OR NEW.method IS DISTINCT FROM OLD.method

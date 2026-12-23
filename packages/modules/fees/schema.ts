@@ -405,6 +405,7 @@ export const feeRefunds = pgTable(
       .on(t.institutionId, t.clearingAccountId, sql`upper(btrim(reference))`)
       .where(sql`clearing_account_id IS NOT NULL`),
     check('fee_refunds_amount', sql`amount_paise > 0`),
+    check('fee_refunds_clearing', sql`clearing_account_id IS NULL OR coalesce(reference, '') ~ '^[!-~]+$'`),
     check('fee_refunds_reason', sql`length(trim(reason)) >= 5`),
     tenantPolicy('fee_refunds'),
   ],

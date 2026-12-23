@@ -1056,6 +1056,10 @@ async function refundWithin(tx: Tx, tenant: string, actor: Actor, data: RefundIn
       throw new FeeError(400, 'refund_method', `receipt ${payment.receiptNo} was paid by ${payment.method} through the gateway and is refunded the same way`)
     }
     if (!data.reference) throw new FeeError(400, 'refund_reference_required', "give the gateway's refund id as the reference")
+    // Printable ASCII without spaces (NEW-1877): an invisible or foreign character would make the same id count as new.
+    if (!/^[!-~]+$/.test(data.reference)) {
+      throw new FeeError(400, 'refund_reference_characters', "give the gateway's refund id as the gateway shows it: no spaces or other characters")
+    }
     const [seenRefund] = await tx
       .select({ receiptNo: feePayments.receiptNo })
       .from(feeRefunds)
