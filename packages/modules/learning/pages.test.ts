@@ -6,7 +6,6 @@ import { classroom, cleanup, ownerClient } from './fixtures.test'
 
 after(cleanup)
 
-type Room = Awaited<ReturnType<typeof classroom>>
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
 
 async function open(actor: PluginActor, path: string, query = '') {
