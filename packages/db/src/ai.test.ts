@@ -112,9 +112,9 @@ test('the starter is the creator of the request', async () => {
   const [p] = await x.proposals(f)
   assert.equal(p!.status, 'waiting')
   assert.deepEqual(await request(f.id, p!.requestId!), { creator_id: f.admin.id, doc_id: p!.id, status: 'pending', amount: 500 })
-  const inbox = (who: WfActor) => withTenant(f.id, async (tx) => (await wf.inbox(tx, f.id, who)).map((row) => row.docId))
+  const inbox = (who: WfActor) => withTenant(f.id, async (tx) => (await wf.inbox(tx, f.id, who)).map((row) => row.requestId))
   assert.deepEqual(await inbox(f.admin), [])
-  assert.deepEqual(await inbox(f.admin2), [p!.id])
+  assert.deepEqual(await inbox(f.admin2), [p!.requestId])
 })
 
 test('a proposal that disagrees with the records is not sent for approval', async () => {

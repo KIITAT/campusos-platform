@@ -5,7 +5,7 @@ import { Pool } from 'pg'
 import { audit } from './audit'
 import { withTenant, withTenantBatch } from './client'
 import { dbTlsOptions } from './db-tls'
-import type { Tx, WfActor } from './workflow'
+import { openRequest, withdrawRequest, type Tx, type WfActor } from './workflow'
 
 /**
  * Proposals by the assistant's own database login (P2-31, decisions D2520 to D2549).
@@ -80,4 +80,87 @@ export async function setAgent(institutionId: string, actor: WfActor, input: { a
     await audit(tx, { institutionId, actorId: actor.id, actorEmail: actor.email ?? null, moduleId: 'core', action: input.enabled ? 'ai.switched_on' : 'ai.switched_off',
       entity: 'ai_agent', entityId: input.agent, reason: input.enabled ? 'switched on' : 'switched off' })
   })
+}
+
+export interface RunInput { agent: string; trigger: 'person' | 'schedule'; codeVersion: string; model?: { name: string; digest: string } }
+/** Written and committed by the application before the assistant's login does anything. */
+export async function startRun(tx: Tx, institutionId: string, startedBy: { id: string; email?: string | null }, input: RunInput): Promise<string> {
+  if (!(await agentState(tx, input.agent)).enabled) throw new AiError(409, 'ai_off', 'switch this agent on first')
+  await tx.execute(sql`
+    update ai_runs set status = 'failed', outcome = 'stopped', finished_at = now()
+     where agent = ${input.agent} and status = 'running' and created_at < now() - interval '1 hour'`)
+  const [run] = await rows<{ id: string }>(tx, sql`
+    insert into ai_runs (institution_id, agent, trigger_kind, started_by, code_version, model, model_digest)
+    values (${institutionId}::uuid, ${input.agent}, ${input.trigger}, ${startedBy.id}, ${input.codeVersion}, ${input.model?.name ?? null}, ${input.model?.digest ?? null})
+    on conflict do nothing returning id::text as id`)
+  if (!run) throw new AiError(409, 'ai_running', 'a run of this agent is still going')
+  await audit(tx, { institutionId, actorId: startedBy.id, actorEmail: startedBy.email ?? null, moduleId: 'core', action: 'ai.run_started',
+    entity: 'ai_run', entityId: run.id, reason: input.trigger === 'person' ? 'started by a person' : 'nightly run', detail: { agent: input.agent, codeVersion: input.codeVersion, model: input.model ?? null } })
+  return run.id
+}
+export async function endRun(tx: Tx, runId: string, status: 'finished' | 'failed', outcome: string, proposals = 0): Promise<void> {
+  await tx.execute(sql`update ai_runs set status = ${status}, outcome = ${outcome}, proposals = ${proposals}, finished_at = now() where id = ${runId}::uuid and status = 'running'`)
+}
+
+export interface Proposal { id: string; kind: string; subject: string; inputs: unknown[]; inputsDigest: string; command: Record<string, unknown>; reason: string; status: string; requestId: string | null }
+/** As the assistant's login. The same proposal twice is one row (D2538). */
+export async function propose(ai: AiTx, p: { institutionId: string; runId: string; agent: string; subject: string; inputs: unknown[]; command: Record<string, unknown>; reason: string; codeVersion: string }): Promise<void> {
+  await ai.execute(sql`
+    insert into ai_proposals (institution_id, run_id, kind, subject, inputs, inputs_digest, command, reason, code_version)
+    values (${p.institutionId}::uuid, ${p.runId}::uuid, ${'ai_' + p.agent}, ${p.subject}, ${JSON.stringify(p.inputs)}::jsonb,
+            ${digestOf({ inputs: p.inputs, command: p.command })}, ${JSON.stringify(p.command)}::jsonb, ${p.reason}, ${p.codeVersion})
+    on conflict do nothing`)
+}
+
+/** What a module says about its proposals. `rebuild` locks the rows it reads and returns them in the shape of `inputs`. */
+export interface ProposalKind {
+  kind: string
+  valid: (p: Proposal) => boolean
+  title: (p: Proposal) => string
+  link: (id: string) => string
+  amountPaise: (p: Proposal) => number
+  rebuild: (tx: Tx, command: Record<string, unknown>) => Promise<unknown[]>
+  /** The records a command acts on; an older open proposal that shares one is withdrawn. */
+  touches: (command: Record<string, unknown>) => string[]
+  /** The module's ordinary command, as the approver. It opens its own `withTenant`, which joins the batch. */
+  carryOut: (actor: WfActor, command: Record<string, unknown>) => Promise<void>
+}
+
+const COLUMNS = sql`p.id::text as id, p.kind, p.subject, p.inputs, p.inputs_digest as "inputsDigest", p.command, p.reason, p.status, p.request_id::text as "requestId"`
+const close = (tx: Tx, id: string, status: string) => tx.execute(sql`update ai_proposals set status = ${status}, closed_at = now() where id = ${id}::uuid`)
+const fresh = async (tx: Tx, kind: ProposalKind, p: Proposal) =>
+  digestOf({ inputs: await kind.rebuild(tx, p.command), command: p.command }) === p.inputsDigest
+
+/** As the application, after the assistant's transaction committed. Checks what was proposed and asks for approval. */
+export async function intake(tx: Tx, institutionId: string, kind: ProposalKind): Promise<number> {
+  // The same order as decideProposal: proposals first, then the records they rest on.
+  await tx.execute(sql`select id from ai_proposals where kind = ${kind.kind} and status in ('new', 'waiting') order by id for update`)
+  const waiting = await rows<Proposal & { startedBy: string }>(tx, sql`
+    select ${COLUMNS}, r.started_by as "startedBy" from ai_proposals p join ai_runs r on r.id = p.run_id
+     where p.kind = ${kind.kind} and p.status = 'new' order by p.created_at, p.id for update of p`)
+  let opened = 0
+  for (const p of waiting) {
+    if (opened >= 100) break // the rest stay 'new'; the next intake takes them
+    const note = (action: string, reason: string) => audit(tx, { institutionId, actorId: null, actorEmail: 'ai intake', moduleId: 'core', action: `${p.kind}.${action}`, entity: p.kind, entityId: p.id, reason })
+    if (!kind.valid(p) || digestOf({ inputs: p.inputs, command: p.command }) !== p.inputsDigest || !(await fresh(tx, kind, p))) {
+      await close(tx, p.id, 'invalid')
+      await note('invalid', 'the proposal does not agree with the records')
+      continue
+    }
+    // Batches of one run share no line, so a proposal opened in this intake is not withdrawn by the next one.
+    const mine = new Set(kind.touches(p.command))
+    const older = (await rows<{ id: string; subject: string; command: Record<string, unknown> }>(tx, sql`
+      select id::text as id, subject, command from ai_proposals where kind = ${p.kind} and status = 'waiting' order by id for update`))
+      .filter((o) => o.subject === p.subject || kind.touches(o.command).some((x) => mine.has(x)))
+    for (const o of older) {
+      await withdrawRequest(tx, p.kind, o.id)
+      await close(tx, o.id, 'withdrawn')
+      await audit(tx, { institutionId, actorId: null, actorEmail: 'ai intake', moduleId: 'core', action: `${p.kind}.withdrawn`, entity: p.kind, entityId: o.id, reason: 'replaced by a newer proposal', detail: { by: p.id } })
+    }
+    const request = await openRequest(tx, institutionId, { docType: p.kind, docId: p.id, fingerprint: p.inputsDigest, amountPaise: kind.amountPaise(p), creatorId: p.startedBy, title: kind.title(p), link: kind.link(p.id) })
+    if (!request) throw new Error(`${p.kind} must be a mandatory document type`)
+    await tx.execute(sql`update ai_proposals set status = 'waiting', request_id = ${request.id}::uuid where id = ${p.id}::uuid`)
+    opened++
+  }
+  return opened
 }
