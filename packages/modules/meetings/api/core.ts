@@ -19,6 +19,7 @@ export class MeetingError extends Error {
 /** The fixed refusals; the meeting page shows the same words for a `refused` code in its address. */
 export const MESSAGES = {
   link_not_allowed: [400, 'Paste the invitation link from Zoom (zoom.us/j/...), Google Meet (meet.google.com/...) or Microsoft Teams (teams.microsoft.com/...).'],
+  link_in_text: [400, 'Put the link in the link field, not here.'],
   link_personal: [400, 'This link belongs to one person. Copy the invitation link that you would send to a guest.'],
   bad_time: [400, 'Choose an end after the start, at most 12 hours long, within the next 365 days.'],
   bad_time_zone: [400, 'Choose a time zone from the list.'],
@@ -89,6 +90,12 @@ export async function childrenIds(tx: Tx, userId: string): Promise<string[]> {
      where g.guardian_id = ${userId}`)).rows as { student_id: string }[]
   return rows.map((r) => r.student_id)
 }
+
+/**
+ * SQL over a `users` row: still a member of staff. Once the organiser is not, the meeting is over for everybody
+ * else: nobody joins, nobody is reminded and the invited see it as cancelled. Nobody gains a right by it.
+ */
+export const staffAccount = (u: SQL) => sql`(${u}.erased_at is null and ${u}.role::text = any(${ids(STAFF)}::text[]))`
 
 const todayIn = (zone: string) => sql`(now() at time zone ${zone})::date`
 

@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import { parseMeetingLink, type Provider } from './links'
 import {
-  OPEN_AFTER_MIN, OPEN_BEFORE_MIN, childrenIds, currentRole, findZone, isUuid, logMeeting, reasonSql, refusal, tenant, MeetingError, type Actor,
+  OPEN_AFTER_MIN, OPEN_BEFORE_MIN, childrenIds, currentRole, findZone, isUuid, logMeeting, reasonSql, refusal, staffAccount, tenant, MeetingError, type Actor,
 } from './core'
 
 /**
@@ -22,12 +22,13 @@ export async function joinMeeting(actor: Actor, input: unknown): Promise<{ provi
     if (!zone) throw refusal('not_found')
     const children = role === 'parent' ? await childrenIds(tx, actor.id) : []
     const row = (await tx.execute(sql`select m.status, m.url,
+          not exists (select 1 from users h where h.id = m.host_id and ${staffAccount(sql`h`)}) as "hostLeft",
           now() >= m.starts_at - make_interval(mins => ${OPEN_BEFORE_MIN}) as begun,
           now() <= m.ends_at + make_interval(mins => ${OPEN_AFTER_MIN}) as "notOver",
           ${reasonSql(actor.id, role, children, zone)} as reason
-        from meetings m where m.id = ${meetingId}`)).rows[0] as { status: string; url: string | null; begun: boolean; notOver: boolean; reason: 'host' | 'invited' | 'admin' | null } | undefined
+        from meetings m where m.id = ${meetingId}`)).rows[0] as { status: string; url: string | null; hostLeft: boolean; begun: boolean; notOver: boolean; reason: 'host' | 'invited' | 'admin' | null } | undefined
     if (!row?.reason) throw refusal('not_found')
-    if (row.status === 'cancelled') throw refusal('meeting_cancelled')
+    if (row.status === 'cancelled' || row.hostLeft) throw refusal('meeting_cancelled')
     // The host may use the link from the start, to test it.
     if (!(row.reason === 'host' || row.begun) || !row.notOver || !row.url) throw refusal('meeting_not_open')
     const link = parseMeetingLink(row.url)

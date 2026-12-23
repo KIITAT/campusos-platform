@@ -2,10 +2,10 @@ import { sql, type SQL } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import type { Role } from '@campusos/module-framework'
 import { notify } from '@campusos/module-notices/api'
-import { parseMeetingLink, type Provider } from './links'
+import { holdsAddress, parseMeetingLink, type Provider } from './links'
 import {
   ADMIN, OPEN_AFTER_MIN, OPEN_BEFORE_MIN, PROVIDER_LABEL, STAFF, childrenIds, currentRole, displayName, findZone, ids, isAdmin, isUuid,
-  logMeeting, reasonSql, recipients, refusal, tenant, unknownPeople, withoutLink, zoneOf, type Actor, type Tx,
+  logMeeting, reasonSql, recipients, refusal, staffAccount, tenant, unknownPeople, withoutLink, zoneOf, type Actor, type Tx,
 } from './core'
 import { createSchema, inviteSchema, meetingIdSchema, settingsSchema, uninviteSchema, updateSchema } from './schemas'
 
@@ -64,6 +64,7 @@ export async function setSettings(actor: Actor, input: unknown): Promise<{ notic
 
 /** `2027-02-31T09:00` has the right shape and is no date. */
 const isDate = (wall: string) => {
+  if (wall < '1900') return false // The database has no year 0.
   const d = new Date(`${wall}:00Z`)
   return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(wall)
 }
@@ -95,6 +96,11 @@ export async function whenOf(tx: Tx, meetingId: string, zone: string): Promise<s
 }
 
 export const meetingLink = (id: string) => `/m/meetings/meeting?id=${id}`
+
+/** A link is a key: in a title or a note it would be read without pressing Join, and outlive a cancellation. */
+function assertNoAddress(...texts: (string | undefined)[]) {
+  if (texts.some((t) => t !== undefined && holdsAddress(t))) throw refusal('link_in_text')
+}
 
 // ---- invitations ------------------------------------------------------------
 
@@ -132,6 +138,7 @@ async function addInvites(tx: Tx, actor: Actor, role: Role, meetingId: string, h
 export async function createMeeting(actor: Actor, input: unknown): Promise<{ id: string; notice: string; next: string }> {
   const inst = tenant(actor, STAFF)
   const data = createSchema.parse(input)
+  assertNoAddress(data.title, data.note)
   return withTenant(inst, async (tx) => {
     const role = await currentRole(tx, actor)
     if (!STAFF.includes(role)) throw refusal('forbidden')
@@ -157,7 +164,7 @@ export async function createMeeting(actor: Actor, input: unknown): Promise<{ id:
 
 // ---- change, cancel, invite ---------------------------------------------------
 
-type Locked = { title: string; note: string | null; url: string | null; status: string; over: boolean; start: string; end: string; startWall: string; endWall: string }
+type Locked = { title: string; note: string | null; url: string | null; status: string; hostLeft: boolean; over: boolean; start: string; end: string; startWall: string; endWall: string }
 
 /**
  * The meeting, locked until the change is committed, for someone who may change it: the host, or an administrator
@@ -172,6 +179,7 @@ async function locked(tx: Tx, actor: Actor, meetingId: string) {
   const children = role === 'parent' ? await childrenIds(tx, actor.id) : []
   const wall = (column: SQL) => sql`to_char(${column} at time zone ${zone}, 'YYYY-MM-DD"T"HH24:MI')`
   const row = (await tx.execute(sql`select m.title, m.note, m.url, m.status, m.safeguarded, m.host_id, m.ends_at <= now() as over,
+      not exists (select 1 from users h where h.id = m.host_id and ${staffAccount(sql`h`)}) as "hostLeft",
       m.starts_at::text as start, m.ends_at::text as "end", ${wall(sql`m.starts_at`)} as "startWall", ${wall(sql`m.ends_at`)} as "endWall",
       ${reasonSql(actor.id, role, children, zone)} as reason
     from meetings m where m.id = ${meetingId}`)).rows[0] as (Locked & { safeguarded: boolean; host_id: string; reason: Reason | null }) | undefined
@@ -181,8 +189,9 @@ async function locked(tx: Tx, actor: Actor, meetingId: string) {
 }
 
 /** A cancelled or ended meeting is not changed. */
-function assertOpen(meeting: Locked) {
-  if (meeting.status === 'cancelled') throw refusal('meeting_cancelled')
+function assertOpen(meeting: Locked, cancelling = false) {
+  // Cancelling is still allowed when the organiser left: it removes the link for good.
+  if (meeting.status === 'cancelled' || (meeting.hostLeft && !cancelling)) throw refusal('meeting_cancelled')
   if (meeting.over) throw refusal('meeting_not_open')
 }
 
@@ -193,6 +202,7 @@ async function tell(tx: Tx, inst: string, meetingId: string, userIds: string[], 
 export async function updateMeeting(actor: Actor, input: unknown): Promise<{ notice: string }> {
   tenant(actor, STAFF)
   const data = updateSchema.parse(input)
+  assertNoAddress(data.title, data.note)
   return withTenant(actor.institutionId!, async (tx) => {
     const { inst, zone, meeting } = await locked(tx, actor, data.meetingId)
     assertOpen(meeting)
@@ -234,7 +244,7 @@ export async function cancelMeeting(actor: Actor, input: unknown): Promise<{ not
     const { inst, zone, meeting } = await locked(tx, actor, meetingId)
     const answer = { notice: 'Cancelled. The link was removed.' }
     if (meeting.status === 'cancelled') return answer
-    assertOpen(meeting)
+    assertOpen(meeting, true)
     const told = await recipients(tx, meetingId, zone)
     await tx.execute(sql`update meetings set status = 'cancelled', url = null, updated_at = now() where id = ${meetingId}`)
     await logMeeting(tx, actor, 'meeting.cancelled', meetingId)
@@ -292,7 +302,9 @@ type Found = MeetingRow & { note: string | null; reason: Reason; hasLink: boolea
 async function visible(tx: Tx, actor: Actor, role: Role, zone: string, where: SQL): Promise<Found[]> {
   const children = role === 'parent' ? await childrenIds(tx, actor.id) : []
   const rows = (await tx.execute(sql`select * from (
-      select m.id, m.title, m.note, m.status, m.safeguarded, m.provider, m.url is not null as "hasLink",
+      select m.id, m.title, m.note, m.safeguarded,
+        -- A meeting whose window is over keeps what it was.
+        case when now() <= m.ends_at + make_interval(mins => ${OPEN_AFTER_MIN}) and not ${staffAccount(sql`h`)} then 'cancelled' else m.status end as status, m.provider, m.url is not null as "hasLink",
         ${wallSql(sql`m.starts_at`, zone)} as "when", ${wallSql(sql`m.ends_at`, zone)} as until, ${zone}::text as zone,
         coalesce(nullif(btrim(h.name), ''), 'Someone') as host, m.starts_at,
         now() >= m.starts_at - make_interval(mins => ${OPEN_BEFORE_MIN}) as begun,

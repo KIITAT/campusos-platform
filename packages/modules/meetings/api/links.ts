@@ -5,8 +5,23 @@
 export type Provider = 'zoom' | 'google_meet' | 'teams'
 type Rule = { provider: Provider; host: (h: string) => boolean; path: RegExp; keep: readonly string[] }
 
+/** The labels the table's CHECK accepts, so that the database is never the one to refuse a host. */
+const zoomHost = (h: string) => /^([a-z0-9-]+\.)*zoom\.us$/.test(h)
+
+/**
+ * A provider's address inside free text: with or without a scheme, in any case, and in the disguises the link check
+ * itself reads through (port, percent-encoding, backslash, full-width or soft-hyphenated letters). A provider's
+ * name alone is not an address.
+ */
+const ADDRESS = /(?<![a-z0-9-])(zoom\.us|meet\.google\.com|teams\.microsoft\.com)(:\d*)?[/\\]/
+export function holdsAddress(text: string): boolean {
+  const plain = text.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+    .replace(/%([0-7][0-9a-f])/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+  return ADDRESS.test(plain.replaceAll('\u3002', '.').toLowerCase())
+}
+
 const RULES: readonly Rule[] = [
-  { provider: 'zoom', host: (h) => h === 'zoom.us' || h.endsWith('.zoom.us'), path: /^\/j\/[0-9]{9,11}$/, keep: ['pwd'] },
+  { provider: 'zoom', host: zoomHost, path: /^\/j\/[0-9]{9,11}$/, keep: ['pwd'] },
   { provider: 'google_meet', host: (h) => h === 'meet.google.com', path: /^\/[a-z]{3,10}-[a-z]{3,10}-[a-z]{3,10}$/, keep: [] },
   { provider: 'teams', host: (h) => h === 'teams.microsoft.com', path: /^\/l\/meetup-join\/[A-Za-z0-9%._@:-]{10,400}\/[0-9]{1,20}$/, keep: ['context'] },
   { provider: 'teams', host: (h) => h === 'teams.microsoft.com', path: /^\/meet\/[0-9]{9,20}$/, keep: ['p'] },
@@ -21,8 +36,7 @@ export function parseMeetingLink(raw: string): { provider: Provider; url: string
   const u = URL.parse(text)
   if (!u || u.protocol !== 'https:' || u.port || u.username || u.password) return { problem: 'link_not_allowed' }
   const path = u.pathname.replace(/\/$/, '')
-  const zoom = u.hostname === 'zoom.us' || u.hostname.endsWith('.zoom.us')
-  if (zoom && (path.startsWith('/s/') || PERSONAL.some((k) => u.searchParams.has(k)))) return { problem: 'link_personal' }
+  if (zoomHost(u.hostname) && (path.startsWith('/s/') || PERSONAL.some((k) => u.searchParams.has(k)))) return { problem: 'link_personal' }
   const rule = RULES.find((r) => r.host(u.hostname) && r.path.test(path))
   if (!rule) return { problem: 'link_not_allowed' }
   const clean = new URL(`https://${u.hostname}${path}`)
