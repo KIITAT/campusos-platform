@@ -7,6 +7,7 @@ import {
   listStaff,
   type Actor,
 } from './api'
+import { indiaDay } from './api/clock'
 
 const OFFICE = ['institution_admin', 'super_admin', 'accounts_staff'] as const
 const ADMIN = ['institution_admin', 'super_admin'] as const
@@ -62,7 +63,7 @@ export const leavePages: PluginPage[] = [
             value: p.id,
             label: `${p.employeeCode} - ${p.days}d ${p.typeCode} in ${p.period.slice(0, 7)}`,
           })),
-        thisYear: String(new Date().getFullYear()),
+        thisYear: indiaDay().slice(0, 4),
       }
     },
     sections: (data) => [

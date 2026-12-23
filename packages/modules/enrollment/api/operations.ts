@@ -17,6 +17,7 @@ import {
   setOfferingLimitSchema,
   type CreditLoad,
 } from './schemas'
+import { indiaDay } from './clock'
 
 /**
  * Registration as it actually goes: a window that is open or is not, a chain
@@ -92,7 +93,7 @@ function requireReader(actor: Actor, studentId: string): string {
   return tenant
 }
 
-const today = () => new Date().toISOString().slice(0, 10)
+const today = () => indiaDay()
 
 function rethrowConflict(e: unknown, code: string, message: string): never {
   const pg = (e as { cause?: { code?: string } }).cause?.code

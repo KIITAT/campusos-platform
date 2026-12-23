@@ -20,7 +20,7 @@ import {
 } from '../schema'
 import { FinanceError, named, requireOperate, requireRead, without, type Actor, type Tx } from './core'
 import { saveDraftWithin, submitWithin, type DraftLine } from './invoices'
-import { addMonths, bpOf, extend, formatDecimal, formatQty, mulDiv, parseDecimal, parseQty, toBase } from './numbers'
+import { cleanRate, addMonths, bpOf, extend, formatDecimal, formatQty, mulDiv, parseDecimal, parseQty, toBase } from './numbers'
 import { committedWithin } from './encumbrance'
 import { accountFor, postWithin, reverseWithin } from './operations'
 import { spentSoFar } from './periods'
@@ -119,7 +119,7 @@ async function computeOrder(tx: Tx, institutionId: string, data: OrderInput) {
   const postingDate = data.postingDate ?? (await localToday(tx, institutionId))
   const currency = data.currency ?? party.currency ?? settings.baseCurrency
   const foreign = currency !== settings.baseCurrency
-  const exchangeRate = foreign ? (data.exchangeRate ?? (await rateOn(tx, institutionId, currency, postingDate))) : '1'
+  const exchangeRate = foreign ? (data.exchangeRate ? cleanRate(data.exchangeRate) : await rateOn(tx, institutionId, currency, postingDate)) : '1'
   const fcMinor = await minorUnitsOf(tx, institutionId, currency)
   const baseMinor = await minorUnitsOf(tx, institutionId, settings.baseCurrency)
 
@@ -658,7 +658,7 @@ async function saveReceiptWithin(tx: Tx, actor: Actor, input: z.input<typeof rec
   }
   const currency = order?.currency ?? data.currency ?? party.currency ?? settings.baseCurrency
   const exchangeRate =
-    order?.exchangeRate ?? (currency === settings.baseCurrency ? '1' : (data.exchangeRate ?? (await rateOn(tx, tenant, currency, postingDate))))
+    order?.exchangeRate ?? (currency === settings.baseCurrency ? '1' : (data.exchangeRate ? cleanRate(data.exchangeRate) : await rateOn(tx, tenant, currency, postingDate)))
   const fcMinor = await minorUnitsOf(tx, tenant, currency)
   const orderLineRows = order ? await tx.select().from(orderLines).where(eq(orderLines.orderId, order.id)) : []
   const fallback = await defaultWarehouse(tx, tenant)
@@ -892,8 +892,9 @@ export async function returnReceipt(actor: Actor, input: unknown) {
       const lines = []
       for (const l of ls) {
         const left = l.qtyMilli - Number(back.find((b) => b.of === l.id)?.qty ?? 0)
-        const qty = data.lines.length ? (wanted.get(l.id) ?? 0) : left
-        if (qty === null || qty < 0 || qty > left) throw new FinanceError(409, 'over_return', 'that is more than is left to return')
+        const qty = !data.lines.length ? left : wanted.has(l.id) ? wanted.get(l.id)! : 0
+        if (qty === null || qty < 0) throw new FinanceError(400, 'bad_qty', 'a quantity is not a quantity')
+        if (qty > left) throw new FinanceError(409, 'over_return', 'that is more than is left to return')
         if (qty === 0) continue
         lines.push({ l, qty })
       }

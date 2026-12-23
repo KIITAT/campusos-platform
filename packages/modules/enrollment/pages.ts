@@ -9,6 +9,7 @@ import {
   listSeats,
   type Actor,
 } from './api'
+import { indiaDay } from './api/clock'
 
 const STAFF = ['institution_admin', 'super_admin', 'hod'] as const
 const EVERYONE = [
@@ -51,7 +52,7 @@ export const pages: PluginPage[] = [
         ? await creditLoad(a, { studentId, termId: current.id })
         : { credits: 0, courses: 0 }
 
-      const today = new Date().toISOString().slice(0, 10)
+      const today = indiaDay()
       const open =
         current?.registrationOpensOn != null &&
         current.registrationClosesOn != null &&

@@ -9,6 +9,8 @@
  * accountant does by hand, and the one GST's rules assume.
  */
 
+import { FinanceError } from './core'
+
 const TEN = 10n
 
 /** Round a / b to the nearest integer, halves away from zero. */
@@ -35,7 +37,8 @@ export const bpOf = (amount: number, bp: number): number => mulDiv(amount, bp, 1
  * Commas, spaces and a currency sign are allowed; more digits after the point
  * than `places` are refused rather than rounded away, because "12.345" typed
  * into a rupee field is a mistake to show, not a number to guess at. Null for
- * anything that is not a number.
+ * anything that is not a number. A comma is digit grouping only, so "2,5" is
+ * refused and not read as 25 (NEW-1569).
  */
 export function parseDecimal(input: unknown, places: number): number | null {
   if (typeof input === 'number') {
@@ -43,7 +46,10 @@ export function parseDecimal(input: unknown, places: number): number | null {
     input = input.toString()
   }
   if (typeof input !== 'string') return null
-  const clean = input.replace(/[\s,₹$€£]/g, '').replace(/^\+/, '')
+  const bare = input.replace(/[\s₹$€£]/g, '').replace(/^\+/, '')
+  // The same rule as @campusos/money, written twice on purpose (D2511).
+  if (bare.includes(',') && !/^-?[1-9]\d{0,2}(,\d{2,3})*,\d{3}(\.\d*)?$/.test(bare)) return null
+  const clean = bare.replace(/,/g, '')
   const m = /^(-?)(\d*)(?:\.(\d*))?$/.exec(clean)
   if (!m || (m[2] === '' && (m[3] ?? '') === '')) return null
   const [, sign, whole, frac = ''] = m
@@ -88,12 +94,22 @@ export function rateUnits(rate: string | number): bigint {
   if (scaled === null || scaled <= 0) {
     // Ten places of a large rate overflows a double; parse as bigint instead.
     const m = /^(\d+)(?:\.(\d{0,10}))?$/.exec(String(rate).trim())
-    if (!m) throw new Error(`not an exchange rate: ${rate}`)
+    if (!m) throw new FinanceError(400, 'bad_rate', `not an exchange rate: ${rate}`)
     const v = BigInt(`${m[1]}${(m[2] ?? '').padEnd(RATE_PLACES, '0')}`)
-    if (v <= 0n) throw new Error(`not an exchange rate: ${rate}`)
+    if (v <= 0n) throw new FinanceError(400, 'bad_rate', `not an exchange rate: ${rate}`)
     return v
   }
   return BigInt(scaled)
+}
+
+/** A typed rate as the plain decimal that is stored, or a 400. The column is numeric(20,10). */
+export function cleanRate(rate: string): string {
+  // "83,250" is a decimal comma far more likely than a rate of eighty-three thousand (NEW-1763).
+  if (rate.includes(',') && !rate.includes('.')) throw new FinanceError(400, 'bad_rate', `not an exchange rate: ${rate}`)
+  const units = rateUnits(rate)
+  const one = TEN ** BigInt(RATE_PLACES)
+  if (units >= one * one) throw new FinanceError(400, 'bad_rate', `not an exchange rate: ${rate}`)
+  return `${units / one}.${String(units % one).padStart(RATE_PLACES, '0')}`
 }
 
 /**
