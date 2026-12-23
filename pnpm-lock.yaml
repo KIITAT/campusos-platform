@@ -976,6 +976,9 @@ importers:
       '@campusos/module-hostel':
         specifier: workspace:*
         version: link:../hostel
+      '@campusos/module-learning':
+        specifier: workspace:*
+        version: link:../learning
       '@campusos/module-library':
         specifier: workspace:*
         version: link:../library
