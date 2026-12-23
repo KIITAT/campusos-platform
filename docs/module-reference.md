@@ -10,7 +10,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Academic Core](#academic) | 0.24.0 | 8 | 47 | None |
 | [Admissions](#admissions) | 0.26.0 | 3 | 9 | academic |
 | [Alumni and events](#alumni) | 0.6.0 | 4 | 12 | None |
-| [Approvals](#approvals) | 0.1.0 | 4 | 8 | notices |
+| [Approvals](#approvals) | 0.4.0 | 4 | 8 | notices |
 | [Attendance & QR](#attendance) | 0.31.0 | 8 | 30 | academic, notices |
 | [Student Care](#care) | 0.22.0 | 7 | 24 | academic, notices |
 | [Ceremonies](#ceremonies) | 0.25.0 | 6 | 23 | academic |
