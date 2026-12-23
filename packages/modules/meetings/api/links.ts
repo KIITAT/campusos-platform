@@ -15,8 +15,9 @@ const zoomHost = (h: string) => /^([a-z0-9-]+\.)*zoom\.us$/.test(h)
  */
 const ADDRESS = /(?<![a-z0-9-])(zoom\.us|meet\.google\.com|teams\.microsoft\.com)(:\d*)?[/\\]/
 export function holdsAddress(text: string): boolean {
-  const plain = text.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '')
-    .replace(/%([0-7][0-9a-f])/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+  // Percent-encoded bytes first, as UTF-8: an encoded host is normalised after it is decoded.
+  const decoded = text.replace(/(%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replaceAll('%', ''), 'hex').toString('utf8'))
+  const plain = decoded.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '')
   return ADDRESS.test(plain.replaceAll('\u3002', '.').toLowerCase())
 }
 
