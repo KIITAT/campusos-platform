@@ -4,6 +4,7 @@
 --   DROP FUNCTION dpdp_subject.erase_payments(text);
 --   DROP TABLE public.payments_captures, public.payments_attempts, public.payments_connections;
 --   DROP FUNCTION public.payments_capture_fixed();
+--   DROP FUNCTION public.payments_attempt_fixed();
 DO $$
 BEGIN
   IF EXISTS (
@@ -23,7 +24,8 @@ END $$;
 CREATE TABLE public.payments_connections (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   institution_id uuid NOT NULL REFERENCES public.institutions(id) ON DELETE CASCADE,
-  gateway text NOT NULL,
+  -- Lower case only: "Razorpay" beside "razorpay" would get one payment two receipts.
+  gateway text NOT NULL CONSTRAINT payments_connections_gateway CHECK (gateway ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
   mode text NOT NULL CONSTRAINT payments_connections_mode CHECK (mode IN ('test', 'live')),
   label text NOT NULL CONSTRAINT payments_connections_label CHECK (length(label) BETWEEN 1 AND 80),
   settings jsonb NOT NULL DEFAULT '{}',
@@ -125,16 +127,42 @@ CREATE INDEX payments_captures_attempt ON public.payments_captures (attempt_id);
 --> statement-breakpoint
 CREATE FUNCTION public.payments_capture_fixed() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
-  IF (NEW.amount, NEW.currency, NEW.gateway_payment_id, NEW.connection_id, NEW.gateway, NEW.mode)
-     IS DISTINCT FROM (OLD.amount, OLD.currency, OLD.gateway_payment_id, OLD.connection_id, OLD.gateway, OLD.mode)
+  IF TG_OP = 'UPDATE' AND (
+     (NEW.amount, NEW.currency, NEW.gateway_payment_id, NEW.connection_id, NEW.gateway, NEW.mode, NEW.paid_at, NEW.method)
+       IS DISTINCT FROM (OLD.amount, OLD.currency, OLD.gateway_payment_id, OLD.connection_id, OLD.gateway, OLD.mode, OLD.paid_at, OLD.method)
+     -- An empty attempt may be filled in later, also after the receipt (D2636).
+     OR (OLD.attempt_id IS NOT NULL AND NEW.attempt_id IS DISTINCT FROM OLD.attempt_id)
      -- A gateway receipt is never voided (D2625), so an emptied or swapped one could only mean a second posting.
-     OR (OLD.receipt_id IS NOT NULL AND NEW.receipt_id IS DISTINCT FROM OLD.receipt_id) THEN
+     OR (OLD.receipt_id IS NOT NULL AND (NEW.receipt_id, NEW.student_id, NEW.term_id, NEW.invoice_id)
+       IS DISTINCT FROM (OLD.receipt_id, OLD.student_id, OLD.term_id, OLD.invoice_id))) THEN
     RAISE EXCEPTION 'what was paid never changes' USING ERRCODE = 'check_violation', CONSTRAINT = 'payments_capture_fixed';
+  END IF;
+  -- One family's money is never receipted to another: an omitted student, term or invoice differs too.
+  IF NEW.attempt_id IS NOT NULL AND EXISTS (SELECT 1 FROM payments_attempts a WHERE a.id = NEW.attempt_id
+     AND (a.student_id, a.term_id, a.invoice_id) IS DISTINCT FROM (NEW.student_id, NEW.term_id, NEW.invoice_id)) THEN
+    RAISE EXCEPTION 'a payment is for whoever its attempt names' USING ERRCODE = 'check_violation', CONSTRAINT = 'payments_captures_subject';
   END IF;
   RETURN NEW;
 END $$;
 --> statement-breakpoint
-CREATE TRIGGER payments_capture_fixed BEFORE UPDATE ON public.payments_captures FOR EACH ROW EXECUTE FUNCTION public.payments_capture_fixed();
+CREATE TRIGGER payments_capture_fixed BEFORE INSERT OR UPDATE ON public.payments_captures FOR EACH ROW EXECUTE FUNCTION public.payments_capture_fixed();
+--> statement-breakpoint
+CREATE FUNCTION public.payments_attempt_fixed() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF (NEW.connection_id, NEW.mode, NEW.kind, NEW.student_id, NEW.term_id, NEW.invoice_id, NEW.amount, NEW.currency)
+     IS DISTINCT FROM (OLD.connection_id, OLD.mode, OLD.kind, OLD.student_id, OLD.term_id, OLD.invoice_id, OLD.amount, OLD.currency)
+     OR (OLD.gateway_ref IS NOT NULL AND NEW.gateway_ref IS DISTINCT FROM OLD.gateway_ref) THEN
+    RAISE EXCEPTION 'what was asked for never changes' USING ERRCODE = 'check_violation', CONSTRAINT = 'payments_attempt_fixed';
+  END IF;
+  -- D2635: an old answer never undoes a new one.
+  IF (OLD.state IN ('paid', 'attention') AND NEW.state NOT IN ('paid', 'attention'))
+     OR (OLD.state IN ('expired', 'failed') AND NEW.state NOT IN (OLD.state, 'paid', 'attention')) THEN
+    RAISE EXCEPTION 'an old answer never undoes a new one' USING ERRCODE = 'check_violation', CONSTRAINT = 'payments_attempt_state_back';
+  END IF;
+  RETURN NEW;
+END $$;
+--> statement-breakpoint
+CREATE TRIGGER payments_attempt_fixed BEFORE UPDATE ON public.payments_attempts FOR EACH ROW EXECUTE FUNCTION public.payments_attempt_fixed();
 --> statement-breakpoint
 DO $$
 DECLARE t text;
