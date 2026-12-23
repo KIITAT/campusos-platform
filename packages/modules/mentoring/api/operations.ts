@@ -28,6 +28,7 @@ import {
   retireLeaveTypeSchema,
 } from './schemas'
 import { instant, wallClock } from './time'
+import { indiaDay } from './clock'
 
 const MODULE = 'mentoring'
 const ZONE = 'Asia/Kolkata'
@@ -155,7 +156,7 @@ export async function assignMentor(actor: Actor, input: unknown) {
         ids = [...new Set([...ids, ...members.map((m) => m.id)])]
       }
       if (!ids.length) throw new MentorError(400, 'nobody', 'that section has no students')
-      const today = new Date().toISOString().slice(0, 10)
+      const today = indiaDay()
       let changed = 0
       for (const studentId of ids) {
         const cur = await currentOf(tx, studentId)
@@ -189,7 +190,7 @@ export async function endAssignments(actor: Actor, input: unknown) {
   const d = endAssignmentSchema.parse(input)
   return named(() =>
     withTenant(tenant, async (tx) => {
-      const today = new Date().toISOString().slice(0, 10)
+      const today = indiaDay()
       const rows = await tx
         .update(assignments)
         .set({ toOn: today })

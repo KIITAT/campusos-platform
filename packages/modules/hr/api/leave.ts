@@ -36,6 +36,7 @@ import {
   requestCompOffSchema,
   requestEncashmentSchema,
 } from './schemas'
+import { indiaDay } from './clock'
 
 /**
  * Leave as policy: who is entitled to what, what carries over, what is earned
@@ -312,7 +313,7 @@ export async function allocateManually(actor: Actor, input: unknown) {
 
 export async function listAllocations(actor: Actor, staffId: string, year?: string) {
   const tenant = requireHr(actor)
-  const y = Number(year ?? new Date().getFullYear())
+  const y = Number(year ?? indiaDay().slice(0, 4))
   return withTenant(tenant, (tx) =>
     tx
       .select({

@@ -94,6 +94,7 @@ const requirePoster = (actor: Actor) => {
  * notifying; `notify` refuses any other.
  */
 export const NOTIFICATION_CATEGORIES: Record<string, string> = {
+  regulator: 'Government returns',
   notices: 'Notices',
   attendance: 'Attendance',
   examinations: 'Results',

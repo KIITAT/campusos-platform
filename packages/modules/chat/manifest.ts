@@ -4,7 +4,7 @@ export const manifest: ModuleManifest = {
   id: 'chat',
   name: 'Chat',
   description: 'Conversations between staff, and between parents and teachers.',
-  version: '0.2.1',
+  version: '0.3.1',
   alwaysEnabled: false,
   dependsOn: ['notices'],
   softDependsOn: ['parents', 'documents'],

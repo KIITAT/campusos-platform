@@ -46,6 +46,7 @@
     "@campusos/module-pos": "workspace:*",
     "@campusos/module-projects": "workspace:*",
     "@campusos/module-quizzes": "workspace:*",
+    "@campusos/module-regulator": "workspace:*",
     "@campusos/module-reports": "workspace:*",
     "@campusos/module-skills": "workspace:*",
     "@campusos/module-timetable": "workspace:*",

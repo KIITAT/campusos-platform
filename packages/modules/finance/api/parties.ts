@@ -6,6 +6,7 @@ import { entries, parties, partyLedger } from '../schema'
 import { FinanceError, named, requireOperate, requireRead, type Actor, type Tx } from './core'
 import { mulDiv, parseDecimal } from './numbers'
 import { accountFor, postWithin, reverseWithin } from './operations'
+import { localToday } from './years'
 
 /**
  * Customers and suppliers.
@@ -344,7 +345,7 @@ export async function applyAdvances(actor: Actor, input: unknown) {
     .parse(input)
   return withTenant(tenant, (tx) =>
     named(async () => {
-      const on = data.on ?? new Date().toISOString().slice(0, 10)
+      const on = data.on ?? (await localToday(tx, tenant))
       const applied = await applyAdvancesWithin(tx, tenant, actor.id, data.partyId, data.side, on)
       return { applied, notice: applied ? 'Advances set against open invoices.' : 'Nothing to set off.' }
     }),

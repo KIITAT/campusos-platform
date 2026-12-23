@@ -6,7 +6,7 @@ export const manifest: ModuleManifest = {
   name: 'Examinations & Grading',
   description:
     'Exam scheduling, marks entry with publish-locking, configurable grade scales and transcripts; the examination cycle -- enrolment, admit cards, backlog booking, semester grade reports, sealed question papers -- and statistics.',
-  version: '0.50.1',
+  version: '0.53.1',
   alwaysEnabled: false,
   dependsOn: ['academic', 'notices'],
   softDependsOn: ['attendance', 'feedback', 'fees'],
@@ -30,6 +30,7 @@ export const manifest: ModuleManifest = {
     { label: 'My performance', href: '/m/examinations/performance', roles: ['student'] },
     { label: 'School report cards', href: '/m/examinations/report-cards', roles: ['super_admin', 'institution_admin', 'hod', 'faculty'] },
     { label: 'School report cards', href: '/m/examinations/my-report-cards', roles: ['student', 'parent'] },
+    { label: 'Learning outcomes', href: '/m/examinations/outcomes', roles: ['super_admin', 'institution_admin', 'hod', 'faculty'] },
     { label: 'Grade scales', href: '/m/examinations/scales', roles: ['super_admin', 'institution_admin'] },
   ],
 

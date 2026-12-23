@@ -2,6 +2,8 @@ import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { and, eq, like, sql } from 'drizzle-orm'
 import { auditLog, authDb, institutions, users, withTenant } from '@campusos/db'
+import { createRequire } from 'node:module'
+import * as acad from './api'
 import { AcademicError, recordStudentConsent, setStudentProfile, studentConsents, studentProfile, type Actor } from './api'
 import { plugin } from './plugin'
 
@@ -222,4 +224,45 @@ test('the office records a category; the student, a guardian and the office read
   assert.ok(trail.some((t) => /category/.test(t.reason ?? '')))
   await setStudentProfile(c.admin, { studentId: c.kid.id, category: '' })
   assert.equal(await category(c.admin), null)
+})
+
+// --- the one reader of APAAR IDs for statutory files (P3-01b, decision 2165) -----
+
+const { Pool } = createRequire(new URL('../../db/package.json', import.meta.url))('pg') as {
+  Pool: new (o: { connectionString?: string }) => { query(t: string, v?: unknown[]): Promise<{ rows: Record<string, unknown>[] }>; end(): Promise<void> }
+}
+
+test('the APAAR accessor returns only consented IDs', async () => {
+  const c = await campus()
+  const owner = new Pool({ connectionString: process.env.MIGRATION_DATABASE_URL })
+  try {
+    // kid: ID and consent given. grown: consent given, then refused, then an ID left over (as a bypassed write could).
+    await recordStudentConsent(c.admin, { studentId: c.kid.id, purpose: 'apaar', decision: 'given', note: 'form 12 on file' })
+    await setStudentProfile(c.admin, { studentId: c.kid.id, apaarId: APAAR })
+    await recordStudentConsent(c.admin, { studentId: c.grown.id, purpose: 'apaar', decision: 'given', note: 'form 12 on file' })
+    await recordStudentConsent(c.admin, { studentId: c.grown.id, purpose: 'apaar', decision: 'refused', note: 'form 13 on file' })
+    await owner.query('begin')
+    await owner.query('set local session_replication_role = replica')
+    await owner.query(
+      `insert into academic_student_profiles (institution_id, student_id, apaar_id) values ($1, $2, '999999999999')
+       on conflict (student_id) do update set apaar_id = excluded.apaar_id`,
+      [c.id, c.grown.id],
+    )
+    await owner.query('commit')
+    const got = await withTenant(c.id, (tx) => acad.apaarIdsWithin(tx, [c.kid.id, c.grown.id, c.teacher.id]))
+    assert.deepEqual([...got.entries()], [[c.kid.id, APAAR]])
+    assert.equal((await withTenant(c.id, (tx) => acad.apaarIdsWithin(tx, []))).size, 0)
+  } finally {
+    await owner.end()
+  }
+})
+
+test('the APAAR accessor reads under row security', async () => {
+  const a = await campus()
+  const b = await campus()
+  await recordStudentConsent(b.admin, { studentId: b.kid.id, purpose: 'apaar', decision: 'given', note: 'form 12 on file' })
+  await setStudentProfile(b.admin, { studentId: b.kid.id, apaarId: APAAR })
+  const seenFromA = await withTenant(a.id, (tx) => acad.apaarIdsWithin(tx, [b.kid.id]))
+  assert.equal(seenFromA.size, 0)
+  assert.equal((await withTenant(b.id, (tx) => acad.apaarIdsWithin(tx, [b.kid.id]))).get(b.kid.id), APAAR)
 })

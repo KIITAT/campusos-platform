@@ -31,6 +31,20 @@ import {
   setWindow,
   studentPerformance,
   uploadPaper,
+  courseOutcomes,
+  deleteCourseOutcome,
+  deleteProgrammeOutcome,
+  getObeSettings,
+  mapExam,
+  offeringAttainment,
+  offeringAttainmentCsv,
+  programmeAttainment,
+  programmeAttainmentCsv,
+  programmeOutcomes,
+  saveCourseOutcome,
+  saveObeSettings,
+  saveProgrammeOutcome,
+  setCoPo,
   createExam,
   createScheme,
   enterMarks,
@@ -230,7 +244,41 @@ export const routes: PluginRoute[] = [
     path: '/performance',
     handler: (actor, req) => studentPerformance(actor as Actor, param(req, 'studentId') || (actor as Actor).id),
   },
+  { method: 'GET', path: '/outcomes/course', handler: (actor, req) => courseOutcomes(actor as Actor, requiredParam(req, 'courseId')) },
+  { method: 'GET', path: '/outcomes/programme', handler: (actor, req) => programmeOutcomes(actor as Actor, requiredParam(req, 'programId')) },
+  post('/outcomes/course-outcomes', saveCourseOutcome),
+  post('/outcomes/course-outcomes/delete', deleteCourseOutcome),
+  post('/outcomes/programme-outcomes', saveProgrammeOutcome),
+  post('/outcomes/programme-outcomes/delete', deleteProgrammeOutcome),
+  post('/outcomes/co-po', setCoPo),
+  post('/outcomes/exam-map', mapExam),
+  { method: 'GET', path: '/outcomes/settings', handler: (actor) => getObeSettings(actor as Actor) },
+  post('/outcomes/settings', saveObeSettings),
+  { method: 'GET', path: '/outcomes/attainment', handler: (actor, req) => offeringAttainment(actor as Actor, requiredParam(req, 'offeringId')) },
+  {
+    method: 'GET',
+    path: '/outcomes/programme-attainment',
+    handler: (actor, req) => programmeAttainment(actor as Actor, { programId: requiredParam(req, 'programId'), academicYear: Number(requiredParam(req, 'year')) }),
+  },
+  csv('/outcomes/attainment.csv', (actor, req) => offeringAttainmentCsv(actor, requiredParam(req, 'offeringId'))),
+  csv('/outcomes/programme-attainment.csv', (actor, req) =>
+    programmeAttainmentCsv(actor, { programId: requiredParam(req, 'programId'), academicYear: Number(requiredParam(req, 'year')) })),
 ]
+
+/** A generated table: bytes, not JSON, never cached. */
+function csv(path: string, make: (actor: Actor, req: Request) => Promise<{ bytes: Uint8Array; name: string }>): PluginRoute {
+  return {
+    method: 'GET',
+    path,
+    raw: true,
+    handler: async (actor, req) => {
+      const { bytes, name } = await make(actor as Actor, req)
+      return new Response(bytes as unknown as BodyInit, {
+        headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store' },
+      })
+    },
+  }
+}
 
 function post(path: string, fn: (a: Actor, body: unknown) => Promise<unknown>): PluginRoute {
   return { method: 'POST', path, handler: async (actor, req) => fn(actor as Actor, await jsonBody(req)) }

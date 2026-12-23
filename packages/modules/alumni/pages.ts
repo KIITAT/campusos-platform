@@ -1,6 +1,7 @@
 import type { PluginPage } from '@campusos/module-framework'
 import { ADMIN, MEMBERS, listEvents, listProfiles, listRegistrations } from './api'
 import { choice, field, form, hidden, people, pick, screen, table } from './ui'
+import { indiaDay } from './api/clock'
 
 export const pages: PluginPage[] = [
   screen({
@@ -28,7 +29,7 @@ export const pages: PluginPage[] = [
       return {
         events, office: ADMIN.includes(actor.role), alumnus: profiles.some(row => row.userId === actor.id),
         eventOptions: events.filter(row => row.status !== 'cancelled').map(row => ({ value: row.id, label: `${row.title} · ${row.status}` })),
-        openOptions: events.filter(row => row.status === 'open' && row.registrationDeadline >= new Date().toISOString().slice(0, 10)).map(row => ({ value: row.id, label: `${row.title} · ${row.startsOn}` })),
+        openOptions: events.filter(row => row.status === 'open' && row.registrationDeadline >= indiaDay()).map(row => ({ value: row.id, label: `${row.title} · ${row.startsOn}` })),
       }
     },
     sections: data => [
