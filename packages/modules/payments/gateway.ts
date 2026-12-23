@@ -95,17 +95,43 @@ export async function askPayment(gateway: Gateway, c: Conn, id: string): Promise
 const TIMEOUT_MS = 8_000
 const BODY_LIMIT = 1_048_576
 
-async function readLimited(res: Response): Promise<string> {
-  if (!res.body) return ''
+async function readLimited(res: Response, reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> {
   const chunks: Uint8Array[] = []
   let size = 0
-  // Leaving the loop early cancels the stream. Content-Length is the sender's word and is not used.
-  for await (const chunk of res.body) {
-    size += chunk.byteLength
+  // Content-Length is the sender's word and is not used.
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return Buffer.concat(chunks).toString('utf8')
+    size += value.byteLength
     if (size > BODY_LIMIT) throw new GatewayError('bad_answer', res.status)
-    chunks.push(chunk)
+    chunks.push(value)
   }
-  return Buffer.concat(chunks).toString('utf8')
+}
+
+/**
+ * One request and its whole answer within 8 s, by our own timer: the abort signal given to `fetch` can be lost
+ * once the headers are in and memory is cleaned up, and the body would then be awaited for ever (NEW-1833).
+ */
+async function exchange(send: typeof fetch, url: string, init: RequestInit): Promise<{ status: number; text: string }> {
+  const stop = new AbortController()
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new GatewayError('unreachable')), TIMEOUT_MS)
+  })
+  const answer = async () => {
+    const res = await send(url, { ...init, signal: stop.signal })
+    reader = res.body?.getReader()
+    return { status: res.status, text: reader ? await readLimited(res, reader) : '' }
+  }
+  try {
+    return await Promise.race([answer(), late])
+  } finally {
+    clearTimeout(timer)
+    // Releases the socket of a stalled or oversized answer; after a whole one both do nothing.
+    stop.abort()
+    reader?.cancel().catch(() => {})
+  }
 }
 
 /** The gateway's own error code, when it looks like one and is not one of our values. */
@@ -136,9 +162,7 @@ export function connect(gateway: Gateway, mode: Mode, values: Readonly<Record<st
       let status: number
       let text: string
       try {
-        const res = await send(url.href, { method, headers: init?.headers, body: init?.body, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) })
-        status = res.status
-        text = await readLimited(res)
+        ;({ status, text } = await exchange(send, url.href, { method, headers: init?.headers, body: init?.body, redirect: 'error' }))
       } catch (e) {
         // fetch quotes header values, which are keys: nothing of its error travels on.
         throw e instanceof GatewayError ? e : new GatewayError('unreachable')
