@@ -220,6 +220,7 @@ test('NEW-1870: the database freezes what a gateway receipt says, even for an au
     { receivedAt: new Date('2026-02-01T06:00:00Z') },
     { studentId: other!.id },
     { termId: await secondTerm(c) },
+    { id: '00000000-0000-4000-8000-000000001878' }, // NEW-1878
   ]
   for (const set of changes) {
     await assert.rejects(amend(c, p.id, set), (e) => /fee_payment_gateway_fixed/.test(chain(e)), Object.keys(set).join())
@@ -240,7 +241,7 @@ test('NEW-1871: a gateway refund id is recorded once in its clearing account, ho
   await assert.rejects(refund(second.id, '  Rfnd_1  '), code('duplicate_refund_reference'))
   // The index holds without the check, and whatever the writer says about the account.
   await assert.rejects(
-    withTenant(c.id, (tx) => tx.insert(feeRefunds).values({ institutionId: c.id, paymentId: second.id, amountPaise: 100, method: 'upi', reference: ' RFND_1 ', reason: 'written directly' })),
+    withTenant(c.id, (tx) => tx.insert(feeRefunds).values({ institutionId: c.id, paymentId: second.id, amountPaise: 100, method: 'upi', reference: 'RFND_1', reason: 'written directly' })),
     (e) => /fee_refunds_clearing_reference/.test(chain(e)),
   )
   assert.equal(await balance(c, '1095'), 1_900_000)
@@ -266,5 +267,54 @@ test('NEW-1871: two refunds with one id at the same moment record one', async ()
     )
     assert.equal(both.filter((r) => r.status === 'fulfilled').length, 1)
     code('duplicate_refund_reference')((both.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason)
+  }
+})
+
+/** A refund row changed by hand, as `audit()` leaves a transaction. */
+const byHand = (c: Campus, run: (tx: Parameters<Parameters<typeof withTenant>[1]>[0]) => Promise<unknown>) =>
+  withTenant(c.id, async (tx) => {
+    await tx.execute(sql`select set_config('app.audit_reason', 'an audited reason', true)`)
+    await run(tx)
+  })
+const refused = (constraint: string) => (e: unknown) => new RegExp(`${constraint}\\b`).test(chain(e))
+
+test('NEW-1876: the database never changes or deletes a gateway refund; ordinary refunds stay as they were', async () => {
+  const c = await campus()
+  const p = await gateway(c)
+  const second = await gateway(c, { reference: 'pay_A2' })
+  const back = (paymentId: string, reference: string) => refundPayment(c.admin, { paymentId, amount: '1000', reason: 'refunded at the gateway', reference })
+  const held = await back(p.id, 'rfnd_1')
+  const plain = await recordPayment(c.clerk, { studentId: c.studentId, termId: c.termId, amount: '1000', method: 'upi', reference: 'utr-1', allowAdvance: true })
+  const ordinary = await back(plain.id, 'rf-plain')
+  const one = (id: string) => eq(feeRefunds.id, id)
+  for (const set of [{ reference: null }, { reference: 'rfnd_2' }, { amountPaise: 1 }, { paymentId: second.id }, { refundedAt: new Date('2026-02-01T06:00:00Z') }]) {
+    await assert.rejects(byHand(c, (tx) => tx.update(feeRefunds).set(set).where(one(held.id))), refused('fee_refund_gateway_fixed'), Object.keys(set).join())
+  }
+  await assert.rejects(byHand(c, (tx) => tx.delete(feeRefunds).where(one(held.id))), refused('fee_refund_gateway_fixed'))
+  // Nor does an ordinary refund become one by being moved.
+  await assert.rejects(byHand(c, (tx) => tx.update(feeRefunds).set({ paymentId: second.id }).where(one(ordinary.id))), refused('fee_refund_gateway_fixed'))
+  // The person is cleared, ordinary refunds are cleaned up, and an institution leaves with everything.
+  await byHand(c, (tx) => tx.update(feeRefunds).set({ refundedBy: null }).where(one(held.id)))
+  await byHand(c, (tx) => tx.update(feeRefunds).set({ reference: 'rf-other' }).where(one(ordinary.id)))
+  await byHand(c, (tx) => tx.delete(feeRefunds).where(one(ordinary.id)))
+  await authDb.delete(institutions).where(eq(institutions.id, c.id))
+})
+
+test('NEW-1877: a gateway refund id is plain printable text, without spaces', async () => {
+  const c = await campus()
+  const p = await gateway(c)
+  for (const reference of ['rfnd\u200B_1', '\u200B', 'rfnd\u00AD_1', '\uFF52fnd_1', 'rfnd _1', 'Refund rfnd_1']) {
+    await assert.rejects(
+      refundPayment(c.admin, { paymentId: p.id, amount: '1000', reason: 'refunded at the gateway', reference }),
+      (e) => (assert.equal((e as { status?: number }).status, 400), code('refund_reference_characters')(e)),
+      JSON.stringify(reference),
+    )
+  }
+  for (const reference of [null, 'rfnd_1\t', 'rfnd _1']) {
+    await assert.rejects(
+      byHand(c, (tx) => tx.insert(feeRefunds).values({ institutionId: c.id, paymentId: p.id, amountPaise: 100, method: 'upi', reference, reason: 'written directly' })),
+      refused('fee_refunds_clearing'),
+      JSON.stringify(reference),
+    )
   }
 })
