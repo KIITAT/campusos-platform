@@ -1070,7 +1070,7 @@ POST /api/v1/modules/quizzes/attempts/submit                             .......
 GET /api/v1/modules/quizzes/attempt                                      SIHF...s.. gate
 POST /api/v1/modules/quizzes/responses/override                          SIHF...... op
 
-## regulator 0.1.0
+## regulator 0.1.1
 GET /api/v1/modules/regulator/settings                                   SI........ op
 POST /api/v1/modules/regulator/settings                                  SI........ op
 GET /api/v1/modules/regulator/student-facts                              SI.....s.. gate
