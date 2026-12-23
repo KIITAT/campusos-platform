@@ -27,6 +27,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Hostel](#hostel) | 0.35.0 | 16 | 81 | academic, notices |
 | [HR & Payroll](#hr) | 0.40.0 | 18 | 134 | finance, notices |
 | [Library](#library) | 0.35.0 | 7 | 26 | academic, notices |
+| [Meetings](#meetings) | 0.1.0 | 0 | 0 | academic, notices |
 | [Mentoring](#mentoring) | 0.53.0 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.25.0 | 4 | 14 | academic |
 | [Parent Portal](#parents) | 0.53.0 | 4 | 13 | academic |
@@ -1451,6 +1452,24 @@ Source: `campusos-platform/packages/modules/library/`.
 ### Background jobs
 
 - `library.closing-sweep`: explicitly queued; roles institution_admin, super_admin, library_staff.
+
+<a id="meetings"></a>
+## Meetings
+
+Online classes and meetings through your own Zoom, Google Meet or Teams.
+
+Module roles: `institution_admin`, `super_admin`, `hod`, `faculty`, `accounts_staff`, `library_staff`, `hostel_staff`, `student`, `parent`.
+Source: `campusos-platform/packages/modules/meetings/`.
+
+### Screens
+
+| Path | Page | Roles |
+|---|---|---|
+
+### Operations
+
+| Method and path | Operation | Body fields / query parameters |
+|---|---|---|
 
 <a id="mentoring"></a>
 ## Mentoring

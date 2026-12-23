@@ -252,6 +252,12 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   chat_messages: { only: ['id', 'conversation_id', 'body', 'created_at', 'edited_at', 'deleted_at'] },
   chat_message_versions: 'exclude',
 
+  // meetings: a title can name a child, so only the facts of the meeting go out; the link never does
+  meetings_settings: 'exclude',
+  meetings: { only: ['id', 'title', 'provider', 'starts_at', 'ends_at', 'status'] },
+  meetings_invites: { only: ['meeting_id', 'kind', 'added_at'] },
+  meetings_opens: { only: ['meeting_id', 'first_at', 'last_at', 'times'] },
+
   // helpdesk
   helpdesk_cases: 'export',
   helpdesk_messages: 'export',

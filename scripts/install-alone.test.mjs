@@ -190,3 +190,46 @@ test('POS 0000 rolls back completely and can be reapplied on a fresh database', 
     await admin((c) => c.query(`drop database "${name}"`))
   }
 })
+
+test('meetings 0000 rolls back completely, refuses parked tables and can be reapplied', { skip: !url && 'MIGRATION_DATABASE_URL is not set' }, async (t) => {
+  const name = `${base}_meetings_rollback`
+  await admin((c) => c.query(`create database "${name}" template "${CORE}"`))
+  try {
+    await withClient(at(name), async (c) => {
+      // academic, notices and meetings only: the module installs without parents.
+      for (const m of closure('meetings').filter((id) => id !== 'meetings')) {
+        const dir = join(MODULES, m, 'migrations')
+        for (const file of readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) await c.query(readFileSync(join(dir, file), 'utf8'))
+      }
+      const migration = readFileSync(join(MODULES, 'meetings', 'migrations', '0000_meeting_links.sql'), 'utf8')
+      const rollback = migration.match(/^-- Rollback[^\n]*\n((?:-- {2,}[^\n]*\n)+)/m)?.[1]
+      assert.ok(rollback, 'the migration documents its rollback SQL')
+
+      await t.test('pre-flight refuses a database with one meetings table of a test build', async () => {
+        await c.query('create table public.meetings_invites (id uuid primary key)')
+        try {
+          await assert.rejects(c.query(migration), /meetings tables already exist/)
+        } finally {
+          await c.query('drop table public.meetings_invites')
+        }
+      })
+
+      const catalog = async () => (await c.query(`
+        select 'relation' as kind, nspname, relname as name, c.oid
+          from pg_class c join pg_namespace n on n.oid = c.relnamespace
+         where nspname = 'public'
+        union all
+        select 'function', nspname, proname, p.oid
+          from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where nspname in ('public', 'dpdp_subject', 'dpdp_retention')
+        order by kind, nspname, name, oid`)).rows
+      const before = await catalog()
+      await c.query(migration)
+      await c.query(rollback.replace(/^--\s{2,}/gm, ''))
+      assert.deepEqual(await catalog(), before, 'rollback removes the meetings tables and functions only')
+      await c.query(migration)
+    })
+  } finally {
+    await admin((c) => c.query(`drop database "${name}"`))
+  }
+})

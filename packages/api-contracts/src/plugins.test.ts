@@ -19,6 +19,7 @@ import parents from '@campusos/module-parents/plugin'
 import quizzes from '@campusos/module-quizzes/plugin'
 import skills from '@campusos/module-skills/plugin'
 import feedback from '@campusos/module-feedback/plugin'
+import meetings from '@campusos/module-meetings/plugin'
 import mentoring from '@campusos/module-mentoring/plugin'
 import care from '@campusos/module-care/plugin'
 import timetable from '@campusos/module-timetable/plugin'
@@ -53,6 +54,7 @@ const PLUGINS: Plugin[] = [
   finance,
   library,
   hostel,
+  meetings,
   hr,
   notices,
   parents,

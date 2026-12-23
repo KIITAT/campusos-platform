@@ -38,6 +38,7 @@
     "@campusos/module-helpdesk": "workspace:*",
     "@campusos/module-hr": "workspace:*",
     "@campusos/module-library": "workspace:*",
+    "@campusos/module-meetings": "workspace:*",
     "@campusos/module-mentoring": "workspace:*",
     "@campusos/module-notices": "workspace:*",
     "@campusos/module-parents": "workspace:*",

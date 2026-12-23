@@ -51,6 +51,25 @@ after(async () => {
   await authDb.delete(institutions).where(eq(institutions.slug, 'p111-anon'))
 })
 
+test('a staging copy holds no meeting link', async () => {
+  await client.query('BEGIN')
+  try {
+    for (const starts of ['1 day', '-3 hours']) {
+      await client.query(
+        `insert into meetings (institution_id, title, host_id, provider, url, starts_at, ends_at)
+         values ($1, 'Review', $2, 'zoom', 'https://zoom.us/j/123456789', now() + $3::interval, now() + $3::interval + interval '1 hour')`,
+        [inst, userId, starts],
+      )
+    }
+    await client.query(`SET LOCAL campusos.anonymise = 'staging'`)
+    await client.query(sql)
+    const left = (await client.query('select count(*)::int as n from meetings where institution_id = $1 and url is not null', [inst])).rows[0]
+    assert.equal(left.n, 0)
+  } finally {
+    await client.query('ROLLBACK')
+  }
+})
+
 test('refuses without the setting', async () => {
   await client.query('BEGIN')
   try {
