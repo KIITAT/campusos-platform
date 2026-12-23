@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { audit, withIdempotencyKey, withTenant } from '@campusos/db'
 import { LearnError, fieldError, loadPost, notYourClass, parseTarget, safeLink, sectionOf, spaceFor, targetText, teachesTarget, tenantOf, who, type Actor, type Tx } from './core'
-import { alertClass } from './alerts'
+import { alertClass, forgetAlerts } from './alerts'
 import { learnKeys } from '../schema'
 import { postSchema, updatePostSchema, withdrawSchema } from './schemas'
 import { assertZone, instant, localInput } from './time'
@@ -113,6 +113,7 @@ export async function updatePost(actor: Actor, input: unknown): Promise<Result> 
         new: { title: data.title, body: data.body, link, dueAt: dueAt?.toISOString() ?? null },
       },
     })
+    if (dueAt && post.dueAt && dueAt.getTime() !== post.dueAt.getTime()) await alertClass(tx, tenant, post.sectionId, post.forDate, 'moved')
     return { id: post.id, notice: 'Saved.' }
   })
 }
@@ -124,6 +125,7 @@ export async function withdrawPost(actor: Actor, input: unknown): Promise<Result
     const post = await forChange(tx, actor, data.postId)
     await tx.execute(sql`update learn_posts set withdrawn_at = now(), withdrawn_by = ${actor.id}, withdraw_reason = ${data.reason} where id = ${post.id}`)
     await audit(tx, { ...who(actor, tenant), action: 'learning.withdrawn', entity: 'learn_posts', entityId: post.id, reason: data.reason })
+    if (post.kind === 'homework') await forgetAlerts(tx, post.sectionId, post.forDate)
     return { id: post.id, notice: 'Withdrawn.' }
   })
 }
