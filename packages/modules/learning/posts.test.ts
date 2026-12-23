@@ -110,8 +110,10 @@ test('two first posts to a class at the same moment make one space', async () =>
 test("a due time is read in the post's zone", async () => {
   const { createPost } = await api()
   const r = await classroom()
-  await createPost(r.actor('teacher'), homework(r, { dueAt: '2031-03-09T17:00', timeZone: 'America/New_York' }))
-  assert.equal(((await posts(r))[0]!.due_at as Date).toISOString(), '2031-03-09T21:00:00.000Z')
+  // Tokyo has no summer time, so the expected instant holds on any day.
+  const day = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10)
+  await createPost(r.actor('teacher'), homework(r, { dueAt: `${day}T17:00`, timeZone: 'Asia/Tokyo' }))
+  assert.equal(((await posts(r))[0]!.due_at as Date).toISOString(), `${day}T08:00:00.000Z`)
   await assert.rejects(createPost(r.actor('teacher'), homework(r, { timeZone: 'Nowhere/City' })), invalid('timeZone'))
   await assert.rejects(createPost(r.actor('teacher'), homework(r, { dueAt: '2020-01-01T10:00' })), invalid('dueAt'))
   await assert.rejects(createPost(r.actor('teacher'), homework(r, { dueAt: undefined })), refused(400, 'due_required'))
