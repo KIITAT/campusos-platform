@@ -466,7 +466,6 @@
   },
   "public.chat_conversations": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -484,13 +483,11 @@
    "campusos_app": [
     "DELETE",
     "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.chat_messages": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -3140,15 +3137,12 @@
   },
   "public.workflow_decisions": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.workflow_delegations": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -3156,15 +3150,11 @@
   },
   "public.workflow_doc_types": {
    "campusos_app": [
-    "DELETE",
-    "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.workflow_requests": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
