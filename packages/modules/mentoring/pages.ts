@@ -11,6 +11,7 @@ import {
   staffChoices,
   type Actor,
 } from './api'
+import { indiaDay } from './api/clock'
 
 const RUNNERS = ['institution_admin', 'super_admin', 'hod'] as const
 const STAFF = [...RUNNERS, 'faculty'] as const
@@ -23,7 +24,7 @@ const NOTE_KINDS = [
   { value: 'concern', label: 'Concern' },
 ]
 
-const today = () => new Date().toISOString().slice(0, 10)
+const today = () => indiaDay()
 
 /** A leave application's rows, as both the mentor and the student read them. */
 const LEAVE_COLUMNS = [

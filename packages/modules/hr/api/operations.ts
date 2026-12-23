@@ -57,6 +57,7 @@ import { isWithheld, payableComponents, payrollBasis, statutorySettings, taxDedu
 import type { TaxRecord } from './tds'
 import { leaveEncashments } from '../schema'
 import { checkOtherPerson } from '@campusos/module-finance/api'
+import { indiaDay } from './clock'
 
 // --- staff -----------------------------------------------------------------
 
@@ -367,7 +368,7 @@ export async function listLeave(actor: Actor, pendingOnly = false): Promise<Leav
 export async function leaveBalances(actor: Actor, staffId: string, year?: string) {
   const tenant = requireHr(actor)
   return withTenant(tenant, (tx) =>
-    balancesFor(tx, staffId, year ?? String(new Date().getFullYear())),
+    balancesFor(tx, staffId, year ?? indiaDay().slice(0, 4)),
   )
 }
 
@@ -960,7 +961,7 @@ export async function myEmployment(actor: Actor): Promise<MyEmployment> {
           .filter((c) => c.kind === 'earning')
           .reduce((n, c) => n + c.amountPaise, 0),
       },
-      balances: await balancesFor(tx, person.id, String(new Date().getFullYear())),
+      balances: await balancesFor(tx, person.id, indiaDay().slice(0, 4)),
       leave: mine.map(toLeaveRow),
       payslips: slips.map(toPayslipRow),
     }
