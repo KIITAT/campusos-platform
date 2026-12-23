@@ -27,7 +27,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Hostel](#hostel) | 0.37.0 | 16 | 81 | academic, notices |
 | [HR & Payroll](#hr) | 0.42.0 | 18 | 134 | finance, notices |
 | [Library](#library) | 0.37.0 | 7 | 26 | academic, notices |
-| [Meetings](#meetings) | 0.1.0 | 3 | 11 | academic, notices |
+| [Meetings](#meetings) | 0.2.0 | 3 | 12 | academic, notices |
 | [Mentoring](#mentoring) | 0.56.0 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.26.0 | 4 | 14 | academic |
 | [Parent Portal](#parents) | 0.56.0 | 4 | 13 | academic |
@@ -1497,12 +1497,13 @@ Source: `campusos-platform/packages/modules/meetings/`.
 
 | Method and path | Operation | Body fields / query parameters |
 |---|---|---|
-| `GET /api/v1/modules/meetings/meetings` | Meetings the caller hosts or is invited to | See runtime OpenAPI schema |
+| `GET /api/v1/modules/meetings/meetings` | Meetings the caller hosts or is invited to | `past` (query) |
 | `GET /api/v1/modules/meetings/meeting` | One meeting, without its link | `id` (query) |
-| `POST /api/v1/modules/meetings/meetings` | Create a meeting with a link from Zoom, Google Meet or Teams | `title`, `note`, `link`, `startsAt`, `endsAt`, `emails`, `allStaff` |
+| `POST /api/v1/modules/meetings/meetings` | Create a meeting with a link from Zoom, Google Meet or Teams | `title`, `note`, `link`, `startsAt`, `endsAt`, `emails`, `allStaff`, `sectionId`, `students`, `parents`, `studentId` |
 | `POST /api/v1/modules/meetings/meetings/update` | Change a meeting or replace its link | `meetingId`, `title`, `note`, `link`, `startsAt`, `endsAt` |
 | `POST /api/v1/modules/meetings/meetings/cancel` | Cancel a meeting and remove its link | `meetingId` |
-| `POST /api/v1/modules/meetings/invite` | Invite more colleagues | `meetingId`, `emails`, `allStaff` |
+| `GET /api/v1/modules/meetings/student-choices` | Find a student the caller teaches, to invite the parents | `q` (query) |
+| `POST /api/v1/modules/meetings/invite` | Invite more colleagues, a class or parents | `meetingId`, `emails`, `allStaff`, `sectionId`, `students`, `parents`, `studentId` |
 | `POST /api/v1/modules/meetings/uninvite` | Remove an invitation | `inviteId` |
 | `GET /api/v1/modules/meetings/join` | Join: redirect to the meeting provider (binary response) | `id` (query) |
 | `POST /api/v1/modules/meetings/join` | Join: the address of the meeting, for the app | `meetingId` |
