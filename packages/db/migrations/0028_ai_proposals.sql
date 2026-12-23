@@ -1,9 +1,12 @@
 -- P2-31b: the switch, the runs and the proposals (D2525 to D2529, D2531, D2538, D2539).
--- Rollback (after the code is gone and no request of an ai_ document type is open; needs a contract line):
+-- Rollback, as the owner, after the code is gone, after the rollback of every module migration that added an ai_
+-- document type, and with no request of such a type open (needs a contract line; the indented lines are the statements):
 --   DROP TABLE public.ai_proposals, public.ai_runs, public.ai_settings;
 --   DROP FUNCTION public.campusos_ai_proposal_guard(), public.campusos_ai_proposal_audit();
 --   ALTER TABLE public.workflow_doc_types DROP COLUMN decide_in_module;
---   DELETE FROM public.ai_read_allowlist WHERE module_id = 'core'; SELECT public.campusos_ai_apply();
+--   DELETE FROM public.ai_read_allowlist WHERE module_id = 'core';
+--   SELECT public.campusos_ai_apply();
+--   DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1798022516267; -- the journal's "when" of this file
 SET LOCAL lock_timeout = '5s';
 --> statement-breakpoint
 DO $$
@@ -139,6 +142,13 @@ CREATE TRIGGER ai_proposals_guard BEFORE UPDATE ON public.ai_proposals
 CREATE FUNCTION public.campusos_ai_proposal_audit() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
+  -- A broken or hostile worker could fill the table and the audit chain: a run adds at most 1000. The lock on the run
+  -- makes two sessions count one after the other.
+  PERFORM 1 FROM public.ai_runs r WHERE r.id = NEW.run_id FOR NO KEY UPDATE;
+  IF (SELECT count(*) FROM public.ai_proposals p WHERE p.institution_id = NEW.institution_id AND p.run_id = NEW.run_id) > 1000 THEN
+    RAISE EXCEPTION 'a run can add at most 1000 proposals'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'ai_proposal_limit';
+  END IF;
   INSERT INTO public.audit_log (institution_id, actor_id, actor_email, module_id, action, entity, entity_id, reason, detail)
   SELECT NEW.institution_id, NULL, 'ai:' || r.agent, 'core', NEW.kind || '.proposed', NEW.kind, NEW.id::text, NEW.reason,
          jsonb_build_object('runId', r.id, 'trigger', r.trigger_kind, 'startedBy', r.started_by, 'codeVersion', NEW.code_version,

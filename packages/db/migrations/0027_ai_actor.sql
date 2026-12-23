@@ -1,10 +1,19 @@
 -- P2-31a: a database login for the assistant's worker, with nothing by default (D2520 to D2524).
 -- The role may be absent: then this creates the list and the function, and grants nothing.
--- Rollback (after removing every caller):
---   DO $r$ BEGIN IF to_regrole('campusos_ai') IS NOT NULL THEN
---     REVOKE ALL ON ALL TABLES IN SCHEMA public FROM campusos_ai; END IF; END $r$;
---   DROP POLICY campusos_ai_read on each table of ai_read_allowlist;
---   DROP FUNCTION public.campusos_ai_apply(); DROP TABLE public.ai_read_allowlist;
+-- Rollback, as the owner, after removing every caller and after rolling back the later migrations that use it
+-- (the indented lines are the statements; scripts/migration-upgrade.test.mjs runs them):
+--   DO $r$ DECLARE p record; BEGIN
+--     FOR p IN SELECT tablename FROM pg_policies WHERE schemaname = 'public' AND policyname = 'campusos_ai_read' LOOP
+--       EXECUTE format('DROP POLICY campusos_ai_read ON public.%I', p.tablename);
+--     END LOOP;
+--     IF to_regrole('campusos_ai') IS NOT NULL THEN
+--       REVOKE ALL ON ALL TABLES IN SCHEMA public FROM campusos_ai;
+--       REVOKE USAGE ON SCHEMA public FROM campusos_ai;
+--     END IF;
+--   END $r$;
+--   DROP FUNCTION public.campusos_ai_apply();
+--   DROP TABLE public.ai_read_allowlist;
+--   DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1798021401430; -- the journal's "when" of this file
 SET LOCAL lock_timeout = '5s';
 --> statement-breakpoint
 DO $$

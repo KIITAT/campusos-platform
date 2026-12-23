@@ -64,7 +64,7 @@ async function reach(c: Client): Promise<string[]> {
     union all
     select format('%s function %s', case when f.prosecdef then 'definer' else 'invoker' end, f.proname)
       from pg_proc f join pg_namespace n on n.oid = f.pronamespace
-     where ${OWN} and f.prorettype <> 'trigger'::regtype and has_function_privilege('campusos_ai', f.oid, 'EXECUTE')
+     where ${OWN} and (f.prorettype <> 'trigger'::regtype or f.prosecdef) and has_function_privilege('campusos_ai', f.oid, 'EXECUTE')
        and not exists (select 1 from pg_depend d where d.objid = f.oid and d.classid = 'pg_proc'::regclass and d.deptype = 'e')
      order by 1`)
   return relations.rows.map((r) => r.what)
