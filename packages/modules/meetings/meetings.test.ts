@@ -2,7 +2,7 @@ import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { exportSubject } from '@campusos/db'
 import { at, cleanup, college, ownerClient, refused } from './fixtures.test'
-import { createMeeting, getSettings, listMeetings, meetingView, setSettings } from './api'
+import { cancelMeeting, createMeeting, getSettings, invite, listMeetings, meetingView, setSettings, uninvite, updateMeeting } from './api'
 
 const MARK = 'MARKER7f3a'
 const NUMBER = '98765432123'
@@ -182,6 +182,145 @@ test('a database failure while saving does not carry the link in its error', asy
   await owner.query(`alter table meetings add constraint meetings_boom check (title <> 'boom') not valid`)
   try {
     await assert.rejects(createMeeting(c.actor(1), form(c, { title: 'boom' })), (e: unknown) => {
+      assert.ok(!textOf(e).includes(MARK) && !textOf(e).includes(NUMBER), textOf(e))
+      return true
+    })
+  } finally {
+    await owner.query('alter table meetings drop constraint meetings_boom')
+  }
+})
+
+const stored = async (id: string) => (await owner.query('select title, url, status, reminded_at, starts_at, ends_at from meetings where id = $1', [id])).rows[0]!
+const notes = async (c: College) => (await owner.query('select user_id, title, body from notifications where institution_id = $1 order by created_at, user_id', [c.id])).rows
+/** Moves a meeting into the past without the API. */
+const ended = (id: string) => owner.query(`update meetings set starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' where id = $1`, [id])
+const staffOf = async () => {
+  const c = await college(['institution_admin', 'faculty', 'faculty', 'faculty'])
+  await setSettings(c.actor(0), { timeZone: 'UTC' })
+  return c
+}
+
+test('only the host changes or cancels a staff-only meeting', async () => {
+  const c = await staffOf()
+  const { id } = await createMeeting(c.actor(1), form(c))
+  for (const change of [(i: number) => updateMeeting(c.actor(i), { meetingId: id, title: 'Mine now' }), (i: number) => cancelMeeting(c.actor(i), { meetingId: id }), (i: number) => invite(c.actor(i), { meetingId: id, emails: email(c, 3) })]) {
+    await assert.rejects(change(2), refused(403, 'not_host'))
+    await assert.rejects(change(3), refused(404, 'not_found'))
+    await assert.rejects(change(0), refused(404, 'not_found'))
+  }
+  assert.equal((await stored(id)).title, 'Planning')
+})
+
+test('a change of time or link tells the invited, a change of title does not', async () => {
+  const c = await staffOf()
+  const { id } = await createMeeting(c.actor(1), form(c))
+  await updateMeeting(c.actor(1), { meetingId: id, title: 'Budget', note: 'Bring figures', link: '', startsAt: '', endsAt: '' })
+  assert.equal((await stored(id)).title, 'Budget')
+  assert.equal((await notes(c)).length, 1)
+  await updateMeeting(c.actor(1), { meetingId: id, link: 'https://meet.google.com/abc-defg-hij' })
+  assert.equal((await stored(id)).url, 'https://meet.google.com/abc-defg-hij')
+  await updateMeeting(c.actor(1), { meetingId: id, endsAt: at(200) })
+  const told = await notes(c)
+  assert.equal(told.length, 3)
+  assert.match(String(told[2]!.title), /^Online meeting changed: /)
+  assert.equal(told[2]!.body, 'Open it in Pixan to join. An older link no longer counts.')
+})
+
+test('a new start is checked and resets the reminder; a running meeting can be extended', async () => {
+  const c = await staffOf()
+  const { id } = await createMeeting(c.actor(1), form(c, { startsAt: at(10), endsAt: at(70) }))
+  assert.ok((await stored(id)).reminded_at)
+  await updateMeeting(c.actor(1), { meetingId: id, startsAt: at(120), endsAt: at(180) })
+  assert.equal((await stored(id)).reminded_at, null)
+  await assert.rejects(updateMeeting(c.actor(1), { meetingId: id, startsAt: at(-60) }), refused(400, 'bad_time'))
+  await assert.rejects(updateMeeting(c.actor(1), { meetingId: id, endsAt: at(60) }), refused(400, 'bad_time'))
+  await owner.query(`update meetings set starts_at = date_trunc('minute', now()) - interval '1 hour', ends_at = date_trunc('minute', now()) + interval '10 minutes' where id = $1`, [id])
+  const { s } = (await owner.query(`select to_char(starts_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI') as s from meetings where id = $1`, [id])).rows[0]!
+  await updateMeeting(c.actor(1), { meetingId: id, startsAt: s, endsAt: at(90) })
+  assert.ok((await stored(id)).ends_at as Date > new Date(Date.now() + 80 * 60_000))
+})
+
+test('cancelling removes the link and tells the invited once', async () => {
+  const c = await staffOf()
+  const { id } = await createMeeting(c.actor(1), form(c))
+  const first = await cancelMeeting(c.actor(1), { meetingId: id })
+  assert.deepEqual(await cancelMeeting(c.actor(1), { meetingId: id }), first)
+  const row = await stored(id)
+  assert.deepEqual([row.status, row.url], ['cancelled', null])
+  const told = (await notes(c)).filter((n) => String(n.title).startsWith('Online meeting cancelled: '))
+  assert.equal(told.length, 1)
+  assert.equal(told[0]!.body, 'User 1 cancelled it.')
+})
+
+test('a cancelled or ended meeting takes no change and no invitation', async () => {
+  const c = await staffOf()
+  const cancelled = (await createMeeting(c.actor(1), form(c))).id
+  await cancelMeeting(c.actor(1), { meetingId: cancelled })
+  const past = (await createMeeting(c.actor(1), form(c))).id
+  await ended(past)
+  for (const [id, code] of [[cancelled, 'meeting_cancelled'], [past, 'meeting_not_open']] as const) {
+    const [invited] = (await owner.query('select id from meetings_invites where meeting_id = $1', [id])).rows
+    for (const attempt of [updateMeeting(c.actor(1), { meetingId: id, link: LINK }), invite(c.actor(1), { meetingId: id, emails: email(c, 3) }), uninvite(c.actor(1), { inviteId: invited!.id })]) {
+      await assert.rejects(attempt, refused(409, code))
+    }
+  }
+  await assert.rejects(cancelMeeting(c.actor(1), { meetingId: past }), refused(409, 'meeting_not_open'))
+})
+
+test('invite tells only the new people; uninvite takes the meeting away again', async () => {
+  const c = await staffOf()
+  const { id } = await createMeeting(c.actor(1), form(c))
+  await invite(c.actor(1), { meetingId: id, emails: `${email(c, 2)} ${email(c, 3)}` })
+  assert.deepEqual((await notes(c)).map((n) => n.user_id), [c.people[2]!.id, c.people[3]!.id])
+  const view = await meetingView(c.actor(1), id)
+  assert.deepEqual(view.invites!.map((i) => i.who).sort(), [email(c, 2), email(c, 3)])
+  assert.equal((await meetingView(c.actor(2), id)).invites, undefined)
+  const gone = view.invites!.find((i) => i.who === email(c, 3))!.id
+  await assert.rejects(uninvite(c.actor(2), { inviteId: gone }), refused(403, 'not_host'))
+  assert.deepEqual(await uninvite(c.actor(1), { inviteId: gone }), { notice: 'Removed. If this person already opened the link, change the link as well.' })
+  await assert.rejects(meetingView(c.actor(3), id), refused(404, 'not_found'))
+  await assert.rejects(uninvite(c.actor(1), { inviteId: gone }), refused(404, 'not_found'))
+})
+
+test('two invitations at once cannot pass the limit of 200', async () => {
+  const c = await staffOf()
+  const { id } = await createMeeting(c.actor(1), form(c))
+  await owner.query(`with p as (insert into users (institution_id, email, role, name)
+      select $1, 'bulk' || n || '@' || $2, 'faculty', 'Bulk' from generate_series(1, 198) n returning id)
+    insert into meetings_invites (institution_id, meeting_id, kind, user_id, added_by) select $1, $3, 'user', id, $4 from p`, [c.id, `${c.slug}.test`, id, c.people[1]!.id])
+  const results = await Promise.allSettled([3, 0].map((i) => invite(c.actor(1), { meetingId: id, emails: email(c, i) })))
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected'])
+  assert.ok(refused(400, 'too_many_people')((results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason))
+})
+
+test('a change is logged by field name, never with a title or a link', async () => {
+  const c = await staffOf()
+  const { id } = await createMeeting(c.actor(1), form(c))
+  await updateMeeting(c.actor(1), { meetingId: id, title: 'TITLEMARK', link: `${LINK}x` })
+  const [row] = (await owner.query(`select detail from audit_log where institution_id = $1 and action = 'meeting.changed'`, [c.id])).rows
+  assert.deepEqual(row!.detail, { fields: ['title'], linkReplaced: true })
+})
+
+test('change, invite and cancel leave the link in no read, notification, audit row, job or export', async () => {
+  const c = await staffOf()
+  const { id } = await createMeeting(c.actor(1), form(c))
+  const second = (await createMeeting(c.actor(1), form(c))).id
+  const answers: unknown[] = [
+    await updateMeeting(c.actor(1), { meetingId: id, link: `https://zoom.us/j/${NUMBER}?pwd=${MARK}-new`, startsAt: at(130) }),
+    await invite(c.actor(1), { meetingId: id, emails: email(c, 3) }),
+    await cancelMeeting(c.actor(1), { meetingId: second }),
+  ]
+  for (const i of [1, 2, 3]) answers.push(await listMeetings(c.actor(i)), await meetingView(c.actor(i), id), await exportSubject(c.id, c.people[i]!.id))
+  const all = JSON.stringify(answers) + (await everything(c))
+  assert.ok(!all.includes(MARK) && !all.includes(NUMBER))
+})
+
+test('a database failure while replacing the link does not carry it in its error', async () => {
+  const c = await staffOf()
+  const { id } = await createMeeting(c.actor(1), form(c))
+  await owner.query(`alter table meetings add constraint meetings_boom check (title <> 'boom') not valid`)
+  try {
+    await assert.rejects(updateMeeting(c.actor(1), { meetingId: id, title: 'boom', link: `${LINK}z` }), (e: unknown) => {
       assert.ok(!textOf(e).includes(MARK) && !textOf(e).includes(NUMBER), textOf(e))
       return true
     })
