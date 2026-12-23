@@ -118,3 +118,11 @@ test('erasing a pupil removes the invitation of the parents and the title that m
   assert.equal((await row(id))!.title, '[erased]')
   assert.equal((await row(id))!.url, LINK)
 })
+
+test('erasing a host removes a note left under an already erased title', async () => {
+  const c = await college()
+  const id = await meeting(c, 1, { title: '[erased]' })
+  await owner.query('update users set erased_at = now() where id = $1', [c.people[1]!.id])
+  await erase(c, 1)
+  assert.equal((await row(id))!.note, null)
+})

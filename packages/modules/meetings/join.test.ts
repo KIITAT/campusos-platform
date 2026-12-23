@@ -1,7 +1,7 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { at, cleanup, college, ownerClient, refused } from './fixtures.test'
-import { createMeeting, joinMeeting, meetingView, setSettings, uninvite } from './api'
+import { cancelMeeting, createMeeting, invite, joinMeeting, listMeetings, meetingView, setSettings, uninvite, updateMeeting } from './api'
 import { routes } from './routes'
 
 const LINK = 'https://zoom.us/j/98765432123?pwd=MARKER7f3a'
@@ -148,4 +148,36 @@ test('POST answers the provider and the address, for the app', async () => {
   await move(id, 5, 65)
   const answer = await route('POST').handler(c.actor(2), new Request('http://inst.test/api/v1/modules/meetings/join', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ meetingId: id }) }))
   assert.deepEqual(answer, { provider: 'zoom', url: LINK })
+})
+
+const setRole = (c: College, i: number, role: string) => owner.query('update users set role = $2 where id = $1', [c.people[i]!.id, role])
+
+test('once the organiser is not staff nobody can join, and the invited see the meeting as cancelled', async () => {
+  for (const role of ['parent', 'student', 'pending']) {
+    const { c, id } = await ready()
+    await move(id, 5, 65)
+    await setRole(c, 1, role)
+    await assert.rejects(join(c, 2, id), refused(409, 'meeting_cancelled'), role)
+    const seen = await meetingView(c.actor(2), id)
+    assert.deepEqual([seen.status, seen.canJoin], ['cancelled', false], role)
+    assert.deepEqual((await listMeetings(c.actor(2))).map((m) => [m.status, m.canJoin]), [['cancelled', false]], role)
+    assert.equal((await get(c, 2, id)).headers.get('location'), `/m/meetings/meeting?id=${id}&refused=meeting_cancelled`)
+    // An administrator who is not invited gets nothing new (decision 2775).
+    await assert.rejects(meetingView(c.actor(0), id), refused(404, 'not_found'))
+    await assert.rejects(cancelMeeting(c.actor(0), { meetingId: id }), refused(404, 'not_found'))
+    await assert.rejects(join(c, 0, id), refused(404, 'not_found'))
+    assert.deepEqual(await opens(id), [])
+  }
+})
+
+test('an administrator of a safeguarded meeting cannot join or invite once the organiser left, and can still cancel it', async () => {
+  const { c, id } = await ready()
+  await owner.query('update meetings set safeguarded = true where id = $1', [id])
+  await move(id, 5, 65)
+  await setRole(c, 1, 'parent')
+  await assert.rejects(join(c, 0, id), refused(409, 'meeting_cancelled'))
+  await assert.rejects(invite(c.actor(0), { meetingId: id, emails: c.people[3]!.email! }), refused(409, 'meeting_cancelled'))
+  await assert.rejects(updateMeeting(c.actor(0), { meetingId: id, title: 'New' }), refused(409, 'meeting_cancelled'))
+  await cancelMeeting(c.actor(0), { meetingId: id })
+  assert.deepEqual((await owner.query('select status, url from meetings where id = $1', [id])).rows[0], { status: 'cancelled', url: null })
 })
