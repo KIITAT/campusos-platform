@@ -14,6 +14,10 @@ const pg = createRequire(import.meta.url)('pg') as typeof import('pg')
 const READ: Record<string, string[]> = {
   ai_settings: ['institution_id', 'agent', 'enabled'],
   ai_runs: ['institution_id', 'id', 'agent', 'status'],
+  finance_bank_accounts: ['institution_id', 'id', 'account_id', 'archived_at'],
+  finance_bank_statement_lines: ['institution_id', 'id', 'bank_account_id', 'txn_date', 'withdrawal_paise', 'deposit_paise', 'status', 'matched_line_id'],
+  finance_journal_entries: ['institution_id', 'id', 'posting_date', 'reversal_of'],
+  finance_journal_lines: ['institution_id', 'id', 'entry_id', 'account_id', 'debit_paise', 'credit_paise'],
 }
 const PROPOSE: Record<string, string[]> = {
   ai_proposals: ['institution_id', 'run_id', 'kind', 'subject', 'inputs', 'inputs_digest', 'command', 'reason', 'code_version'],
