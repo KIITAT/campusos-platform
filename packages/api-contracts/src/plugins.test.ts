@@ -12,6 +12,7 @@ import examinations from '@campusos/module-examinations/plugin'
 import fees from '@campusos/module-fees/plugin'
 import finance from '@campusos/module-finance/plugin'
 import library from '@campusos/module-library/plugin'
+import learning from '@campusos/module-learning/plugin'
 import hostel from '@campusos/module-hostel/plugin'
 import hr from '@campusos/module-hr/plugin'
 import notices from '@campusos/module-notices/plugin'
@@ -52,6 +53,7 @@ const PLUGINS: Plugin[] = [
   fees,
   finance,
   library,
+  learning,
   hostel,
   hr,
   notices,
@@ -242,6 +244,7 @@ test('only the document routes return bytes instead of JSON', () => {
     'hr/payroll/payslip.pdf',
     'hr/payroll/tax-statement.pdf',
     'hr/payroll/tds-quarter',
+    'learning/link',
     'library/imports/template',
     'mentoring/imports/template',
     'mentoring/leave/document.pdf',

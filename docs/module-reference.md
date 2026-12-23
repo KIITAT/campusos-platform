@@ -8,36 +8,37 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | Module | Version | Pages | API routes | Dependencies |
 |---|---|---:|---:|---|
 | [Academic Core](#academic) | 0.24.0 | 8 | 47 | None |
-| [Admissions](#admissions) | 0.26.0 | 3 | 9 | academic |
+| [Admissions](#admissions) | 0.26.1 | 3 | 9 | academic |
 | [Alumni and events](#alumni) | 0.6.0 | 4 | 12 | None |
-| [Approvals](#approvals) | 0.1.0 | 4 | 8 | notices |
-| [Attendance & QR](#attendance) | 0.31.0 | 8 | 30 | academic, notices |
-| [Student Care](#care) | 0.22.0 | 7 | 24 | academic, notices |
+| [Approvals](#approvals) | 0.1.1 | 4 | 8 | notices |
+| [Attendance & QR](#attendance) | 0.31.1 | 8 | 30 | academic, notices |
+| [Student Care](#care) | 0.22.1 | 7 | 24 | academic, notices |
 | [Ceremonies](#ceremonies) | 0.25.0 | 6 | 23 | academic |
 | [Charts](#charts) | 0.2.0 | 2 | 0 | None |
-| [Chat](#chat) | 0.2.0 | 3 | 22 | notices |
-| [Sales CRM](#crm) | 0.21.0 | 4 | 32 | finance, notices |
+| [Chat](#chat) | 0.2.1 | 3 | 22 | notices |
+| [Sales CRM](#crm) | 0.21.1 | 4 | 32 | finance, notices |
 | [Documents](#documents) | 0.2.0 | 1 | 8 | None |
 | [Enrollment](#enrollment) | 0.17.0 | 3 | 9 | academic |
-| [Examinations & Grading](#examinations) | 0.50.0 | 11 | 44 | academic, notices |
+| [Examinations & Grading](#examinations) | 0.50.1 | 11 | 44 | academic, notices |
 | [Feedback](#feedback) | 0.19.0 | 8 | 19 | academic |
-| [Fees & Finance](#fees) | 0.46.0 | 14 | 56 | academic, finance, notices |
+| [Fees & Finance](#fees) | 0.46.1 | 14 | 56 | academic, finance, notices |
 | [Finance & Books](#finance) | 0.30.0 | 92 | 209 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.6.0 | 2 | 7 | None |
-| [Hostel](#hostel) | 0.35.0 | 16 | 81 | academic, notices |
-| [HR & Payroll](#hr) | 0.40.0 | 18 | 134 | finance, notices |
-| [Library](#library) | 0.35.0 | 7 | 26 | academic, notices |
-| [Mentoring](#mentoring) | 0.53.0 | 6 | 19 | academic, notices |
-| [Communication & Notices](#notices) | 0.25.0 | 4 | 14 | academic |
-| [Parent Portal](#parents) | 0.53.0 | 4 | 13 | academic |
-| [Placement](#placement) | 0.22.0 | 8 | 15 | academic, notices |
+| [Hostel](#hostel) | 0.35.1 | 16 | 81 | academic, notices |
+| [HR & Payroll](#hr) | 0.40.1 | 18 | 134 | finance, notices |
+| [Learning](#learning) | 0.1.0 | 3 | 9 | academic, notices |
+| [Library](#library) | 0.35.1 | 7 | 26 | academic, notices |
+| [Mentoring](#mentoring) | 0.53.1 | 6 | 19 | academic, notices |
+| [Communication & Notices](#notices) | 0.25.1 | 4 | 14 | academic |
+| [Parent Portal](#parents) | 0.53.1 | 4 | 13 | academic |
+| [Placement](#placement) | 0.22.1 | 8 | 15 | academic, notices |
 | [Restaurant POS](#pos) | 0.1.1 | 10 | 72 | finance |
 | [Projects and timesheets](#projects) | 0.10.0 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.19.0 | 7 | 22 | academic |
-| [Reports](#reports) | 0.13.0 | 5 | 10 | notices |
+| [Reports](#reports) | 0.13.1 | 5 | 10 | notices |
 | [Skills](#skills) | 0.7.0 | 5 | 12 | None |
 | [Timetable](#timetable) | 0.22.0 | 12 | 42 | academic |
-| [Transport](#transport) | 0.21.0 | 4 | 14 | None |
+| [Transport](#transport) | 0.21.1 | 4 | 14 | None |
 
 <a id="academic"></a>
 ## Academic Core
@@ -1396,6 +1397,36 @@ Source: `campusos-platform/packages/modules/hr/`.
 | `GET /api/v1/modules/hr/imports` | What this module can import from CSV, with each file’s columns | See runtime OpenAPI schema |
 | `GET /api/v1/modules/hr/imports/template` | A CSV template: the header and one example row (binary response) | `id` (query) |
 | `POST /api/v1/modules/hr/imports/run` | Check a CSV file, or with apply import it: all rows or none | `importId`, `file`, `csv`, `apply` |
+
+<a id="learning"></a>
+## Learning
+
+Homework and the class diary: a teacher posts, the class and its guardians see it, and the teacher ticks who did it. Marks stay in Examinations.
+
+Module roles: `super_admin`, `institution_admin`, `hod`, `faculty`, `student`, `parent`.
+Source: `campusos-platform/packages/modules/learning/`.
+
+### Screens
+
+| Path | Page | Roles |
+|---|---|---|
+| `/m/learning` | Homework | institution_admin, super_admin, hod, faculty |
+| `/m/learning/item` | Homework or diary entry | institution_admin, super_admin, hod, faculty, student, parent |
+| `/m/learning/me` | My homework | student |
+
+### Operations
+
+| Method and path | Operation | Body fields / query parameters |
+|---|---|---|
+| `GET /api/v1/modules/learning/classes` | Classes this person may post to | See runtime OpenAPI schema |
+| `GET /api/v1/modules/learning/posts` | A class's homework and diary, with tick counts | `target` (query) |
+| `POST /api/v1/modules/learning/posts` | Post homework or a diary entry | `target`, `kind`, `title`, `body`, `link`, `forDate`, `dueAt`, `timeZone` |
+| `POST /api/v1/modules/learning/posts/update` | Correct a post | `postId`, `revision`, `title`, `body`, `link`, `dueAt` |
+| `POST /api/v1/modules/learning/posts/withdraw` | Withdraw a post, with a reason | `postId`, `reason` |
+| `POST /api/v1/modules/learning/ticks` | Save who did the homework | `postId`, `rows` |
+| `GET /api/v1/modules/learning/me` | The signed-in student's homework and diary | See runtime OpenAPI schema |
+| `GET /api/v1/modules/learning/post` | One post, as this reader may see it | `postId` (query), `studentId` (query) |
+| `GET /api/v1/modules/learning/link` | Open the post's link (binary response) | `postId` (query) |
 
 <a id="library"></a>
 ## Library

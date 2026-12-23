@@ -105,6 +105,9 @@ importers:
       '@campusos/module-hr':
         specifier: workspace:*
         version: link:../modules/hr
+      '@campusos/module-learning':
+        specifier: workspace:*
+        version: link:../modules/learning
       '@campusos/module-library':
         specifier: workspace:*
         version: link:../modules/library
