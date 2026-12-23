@@ -30,7 +30,7 @@ export const paths = {
   [`${base}/classes`]: get('Classes this person may post to'),
   [`${base}/posts`]: {
     ...get("A class's homework and diary, with tick counts", ['target']),
-    ...post('Post homework or a diary entry', postSchema, 'The class is told of homework at most once in eight hours.'),
+    ...post('Post homework or a diary entry', postSchema, 'The class, and the guardians where the parent portal is on, are told of homework at most once in eight hours.'),
   },
   [`${base}/posts/update`]: post('Correct a post', updatePostSchema, 'The whole post is sent. The due time can only move later, and the class is told of the change.'),
   [`${base}/posts/withdraw`]: post('Withdraw a post, with a reason', withdrawSchema),

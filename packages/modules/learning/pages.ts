@@ -1,11 +1,9 @@
 import { param, requiredParam, TEACHING, type PluginActor, type PluginField, type PluginPage, type PluginSection } from '@campusos/module-framework'
 import { withTenant } from '@campusos/db'
-import { classList, classPosts, postView, studentPosts, tenantOf, zoneChoices, zoneFor, type Choice, type PostView, type StaffPost, type TickState } from './api'
+import { classList, classPosts, postView, studentPosts, tenantOf, zoneChoices, zoneFor, listRow, tickWord, WORDS, type Choice, type PostView, type StaffPost } from './api'
 import { localInput } from './api/time'
 
 const PAGE = 200
-const WORDS: Record<TickState, string> = { done: 'Done', not_done: 'Not done', excused: 'Excused' }
-const word = (state: TickState | null) => (state ? WORDS[state] : 'Not checked yet')
 const KIND_WORDS = { homework: 'Homework', diary: 'Diary' }
 
 const today = (timeZone: string) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
@@ -102,7 +100,7 @@ const item: PluginPage = {
         { label: 'Subject', value: post.subject },
         { label: 'Lesson day', value: post.forDate },
         ...(post.kind === 'homework' ? [{ label: 'Due', value: post.dueText }] : []),
-        ...(post.kind === 'homework' && post.mine !== undefined ? [{ label: 'Checked', value: word(post.mine) }] : []),
+        ...(post.kind === 'homework' && post.mine !== undefined ? [{ label: 'Checked', value: tickWord(post.mine) }] : []),
       ],
     })
     if (post.kind === 'homework' && post.chooseChild) sections.push({ kind: 'note', text: 'Open this from your child\u2019s page to see the tick.' })
@@ -190,7 +188,7 @@ const mine: PluginPage = {
   roles: ['student'],
   async load(actor: PluginActor) {
     const { items, more } = await studentPosts(actor, actor.id)
-    return { more, items: items.map((p) => ({ ...p, state: p.kind === 'homework' ? word(p.state) : '', due: p.dueText || `Diary, ${p.forDate}` })) }
+    return { more, items: items.map(listRow) }
   },
   sections(data) {
     const note: PluginSection[] = data.more ? [{ kind: 'note', text: 'Older entries are not shown. Homework that is still due comes first.' }] : []
