@@ -278,11 +278,11 @@ async function visible(tx: Tx, actor: Actor, role: Role, zone: string, where: SQ
         now() <= m.ends_at + make_interval(mins => ${OPEN_AFTER_MIN}) as "notOver",
         ${reasonSql(actor.id, role, children, zone)} as reason
       from meetings m join users h on h.id = m.host_id where ${where}
-    ) v where reason is not null order by starts_at, id limit 200`)).rows as (Omit<Found, 'canJoin'> & { begun: boolean; notOver: boolean; starts_at: unknown })[]
-  return rows.map(({ begun, notOver, starts_at: _, ...r }) => ({
-    ...r,
-    provider: PROVIDER_LABEL[r.provider as Provider],
-    canJoin: r.status === 'scheduled' && r.hasLink && notOver && (r.reason === 'host' || begun),
+    ) v where reason is not null order by starts_at, id limit 200`)).rows as (Omit<Found, 'canJoin'> & { begun: boolean; notOver: boolean })[]
+  return rows.map((r) => ({
+    id: r.id, title: r.title, note: r.note, when: r.when, until: r.until, zone: r.zone, host: r.host,
+    provider: PROVIDER_LABEL[r.provider as Provider], status: r.status, reason: r.reason, hasLink: r.hasLink, safeguarded: r.safeguarded,
+    canJoin: r.status === 'scheduled' && r.hasLink && r.notOver && (r.reason === 'host' || r.begun),
   }))
 }
 
@@ -293,7 +293,7 @@ export async function listMeetings(actor: Actor): Promise<MeetingRow[]> {
     const zone = await findZone(tx, inst)
     if (!zone) return [] // Nothing can have been created yet.
     const rows = await visible(tx, actor, role, zone, sql`m.ends_at > now() - make_interval(mins => ${OPEN_AFTER_MIN})`)
-    return rows.map(({ note: _n, reason: _r, hasLink: _h, safeguarded: _s, ...row }) => row)
+    return rows.map((r) => ({ id: r.id, title: r.title, when: r.when, until: r.until, zone: r.zone, host: r.host, provider: r.provider, status: r.status, canJoin: r.canJoin }))
   })
 }
 

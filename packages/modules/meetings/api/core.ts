@@ -147,11 +147,9 @@ export async function displayName(tx: Tx, userId: string): Promise<string> {
  * For a statement whose parameters hold a link. A database error repeats its parameters in its text, and the
  * host logs that text, so the error is replaced, without a cause.
  */
-export async function withoutLink<T>(statement: PromiseLike<T>): Promise<T> {
-  try {
-    return await statement
-  } catch (e) {
-    const code = (e as { cause?: { code?: string } }).cause?.code
+export function withoutLink<T>(statement: PromiseLike<T>): PromiseLike<T> {
+  return statement.then((done) => done, (failed: { cause?: { code?: string } }) => {
+    const code = failed.cause?.code
     throw new Error(`meetings: the meeting could not be saved${code ? ` (database ${code})` : ''}`)
-  }
+  })
 }
