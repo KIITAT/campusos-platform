@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { like, sql } from 'drizzle-orm'
-import { agentState, AiError, closeAiPool, digestOf, endRun, publishAiPool, setAgent, withAi } from './ai'
+import { agentState, AiError, closeAiPool, digestOf, endRun, intake, publishAiPool, setAgent, withAi, type ProposalKind } from './ai'
 import { authDb, withTenant } from './client'
 import { auditLog } from './audit'
 import { fixtures } from './ai-fixtures.test'
@@ -173,4 +173,42 @@ test('the 101st proposal waits for the next intake', async () => {
   assert.equal((await x.proposals(f)).filter((p) => p.status === 'new').length, 1)
   assert.equal(await x.take(f), 1)
   assert.equal((await x.proposals(f)).filter((p) => p.status === 'waiting').length, 101)
+})
+
+test('one proposal that cannot be read does not stop the others', async () => {
+  const f = await x.office()
+  let run = await x.start(f)
+  const old = await x.record(11)
+  await x.say(f, run, [old])
+  assert.equal(await x.take(f), 1)
+  await x.end(f, run)
+  run = await x.start(f)
+  const [bad, broken, good] = [await x.record(13), await x.record(14), await x.record(15)]
+  for (const r of [bad, broken, good]) await x.say(f, run, [r])
+  const amounts = (p: { inputs: unknown[] }) => (p.inputs as { amount: number }[])[0]!.amount
+  const kind: ProposalKind = {
+    ...x.kind,
+    title: (p) => { if (amounts(p) === 13) throw new TypeError('no title'); return 'Mark' },
+    rebuild: async (tx, command) => {
+      if ((command.ids as string[])[0] === broken.id) await tx.execute(sql`select 1/0`)
+      return x.kind.rebuild(tx, command)
+    },
+    // The waiting proposal no longer fits this version of its agent.
+    touches: (command) => { if ((command.ids as string[])[0] === old.id) throw new TypeError('old shape'); return x.kind.touches(command) },
+  }
+  assert.equal(await withTenant(f.id, (tx) => intake(tx, f.id, kind)), 1)
+  const status = Object.fromEntries((await x.proposals(f)).map((p) => [p.subject, p.status]))
+  assert.deepEqual(status, { [old.id]: 'waiting', [bad.id]: 'invalid', [broken.id]: 'invalid', [good.id]: 'waiting' })
+  const audits = (await authDb.execute(sql`select count(*)::int as n from audit_log where institution_id = ${f.id}::uuid and action = 'ai_test_agent.invalid'`)).rows
+  assert.equal(audits[0]!.n, 2)
+})
+
+test('trouble in the database is not taken for a bad proposal', async () => {
+  const f = await x.office()
+  const run = await x.start(f)
+  await x.say(f, run, [await x.record(1)])
+  const busy = Object.assign(new Error('deadlock detected'), { code: '40P01' })
+  const kind: ProposalKind = { ...x.kind, rebuild: async () => { throw busy } }
+  await assert.rejects(withTenant(f.id, (tx) => intake(tx, f.id, kind)), (e) => e === busy)
+  assert.equal((await x.proposals(f))[0]!.status, 'new')
 })

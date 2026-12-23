@@ -41,12 +41,12 @@ before(async () => {
   ai = new pg.Client({ connectionString: aiUrl })
   for (const c of [owner, app, ai]) await c.connect()
   await owner.query(`insert into workflow_doc_types (doc_type, module_id, label, mandatory, decide_in_module) values ($1, 'core', 'Test proposals', true, true) on conflict do nothing`, [KIND])
-  await owner.query(`delete from institutions where slug in ('aitab-a', 'aitab-b')`)
+  await owner.query(`delete from institutions where slug in ('aitab-a', 'aitab-b', 'aitab-c')`)
   a = await side('aitab-a')
   b = await side('aitab-b')
 })
 after(async () => {
-  await owner?.query(`delete from institutions where slug in ('aitab-a', 'aitab-b')`)
+  await owner?.query(`delete from institutions where slug in ('aitab-a', 'aitab-b', 'aitab-c')`)
   await owner?.query(`delete from workflow_doc_types where doc_type = $1`, [KIND])
   for (const c of [ai, app, owner]) await c?.end()
 })
@@ -188,4 +188,16 @@ test('the assistant login reads no proposal, no user and nobody\'s name, and cha
   }
   // It sees the switch and the runs of its own institution only.
   assert.deepEqual((await inTenant(ai, a.id, 'select distinct institution_id::text as i from ai_runs')).rows, [{ i: a.id }])
+})
+
+test('one run can add at most 1000 proposals', async () => {
+  const c = await side('aitab-c')
+  await switchOn(c, true)
+  const many = (from: number, to: number) => inTenant(ai, c.id, `
+    insert into ai_proposals (institution_id, run_id, kind, subject, inputs, inputs_digest, command, reason, code_version)
+    select $1::uuid, $2::uuid, $3, 's', '[]', lpad(to_hex(g), 64, '0'), '{}', 'because', 'test/1' from generate_series($4::int, $5::int) g`, [c.id, c.run, KIND, from, to])
+  assert.equal((await many(1, 1001)).constraint, 'ai_proposal_limit')
+  assert.equal((await many(1, 1000)).code, undefined)
+  assert.equal((await many(1001, 1001)).constraint, 'ai_proposal_limit')
+  assert.equal(await count('select count(*)::int as n from ai_proposals where institution_id = $1', [c.id]), 1000)
 })

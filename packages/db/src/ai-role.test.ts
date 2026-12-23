@@ -131,17 +131,18 @@ test('every security-definer function refuses the assistant login', async () => 
   }
 })
 
-test('the check sees a new hole: a granted table, a column, a PUBLIC table and a new definer function', async () => {
+test('the check sees a new hole: a granted table, a column, a PUBLIC table and new definer functions', async () => {
   await owner.query('begin')
   try {
     await owner.query(`
       create table ai_hole_one (id int); grant delete on ai_hole_one to campusos_ai;
       create table ai_hole_two (id int, secret_note text); grant select (secret_note) on ai_hole_two to campusos_ai;
       create table ai_hole_three (id int); grant insert on ai_hole_three to public;
-      create function ai_hole_four() returns int language sql security definer as 'select 1'`)
+      create function ai_hole_four() returns int language sql security definer as 'select 1';
+      create function ai_hole_five() returns trigger language plpgsql security definer as 'begin return new; end'`)
     const may = await allowed()
     const holes = (await reach(owner)).filter((x) => !may.has(x))
-    for (const x of ['public.ai_hole_one: DELETE', 'public.ai_hole_two.secret_note: SELECT', 'public.ai_hole_three: INSERT', 'definer function ai_hole_four']) assert.ok(holes.includes(x), x)
+    for (const x of ['public.ai_hole_one: DELETE', 'public.ai_hole_two.secret_note: SELECT', 'public.ai_hole_three: INSERT', 'definer function ai_hole_four', 'definer function ai_hole_five']) assert.ok(holes.includes(x), x)
   } finally {
     await owner.query('rollback')
   }

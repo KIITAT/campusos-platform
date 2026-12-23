@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { sql } from 'drizzle-orm'
-import { AiError, closeAiPool, decideProposal, publishAiPool, type ProposalKind } from './ai'
-import { aiUrl, fixtures, KIND, type Office } from './ai-fixtures.test'
+import { AiError, closeAiPool, decideProposal, publishAiPool, setAgent, type ProposalKind } from './ai'
+import { AGENT, aiUrl, fixtures, KIND, type Office } from './ai-fixtures.test'
 import { authDb, withTenant } from './client'
 import * as wf from './workflow'
 import type { WfActor } from './workflow'
@@ -181,4 +181,87 @@ test('an approval and an intake at the same time both end', async () => {
   const [a, b] = await Promise.allSettled([approval, intake])
   assert.equal(a.status, 'fulfilled', String((a as PromiseRejectedResult).reason))
   assert.equal(b.status, 'fulfilled', String((b as PromiseRejectedResult).reason))
+})
+
+const turn = (f: Office, enabled: boolean) => setAgent(f.id, f.admin, { agent: AGENT, enabled })
+
+test('an agent switched off takes nothing in and nothing can be approved; refusing stays possible', async () => {
+  const f = await x.office()
+  const [p, q] = [await x.waiting(f), await x.waiting(f)]
+  const run = await x.start(f)
+  const late = await x.record(3)
+  await x.say(f, run, [late])
+  await turn(f, false)
+  assert.equal(await x.take(f), 0)
+  assert.equal((await x.proposals(f)).find((r) => r.subject === late.id)!.status, 'new')
+  await assert.rejects(approve(f, f.admin, p.id), code('ai_off', 409))
+  await untouched(p)
+  const out = await decideProposal(f.id, f.admin, x.marking(f.id), { proposalId: q.id, decision: 'rejected', note: 'the agent was wrong' })
+  assert.equal(out.notice, 'Refused.')
+  await turn(f, true)
+  assert.equal(await x.take(f), 1)
+  assert.equal((await approve(f, f.admin, p.id)).notice, 'Approved and carried out.')
+})
+
+test('a switch-off at the same moment waits for an approval already under way', async () => {
+  const f = await x.office()
+  const p = await x.waiting(f)
+  const held = gate()
+  const kind = x.marking(f.id)
+  const approval = approve(f, f.admin, p.id, { ...kind, rebuild: async (tx, command) => { await held.wait(); return kind.rebuild(tx, command) } })
+  await held.reached
+  const off = turn(f, false)
+  try {
+    await someoneWaitsForALock()
+  } finally {
+    held.open()
+  }
+  assert.equal((await approval).notice, 'Approved and carried out.')
+  await off
+})
+
+test('an approval that starts during a switch-off waits and is refused', async () => {
+  const f = await x.office()
+  const p = await x.waiting(f)
+  const held = gate()
+  const off = authDb.transaction(async (tx) => {
+    await tx.execute(sql`update ai_settings set enabled = false where institution_id = ${f.id}::uuid`)
+    await held.wait()
+  })
+  await held.reached
+  const approval = approve(f, f.admin, p.id)
+  const refused = assert.rejects(approval, code('ai_off', 409))
+  try {
+    await someoneWaitsForALock()
+  } finally {
+    held.open()
+  }
+  await off
+  await refused
+  await untouched(p)
+})
+
+test('the engine itself refuses to decide a proposal outside its module', async () => {
+  const f = await x.office()
+  const p = await x.waiting(f)
+  for (const decision of ['approved', 'rejected'] as const) {
+    await assert.rejects(
+      withTenant(f.id, (tx) => wf.decide(tx, f.id, f.admin, { requestId: p.requestId, decision, note: 'no, thank you' })),
+      code('decide_in_module', 409),
+    )
+  }
+  await untouched(p)
+})
+
+test('a command that fails for an unforeseen reason leaves its trace', async () => {
+  const f = await x.office()
+  const p = await x.waiting(f)
+  const boom = new Error('boom')
+  const kind = x.marking(f.id)
+  await assert.rejects(approve(f, f.admin, p.id, { ...kind, carryOut: async (a, c) => { await kind.carryOut(a, c); throw boom } }), (e) => e === boom)
+  // A database error inside the command, which aborts its transaction.
+  await assert.rejects(approve(f, f.admin, p.id, { ...kind, carryOut: async () => { await withTenant(f.id, (tx) => tx.execute(sql`select 1/0`)) } }))
+  await untouched(p)
+  const rows = (await authDb.execute(sql`select actor_id, detail->>'code' as code from audit_log where entity_id = ${p.id} and action = ${KIND + '.command_refused'}`)).rows
+  assert.deepEqual(rows, [{ actor_id: f.admin.id, code: 'unexpected' }, { actor_id: f.admin.id, code: 'unexpected' }])
 })
