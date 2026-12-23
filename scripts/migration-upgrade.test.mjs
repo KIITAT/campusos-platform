@@ -645,3 +645,29 @@ test('a hub without the assistant\'s login upgrades, and can add the login later
     await server(`drop database if exists "${hub}" with (force)`)
   }
 })
+
+/** The statements in the head of a migration file: the comment lines indented by three spaces. */
+const rollbackOf = (file) => readFileSync(join(ROOT, 'packages', 'db', 'migrations', file), 'utf8')
+  .split(/\r?\n/).filter((l) => l.startsWith('--   ')).map((l) => l.slice(5)).join('\n')
+
+test('the rollback text of the assistant\'s two core migrations runs, and migrate applies them again (P2-31)', { skip: !url && 'MIGRATION_DATABASE_URL is not set' }, async () => {
+  const hub = `${base}_ai_back`
+  const server = (sql) => withClient(at('postgres'), (c) => c.query(sql))
+  await server(`drop database if exists "${hub}"`)
+  await server(`create database "${hub}"`)
+  try {
+    await withClient(at(hub), async (c) => {
+      const there = async () => (await c.query("select to_regclass('public.ai_read_allowlist') is not null as list, to_regclass('public.ai_proposals') is not null as proposals, (select count(*)::int from pg_policy where polname like 'campusos\\_ai\\_%') as policies")).rows[0]
+      await c.query('grant usage on schema public to campusos_app')
+      await migrateCore(c, Number.MAX_SAFE_INTEGER)
+      const before = await there()
+      await c.query(rollbackOf('0028_ai_proposals.sql'))
+      await c.query(rollbackOf('0027_ai_actor.sql'))
+      assert.deepEqual(await there(), { list: false, proposals: false, policies: 0 })
+      await migrateCore(c, Number.MAX_SAFE_INTEGER)
+      assert.deepEqual(await there(), before)
+    })
+  } finally {
+    await server(`drop database if exists "${hub}" with (force)`)
+  }
+})
