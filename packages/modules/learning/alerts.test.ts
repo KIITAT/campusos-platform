@@ -138,3 +138,47 @@ test('a post that fails tells nobody', async () => {
   for (const table of ['learn_posts', 'learn_alerts']) assert.equal((await rows(`select 1 from ${table} where institution_id = $1`, [r.id])).length, 0, table)
   assert.equal((await sent(r)).length, 0)
 })
+
+async function parentsOn(r: Room, enabled = true) {
+  const { authDb, institutionModules } = await import('@campusos/db')
+  await authDb.insert(institutionModules).values({ institutionId: r.id, moduleId: 'parents', enabled })
+}
+const toGuardians = async (r: Room) => (await sent(r)).filter((n) => n.user_id === r.people.parent.id)
+
+test('a guardian is told in their own words, with a link to that child', async () => {
+  const { createPost, updatePost } = await api()
+  const r = await classroom()
+  await parentsOn(r)
+  const { id } = await createPost(r.actor('teacher'), homework(r))
+  const child = `/m/parents?studentId=${r.people.student.id}`
+  assert.deepEqual(await toGuardians(r), [{ user_id: r.people.parent.id, title: 'New homework for your child', body: "New homework is posted for your child. Open your child's page to see it.", link: child }])
+  assert.equal((await sent(r)).length, 3, 'the unverified one is not told')
+  await hoursAgo(r, 9)
+  await rows('delete from notifications where institution_id = $1', [r.id])
+  await updatePost(r.actor('teacher'), { postId: id, revision: 1, title: 'Sums', dueAt: later(2) })
+  assert.deepEqual(await toGuardians(r), [{ user_id: r.people.parent.id, title: 'Homework time changed for your child', body: "The due time of some of your child's homework has changed. Open your child's page to see it.", link: child }])
+})
+
+test('a guardian of two children is told of each, with each one’s own link', async () => {
+  const { createPost } = await api()
+  const r = await classroom()
+  await parentsOn(r)
+  await rows(`insert into parent_links (institution_id, parent_id, student_id, relation, verified_at) values ($1, $2, $3, 'mother', now())`, [r.id, r.people.parent.id, r.people.classmate.id])
+  await createPost(r.actor('teacher'), homework(r))
+  const links = (await toGuardians(r)).map((n) => n.link).sort()
+  assert.deepEqual(links, [r.people.student.id, r.people.classmate.id].map((s) => `/m/parents?studentId=${s}`).sort())
+})
+
+test('without the parent portal, and for an adult pupil, no guardian is told', async () => {
+  const { createPost } = await api()
+  const off = await classroom()
+  await parentsOn(off, false)
+  await createPost(off.actor('teacher'), homework(off))
+  assert.deepEqual(await recipients(off), everybody(off))
+
+  const adult = await classroom()
+  await parentsOn(adult)
+  await rows(`update users set date_of_birth = '1990-01-01' where id = $1`, [adult.people.student.id])
+  await createPost(adult.actor('teacher'), homework(adult))
+  assert.deepEqual(await recipients(adult), everybody(adult))
+})
