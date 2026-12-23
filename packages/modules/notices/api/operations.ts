@@ -110,6 +110,7 @@ export const NOTIFICATION_CATEGORIES: Record<string, string> = {
   library: 'Library',
   chat: 'Chat',
   meetings: 'Meetings',
+  learning: 'Homework and learning',
 }
 
 /**

@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { audit, withIdempotencyKey, withTenant } from '@campusos/db'
 import { LearnError, loadPost, notYourClass, parseTarget, safeLink, sectionOf, spaceFor, targetText, teachesTarget, tenantOf, who, type Actor, type Tx } from './core'
+import { alertClass } from './alerts'
 import { learnKeys } from '../schema'
 import { postSchema, updatePostSchema, withdrawSchema } from './schemas'
 import { assertZone, instant, localInput } from './time'
@@ -44,7 +45,7 @@ export async function createPost(actor: Actor, input: unknown): Promise<Result> 
       learnKeys,
       { institutionId: tenant, actorId: actor.id, operation: 'post', key: actor.idempotencyKey, request: data },
       async () => {
-        await sectionOf(tx, target)
+        const sectionId = await sectionOf(tx, target)
         if (!(await teachesTarget(tx, actor, target))) throw notYourClass()
         dueRule(data.kind, data.dueAt)
         dayRule(data.forDate)
@@ -60,6 +61,7 @@ export async function createPost(actor: Actor, input: unknown): Promise<Result> 
           ...who(actor, tenant), action: 'learning.posted', entity: 'learn_posts', entityId: id, reason: `${named(data.kind)} posted`,
           detail: { kind: data.kind, target: targetText(target), forDate: data.forDate, dueAt: dueAt?.toISOString() ?? null },
         })
+        if (data.kind === 'homework') await alertClass(tx, tenant, sectionId, data.forDate)
         return posted(id, data.kind)
       },
       async (id) => posted(id, data.kind),
