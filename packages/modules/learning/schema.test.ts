@@ -118,10 +118,10 @@ test('erasing a student removes ticks and alerts, erasing a teacher keeps homewo
   try {
     const { eraseSubject, exportSubject } = await import('@campusos/db')
     const teacher = await exportSubject(s.r.id, s.r.people.teacher.id)
-    assert.ok(!('learn_ticks' in teacher.records), "the teacher's export holds ticks")
+    assert.deepEqual(Object.keys(teacher.records).filter((k) => k.startsWith('learn_ticks')), [], "the teacher's export holds ticks")
     assert.ok(!JSON.stringify(teacher).includes(s.r.people.student.id), "the teacher's export names a student")
     const student = await exportSubject(s.r.id, s.r.people.student.id)
-    assert.equal((student.records.learn_ticks as unknown[]).length, 1)
+    assert.equal((student.records['learn_ticks.student_id'] as unknown[]).length, 1)
     const by = { actorId: s.r.people.admin.id, reason: 'test erasure' }
     await eraseSubject(s.r.id, s.r.people.student.id, by)
     assert.equal(await count(s.owner, 'learn_ticks', s.r.id), 0)
