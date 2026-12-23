@@ -186,7 +186,7 @@ export async function loadPost(tx: Tx, id: string, lock = false): Promise<PostRo
 /** https only, a host with a dot, no user name or password, at most 2,000 characters; else 400 bad_link. */
 export function safeLink(value: string): string {
   const bad = new LearnError(400, 'bad_link', 'The link must start with https:// and name a website.')
-  if (value.length > 2000 || !value.startsWith('https://') || /[\s\u0000-\u001f\u007f\\]/.test(value)) throw bad
+  if (value.length > 2000 || !value.startsWith('https://') || /[\s\\]|\p{Cc}/u.test(value)) throw bad
   let url: URL
   try {
     url = new URL(value)
