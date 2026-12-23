@@ -279,3 +279,25 @@ test('the parent options are there only with the parents module', async () => {
   await assert.rejects(make(s, 0, { studentId: s.id(3) }), refused(400, 'nobody_invited'))
   await make(s, 1, { sectionId: s.section, students: true })
 })
+
+test('an administrator who was also invited still finds the past meeting with a class', async () => {
+  const s = await school()
+  const byAddress = await make(s, 1, { sectionId: s.section, students: true, emails: s.c.people[0]!.email })
+  await owner.query(`update users set role = 'institution_admin' where id = $1`, [s.id(2)])
+  const byAllStaff = await make(s, 0, { sectionId: s.section, students: true, allStaff: true })
+  const staffOnly = await make(s, 1, { emails: s.c.people[0]!.email })
+  for (const [id, days] of [[byAddress, 3], [byAllStaff, 2], [staffOnly, 1]] as const) {
+    await owner.query(`update meetings set starts_at = now() - make_interval(days => $2), ends_at = now() - make_interval(days => $2) + interval '1 hour', url = null where id = $1`, [id, days])
+  }
+  const past = async (who: number) => (await listMeetings(s.c.actor(who), { past: true })).map((m) => m.id)
+  assert.deepEqual(await past(0), [byAllStaff, byAddress])
+  assert.deepEqual(await past(2), [byAllStaff, byAddress]) // an administrator invited with all staff; no staff-only meeting
+})
+
+test('the form that invites more says the notice for the organiser too', async () => {
+  const s = await school()
+  const id = await make(s, 1, { sectionId: s.section, students: true })
+  const page = pages.find((p) => p.path === '/meeting')!
+  const data = await page.load(s.c.actor(1), new Request(`http://inst.test/m/meetings/meeting?id=${id}`))
+  assert.equal((page.sections(data) as Form[]).find((x) => x.kind === 'form' && x.path === '/invite')!.note, CREATOR)
+})
