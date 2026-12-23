@@ -12,7 +12,7 @@ import {
   tdsSections,
   warehouses,
 } from '../schema'
-import { currenciesWithin, formatMoney, formatQty, settingsWithin, tenantOf, type Actor } from '../api'
+import { currenciesWithin, formatMoney, formatQty, localToday, settingsWithin, tenantOf, type Actor } from '../api'
 
 /**
  * What every screen of the books shares: who may see it, how money and
@@ -25,8 +25,6 @@ export { OFFICE, ADMIN, STAFF } from './roles'
 
 export const as = (actor: PluginActor) => actor as Actor
 export const q = (req: Request) => Object.fromEntries(new URL(req.url).searchParams) as Record<string, string | undefined>
-export const today = () => new Date().toISOString().slice(0, 10)
-export const monthStart = () => `${today().slice(0, 8)}01`
 
 /** Money in a currency's own units, with its sign: ₹1,23,456.50. */
 export const fc = (minor: number | null | undefined, currency = 'INR', minorUnits = 2) =>
@@ -98,6 +96,8 @@ export interface Choices {
   staff: { value: string; label: string }[]
   baseCurrency: string
   stateCode: string | null
+  /** The day in the institution's own zone. */
+  today: string
 }
 
 /** Everything a form might offer, read in one transaction. */
@@ -137,10 +137,12 @@ export async function choices(actor: PluginActor): Promise<Choices> {
       .orderBy(asc(users.name))
     const settings = await settingsWithin(tx, tenant)
     const curr = await currenciesWithin(tx, tenant)
+    const today = await localToday(tx, tenant)
     const party = (p: (typeof ps)[number]) => ({ value: p.id, label: `${p.name} (${p.code})` })
     const leaf = acs.filter((x) => !x.isGroup)
     const acct = (x: (typeof acs)[number]) => ({ value: x.id, label: `${x.code} ${x.name}` })
     return {
+      today,
       customers: ps.filter((p) => p.c).map(party),
       suppliers: ps.filter((p) => p.s).map(party),
       parties: ps.map(party),
@@ -175,8 +177,3 @@ export const pick = (name: string, label: string, options: string, extra: Partia
   optional: true,
   ...extra,
 })
-
-/** The from/to (or on) form a report page filters by: a GET back to itself. */
-export const periodLinks = (path: string, from: string, to: string) => [
-  { label: 'This month', href: `${path}?from=${monthStart()}&to=${today()}`, active: from === monthStart() && to === today() },
-]

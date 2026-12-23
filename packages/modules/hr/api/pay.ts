@@ -66,6 +66,7 @@ import {
   setTaxDeclarationsSchema,
   withholdSalarySchema,
 } from './schemas'
+import { indiaDay } from './clock'
 
 /**
  * What feeds a payslip, beyond per-person pay components: salary structures,
@@ -399,7 +400,7 @@ async function quote(tx: Tx, staffId: string, ruleId: string) {
   if (!person) throw new HrError(404, 'no_such_staff', 'no such staff record')
   const [rule] = await tx.select().from(gratuityRules).where(eq(gratuityRules.id, ruleId))
   if (!rule) throw new HrError(404, 'no_such_rule', 'no such gratuity rule')
-  const to = person.leftOn ?? new Date().toISOString().slice(0, 10)
+  const to = person.leftOn ?? indiaDay()
   const wage = await gratuityWage(tx, person.id, rule.wageCodes, to)
   const years = serviceYears(person.joinedOn, to, rule.roundUpMonths)
   return {

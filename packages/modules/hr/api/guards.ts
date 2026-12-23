@@ -1,5 +1,6 @@
 import type { withTenant } from '@campusos/db'
 import type { Role } from '@campusos/module-framework'
+import { indiaDay } from './clock'
 
 /**
  * Who is asking, what goes wrong, and who is allowed to do it.
@@ -57,7 +58,7 @@ export const requireAdmin = (actor: Actor) => {
   return tenant
 }
 
-export const today = () => new Date().toISOString().slice(0, 10)
+export const today = () => indiaDay()
 
 /** Inclusive day count between two ISO dates. */
 export const spanDays = (from: string, to: string) =>

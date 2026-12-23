@@ -7,37 +7,38 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 
 | Module | Version | Pages | API routes | Dependencies |
 |---|---|---:|---:|---|
-| [Academic Core](#academic) | 0.24.0 | 8 | 47 | None |
-| [Admissions](#admissions) | 0.26.0 | 3 | 9 | academic |
-| [Alumni and events](#alumni) | 0.6.0 | 4 | 12 | None |
+| [Academic Core](#academic) | 0.25.0 | 8 | 51 | None |
+| [Admissions](#admissions) | 0.28.0 | 3 | 9 | academic |
+| [Alumni and events](#alumni) | 0.7.0 | 4 | 12 | None |
 | [Approvals](#approvals) | 0.4.0 | 4 | 8 | notices |
-| [Attendance & QR](#attendance) | 0.31.0 | 8 | 30 | academic, notices |
-| [Student Care](#care) | 0.22.0 | 7 | 24 | academic, notices |
-| [Ceremonies](#ceremonies) | 0.25.0 | 6 | 23 | academic |
+| [Attendance & QR](#attendance) | 0.32.0 | 8 | 30 | academic, notices |
+| [Student Care](#care) | 0.23.0 | 7 | 24 | academic, notices |
+| [Ceremonies](#ceremonies) | 0.27.0 | 6 | 23 | academic |
 | [Charts](#charts) | 0.2.0 | 2 | 0 | None |
-| [Chat](#chat) | 0.2.0 | 3 | 22 | notices |
-| [Sales CRM](#crm) | 0.21.0 | 4 | 32 | finance, notices |
+| [Chat](#chat) | 0.3.0 | 3 | 22 | notices |
+| [Sales CRM](#crm) | 0.23.0 | 4 | 32 | finance, notices |
 | [Documents](#documents) | 0.2.0 | 1 | 8 | None |
-| [Enrollment](#enrollment) | 0.17.0 | 3 | 9 | academic |
-| [Examinations & Grading](#examinations) | 0.50.0 | 11 | 44 | academic, notices |
-| [Feedback](#feedback) | 0.19.0 | 8 | 19 | academic |
-| [Fees & Finance](#fees) | 0.46.0 | 14 | 56 | academic, finance, notices |
-| [Finance & Books](#finance) | 0.30.0 | 92 | 209 | None |
+| [Enrollment](#enrollment) | 0.19.0 | 4 | 12 | academic |
+| [Examinations & Grading](#examinations) | 0.53.0 | 12 | 58 | academic, notices |
+| [Feedback](#feedback) | 0.20.0 | 8 | 19 | academic |
+| [Fees & Finance](#fees) | 0.48.0 | 14 | 56 | academic, finance, notices |
+| [Finance & Books](#finance) | 0.31.0 | 92 | 209 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.6.0 | 2 | 7 | None |
-| [Hostel](#hostel) | 0.35.0 | 16 | 81 | academic, notices |
-| [HR & Payroll](#hr) | 0.40.0 | 18 | 134 | finance, notices |
-| [Library](#library) | 0.35.0 | 7 | 26 | academic, notices |
-| [Mentoring](#mentoring) | 0.53.0 | 6 | 19 | academic, notices |
-| [Communication & Notices](#notices) | 0.25.0 | 4 | 14 | academic |
-| [Parent Portal](#parents) | 0.53.0 | 4 | 13 | academic |
-| [Placement](#placement) | 0.22.0 | 8 | 15 | academic, notices |
-| [Restaurant POS](#pos) | 0.1.1 | 10 | 72 | finance |
-| [Projects and timesheets](#projects) | 0.10.0 | 6 | 27 | finance |
-| [Quizzes](#quizzes) | 0.19.0 | 7 | 22 | academic |
-| [Reports](#reports) | 0.13.0 | 5 | 10 | notices |
+| [Hostel](#hostel) | 0.37.0 | 16 | 81 | academic, notices |
+| [HR & Payroll](#hr) | 0.42.0 | 18 | 134 | finance, notices |
+| [Library](#library) | 0.37.0 | 7 | 26 | academic, notices |
+| [Mentoring](#mentoring) | 0.56.0 | 6 | 19 | academic, notices |
+| [Communication & Notices](#notices) | 0.26.0 | 4 | 14 | academic |
+| [Parent Portal](#parents) | 0.56.0 | 4 | 13 | academic |
+| [Placement](#placement) | 0.23.0 | 8 | 15 | academic, notices |
+| [Restaurant POS](#pos) | 0.3.0 | 10 | 72 | finance |
+| [Projects and timesheets](#projects) | 0.11.0 | 6 | 27 | finance |
+| [Quizzes](#quizzes) | 0.20.0 | 7 | 22 | academic |
+| [Government returns](#regulator) | 0.1.0 | 10 | 32 | academic |
+| [Reports](#reports) | 0.14.0 | 5 | 10 | notices |
 | [Skills](#skills) | 0.7.0 | 5 | 12 | None |
-| [Timetable](#timetable) | 0.22.0 | 12 | 42 | academic |
-| [Transport](#transport) | 0.21.0 | 4 | 14 | None |
+| [Timetable](#timetable) | 0.23.0 | 12 | 42 | academic |
+| [Transport](#transport) | 0.23.0 | 4 | 14 | None |
 
 <a id="academic"></a>
 ## Academic Core
@@ -73,6 +74,9 @@ Source: `campusos-platform/packages/modules/academic/`.
 | `POST /api/v1/modules/academic/sections` | Create a cohort | `programId`, `label`, `admissionYear` |
 | `POST /api/v1/modules/academic/sections/class-teacher` | Set or clear a cohort's class teacher, by email | `sectionId`, `email` |
 | `POST /api/v1/modules/academic/programs/next` | Set or clear a school class's next class, for the year-end promotion | `programId`, `nextProgramId` |
+| `POST /api/v1/modules/academic/programs/exit` | Declare a programme as an exit award of another (certificate after year one, diploma after year two), or clear it | `programId`, `exitOfProgramId`, `exitAfterTerms` |
+| `POST /api/v1/modules/academic/exits` | Leave a programme with an exit award its curriculum has been met for (certificate or diploma) | `studentProgramId`, `exitProgramId`, `endedOn`, `reason` |
+| `POST /api/v1/modules/academic/reentries` | Come back to the parent programme after an exit, within seven years of first reading it | `exitStudentProgramId`, `reason` |
 | `POST /api/v1/modules/academic/sections/promote` | Promote and detain a school section at the end of the session, once | `sourceSectionId`, `sourceTermId`, `nextTermId`, `promotedSectionId`, `detainedSectionId`, `detainedStudentIds`, `rosterToken`, `reason` |
 | `POST /api/v1/modules/academic/departments/head` | Set or clear a department's head (a HoD), by email | `departmentId`, `email` |
 | `POST /api/v1/modules/academic/sections/members` | Add a student to a cohort | `sectionId`, `userId` |
@@ -106,6 +110,7 @@ Source: `campusos-platform/packages/modules/academic/`.
 | `GET /api/v1/modules/academic/gpa-policy` | The grade point average rules, oldest first | See runtime OpenAPI schema |
 | `GET /api/v1/modules/academic/prerequisites` | Every prerequisite edge | See runtime OpenAPI schema |
 | `GET /api/v1/modules/academic/prerequisites/waivers` | Waivers on file, newest first | See runtime OpenAPI schema |
+| `GET /api/v1/modules/academic/exit-options` | The exit awards a declaration could be left for, and what each still needs | See runtime OpenAPI schema |
 | `GET /api/v1/modules/academic/students/programs` | A student's declared programmes; the caller's own without a studentId | See runtime OpenAPI schema |
 | `GET /api/v1/modules/academic/completions` | A student's completed courses | See runtime OpenAPI schema |
 | `GET /api/v1/modules/academic/imports` | What this module can import from CSV, with each file’s columns | See runtime OpenAPI schema |
@@ -529,6 +534,7 @@ Source: `campusos-platform/packages/modules/enrollment/`.
 | `/m/enrollment` | Registration | institution_admin, super_admin, hod, faculty, student |
 | `/m/enrollment/roster` | Roster | institution_admin, super_admin, hod, faculty |
 | `/m/enrollment/seats` | Seats | institution_admin, super_admin, hod |
+| `/m/enrollment/credit-limits` | Credit limits | institution_admin, super_admin |
 
 ### Operations
 
@@ -538,6 +544,9 @@ Source: `campusos-platform/packages/modules/enrollment/`.
 | `POST /api/v1/modules/enrollment/drop` | Drop or withdraw from an offering, whichever the term calendar allows | `studentId`, `offeringId`, `effectiveOn`, `reason` |
 | `POST /api/v1/modules/enrollment/seats` | Set how many may sit in an offering, and how many may queue | `offeringId`, `capacity`, `waitlistCapacity` |
 | `POST /api/v1/modules/enrollment/sections/feed` | Whether a section's membership follows registration; marking it brings in the students already registered | `sectionId`, `fed` |
+| `POST /api/v1/modules/enrollment/credit-limits` | Set the credits a student may carry in a term, for every programme or one | `programId`, `termKind`, `minCredits`, `maxCredits` |
+| `POST /api/v1/modules/enrollment/credit-limits/delete` | Remove a credit limit | `id` |
+| `GET /api/v1/modules/enrollment/credit-limits` | Every credit limit | See runtime OpenAPI schema |
 | `GET /api/v1/modules/enrollment/seats` | Every capped offering, with seats taken and queued | See runtime OpenAPI schema |
 | `GET /api/v1/modules/enrollment/roster` | Who is on an offering, with waiting-list places in order | See runtime OpenAPI schema |
 | `GET /api/v1/modules/enrollment/registrations` | A student's registrations; the caller's own without a studentId | See runtime OpenAPI schema |
@@ -566,6 +575,7 @@ Source: `campusos-platform/packages/modules/examinations/`.
 | `/m/examinations/performance` | Performance | institution_admin, super_admin, hod, faculty, student |
 | `/m/examinations/report-cards` | School report cards | institution_admin, super_admin, hod, faculty |
 | `/m/examinations/my-report-cards` | School report cards | student, parent |
+| `/m/examinations/outcomes` | Learning outcomes | institution_admin, super_admin, hod, faculty |
 | `/m/examinations/import` | Import from CSV | faculty, hod, institution_admin, super_admin |
 
 ### Operations
@@ -613,6 +623,20 @@ Source: `campusos-platform/packages/modules/examinations/`.
 | `GET /api/v1/modules/examinations/paper.pdf` | A question paper, for the examination cell, from its release time (binary response) | `paperId` (query) |
 | `GET /api/v1/modules/examinations/stats` | How an exam went: spread, middle, pass rate | `examId` (query) |
 | `GET /api/v1/modules/examinations/performance` | One student across every published exam, beside their class | `studentId` (query) |
+| `GET /api/v1/modules/examinations/outcomes/course` | A course’s outcomes with their programme-outcome links and mapped exams | `courseId` (query) |
+| `GET /api/v1/modules/examinations/outcomes/programme` | A programme’s outcomes | `programId` (query) |
+| `POST /api/v1/modules/examinations/outcomes/course-outcomes` | Create or edit a course outcome (administrator, or the head of the course’s department) | `id`, `courseId`, `code`, `statement` |
+| `POST /api/v1/modules/examinations/outcomes/course-outcomes/delete` | Delete a course outcome that no published exam assesses | `id` |
+| `POST /api/v1/modules/examinations/outcomes/programme-outcomes` | Create or edit a programme outcome | `id`, `programId`, `code`, `statement` |
+| `POST /api/v1/modules/examinations/outcomes/programme-outcomes/delete` | Delete a programme outcome | `id` |
+| `POST /api/v1/modules/examinations/outcomes/co-po` | Set how strongly a course outcome supports a programme outcome (1 to 3), or null to remove it | `coId`, `poId`, `strength` |
+| `POST /api/v1/modules/examinations/outcomes/exam-map` | Replace the course outcomes an exam assesses; refused once its results were published (obe_mapping_frozen) | `examId`, `coIds` |
+| `GET /api/v1/modules/examinations/outcomes/settings` | The attainment thresholds (target score and the three share levels) | See runtime OpenAPI schema |
+| `POST /api/v1/modules/examinations/outcomes/settings` | Set the attainment thresholds | `targetPercent`, `level1`, `level2`, `level3` |
+| `GET /api/v1/modules/examinations/outcomes/attainment` | Course-outcome attainment for an offering, from published exam marks | `offeringId` (query) |
+| `GET /api/v1/modules/examinations/outcomes/programme-attainment` | Programme-outcome attainment for an academic year, from the course outcomes of its offerings | `programId` (query), `year` (query) |
+| `GET /api/v1/modules/examinations/outcomes/attainment.csv` | CO attainment for an offering as CSV (binary response) | `offeringId` (query) |
+| `GET /api/v1/modules/examinations/outcomes/programme-attainment.csv` | PO attainment for an academic year as CSV (binary response) | `programId` (query), `year` (query) |
 | `GET /api/v1/modules/examinations/imports` | What this module can import from CSV, with each file’s columns | See runtime OpenAPI schema |
 | `GET /api/v1/modules/examinations/imports/template` | A CSV template: the header and one example row (binary response) | `id` (query) |
 | `POST /api/v1/modules/examinations/imports/run` | Check a CSV file, or with apply import it: all rows or none | `importId`, `file`, `csv`, `apply` |
@@ -1817,6 +1841,66 @@ Source: `campusos-platform/packages/modules/quizzes/`.
 ### Background jobs
 
 - `quizzes.finalise-expired`: explicitly queued; roles institution_admin, accounts_staff, super_admin.
+
+<a id="regulator"></a>
+## Government returns
+
+Statutory facts, NAD marksheet and certificate files with ABC credits, and AISHE, NIRF, UDISE+ and NAAC tables built from the records the institution already keeps. Builds files for the office to upload; sends nothing itself.
+
+Module roles: `institution_admin`, `super_admin`, `student`.
+Source: `campusos-platform/packages/modules/regulator/`.
+
+### Screens
+
+| Path | Page | Roles |
+|---|---|---|
+| `/m/regulator/aishe` | AISHE return | institution_admin, super_admin |
+| `/m/regulator/nirf` | NIRF return | institution_admin, super_admin |
+| `/m/regulator/udise` | UDISE+ return | institution_admin, super_admin |
+| `/m/regulator/naac` | NAAC metric tables | institution_admin, super_admin |
+| `/m/regulator` | Government returns | institution_admin, super_admin |
+| `/m/regulator/facts` | Statutory facts | institution_admin, super_admin |
+| `/m/regulator/programmes` | Programmes and intake | institution_admin, super_admin |
+| `/m/regulator/nad` | NAD and ABC credits | institution_admin, super_admin |
+| `/m/regulator/me` | My statutory details | student |
+| `/m/regulator/import` | Import from CSV | institution_admin, super_admin |
+
+### Operations
+
+| Method and path | Operation | Body fields / query parameters |
+|---|---|---|
+| `GET /api/v1/modules/regulator/settings` | The codes the portals issued to the institution | See runtime OpenAPI schema |
+| `POST /api/v1/modules/regulator/settings` | Save the AISHE, UDISE+, NIRF and NAD codes; absent fields stay | `aisheCode`, `udiseCode`, `nirfId`, `nadOrgCode`, `orgName`, `stateCode` |
+| `GET /api/v1/modules/regulator/student-facts` | A student's statutory facts: the office, or the student their own (studentId) | `studentId` (query) |
+| `POST /api/v1/modules/regulator/student-facts` | Save a student's statutory facts; fields absent from the body stay as they were | `studentId`, `gender`, `nameAsAadhaar`, `religion`, `pwbd`, `disabilityCode`, `disabilityCertificate`, `disabilityPercent`, `nationality`, `domicileState`, `motherTongue`, `pen`, `rteAdmitted`, `bpl` |
+| `GET /api/v1/modules/regulator/student-facts/list` | Students and whether their facts are recorded (q: name or exact roll number) | `q` (query) |
+| `GET /api/v1/modules/regulator/staff-facts` | A staff member's statutory facts (needs Human Resources) | `staffId` (query) |
+| `POST /api/v1/modules/regulator/staff-facts` | Save a staff member's statutory facts | `staffId`, `gender`, `socialCategory`, `religion`, `pwbd`, `highestQualification`, `isTeaching`, `appointment` |
+| `GET /api/v1/modules/regulator/programmes` | Programmes with how each is named on the returns, and its sanctioned intakes | See runtime OpenAPI schema |
+| `POST /api/v1/modules/regulator/program-facts` | Save how a programme is named on the returns (AISHE level, NIRF type, UDISE+ grade) | `programId`, `aisheLevel`, `discipline`, `nirfType`, `udiseGrade`, `udiseStream`, `mode` |
+| `POST /api/v1/modules/regulator/intakes` | Save the seats sanctioned for a programme in an academic year | `programId`, `academicYear`, `sanctioned` |
+| `POST /api/v1/modules/regulator/posts` | Save the sanctioned teaching posts for an academic year | `academicYear`, `sanctionedTeaching` |
+| `POST /api/v1/modules/regulator/progressions` | Record higher studies or a qualifying examination for a student | `studentId`, `academicYear`, `kind`, `detail` |
+| `POST /api/v1/modules/regulator/progressions/delete` | Remove a recorded progression | `id` |
+| `POST /api/v1/modules/regulator/account-heads` | Map a finance account to a NIRF expenditure head, or clear it | `accountId`, `head` |
+| `POST /api/v1/modules/regulator/nad/batches` | Build a NAD marksheet (with ABC credits) or certificate file for what changed since the last upload; trial: true builds a TRIAL file that can only be discarded | `kind`, `termId`, `trial` |
+| `POST /api/v1/modules/regulator/nad/batches/discard` | Discard a built batch; nothing about what NAD holds changes | `batchId` |
+| `POST /api/v1/modules/regulator/nad/batches/uploaded` | Say the file was uploaded on the NAD portal: each row becomes what NAD holds | `batchId` |
+| `POST /api/v1/modules/regulator/nad/batches/close` | Close an uploaded batch without a NAD status file, with a reason of 10 to 300 characters | `batchId`, `reason` |
+| `GET /api/v1/modules/regulator/nad/batches` | Every NAD batch built, newest first, without its file | See runtime OpenAPI schema |
+| `GET /api/v1/modules/regulator/nad/batches/file` | The NAD CSV exactly as built (audited) (binary response) | `batchId` (query) |
+| `GET /api/v1/modules/regulator/returns/aishe` | AISHE DCF-1 tables for a survey year (administrator) | `surveyYear` (query), `asOn` (query) |
+| `GET /api/v1/modules/regulator/returns/aishe/csv` | One AISHE table as CSV (audited) (binary response) | `surveyYear` (query), `asOn` (query), `table` (query) |
+| `GET /api/v1/modules/regulator/returns/nirf` | NIRF data capture tables for a ranking year (administrator) | `rankingYear` (query) |
+| `GET /api/v1/modules/regulator/returns/nirf/csv` | One NIRF table as CSV (audited) (binary response) | `rankingYear` (query), `table` (query) |
+| `GET /api/v1/modules/regulator/returns/udise` | UDISE+ student profile and teachers for an academic year (administrator) | `academicYear` (query) |
+| `GET /api/v1/modules/regulator/returns/udise/csv` | One UDISE+ table as CSV (audited) (binary response) | `academicYear` (query), `table` (query) |
+| `GET /api/v1/modules/regulator/returns/naac` | NAAC RAF 2020 metric tables for five years (administrator) | `lastYear` (query) |
+| `GET /api/v1/modules/regulator/returns/naac/csv` | One NAAC metric table as CSV (audited) (binary response) | `lastYear` (query), `table` (query) |
+| `GET /api/v1/modules/regulator/nad/batches/blocked` | The students left out of a batch, each with the first reason | `batchId` (query) |
+| `GET /api/v1/modules/regulator/imports` | What this module can import from CSV, with each file’s columns | See runtime OpenAPI schema |
+| `GET /api/v1/modules/regulator/imports/template` | A CSV template: the header and one example row (binary response) | `id` (query) |
+| `POST /api/v1/modules/regulator/imports/run` | Check a CSV file, or with apply import it: all rows or none | `importId`, `file`, `csv`, `apply` |
 
 <a id="reports"></a>
 ## Reports

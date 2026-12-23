@@ -2,10 +2,12 @@ import * as z from 'zod'
 import { manifest } from '../manifest'
 import {
   creditLoadSchema,
+  deleteCreditLimitSchema,
   dropSchema,
   registerSchema,
   registrationSchema,
   sectionFeedSchema,
+  setCreditLimitSchema,
   setOfferingLimitSchema,
 } from './schemas'
 
@@ -72,6 +74,11 @@ export const paths = {
     "Whether a section's membership follows registration; marking it brings in the students already registered",
     sectionFeedSchema,
   ),
+  [`${base}/credit-limits`]: {
+    ...post('Set the credits a student may carry in a term, for every programme or one', setCreditLimitSchema),
+    ...get('Every credit limit'),
+  },
+  [`${base}/credit-limits/delete`]: post('Remove a credit limit', deleteCreditLimitSchema),
   [`${base}/roster`]: get('Who is on an offering, with waiting-list places in order'),
   [`${base}/registrations`]: get(
     "A student's registrations; the caller's own without a studentId",

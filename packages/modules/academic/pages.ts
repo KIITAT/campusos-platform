@@ -6,6 +6,7 @@ import {
   studentConsents,
   studentProfile,
   degreeAudit,
+  exitOptions,
   getTimetable,
   listCompletions,
   listCurricula,
@@ -196,6 +197,7 @@ export const pages: PluginPage[] = [
           value: d.id,
           label: `${d.code} - ${d.name}`,
         })),
+        programOptions: s.programs.map((p) => ({ value: p.id, label: `${p.code} - ${p.name}` })),
         termOptions: s.terms.map((t) => ({ value: t.id, label: `${t.code} - ${t.name}` })),
       }
     },
@@ -304,6 +306,19 @@ export const pages: PluginPage[] = [
             ],
           },
           { name: 'durationTerms', label: 'Terms', kind: 'number' },
+        ],
+      },
+      {
+        kind: 'form',
+        title: 'Exit award of',
+        note: 'Make a programme the certificate or diploma a student may leave with after some terms of another. Leave the parent empty to clear it. An exit award cannot have exits of its own.',
+        submit: 'Save',
+        path: '/programs/exit',
+        roles: [...REGISTRAR],
+        fields: [
+          { name: 'programId', label: 'Exit programme', kind: 'select', options: 'programOptions' },
+          { name: 'exitOfProgramId', label: 'Exit of programme', kind: 'select', options: 'programOptions', optional: true },
+          { name: 'exitAfterTerms', label: 'After terms', kind: 'number', optional: true },
         ],
       },
       {
@@ -824,6 +839,25 @@ export const pages: PluginPage[] = [
         ? await degreeAudit(a, { studentId }).catch(() => null)
         : null
 
+      // What each live declaration could be left for, so the office sees the exits beside the audit (P3-01b).
+      const exits = registrar
+        ? (
+            await Promise.all(
+              programmes
+                .filter((p) => p.status === 'active')
+                .map(async (p) =>
+                  (await exitOptions(a, { studentProgramId: p.id }).catch(() => [])).map((o) => ({
+                    ...o,
+                    studentProgramId: p.id,
+                    parent: p.programCode,
+                    exit: `${o.code} - ${o.name}`,
+                    ready: o.complete ? 'yes' : `short of ${o.shortOf.join(', ')}`,
+                  })),
+                ),
+            )
+          ).flat()
+        : []
+
       const passed = completions.filter((c) => c.passed)
       const profile = await studentProfile(a, studentId).catch(() => null)
       const consents = await studentConsents(a, studentId).catch(() => null)
@@ -872,6 +906,14 @@ export const pages: PluginPage[] = [
           short: r.outstanding.map((o) => o.courseCode).join(', '),
         })),
         overrides: outstanding?.overrides ?? [],
+        exits,
+        declarationOptions: programmes
+          .filter((p) => p.status === 'active')
+          .map((p) => ({ value: p.id, label: `${p.programCode} - ${p.programName}` })),
+        reentryOptions: programmes
+          .filter((p) => p.status === 'completed')
+          .map((p) => ({ value: p.id, label: `${p.programCode} - ${p.programName} (${p.declaredOn})` })),
+        exitProgramOptions: exits.map((o) => ({ value: o.programId, label: `${o.code} - ${o.name}` })),
         programmes: programmes.map((p) => ({
           ...p,
           programme: `${p.programCode} - ${p.programName}`,
@@ -1081,6 +1123,52 @@ export const pages: PluginPage[] = [
           { key: 'where', label: 'Earned' },
         ],
       },
+      ...(data.registrar && (data.exits as unknown[]).length
+        ? [
+            {
+              kind: 'table' as const,
+              title: 'Exit with an award',
+              note: 'A student who has met an exit curriculum may leave with that certificate or diploma. Leaving withdraws the programme they are reading; the certificate is then issued through Ceremonies, behind its usual clearance.',
+              rows: 'exits',
+              empty: 'No exit awards.',
+              columns: [
+                { key: 'parent', label: 'Reading', kind: 'code' as const },
+                { key: 'exit', label: 'Exit award' },
+                { key: 'exitAfterTerms', label: 'After terms' },
+                { key: 'ready', label: 'Met' },
+              ],
+            },
+            {
+              kind: 'form' as const,
+              title: 'Leave with an exit award',
+              submit: 'Exit',
+              path: '/exits',
+              roles: [...REGISTRAR],
+              fields: [
+                { name: 'studentProgramId', label: 'Programme being left', kind: 'select' as const, options: 'declarationOptions' },
+                { name: 'exitProgramId', label: 'Exit award', kind: 'select' as const, options: 'exitProgramOptions' },
+                { name: 'endedOn', label: 'On', kind: 'date' as const, optional: true },
+                { name: 'reason', label: 'Reason (10 to 300 characters)' },
+              ],
+            },
+          ]
+        : []),
+      ...(data.registrar && (data.reentryOptions as unknown[]).length
+        ? [
+            {
+              kind: 'form' as const,
+              title: 'Re-enter after an exit award',
+              note: 'Returns the student to the programme the award was taken from, within seven years of first reading it. Every credit already earned counts again; the award stays.',
+              submit: 'Re-enter',
+              path: '/reentries',
+              roles: [...REGISTRAR],
+              fields: [
+                { name: 'exitStudentProgramId', label: 'Exit award taken', kind: 'select' as const, options: 'reentryOptions' },
+                { name: 'reason', label: 'Reason (10 to 300 characters)' },
+              ],
+            },
+          ]
+        : []),
       {
         kind: 'form',
         title: 'Declare a programme',

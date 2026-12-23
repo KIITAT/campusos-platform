@@ -2,12 +2,14 @@ import type { PluginPage } from '@campusos/module-framework'
 import { listOfferings, listSections, listStructure, type Actor as Academic } from '@campusos/module-academic/api'
 import {
   creditLoad,
+  listCreditLimits,
   listFedSections,
   listRegistrations,
   listRoster,
   listSeats,
   type Actor,
 } from './api'
+import { indiaDay } from './api/clock'
 
 const STAFF = ['institution_admin', 'super_admin', 'hod'] as const
 const EVERYONE = [
@@ -50,7 +52,7 @@ export const pages: PluginPage[] = [
         ? await creditLoad(a, { studentId, termId: current.id })
         : { credits: 0, courses: 0 }
 
-      const today = new Date().toISOString().slice(0, 10)
+      const today = indiaDay()
       const open =
         current?.registrationOpensOn != null &&
         current.registrationClosesOn != null &&
@@ -301,6 +303,63 @@ export const pages: PluginPage[] = [
             options: 'sectionOptions',
           },
           { name: 'fed', label: 'Membership follows registration', kind: 'checkbox', optional: true },
+        ],
+      },
+    ],
+  },
+
+  {
+    path: '/credit-limits',
+    title: 'Credit limits',
+    menu: 'Credit limits',
+    roles: ['institution_admin', 'super_admin'],
+    async load(actor) {
+      const a = actor as Actor
+      const [limits, structure] = await Promise.all([listCreditLimits(a), listStructure(asAcademic(a))])
+      return {
+        limits: limits.map((l) => ({ ...l, scope: l.programCode ?? 'Every programme' })),
+        programOptions: [
+          { value: '', label: 'Every programme' },
+          ...structure.programs.map((p) => ({ value: p.id, label: `${p.code} - ${p.name}` })),
+        ],
+      }
+    },
+    sections: () => [
+      {
+        kind: 'note',
+        text: 'The most specific row wins: a programme row, else the row for every programme, else no limit. The maximum is enforced at registration; staff go past it only with a written reason. The minimum is advisory.',
+      },
+      {
+        kind: 'table',
+        title: 'Limits',
+        rows: 'limits',
+        empty: 'No limits set.',
+        columns: [
+          { key: 'scope', label: 'Programme' },
+          { key: 'termKind', label: 'Term kind', kind: 'status' },
+          { key: 'minCredits', label: 'Minimum' },
+          { key: 'maxCredits', label: 'Maximum' },
+        ],
+      },
+      {
+        kind: 'form',
+        title: 'Set a limit',
+        submit: 'Save',
+        path: '/credit-limits',
+        fields: [
+          { name: 'programId', label: 'Programme', kind: 'select', options: 'programOptions', optional: true },
+          {
+            name: 'termKind',
+            label: 'Term kind',
+            kind: 'select',
+            options: [
+              { value: 'regular', label: 'regular' },
+              { value: 'summer', label: 'summer' },
+              { value: 'winter', label: 'winter' },
+            ],
+          },
+          { name: 'minCredits', label: 'Minimum credits', kind: 'number', optional: true },
+          { name: 'maxCredits', label: 'Maximum credits', kind: 'number' },
         ],
       },
     ],

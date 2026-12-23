@@ -1,5 +1,6 @@
 import { param, type PluginPage } from '@campusos/module-framework'
 import { listDues, listRemittances, WORK_STATES, type Actor } from './api'
+import { indiaDay } from './api/clock'
 
 /**
  * Remittances (P1-06c, ACC-24): what each statutory head owes for a month,
@@ -8,7 +9,7 @@ import { listDues, listRemittances, WORK_STATES, type Actor } from './api'
 
 const ADMIN = ['institution_admin', 'super_admin'] as const
 
-const thisMonth = () => new Date().toISOString().slice(0, 7)
+const thisMonth = () => indiaDay().slice(0, 7)
 
 export const remitPages: PluginPage[] = [
   {
@@ -22,7 +23,7 @@ export const remitPages: PluginPage[] = [
       const [dues, done] = await Promise.all([listDues(a, period), listRemittances(a, period)])
       return {
         period,
-        today: new Date().toISOString().slice(0, 10),
+        today: indiaDay(),
         dues: dues.map((d) => ({ ...d, headName: d.head.toUpperCase(), stateName: d.state ?? '' })),
         remittances: done.map((r) => ({
           ...r,
