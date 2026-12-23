@@ -158,8 +158,9 @@ test('the classes of the current term are offered first', async () => {
 test("a pupil's list runs from the soonest due to the newest lesson", async () => {
   const { createPost, studentPosts } = await api()
   const r = await classroom()
-  await createPost(r.actor('teacher'), homework(r, { title: 'due later', dueAt: `${day(5)}T17:00` }))
+  // The sooner one is posted first, so that newest-first order would put it second.
   await createPost(r.actor('teacher'), homework(r, { title: 'due sooner', dueAt: `${day(2)}T17:00` }))
+  await createPost(r.actor('teacher'), homework(r, { title: 'due later', dueAt: `${day(5)}T17:00` }))
   await createPost(r.actor('classTeacher'), diary(r, { title: 'older lesson', forDate: day(-2) }))
   await createPost(r.actor('classTeacher'), diary(r, { title: 'newer lesson', forDate: day(-1) }))
   const titles = (await studentPosts(r.actor('student'), r.people.student.id)).items.map((p) => p.title)
