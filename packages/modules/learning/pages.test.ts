@@ -81,3 +81,40 @@ test('the student page never offers a form that changes anything', async () => {
 test('no page names a fixed zone', () => {
   assert.ok(!readFileSync(new URL('./pages.ts', import.meta.url), 'utf8').includes('Asia/'))
 })
+
+const columns = (sections: PluginSection[]) => {
+  const table = sections.find((x) => x.kind === 'table') as { columns: { key: string }[] }
+  return table.columns.map((c) => c.key)
+}
+
+test('on a phone the due time and the choice come first', async () => {
+  const { r, id } = await posted()
+  assert.deepEqual(columns(await open(r.actor('student'), '/me')), ['title', 'due', 'state', 'subject'])
+  const grid = forms(await open(r.actor('teacher'), '/item', `?postId=${id}`)).find((f) => f.title === 'Who did it')!
+  const shown = (grid.fields.find((f) => f.name === 'rows') as unknown as { columns: { name: string; kind?: string }[] }).columns.filter((c) => c.kind !== 'hidden')
+  assert.deepEqual(shown.map((c) => c.name), ['state', 'studentName'])
+})
+
+test('a diary row shows its day, and the list says when rows are left out', async () => {
+  const { createPost } = await import('./api')
+  const { r, id } = await posted()
+  await createPost(r.actor('classTeacher'), { target: `section:${r.section}`, kind: 'diary', title: 'Read aloud', forDate: day(0), timeZone: 'UTC' })
+  const { pages } = await import('./pages')
+  const me = pages.find((p) => p.path === '/me')!
+  const load = () => me.load(r.actor('student'), new Request('http://x.example/m/learning/me'))
+  const before = await load()
+  assert.deepEqual((before.items as { due: string }[]).map((i) => i.due)[1], `Diary, ${day(0)}`)
+  assert.ok(!me.sections(before).some((x) => x.kind === 'note'))
+  const owner = await ownerClient()
+  try {
+    await owner.query(`insert into learn_posts (institution_id, space_id, kind, title, for_date, time_zone)
+      select institution_id, space_id, 'diary', 'Diary ' || n, current_date, 'UTC' from learn_posts, generate_series(1, 60) n where id = $1`, [id])
+  } finally {
+    await owner.end()
+  }
+  assert.ok(me.sections(await load()).some((x) => x.kind === 'note' && x.text.includes('not shown')))
+})
+
+test('a page asks nobody to narrow by a filter it does not have', () => {
+  assert.ok(!readFileSync(new URL('./pages.ts', import.meta.url), 'utf8').includes('narrow by term'))
+})

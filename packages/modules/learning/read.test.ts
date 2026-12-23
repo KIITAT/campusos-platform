@@ -31,8 +31,8 @@ test("a student sees the class's posts, their own tick and nothing of a classmat
   const { r, id } = await posted()
   await saveTicks(r.actor('teacher'), { postId: id, rows: [{ studentId: r.people.student.id, state: 'done' }, { studentId: r.people.classmate.id, state: 'excused' }] })
   const list = await studentPosts(r.actor('student'), r.people.student.id)
-  assert.deepEqual(list.map((p) => [p.postId, p.subject, p.title, p.state]), [[id, 'C1 Course', 'Sums', 'done']])
-  assert.match(list[0]!.dueText, /17:00 UTC$/)
+  assert.deepEqual(list.items.map((p) => [p.postId, p.subject, p.title, p.state]), [[id, 'C1 Course', 'Sums', 'done']])
+  assert.match(list.items[0]!.dueText, /17:00 UTC$/)
   const view = await postView(r.actor('student'), id, r.people.classmate.id)
   assert.equal(view.mine, 'done', "a student's studentId is ignored")
   assert.equal(view.roster, undefined)
@@ -54,7 +54,7 @@ test('a verified guardian sees it, an unverified one and the guardian of an adul
   await saveTicks(r.actor('teacher'), { postId: id, rows: [{ studentId: r.people.student.id, state: 'done' }] })
   const only = await postView(r.actor('parent'), id)
   assert.deepEqual([only.mine, only.studentId], ['done', r.people.student.id])
-  assert.equal((await studentPosts({ ...r.actor('parent'), viewerOf: [r.people.student.id] }, r.people.student.id)).length, 1)
+  assert.equal((await studentPosts({ ...r.actor('parent'), viewerOf: [r.people.student.id] }, r.people.student.id)).items.length, 1)
   await assert.rejects(postView(r.actor('parent'), id, r.people.classmate.id), refused(404, 'no_such_post'))
   await assert.rejects(postView(r.actor('unverified'), id), refused(404, 'no_such_post'))
   await rows(`insert into parent_links (institution_id, parent_id, student_id, relation, verified_at) values ($1, $2, $3, 'mother', now())`, [r.id, r.people.parent.id, r.people.classmate.id])
@@ -82,7 +82,7 @@ test("a promoted pupil still sees last year's homework", async () => {
   const { r, id } = await posted({ forDate: day(-3) })
   await rows('update academic_sections set school_promoted_at = now() where id = $1', [r.section])
   assert.equal((await postView(r.actor('student'), id)).title, 'Sums')
-  assert.equal((await studentPosts(r.actor('student'), r.people.student.id)).length, 1)
+  assert.equal((await studentPosts(r.actor('student'), r.people.student.id)).items.length, 1)
 })
 
 test('the link answers 303 to the stored address, and 404 to a stranger', async () => {
@@ -97,8 +97,60 @@ test('the link answers 303 to the stored address, and 404 to a stranger', async 
   }
   await assert.rejects(openLink(r.actor('stranger'), id), refused(404, 'no_such_post'))
   await withdrawPost(r.actor('teacher'), { postId: id, reason: 'set by mistake' })
-  await assert.rejects(openLink(r.actor('student'), id), refused(404, 'no_such_post'))
-  await assert.rejects(postView(r.actor('parent'), id), refused(404, 'no_such_post'))
-  assert.equal((await studentPosts(r.actor('student'), r.people.student.id)).length, 0)
+  assert.equal((await studentPosts(r.actor('student'), r.people.student.id)).items.length, 0)
   assert.equal((await postView(r.actor('teacher'), id)).withdrawn, true)
+})
+
+test('a pupil or guardian with an old link reads that it was withdrawn, and nothing else of it', async () => {
+  const { openLink, postView, withdrawPost } = await api()
+  const { r, id } = await posted()
+  await withdrawPost(r.actor('teacher'), { postId: id, reason: 'the reason nobody outside reads' })
+  const told = (e: { status?: number; code?: string; message?: string }) => e.status === 410 && e.code === 'post_withdrawn' && e.message === 'The teacher withdrew this.'
+  for (const who of ['student', 'parent'] as const) {
+    await assert.rejects(postView(r.actor(who), id), told, who)
+    await assert.rejects(openLink(r.actor(who), id), told, who)
+  }
+  await assert.rejects(postView(r.actor('parent'), id, r.people.classmate.id), refused(404, 'no_such_post'))
+  for (const who of ['stranger', 'unverified', 'accounts'] as const) await assert.rejects(postView(r.actor(who), id), refused(404, 'no_such_post'), who)
+})
+
+test('homework still due comes before newer diary entries, and the list says when rows are left out', async () => {
+  const { studentPosts } = await api()
+  const { r, id } = await posted({ forDate: day(-3) })
+  const diaries = (n: number) => rows(`insert into learn_posts (institution_id, space_id, kind, title, for_date, time_zone)
+    select institution_id, space_id, 'diary', 'Diary ' || n, current_date, 'UTC' from learn_posts, generate_series(1, $2::int) n where id = $1`, [id, n])
+  await diaries(59)
+  const full = await studentPosts(r.actor('student'), r.people.student.id)
+  assert.deepEqual([full.items.length, full.items[0]!.postId, full.more], [60, id, false])
+  await diaries(1)
+  const over = await studentPosts(r.actor('student'), r.people.student.id)
+  assert.deepEqual([over.items.length, over.items[0]!.postId, over.more], [60, id, true])
+})
+
+test('homework for a section is not called a diary', async () => {
+  const { createPost, studentPosts } = await api()
+  const r = await classroom()
+  for (const kind of ['homework', 'diary']) {
+    await createPost(r.actor('classTeacher'), homework(r, { target: `section:${r.section}`, kind, dueAt: kind === 'homework' ? `${day(1)}T17:00` : undefined }))
+  }
+  const { items } = await studentPosts(r.actor('student'), r.people.student.id)
+  assert.deepEqual(items.map((p) => [p.kind, p.subject]), [['homework', 'Class homework'], ['diary', 'Class diary']])
+})
+
+test('a pupil who left the class is no longer counted', async () => {
+  const { classPosts, saveTicks } = await api()
+  const { r, id } = await posted()
+  await saveTicks(r.actor('teacher'), { postId: id, rows: [{ studentId: r.people.student.id, state: 'not_done' }, { studentId: r.people.classmate.id, state: 'done' }] })
+  await rows('delete from academic_section_members where section_id = $1 and user_id = $2', [r.section, r.people.student.id])
+  const [post] = await classPosts(r.actor('teacher'), `offering:${r.offering}`)
+  assert.deepEqual([post!.done, post!.notDone], [1, 0])
+})
+
+test('posting to a class with no pupils says so', async () => {
+  const { createPost } = await api()
+  const r = await classroom()
+  await rows('update academic_sections set school_promoted_at = now() where id = $1', [r.section])
+  const nobody = 'No pupil is in this class on that day, so nobody can see it.'
+  assert.equal((await createPost(r.actor('teacher'), homework(r))).notice, `Homework posted. ${nobody}`)
+  assert.equal((await createPost(r.actor('admin'), homework(r, { kind: 'diary', dueAt: undefined }))).notice, `Diary entry posted. ${nobody}`)
 })

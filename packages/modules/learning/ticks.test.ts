@@ -70,7 +70,13 @@ test('the same key saves once', async () => {
   const { r, id, student, audits } = await posted()
   const actor = { ...r.actor('teacher'), idempotencyKey: randomUUID() }
   const input = { postId: id, rows: [{ studentId: student, state: 'done' }] }
-  assert.deepEqual(await saveTicks(actor, input), { id, notice: 'Saved for 1 students.' })
+  assert.deepEqual(await saveTicks(actor, input), { id, notice: 'Saved for 1 student.' })
   assert.deepEqual(await saveTicks(actor, input), { id, notice: 'Saved.' })
   assert.equal((await audits()).length, 1)
+})
+
+test('a save that changes nothing says so', async () => {
+  const { saveTicks } = await api()
+  const { r, id, student } = await posted()
+  assert.equal((await saveTicks(r.actor('teacher'), { postId: id, rows: [{ studentId: student }] })).notice, 'No tick changed.')
 })
