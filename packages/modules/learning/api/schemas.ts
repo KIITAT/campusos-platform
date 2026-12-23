@@ -2,9 +2,12 @@ import { z } from 'zod'
 
 /** A datetime-local value, or an instant with an offset. */
 const when = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})?$/, 'a date and a time')
-const title = z.string().trim().min(1).max(120)
+/** The database takes no NUL, and no other control character belongs in a teacher's words; a text keeps its lines. */
+const oneLine = (s: string) => !/\p{Cc}/u.test(s)
+const lines = (s: string) => !/(?![\t\n\r])\p{Cc}/u.test(s)
+const title = z.string().trim().min(1).max(120).refine(oneLine)
 /** An absent text means an empty one, and an absent link none: the host leaves empty values out (D2746). */
-const body = z.string().max(4000).default('')
+const body = z.string().max(4000).refine(lines).default('')
 const link = z.string().trim().max(2000).optional()
 
 export const postSchema = z.object({
@@ -27,7 +30,7 @@ export const updatePostSchema = z.object({
   dueAt: when.optional(),
 })
 
-export const withdrawSchema = z.object({ postId: z.uuid(), reason: z.string().trim().min(5).max(300) })
+export const withdrawSchema = z.object({ postId: z.uuid(), reason: z.string().trim().min(5).max(300).refine(lines) })
 
 const state = z.enum(['done', 'not_done', 'excused']).optional()
 

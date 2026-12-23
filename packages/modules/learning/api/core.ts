@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm'
+import { ZodError } from 'zod'
 import { assertZone } from './time'
 import { withTenant } from '@campusos/db'
 import type { PluginActor, Role } from '@campusos/module-framework'
@@ -183,18 +184,27 @@ export async function loadPost(tx: Tx, id: string, lock = false): Promise<PostRo
   }
 }
 
-/** https only, a host with a dot, no user name or password, at most 2,000 characters; else 400 bad_link. */
+/**
+ * A refusal that belongs to one field: the host puts it beside that field and keeps the rest of what was typed,
+ * which it does only for a validation error.
+ */
+export const fieldError = (field: string, message: string) => new ZodError([{ code: 'custom', path: [field], message, input: undefined }])
+
+/**
+ * https only, a host with a dot, no user name or password; else a refusal of `link`. The address comes back encoded,
+ * which is what a `Location` header can carry, and it is that form that is at most 2,000 characters.
+ */
 export function safeLink(value: string): string {
-  const bad = new LearnError(400, 'bad_link', 'The link must start with https:// and name a website.')
-  if (value.length > 2000 || !value.startsWith('https://') || /[\s\\]|\p{Cc}/u.test(value)) throw bad
+  const bad = fieldError('link', 'The link must start with https:// and name a website, in at most 2,000 characters.')
+  if ( !value.startsWith('https://') || /[\s\\]|\p{Cc}/u.test(value)) throw bad
   let url: URL
   try {
     url = new URL(value)
   } catch {
     throw bad
   }
-  if (url.username || url.password || !url.hostname.slice(0, -1).includes('.')) throw bad
-  return value
+  if (url.username || url.password || !url.hostname.slice(0, -1).includes('.') || url.href.length > 2000) throw bad
+  return url.href
 }
 
 let zones: string[] | undefined

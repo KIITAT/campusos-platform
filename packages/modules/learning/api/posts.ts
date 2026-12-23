@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { audit, withIdempotencyKey, withTenant } from '@campusos/db'
-import { LearnError, loadPost, notYourClass, parseTarget, safeLink, sectionOf, spaceFor, targetText, teachesTarget, tenantOf, who, type Actor, type Tx } from './core'
+import { LearnError, fieldError, loadPost, notYourClass, parseTarget, safeLink, sectionOf, spaceFor, targetText, teachesTarget, tenantOf, who, type Actor, type Tx } from './core'
 import { alertClass } from './alerts'
 import { learnKeys } from '../schema'
 import { postSchema, updatePostSchema, withdrawSchema } from './schemas'
@@ -8,16 +8,27 @@ import { assertZone, instant, localInput } from './time'
 
 type Result = { id: string; notice: string }
 
+/** `UTC` or a named zone: an offset such as +05:30 knows no summer time and is not offered by the form. */
 function zone(name: string): string {
   try {
-    return assertZone(name)
+    if (name === 'UTC' || /^[A-Za-z]+\//.test(name)) return assertZone(name)
   } catch {
-    throw new LearnError(400, 'bad_time_zone', 'Choose a time zone from the list.')
+    // refused below
   }
+  throw fieldError('timeZone', 'Choose a time zone from the list.')
 }
 
-/** The due instant, to the minute: what the form shows and sends back. */
-const dueInstant = (value: string, timeZone: string) => new Date(Math.floor(instant(value, timeZone).getTime() / 60_000) * 60_000)
+const YEAR = 366 * 86_400_000
+
+/** The due instant, to the minute: what the form shows and sends back. A date that does not exist is not moved on. */
+function dueInstant(value: string, timeZone: string): Date {
+  const [y, mo, d, h, mi] = value.split(/\D+/, 5).map(Number) as [number, number, number, number, number]
+  const exists = new Date(Date.UTC(y, mo - 1, d, h, mi)).toISOString().slice(0, 16) === value.slice(0, 16)
+  const at = exists ? instant(value, timeZone).getTime() : Number.NaN
+  if (Number.isNaN(at)) throw fieldError('dueAt', 'That date or time does not exist.')
+  if (at > Date.now() + YEAR) throw fieldError('dueAt', 'Choose a due time within a year.')
+  return new Date(Math.floor(at / 60_000) * 60_000)
+}
 
 /** Homework has a due time, a diary entry has none. */
 function dueRule(kind: 'homework' | 'diary', dueAt: string | undefined) {
@@ -27,7 +38,7 @@ function dueRule(kind: 'homework' | 'diary', dueAt: string | undefined) {
 
 /** The lesson day lies within 366 days of today: a wrong year would hide the post and move its purge. */
 function dayRule(forDate: string) {
-  if (!(Math.abs(Date.parse(forDate) - Date.now()) <= 366 * 86_400_000)) throw new LearnError(400, 'bad_day', 'Choose a day within a year.')
+  if (!(Math.abs(Date.parse(forDate) - Date.now()) <= YEAR)) throw fieldError('forDate', 'Choose a day within a year.')
 }
 
 const posted = (id: string, kind: string): Result => ({ id, notice: kind === 'diary' ? 'Diary entry posted.' : 'Homework posted.' })
@@ -50,7 +61,8 @@ export async function createPost(actor: Actor, input: unknown): Promise<Result> 
         dueRule(data.kind, data.dueAt)
         dayRule(data.forDate)
         const dueAt = data.dueAt ? dueInstant(data.dueAt, timeZone) : null
-        if (dueAt && dueAt.getTime() <= Date.now()) throw new LearnError(400, 'due_in_past', 'The due time has already passed.')
+        if (dueAt && dueAt.getTime() <= Date.now()) throw fieldError('dueAt', 'The due time has already passed.')
+        if (dueAt && localInput(dueAt, timeZone).slice(0, 10) < data.forDate) throw fieldError('dueAt', 'The due time cannot be before the lesson day.')
         const spaceId = await spaceFor(tx, actor, target)
         const made = await tx.execute<{ id: string }>(sql`
           insert into learn_posts (institution_id, space_id, kind, title, body, link_url, for_date, due_at, time_zone, created_by)
