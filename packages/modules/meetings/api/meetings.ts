@@ -26,6 +26,27 @@ export async function getSettings(actor: Actor): Promise<{ timeZone: string | nu
   })
 }
 
+/** What the settings page shows: the zone and every zone that can be chosen. */
+export async function settingsChoices(actor: Actor) {
+  const inst = tenant(actor, ADMIN)
+  return withTenant(inst, async (tx) => {
+    if (!isAdmin(await currentRole(tx, actor))) throw refusal('forbidden')
+    const zones = (await zoneChoices(tx)).map((z) => ({ value: z, label: z }))
+    const timeZone = await findZone(tx, inst)
+    // Nothing is chosen for the institution: an empty choice comes first.
+    return { timeZone, zones: timeZone ? zones : [{ value: '', label: 'Choose a time zone' }, ...zones] }
+  })
+}
+
+/** What a page needs to decide which forms to offer. The operations check again. */
+export async function formState(actor: Actor): Promise<{ staff: boolean; admin: boolean; hasZone: boolean }> {
+  const inst = tenant(actor)
+  return withTenant(inst, async (tx) => {
+    const role = await currentRole(tx, actor)
+    return { staff: STAFF.includes(role), admin: isAdmin(role), hasZone: (await findZone(tx, inst)) !== null }
+  })
+}
+
 export async function setSettings(actor: Actor, input: unknown): Promise<{ notice: string }> {
   const inst = tenant(actor, ADMIN)
   const { timeZone } = settingsSchema.parse(input)
@@ -261,11 +282,11 @@ export type MeetingRow = {
 }
 export type Reason = 'host' | 'invited' | 'admin'
 export type MeetingView = MeetingRow & {
-  note: string | null; reason: Reason; hasLink: boolean; safeguarded: boolean
+  note: string | null; reason: Reason; hasLink: boolean; safeguarded: boolean; ended: boolean
   invites?: { id: string; who: string }[]
   opens?: { name: string; first: string; times: number }[]
 }
-type Found = MeetingRow & { note: string | null; reason: Reason; hasLink: boolean; safeguarded: boolean }
+type Found = MeetingRow & { note: string | null; reason: Reason; hasLink: boolean; safeguarded: boolean; ended: boolean }
 
 /** Meetings this person may see, with why. Never selects the link, only whether there is one. */
 async function visible(tx: Tx, actor: Actor, role: Role, zone: string, where: SQL): Promise<Found[]> {
@@ -275,13 +296,13 @@ async function visible(tx: Tx, actor: Actor, role: Role, zone: string, where: SQ
         ${wallSql(sql`m.starts_at`, zone)} as "when", ${wallSql(sql`m.ends_at`, zone)} as until, ${zone}::text as zone,
         coalesce(nullif(btrim(h.name), ''), 'Someone') as host, m.starts_at,
         now() >= m.starts_at - make_interval(mins => ${OPEN_BEFORE_MIN}) as begun,
-        now() <= m.ends_at + make_interval(mins => ${OPEN_AFTER_MIN}) as "notOver",
+        now() <= m.ends_at + make_interval(mins => ${OPEN_AFTER_MIN}) as "notOver", m.ends_at <= now() as ended,
         ${reasonSql(actor.id, role, children, zone)} as reason
       from meetings m join users h on h.id = m.host_id where ${where}
     ) v where reason is not null order by starts_at, id limit 200`)).rows as (Omit<Found, 'canJoin'> & { begun: boolean; notOver: boolean })[]
   return rows.map((r) => ({
     id: r.id, title: r.title, note: r.note, when: r.when, until: r.until, zone: r.zone, host: r.host,
-    provider: PROVIDER_LABEL[r.provider as Provider], status: r.status, reason: r.reason, hasLink: r.hasLink, safeguarded: r.safeguarded,
+    provider: PROVIDER_LABEL[r.provider as Provider], status: r.status, reason: r.reason, hasLink: r.hasLink, safeguarded: r.safeguarded, ended: r.ended,
     canJoin: r.status === 'scheduled' && r.hasLink && r.notOver && (r.reason === 'host' || r.begun),
   }))
 }
