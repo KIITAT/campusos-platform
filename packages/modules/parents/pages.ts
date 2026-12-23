@@ -1,6 +1,7 @@
 import { formatPaise } from '@campusos/money'
 import { flag, param, type PluginPage } from '@campusos/module-framework'
 import { qrSection, type UpiPay } from '@campusos/module-fees/api'
+import { listRow } from '@campusos/module-learning/api'
 import {
   childConsents,
   childFeeDesk,
@@ -51,6 +52,8 @@ export const pages: PluginPage[] = [
           on: c.recordedAt ? c.recordedAt.toISOString().slice(0, 10) : '',
         })),
         name: child?.studentName ?? null,
+        homework: (child?.learning?.items ?? []).map((i) => ({ ...listRow(i), studentId: chosen!.studentId })),
+        homeworkLeftOut: child?.learning?.more ?? false,
         sections: child?.sections ?? [],
         grades: child?.results?.grades ?? [],
         provisional: child?.results?.provisional ?? false,
@@ -96,6 +99,26 @@ export const pages: PluginPage[] = [
               text:
                 'This institution has not enabled any of the modules this portal ' +
                 'reads from, so there is nothing to show yet.',
+            },
+          ]
+        : []),
+      ...(data.homeworkLeftOut
+        ? [{ kind: 'note' as const, text: 'Older entries are not shown. Homework that is still due comes first.' }]
+        : []),
+      ...(((data.sections as string[]) ?? []).includes('learning')
+        ? [
+            {
+              kind: 'table' as const,
+              title: 'Homework and diary',
+              rows: 'homework',
+              empty: 'Nothing set in the last two weeks.',
+              fixedOrder: true,
+              columns: [
+                { key: 'title', label: 'Title', href: '/m/learning/item?postId={postId}&studentId={studentId}' },
+                { key: 'due', label: 'Due' },
+                { key: 'state', label: 'State' },
+                { key: 'subject', label: 'Subject' },
+              ],
             },
           ]
         : []),

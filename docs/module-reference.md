@@ -26,11 +26,11 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Helpdesk and grievance](#helpdesk) | 0.6.0 | 2 | 7 | None |
 | [Hostel](#hostel) | 0.37.1 | 16 | 81 | academic, notices |
 | [HR & Payroll](#hr) | 0.42.1 | 18 | 134 | finance, notices |
-| [Learning](#learning) | 0.1.0 | 3 | 9 | academic, notices |
+| [Learning](#learning) | 0.2.0 | 3 | 9 | academic, notices |
 | [Library](#library) | 0.37.1 | 7 | 26 | academic, notices |
 | [Mentoring](#mentoring) | 0.56.1 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.26.1 | 4 | 14 | academic |
-| [Parent Portal](#parents) | 0.56.1 | 4 | 13 | academic |
+| [Parent Portal](#parents) | 0.57.0 | 4 | 13 | academic |
 | [Placement](#placement) | 0.23.1 | 8 | 15 | academic, notices |
 | [Restaurant POS](#pos) | 0.3.0 | 10 | 72 | finance |
 | [Projects and timesheets](#projects) | 0.11.0 | 6 | 27 | finance |
@@ -1593,7 +1593,7 @@ Source: `campusos-platform/packages/modules/notices/`.
 <a id="parents"></a>
 ## Parent Portal
 
-A read-only lens for parents across whichever modules an institution has enabled: attendance, results, fees, library and hostel. Owns the verified parent-student link and which child a guardian invitation is for; every figure it shows is read through the owning module.
+A read-only lens for parents across whichever modules an institution has enabled: homework, attendance, results, fees, library and hostel. Owns the verified parent-student link and which child a guardian invitation is for; every figure it shows is read through the owning module.
 
 Module roles: `super_admin`, `institution_admin`, `parent`, `student`.
 Source: `campusos-platform/packages/modules/parents/`.

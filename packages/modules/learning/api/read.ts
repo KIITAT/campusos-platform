@@ -59,6 +59,11 @@ export interface PostView {
   chooseChild?: true
 }
 
+export const WORDS: Record<TickState, string> = { done: 'Done', not_done: 'Not done', excused: 'Excused' }
+export const tickWord = (state: TickState | null) => (state ? WORDS[state] : 'Not checked yet')
+/** A row of a pupil's list, on the pupil's page and on the guardian's: the tick in words, and a diary with its day. */
+export const listRow = (p: PostItem) => ({ ...p, state: p.kind === 'homework' ? tickWord(p.state) : '', due: p.dueText || `Diary, ${p.forDate}` })
+
 const due = (at: Date | null, timeZone: string) => ({
   dueAt: at?.toISOString() ?? null,
   dueText: at ? `${wallClock(at, timeZone)} ${timeZone}` : '',

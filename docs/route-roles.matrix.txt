@@ -835,7 +835,7 @@ GET /api/v1/modules/hr/imports                                           SI.....
 GET /api/v1/modules/hr/imports/template                                  SI........ gate
 POST /api/v1/modules/hr/imports/run                                      SI........ gate
 
-## learning 0.1.0
+## learning 0.2.0
 GET /api/v1/modules/learning/classes                                     SIHF...... gate
 GET /api/v1/modules/learning/posts                                       SIHF...... gate
 POST /api/v1/modules/learning/posts                                      SIHF...... gate
@@ -911,7 +911,7 @@ POST /api/v1/modules/notices/preferences                                 SIHFALO
 POST /api/v1/modules/notices/preferences/email                           SIHFALOsp. op
 POST /api/v1/modules/notices/preferences/mandatory                       SI........ op
 
-## parents 0.56.1
+## parents 0.57.0
 GET /api/v1/modules/parents/links                                        SI........ op
 POST /api/v1/modules/parents/links                                       SI......p. gate
 POST /api/v1/modules/parents/links/decide                                SI........ op
