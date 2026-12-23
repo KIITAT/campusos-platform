@@ -4,6 +4,7 @@ import { users, withTenant } from '@campusos/db'
 import { ticked } from '@campusos/module-framework'
 import { events, profiles, registrations } from '../schema'
 import { ADMIN, DomainError, log, person, tenant, type Actor } from './core'
+import { indiaDay } from './clock'
 export * from './core'
 
 export const profileSchema = z.object({ userId: z.string().min(1), graduationYear: z.coerce.number().int().min(1900).max(2200), qualification: z.string().trim().min(2).max(200), employer: z.string().trim().max(200).optional(), contactEmail: z.email().optional() })
@@ -56,7 +57,7 @@ export async function transitionEvent(actor: Actor, input: unknown) {
   return withTenant(institutionId, async transaction => {
     const [row] = await transaction.select().from(events).where(eq(events.id, data.eventId)).for('update')
     if (!row) throw new DomainError(404, 'not_found', 'No such event.')
-    if (data.action === 'open' && row.registrationDeadline < new Date().toISOString().slice(0, 10)) throw new DomainError(409, 'registration_closed', 'An event cannot open after its registration deadline.')
+    if (data.action === 'open' && row.registrationDeadline < indiaDay()) throw new DomainError(409, 'registration_closed', 'An event cannot open after its registration deadline.')
     if ((data.action === 'open' && row.status !== 'draft') || (data.action === 'close' && row.status !== 'open') || row.status === 'cancelled') throw new DomainError(409, 'invalid_transition', 'This event transition is not available.')
     const status = { open: 'open', close: 'closed', cancel: 'cancelled' }[data.action]
     const [updated] = await transaction.update(events).set({ status }).where(eq(events.id, row.id)).returning()
@@ -71,7 +72,7 @@ export async function register(actor: Actor, input: unknown) {
   return withTenant(institutionId, async transaction => {
     const [event] = await transaction.select().from(events).where(eq(events.id, data.eventId)).for('update')
     if (!event) throw new DomainError(404, 'not_found', 'No event in this institution.')
-    if (event.status !== 'open' || event.registrationDeadline < new Date().toISOString().slice(0, 10)) throw new DomainError(409, 'registration_closed', 'Registration is not open.')
+    if (event.status !== 'open' || event.registrationDeadline < indiaDay()) throw new DomainError(409, 'registration_closed', 'Registration is not open.')
     const [profile] = await transaction.select().from(profiles).where(eq(profiles.userId, actor.id))
     if (!profile) throw new DomainError(403, 'not_alumnus', 'The alumni office must register your profile first.')
     const active = await transaction.select().from(registrations).where(and(eq(registrations.eventId, event.id), eq(registrations.status, 'active')))

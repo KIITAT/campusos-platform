@@ -176,7 +176,7 @@ test('a demand letter states the term’s fees and what is due, numbered and kep
     addressee: 'The Branch Manager, State Bank of India, Patia, Bhubaneswar',
     purpose: 'education_loan',
   })
-  assert.match(first.number, new RegExp(`^DL/${new Date().getFullYear()}/00001$`))
+  assert.match(first.number, new RegExp(`^DL/${new Date(Date.now() + 19_800_000).getUTCFullYear()}/00001$`))
   assert.equal(first.content.payablePaise, 29_734_500)
   assert.deepEqual(first.content.lines.map((x) => x.label), ['Hostel', 'Tuition'])
   assert.equal(first.content.student.rollNo, '2505101')

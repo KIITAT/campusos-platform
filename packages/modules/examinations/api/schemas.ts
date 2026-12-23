@@ -238,3 +238,39 @@ export const transcriptSchema = z
 
 export type Transcript = z.infer<typeof transcriptSchema>
 export type Grade = z.infer<typeof gradeSchema>
+
+// --- outcome-based education (P3-02b, decisions 2176 to 2179) -------------------
+
+const statement = z.string().trim().min(5).max(500)
+
+export const saveCourseOutcomeSchema = z
+  .object({ id: uuid.optional(), courseId: uuid, code: z.string().regex(/^CO[1-9][0-9]?$/), statement })
+  .meta({ id: 'ExamSaveCourseOutcome' })
+export const saveProgrammeOutcomeSchema = z
+  .object({ id: uuid.optional(), programId: uuid, code: z.string().regex(/^(PO|PSO)[1-9][0-9]?$/), statement })
+  .meta({ id: 'ExamSaveProgrammeOutcome' })
+export const deleteOutcomeSchema = z.object({ id: uuid }).meta({ id: 'ExamDeleteOutcome' })
+export const setCoPoSchema = z
+  .object({
+    coId: uuid,
+    poId: uuid,
+    // A form posts text, and an empty field not at all: `none` is how it removes a link (NEW-1603).
+    strength: z.preprocess((v) => (v === 'none' ? null : typeof v === 'string' ? Number(v) : v), z.union([z.literal(1), z.literal(2), z.literal(3), z.null()])),
+  })
+  .meta({ id: 'ExamSetCoPo' })
+export const mapExamSchema = z
+  // A missing list is refused, not read as empty (V-3). A form cannot post an empty list, so its `none` box stands for one.
+  .object({ examId: uuid, coIds: z.preprocess((v) => (Array.isArray(v) && v.length === 1 && v[0] === 'none' ? [] : v), z.array(z.uuid({ error: (i) => (i.input === 'none' ? 'Tick either outcomes or None of them' : undefined) })).max(99)) })
+  .meta({ id: 'ExamMapExam' })
+export const offeringIdSchema = uuid
+export const programmeYearSchema = z.object({ programId: uuid, academicYear: z.number().int().min(2000).max(2100) })
+
+export const saveObeSettingsSchema = z
+  .object({
+    targetPercent: z.coerce.number().gt(0).max(100),
+    level1: z.coerce.number().gt(0).max(100),
+    level2: z.coerce.number().gt(0).max(100),
+    level3: z.coerce.number().gt(0).max(100),
+  })
+  .refine((s) => s.level1 < s.level2 && s.level2 < s.level3, { message: 'levels must rise: level 1 < level 2 < level 3' })
+  .meta({ id: 'ExamSaveObeSettings' })

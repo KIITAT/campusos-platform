@@ -24,7 +24,7 @@ import {
 } from '../schema'
 import { FinanceError, named, requireOperate, requireRead, without, type Actor, type Tx } from './core'
 import { outstandingOf, partyAccountOf } from './invoices'
-import { parseDecimal, toBase } from './numbers'
+import { cleanRate, parseDecimal, toBase } from './numbers'
 import { accountFor, postWithin, reverseWithin } from './operations'
 import { partyWithin, unapplyAdvances } from './parties'
 import { approvalsFor, assertApproved, minorUnitsOf, nextNumber, rateOn } from './setup'
@@ -187,7 +187,7 @@ export async function savePaymentWithin(tx: Tx, actor: Actor, data: z.infer<type
   const foreign = currency !== settings.baseCurrency
   const fcMinor = await minorUnitsOf(tx, tenant, currency)
   const baseMinor = await minorUnitsOf(tx, tenant, settings.baseCurrency)
-  const exchangeRate = foreign ? (data.exchangeRate ?? (await rateOn(tx, tenant, currency, postingDate))) : '1'
+  const exchangeRate = foreign ? (data.exchangeRate ? cleanRate(data.exchangeRate) : await rateOn(tx, tenant, currency, postingDate)) : '1'
   const amountFc = amountOf(data.amount, 'the amount', fcMinor)
   if (amountFc <= 0) throw new FinanceError(400, 'bad_amount', 'the amount is more than nothing')
   const amountPaise = foreign ? toBase(amountFc, exchangeRate, fcMinor, baseMinor) : amountFc

@@ -590,3 +590,101 @@ export const reportCardVersions = pgTable(
     tenantPolicy('exam_report_card_versions'),
   ],
 )
+
+// --- outcome-based education (migration 0009; P3-02b) -------------------------
+
+/** What a course promises a student will be able to do: CO1, CO2 and so on. */
+export const courseOutcomes = pgTable(
+  'exam_course_outcomes',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    courseId: uuid('course_id')
+      .notNull()
+      .references(() => courses.id, { onDelete: 'restrict' }),
+    code: text().notNull(),
+    statement: text().notNull(),
+    createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('exam_course_outcomes_course_id_code_key').on(t.courseId, t.code),
+    check('exam_course_outcomes_code_check', sql`code ~ '^CO[1-9][0-9]?$'`),
+    check('exam_course_outcomes_statement_check', sql`length(trim(statement)) between 5 and 500`),
+    tenantPolicy('exam_course_outcomes'),
+  ],
+)
+
+/** What a programme promises its graduates: PO1 and PSO1. */
+export const programmeOutcomes = pgTable(
+  'exam_programme_outcomes',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    programId: uuid('program_id').notNull(),
+    code: text().notNull(),
+    statement: text().notNull(),
+    createdBy: text('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex('exam_programme_outcomes_program_id_code_key').on(t.programId, t.code),
+    check('exam_programme_outcomes_code_check', sql`code ~ '^(PO|PSO)[1-9][0-9]?$'`),
+    check('exam_programme_outcomes_statement_check', sql`length(trim(statement)) between 5 and 500`),
+    tenantPolicy('exam_programme_outcomes'),
+  ],
+)
+
+/** How strongly a course outcome supports a programme outcome, 1 to 3. */
+export const coPo = pgTable(
+  'exam_co_po',
+  {
+    institutionId: tenantId(),
+    coId: uuid('co_id')
+      .notNull()
+      .references(() => courseOutcomes.id, { onDelete: 'cascade' }),
+    poId: uuid('po_id')
+      .notNull()
+      .references(() => programmeOutcomes.id, { onDelete: 'cascade' }),
+    strength: smallint().notNull(),
+  },
+  (t) => [
+    primaryKey({ name: 'exam_co_po_pkey', columns: [t.coId, t.poId] }),
+    check('exam_co_po_strength_check', sql`strength between 1 and 3`),
+    tenantPolicy('exam_co_po'),
+  ],
+)
+
+/** Which course outcomes an exam assesses. */
+export const coExams = pgTable(
+  'exam_co_exams',
+  {
+    institutionId: tenantId(),
+    examId: uuid('exam_id')
+      .notNull()
+      .references(() => exams.id, { onDelete: 'cascade' }),
+    coId: uuid('co_id')
+      .notNull()
+      .references(() => courseOutcomes.id, { onDelete: 'restrict' }),
+  },
+  (t) => [
+    primaryKey({ name: 'exam_co_exams_pkey', columns: [t.examId, t.coId] }),
+    index('exam_co_exams_co').on(t.coId),
+    tenantPolicy('exam_co_exams'),
+  ],
+)
+
+/** The institution's attainment thresholds (decision 2177). */
+export const obeSettings = pgTable(
+  'exam_obe_settings',
+  {
+    institutionId: uuid('institution_id')
+      .primaryKey()
+      .references(() => institutions.id, { onDelete: 'cascade' }),
+    targetPercent: numeric('target_percent', { precision: 5, scale: 2 }).notNull().default('60'),
+    level1: numeric({ precision: 5, scale: 2 }).notNull().default('50'),
+    level2: numeric({ precision: 5, scale: 2 }).notNull().default('60'),
+    level3: numeric({ precision: 5, scale: 2 }).notNull().default('70'),
+  },
+  () => [tenantPolicy('exam_obe_settings')],
+)

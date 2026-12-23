@@ -28,11 +28,12 @@ import {
   myEmployment,
   type Actor,
 } from './api'
+import { indiaDay } from './api/clock'
 
 const OFFICE = ['institution_admin', 'super_admin', 'accounts_staff'] as const
 const ADMIN = ['institution_admin', 'super_admin'] as const
 
-const thisMonth = () => new Date().toISOString().slice(0, 7)
+const thisMonth = () => indiaDay().slice(0, 7)
 
 /** The HR workspace's headline numbers, each a way into the screen behind it. */
 const figuresOf = (f: Record<string, string | number>) => [
@@ -431,7 +432,7 @@ const corePages: PluginPage[] = [
         paidOn: thisOne?.paidOn ?? '',
         paidFrom: thisOne?.paidFrom ?? '',
         isPaid: !!thisOne,
-        today: new Date().toISOString().slice(0, 10),
+        today: indiaDay(),
         payslips: payslips.map((p) => ({
           ...p,
           month: p.period.slice(0, 7),

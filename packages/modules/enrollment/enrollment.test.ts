@@ -26,6 +26,7 @@ import {
   type Actor,
 } from './api'
 import { registrationEvents } from './schema'
+import { indiaDay } from './api/clock'
 
 /**
  * Registration, which is where the calendar, the prerequisite chain and the
@@ -38,9 +39,7 @@ let n = 0
 const SLUG = 'enrol-'
 
 const day = (offset: number) => {
-  const d = new Date()
-  d.setUTCDate(d.getUTCDate() + offset)
-  return d.toISOString().slice(0, 10)
+  return indiaDay(new Date(Date.now() + offset * 86_400_000))
 }
 
 interface Campus {

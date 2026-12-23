@@ -20,6 +20,7 @@ import {
   correctCompletionSchema,
   degreeAuditQuerySchema,
   gpaPolicySchema,
+  type CurriculumAudit,
   type DegreeAudit,
 } from './schemas'
 
@@ -324,25 +325,6 @@ export async function degreeAuditWithin(tx: Tx, actor: Actor, input: unknown): P
     )
   }
 
-  const passes = await tx
-    .select({
-      courseId: courseCompletions.courseId,
-      courseCode: courses.code,
-      courseTitle: courses.title,
-      credits: courseCompletions.credits,
-      gradePoints: courseCompletions.gradePoints,
-      passed: courseCompletions.passed,
-      source: courseCompletions.source,
-    })
-    .from(courseCompletions)
-    .innerJoin(courses, eq(courses.id, courseCompletions.courseId))
-    .where(
-      and(
-        eq(courseCompletions.studentId, studentId),
-        eq(courseCompletions.passed, true),
-      ),
-    )
-
   // One rule for every average (api/gpa.ts), under the rules the institution
   // had in force when each term started. A transfer credit with no grade
   // counts towards the degree and not towards the average.
@@ -365,8 +347,6 @@ export async function degreeAuditWithin(tx: Tx, actor: Actor, input: unknown): P
     passed: r.passed,
   }))
   const cgpa = gradePointAverage(attempts, await gpaPolicyVersions(tx)).value
-  const creditsEarned = passes.reduce((n, p) => n + p.credits, 0)
-
   const overrides = await tx
     .select({
       courseCode: courses.code,
@@ -378,6 +358,7 @@ export async function degreeAuditWithin(tx: Tx, actor: Actor, input: unknown): P
     .where(eq(prerequisiteWaivers.studentId, studentId))
 
   if (!chosen.curriculumId) {
+    const creditsEarned = (await passedCourses(tx, studentId)).reduce((n, p) => n + p.credits, 0)
     return {
       studentId,
       studentName: student.name ?? null,
@@ -395,15 +376,62 @@ export async function degreeAuditWithin(tx: Tx, actor: Actor, input: unknown): P
     }
   }
 
+  const audit = await auditCurriculumWithin(tx, studentId, chosen.curriculumId)
+  return {
+    studentId,
+    studentName: student.name ?? null,
+    programCode: chosen.programCode,
+    programName: chosen.programName,
+    catalogYear: audit.catalogYear,
+    totalCredits: audit.totalCredits,
+    creditsEarned: audit.creditsEarned,
+    creditsRemaining: audit.creditsRemaining,
+    cgpa,
+    complete: audit.complete,
+    requirements: audit.requirements,
+    overrides,
+    note: null,
+  }
+}
+
+/** The courses a student has passed, with the credits each carried when it was posted. */
+async function passedCourses(tx: Tx, studentId: string) {
+  return tx
+    .select({
+      courseId: courseCompletions.courseId,
+      courseCode: courses.code,
+      courseTitle: courses.title,
+      credits: courseCompletions.credits,
+      gradePoints: courseCompletions.gradePoints,
+      passed: courseCompletions.passed,
+      source: courseCompletions.source,
+    })
+    .from(courseCompletions)
+    .innerJoin(courses, eq(courses.id, courseCompletions.courseId))
+    .where(
+      and(
+        eq(courseCompletions.studentId, studentId),
+        eq(courseCompletions.passed, true),
+      ),
+    )
+}
+
+/**
+ * One audit of a student against one curriculum (decision 2157): what is finished, what is left, and
+ * whether it is complete. Shared by the degree audit and by exit awards, so there is one implementation.
+ */
+export async function auditCurriculumWithin(tx: Tx, studentId: string, curriculumId: string): Promise<CurriculumAudit> {
+  const passes = await passedCourses(tx, studentId)
+  const creditsEarned = passes.reduce((n, p) => n + p.credits, 0)
   const [curriculum] = await tx
     .select()
     .from(curricula)
-    .where(eq(curricula.id, chosen.curriculumId))
+    .where(eq(curricula.id, curriculumId))
 
   const rules = await tx
     .select()
     .from(requirements)
-    .where(eq(requirements.curriculumId, chosen.curriculumId))
+    .where(eq(requirements.curriculumId, curriculumId))
     .orderBy(requirements.code)
 
   const named = rules.length
@@ -500,19 +528,11 @@ export async function degreeAuditWithin(tx: Tx, actor: Actor, input: unknown): P
 
   const total = curriculum?.totalCredits ?? null
   return {
-    studentId,
-    studentName: student.name ?? null,
-    programCode: chosen.programCode,
-    programName: chosen.programName,
     catalogYear: curriculum?.catalogYear ?? null,
     totalCredits: total,
     creditsEarned,
     creditsRemaining: total === null ? null : Math.max(0, total - creditsEarned),
-    cgpa,
-    complete:
-      audited.every((r) => r.satisfied) && total !== null && creditsEarned >= total,
+    complete: audited.every((r) => r.satisfied) && total !== null && creditsEarned >= total,
     requirements: audited,
-    overrides,
-    note: null,
   }
 }
