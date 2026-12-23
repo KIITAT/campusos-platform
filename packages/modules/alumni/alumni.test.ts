@@ -5,6 +5,7 @@ import { auditLog, authDb, users, withTenant } from '@campusos/db'
 import { college } from './test-support.test'
 import { cancelRegistration, createEvent, listProfiles, listRegistrations, register, saveProfile, setConsent, transitionEvent } from './api'
 import { events, registrations } from './schema'
+import { indiaDay } from './api/clock'
 
 test('alumni RLS and tenant composites protect event references and audit reservations', async () => {
   const actors = await college()
@@ -25,8 +26,8 @@ test('alumni RLS and tenant composites protect event references and audit reserv
 test('registration deadlines are inclusive and expired drafts cannot open', async () => {
   const actors = await college()
   await saveProfile(actors.admin, { userId: actors.student.id, graduationYear: 2024, qualification: 'BSc' })
-  const today = new Date().toISOString().slice(0, 10)
-  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10)
+  const today = indiaDay()
+  const yesterday = indiaDay(new Date(Date.now() - 86400000))
   const expired = await createEvent(actors.admin, { title: 'Expired reunion', startsOn: today, registrationDeadline: yesterday, capacity: 2, venue: 'Hall' })
   await assert.rejects(() => transitionEvent(actors.admin, { eventId: expired.id, action: 'open' }))
   const event = await createEvent(actors.admin, { title: 'Today reunion', startsOn: today, registrationDeadline: today, capacity: 2, venue: 'Hall' })

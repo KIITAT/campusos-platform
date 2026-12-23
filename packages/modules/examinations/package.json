@@ -1,6 +1,6 @@
 {
   "name": "@campusos/module-examinations",
-  "version": "0.50.1",
+  "version": "0.53.1",
   "private": true,
   "type": "module",
   "exports": {

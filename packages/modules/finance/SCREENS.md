@@ -1089,7 +1089,7 @@ OFFICE role. The engine checks this.
   3. **Statements** table: file, format, from, to, opening, closing, lines,
      and imported at.
      - Delete posts to `POST /bank-statements/delete` with `{statementId}`.
-       It is refused if any line is matched.
+       It is refused while any line is matched, or posted to the books.
   4. **Tabs:** Unmatched, Matched, and Set aside.
   5. **Lines** table: date, description, reference, withdrawal (money),
      deposit (money), balance, and status.

@@ -12,7 +12,7 @@ export const manifest: ModuleManifest = {
   name: 'Attendance & QR',
   description:
     'Rotating-QR attendance with GPS geofencing and one-device-per-student binding.',
-  version: '0.31.1',
+  version: '0.32.1',
   alwaysEnabled: false,
   dependsOn: ['academic', 'notices'],
   pricing: { model: 'included_in_base', priceINR: null },

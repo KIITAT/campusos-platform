@@ -55,6 +55,10 @@ export const SAFE_COLUMNS: readonly string[] = [
   'attendance_devices.public_key',
   // The key of a preset remark in the class's report template ("steady"), not a credential.
   'exam_report_card_entries.remark_key',
+  // Student and term ids and roll numbers a NAD status file names; no secret (P3-01d, NEW-1209).
+  'regulator_nad_batch_rows.subject_key',
+  'regulator_nad_batch_rows.match_key',
+  'regulator_nad_records.subject_key',
 ]
 
 /**
@@ -158,15 +162,36 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   // enrollment
   enrollment_registration_events: 'export',
   enrollment_registrations: 'export',
+  // Who last changed an institution-wide credit limit; not about a student (P3-01a).
+  enrollment_credit_limits: 'exclude',
+
+  // regulator (P3-01c, decision 2164): a person's own statutory facts are exported; codes, intakes, posts, programme facts and account heads are not about a person
+  regulator_settings: 'exclude',
+  regulator_student_facts: 'export',
+  regulator_staff_facts: 'export',
+  regulator_program_facts: 'exclude',
+  regulator_intakes: 'exclude',
+  regulator_posts: 'exclude',
+  regulator_progressions: 'export',
+  regulator_account_heads: 'exclude',
+  // A batch's file holds other students' data and is the institution's statutory submission, kept indefinitely (decisions 2164, 2191); its rows and records are about the person (NEW-1209).
+  regulator_nad_batches: 'exclude',
+  regulator_nad_batch_rows: { omit: ['content_sha256'] },
+  regulator_nad_records: { omit: ['content_sha256'] },
 
   // examinations
   exam_backlog_bookings: 'export',
   exam_eligibility_waivers: 'export',
+  exam_co_exams: 'exclude',
+  exam_co_po: 'exclude',
+  exam_course_outcomes: 'exclude',
   exam_enrolments: 'export',
   exam_mark_requests: 'export',
   exam_marks: 'export',
   exam_marks_history: 'export',
   exam_question_papers: 'export',
+  exam_obe_settings: 'exclude',
+  exam_programme_outcomes: 'exclude',
   exam_report_card_entries: 'export',
   // Issued report cards (P1-13b.3): the pupil's own version metadata and printable payload; erasure empties the payload.
   exam_report_card_versions: 'export',
