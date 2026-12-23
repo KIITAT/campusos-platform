@@ -55,6 +55,10 @@ export async function decide(actor: Actor, input: unknown) {
   const t = tenant(actor)
   const data = decideSchema.parse(input)
   return withTenant(t, async (tx) => {
+    const [own] = (await tx.execute(sql`
+      select t.decide_in_module as own from workflow_requests r join workflow_doc_types t on t.doc_type = r.doc_type
+       where r.id = ${data.requestId}::uuid`)).rows as { own: boolean }[]
+    if (own?.own) throw new wf.WorkflowError(409, 'decide_in_module', 'open the proposal and decide it there')
     await wf.decide(tx, t, actor, { requestId: data.requestId, decision: data.decision, note: data.note, step: data.step })
     return { notice: data.decision === 'approved' ? 'Approved.' : 'Refused.' }
   })
