@@ -38,7 +38,7 @@ import {
   type Actor,
   type Tx,
 } from './core'
-import { addDays, bpOf, divRound, extend, formatQty, mulDiv, parseDecimal, parseQty, toBase } from './numbers'
+import { cleanRate, addDays, bpOf, divRound, extend, formatQty, mulDiv, parseDecimal, parseQty, toBase } from './numbers'
 import { accountFor, postWithin, reverseWithin } from './operations'
 import { partyWithin, unapplyAdvances } from './parties'
 import { assertApproved, approvalsFor, minorUnitsOf, nextNumber, rateOn } from './setup'
@@ -303,7 +303,7 @@ export async function computeInvoice(
   const postingDate = draft.postingDate ?? (await localToday(tx, institutionId))
   const currency = draft.currency ?? party.currency ?? settings.baseCurrency
   const foreign = currency !== settings.baseCurrency
-  const exchangeRate = foreign ? (draft.exchangeRate ?? (await rateOn(tx, institutionId, currency, postingDate))) : '1'
+  const exchangeRate = foreign ? (draft.exchangeRate ? cleanRate(draft.exchangeRate) : await rateOn(tx, institutionId, currency, postingDate)) : '1'
   const fcMinor = await minorUnitsOf(tx, institutionId, currency)
   const baseMinor = await minorUnitsOf(tx, institutionId, settings.baseCurrency)
   const base = (fc: number) => (foreign ? toBase(fc, exchangeRate, fcMinor, baseMinor) : fc)
@@ -1227,7 +1227,8 @@ export async function makeReturnWithin(
   const lines: DraftLine[] = []
   for (const l of ls) {
     const left = l.qtyMilli - taken(l)
-    const qty = data.lines.length ? (wanted.get(l.id) ?? 0) : left
+    // has(), not ??: a refused quantity is null and must not read as "none of this line".
+    const qty = !data.lines.length ? left : wanted.has(l.id) ? wanted.get(l.id)! : 0
     if (qty === null || qty < 0) throw new FinanceError(400, 'bad_qty', 'a quantity is not a quantity')
     if (qty === 0) continue
     if (qty > left) {

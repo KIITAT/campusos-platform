@@ -101,8 +101,8 @@ export const extraReportPages: PluginPage[] = [
     async load(actor, request) {
       const data = await context(actor, request)
       const query = object(data.query)
-      const month = new Date().getUTCMonth() + 1
-      const fy = Number(query.fy) || (month >= 4 ? new Date().getUTCFullYear() : new Date().getUTCFullYear() - 1)
+      const [year, month] = str(data.today).split('-').map(Number) as [number, number]
+      const fy = Number(query.fy) || (month >= 4 ? year : year - 1)
       const quarter = Number(query.quarter) || 1
       const form = str(query.form) || '26Q'
       const deductions = object(await read(actor, '/tds/deductions', { fy: String(fy), quarter: String(quarter), form }))

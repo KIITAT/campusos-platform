@@ -31,6 +31,7 @@ import {
   revokeSchema,
   verifySchema,
 } from './schemas'
+import { indiaDay } from './clock'
 
 const MODULE = 'ceremonies'
 
@@ -69,7 +70,7 @@ const requireReader = (actor: Actor) => {
   if (!isOffice(actor.role) && actor.role !== 'hod') throw new CeremonyError(403, 'forbidden', 'not permitted')
   return t
 }
-const today = () => new Date().toISOString().slice(0, 10)
+const today = () => indiaDay()
 const who = (actor: Actor, tenant: string) => ({
   institutionId: tenant,
   actorId: actor.id,
