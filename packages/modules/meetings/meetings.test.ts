@@ -1,0 +1,191 @@
+import { after, before, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { exportSubject } from '@campusos/db'
+import { at, cleanup, college, ownerClient, refused } from './fixtures.test'
+import { createMeeting, getSettings, listMeetings, meetingView, setSettings } from './api'
+
+const MARK = 'MARKER7f3a'
+const NUMBER = '98765432123'
+const LINK = `https://zoom.us/j/${NUMBER}?pwd=${MARK}`
+let owner: Awaited<ReturnType<typeof ownerClient>>
+before(async () => { owner = await ownerClient() })
+after(async () => { await cleanup(); await owner.end() })
+
+/** A college whose administrator has chosen the zone. */
+async function ready(zone = 'UTC') {
+  const c = await college()
+  await setSettings(c.actor(0), { timeZone: zone })
+  return c
+}
+type College = Awaited<ReturnType<typeof college>>
+const email = (c: College, i: number) => c.people[i]!.email!
+const form = (c: College, extra: Record<string, unknown> = {}) => ({ title: 'Planning', link: LINK, startsAt: at(120), endsAt: at(180), emails: email(c, 2), ...extra })
+const count = async (table: string, c: College) => (await owner.query(`select count(*)::int as n from ${table} where institution_id = $1`, [c.id])).rows[0]!.n
+const everything = async (c: College) => {
+  const rows = []
+  for (const table of ['notifications', 'audit_log', 'background_jobs']) rows.push((await owner.query(`select * from ${table} where institution_id = $1`, [c.id])).rows)
+  return JSON.stringify(rows)
+}
+
+test('a parent and a student cannot create a meeting', async () => {
+  const c = await ready()
+  for (const i of [3, 4]) await assert.rejects(createMeeting(c.actor(i), form(c)), refused(403, 'forbidden'))
+  assert.equal(await count('meetings', c), 0)
+})
+
+test('without a time zone nobody can create', async () => {
+  const c = await college()
+  assert.deepEqual(await getSettings(c.actor(0)), { timeZone: null })
+  await assert.rejects(createMeeting(c.actor(1), form(c)), refused(409, 'time_zone_missing'))
+})
+
+test('only an administrator chooses the time zone, and only one the database knows', async () => {
+  const c = await college()
+  await assert.rejects(setSettings(c.actor(1), { timeZone: 'UTC' }), refused(403, 'forbidden'))
+  for (const timeZone of ['Mars/Olympus', 'IST', 'utc', 'posix/Asia/Kolkata']) await assert.rejects(setSettings(c.actor(0), { timeZone }), refused(400, 'bad_time_zone'), timeZone)
+  await setSettings(c.actor(0), { timeZone: 'Asia/Dubai' })
+  assert.deepEqual(await getSettings(c.actor(0)), { timeZone: 'Asia/Dubai' })
+})
+
+test("times are read in the institution's zone", async () => {
+  const year = new Date().getUTCFullYear() + 1
+  for (const [zone, month, utc] of [['Asia/Dubai', '01', '05:00'], ['Europe/London', '07', '08:00']] as const) {
+    const c = await ready(zone)
+    const day = `${year}-${month}-10`
+    // Within 365 days: take this year's day when it is still ahead.
+    const near = `${year - 1}-${month}-10` > at(0) ? `${year - 1}-${month}-10` : day
+    const made = await createMeeting(c.actor(1), form(c, { startsAt: `${near}T09:00`, endsAt: `${near}T10:00` }))
+    const row = (await owner.query('select starts_at from meetings where id = $1', [made.id])).rows[0]!
+    assert.equal((row.starts_at as Date).toISOString(), `${near}T${utc}:00.000Z`, zone)
+    const seen = await meetingView(c.actor(1), made.id)
+    assert.equal(seen.when, `${near} 09:00`)
+    assert.equal(seen.zone, zone)
+  }
+})
+
+test('a time that cannot be is refused as bad_time', async () => {
+  const c = await ready()
+  const year = new Date().getUTCFullYear()
+  for (const times of [
+    { startsAt: at(120), endsAt: at(120) }, { startsAt: at(120), endsAt: at(120 + 721) }, { startsAt: at(-20), endsAt: at(40) },
+    { startsAt: at(366 * 1440), endsAt: at(366 * 1440 + 60) }, { startsAt: `${year}-02-31T09:00`, endsAt: `${year}-02-31T10:00` },
+    { startsAt: `${year}-13-01T09:00`, endsAt: `${year}-13-01T10:00` },
+  ]) await assert.rejects(createMeeting(c.actor(1), form(c, times)), refused(400, 'bad_time'), JSON.stringify(times))
+  assert.equal(await count('meetings', c), 0)
+})
+
+test('a link that is not allowed is refused and nothing is saved', async () => {
+  const c = await ready()
+  await assert.rejects(createMeeting(c.actor(1), form(c, { link: 'https://evil.test/j/123456789' })), refused(400, 'link_not_allowed'))
+  await assert.rejects(createMeeting(c.actor(1), form(c, { link: 'https://zoom.us/s/123456789?zak=x' })), refused(400, 'link_personal'))
+  assert.equal(await count('meetings', c), 0)
+})
+
+test('an unknown address is named by its place and nothing is saved', async () => {
+  const c = await ready()
+  await assert.rejects(createMeeting(c.actor(1), form(c, { emails: `${email(c, 2)}\n${email(c, 2)}, nobody@else.test; other@else.test` })), (e: unknown) => {
+    assert.ok(refused(400, 'unknown_people')(e))
+    assert.equal((e as Error).message, 'No colleague has the address in place 3, 4 of your list. Nothing was saved.')
+    return true
+  })
+  assert.equal(await count('meetings', c), 0)
+})
+
+test("a parent's address is answered as unknown, and so is a student's", async () => {
+  const c = await ready()
+  for (const i of [3, 4]) await assert.rejects(createMeeting(c.actor(1), form(c, { emails: email(c, i) })), refused(400, 'unknown_people'))
+})
+
+test('somebody must be invited, and not more than 50 addresses at once', async () => {
+  const c = await ready()
+  await assert.rejects(createMeeting(c.actor(1), form(c, { emails: undefined })), refused(400, 'nobody_invited'))
+  await assert.rejects(createMeeting(c.actor(1), form(c, { emails: email(c, 1) })), refused(400, 'nobody_invited'))
+  await assert.rejects(createMeeting(c.actor(1), form(c, { emails: Array.from({ length: 51 }, (_, i) => `p${i}@x.test`).join(' ') })), refused(400, 'too_many_people'))
+})
+
+test('only an administrator invites all staff', async () => {
+  const c = await ready()
+  await assert.rejects(createMeeting(c.actor(1), form(c, { emails: undefined, allStaff: 'true' })), refused(403, 'forbidden'))
+  const made = await createMeeting(c.actor(0), form(c, { emails: undefined, allStaff: 'on' }))
+  assert.equal((await listMeetings(c.actor(2))).length, 1)
+  assert.equal((await listMeetings(c.actor(3))).length, 0)
+  const told = (await owner.query('select user_id from notifications where institution_id = $1', [c.id])).rows.map((r) => r.user_id).sort()
+  assert.deepEqual(told, [c.people[1]!.id, c.people[2]!.id].sort())
+  assert.equal(made.notice, 'Saved. The people you invited have been told.')
+  assert.equal(made.next, `/m/meetings/meeting?id=${made.id}`)
+})
+
+test('another colleague, and an administrator who is not invited, get not_found for a staff-only meeting', async () => {
+  const c = await college(['institution_admin', 'faculty', 'faculty', 'faculty'])
+  await setSettings(c.actor(0), { timeZone: 'UTC' })
+  const made = await createMeeting(c.actor(1), form(c))
+  for (const i of [0, 3]) {
+    await assert.rejects(meetingView(c.actor(i), made.id), refused(404, 'not_found'))
+    assert.deepEqual(await listMeetings(c.actor(i)), [])
+  }
+  assert.equal((await meetingView(c.actor(2), made.id)).reason, 'invited')
+  assert.equal((await meetingView(c.actor(1), made.id)).reason, 'host')
+  await assert.rejects(meetingView(c.actor(1), 'nope'), refused(404, 'not_found'))
+})
+
+test("another institution's meeting is not_found", async () => {
+  const a = await ready(), b = await ready()
+  const made = await createMeeting(a.actor(1), form(a))
+  await assert.rejects(meetingView(b.actor(1), made.id), refused(404, 'not_found'))
+  await assert.rejects(meetingView((await college()).actor(1), made.id), refused(404, 'not_found'))
+})
+
+test('a changed role counts at once', async () => {
+  const c = await ready()
+  await owner.query(`update users set role = 'parent' where id = $1`, [c.people[1]!.id])
+  await assert.rejects(createMeeting(c.actor(1), form(c)), refused(403, 'forbidden'))
+})
+
+test('the invited are told once, with our own page and neither title nor link', async () => {
+  const c = await ready()
+  const made = await createMeeting(c.actor(1), form(c, { title: 'About TITLEMARK' }))
+  const rows = (await owner.query('select user_id, title, body, link, module_id from notifications where institution_id = $1', [c.id])).rows
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0]!.user_id, c.people[2]!.id)
+  assert.equal(rows[0]!.module_id, 'meetings')
+  assert.equal(rows[0]!.link, `/m/meetings/meeting?id=${made.id}`)
+  assert.match(String(rows[0]!.title), /^Online meeting on \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(UTC\)$/)
+  assert.equal(rows[0]!.body, 'User 1 invites you. Open it in Pixan to join.')
+})
+
+test('a meeting made less than 20 minutes ahead has no reminder', async () => {
+  const c = await ready()
+  const soon = await createMeeting(c.actor(1), form(c, { startsAt: at(10), endsAt: at(70) }))
+  const later = await createMeeting(c.actor(1), form(c))
+  const reminded = async (id: string) => (await owner.query('select reminded_at from meetings where id = $1', [id])).rows[0]!.reminded_at
+  assert.ok(await reminded(soon.id))
+  assert.equal(await reminded(later.id), null)
+})
+
+test('creating leaves the link in no read, notification, audit row, job or export', async () => {
+  const c = await ready()
+  const made = await createMeeting(c.actor(1), form(c))
+  const seen = [await getSettings(c.actor(0))] as unknown[]
+  for (const i of [1, 2]) {
+    seen.push(await listMeetings(c.actor(i)), await meetingView(c.actor(i), made.id), await exportSubject(c.id, c.people[i]!.id))
+  }
+  const all = JSON.stringify(seen) + (await everything(c))
+  assert.ok(all.includes('Planning'), 'the reads do reach the meeting')
+  assert.ok(!all.includes(MARK) && !all.includes(NUMBER))
+})
+
+/** Every text an error carries: what a log line or an answer could repeat. */
+const textOf = (e: unknown): string => (e instanceof Error ? `${e.message}\n${e.stack}\n${JSON.stringify(e)}\n${textOf(e.cause)}` : String(e ?? ''))
+
+test('a database failure while saving does not carry the link in its error', async () => {
+  const c = await ready()
+  await owner.query(`alter table meetings add constraint meetings_boom check (title <> 'boom') not valid`)
+  try {
+    await assert.rejects(createMeeting(c.actor(1), form(c, { title: 'boom' })), (e: unknown) => {
+      assert.ok(!textOf(e).includes(MARK) && !textOf(e).includes(NUMBER), textOf(e))
+      return true
+    })
+  } finally {
+    await owner.query('alter table meetings drop constraint meetings_boom')
+  }
+})

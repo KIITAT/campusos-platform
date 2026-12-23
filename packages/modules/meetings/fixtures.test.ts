@@ -48,3 +48,11 @@ export async function academy(owner: Owner, c: { id: string }, who: { faculty: s
   if (who.parent) await owner.query(`insert into parent_links (institution_id, parent_id, student_id, relation, verified_at) values ($1, $2, $3, 'mother', now())`, [c.id, who.parent, who.student])
   return { dept, program, term, course, section, offering }
 }
+
+/** A wall-clock time `minutes` from now in UTC, as a form sends it. */
+export const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString().slice(0, 16)
+/** An error's status and code, for assert.rejects. */
+export const refused = (status: number, code: string) => (e: unknown) => {
+  const got = e as { status?: number; code?: string }
+  return got.status === status && got.code === code
+}
