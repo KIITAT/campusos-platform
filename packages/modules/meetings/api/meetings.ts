@@ -7,7 +7,7 @@ import {
   ADMIN, OPEN_AFTER_MIN, OPEN_BEFORE_MIN, PROVIDER_LABEL, STAFF, childrenIds, currentRole, displayName, findZone, ids, isAdmin, isUuid,
   logMeeting, reasonSql, recipients, refusal, tenant, unknownPeople, withoutLink, zoneOf, type Actor, type Tx,
 } from './core'
-import { createSchema, settingsSchema } from './schemas'
+import { createSchema, inviteSchema, meetingIdSchema, settingsSchema, uninviteSchema, updateSchema } from './schemas'
 
 // ---- time zone ------------------------------------------------------------
 
@@ -47,13 +47,20 @@ const isDate = (wall: string) => {
   return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(wall)
 }
 
-/** The instants a wall-clock start and end mean in the zone, checked by the database's clock; else bad_time. */
-async function instants(tx: Tx, zone: string, startsAt: string, endsAt: string): Promise<{ start: string; end: string; soon: boolean }> {
-  if (!isDate(startsAt) || !isDate(endsAt)) throw refusal('bad_time')
+const instantOf = (wall: string, zone: string) => {
+  if (!isDate(wall)) throw refusal('bad_time')
+  return sql`${wall}::timestamp at time zone ${zone}`
+}
+
+/**
+ * The instants of a start and an end, checked by the database's clock; else bad_time. `newStart` is false when a
+ * change keeps the stored start, which may then lie in the past: a host can still extend a running meeting.
+ */
+async function instants(tx: Tx, start: SQL, end: SQL, newStart = true): Promise<{ start: string; end: string; soon: boolean }> {
   const [r] = (await tx.execute(sql`select s::text as start, e::text as "end",
-        e > s and e <= s + interval '12 hours' and s > now() - interval '15 minutes' and s < now() + interval '365 days' as ok,
+        e > s and e <= s + interval '12 hours' and (not ${newStart}::boolean or (s > now() - interval '15 minutes' and s < now() + interval '365 days')) as ok,
         s < now() + interval '20 minutes' as soon
-      from (select ${startsAt}::timestamp at time zone ${zone} as s, ${endsAt}::timestamp at time zone ${zone} as e) t`)).rows as { start: string; end: string; ok: boolean; soon: boolean }[]
+      from (select ${start} as s, ${end} as e) t`)).rows as { start: string; end: string; ok: boolean; soon: boolean }[]
   if (!r!.ok) throw refusal('bad_time')
   return r!
 }
@@ -110,7 +117,7 @@ export async function createMeeting(actor: Actor, input: unknown): Promise<{ id:
     const zone = await zoneOf(tx, inst)
     const link = parseMeetingLink(data.link)
     if ('problem' in link) throw refusal(link.problem)
-    const t = await instants(tx, zone, data.startsAt, data.endsAt)
+    const t = await instants(tx, instantOf(data.startsAt, zone), instantOf(data.endsAt, zone))
     // A meeting this close has no reminder: its invitation is the reminder.
     const made = await withoutLink(tx.execute(sql`insert into meetings (institution_id, title, note, host_id, provider, url, starts_at, ends_at, reminded_at)
       values (${inst}, ${data.title}, ${data.note?.trim() || null}, ${actor.id}, ${link.provider}, ${link.url}, ${t.start}::timestamptz, ${t.end}::timestamptz,
@@ -124,6 +131,125 @@ export async function createMeeting(actor: Actor, input: unknown): Promise<{ id:
       title: `Online meeting on ${await whenOf(tx, id, zone)}`, body: `${await displayName(tx, actor.id)} invites you. Open it in Pixan to join.`,
     })
     return { id, notice: 'Saved. The people you invited have been told.', next: meetingLink(id) }
+  })
+}
+
+// ---- change, cancel, invite ---------------------------------------------------
+
+type Locked = { title: string; note: string | null; url: string | null; status: string; over: boolean; start: string; end: string; startWall: string; endWall: string }
+
+/**
+ * The meeting, locked until the change is committed, for someone who may change it: the host, or an administrator
+ * when a student or a parent is invited. Two changes at once wait for each other.
+ */
+async function locked(tx: Tx, actor: Actor, meetingId: string) {
+  const inst = actor.institutionId!
+  const role = await currentRole(tx, actor)
+  const zone = await findZone(tx, inst)
+  if (!zone || !isUuid(meetingId)) throw refusal('not_found')
+  await tx.execute(sql`select 1 from meetings where id = ${meetingId} for update`)
+  const children = role === 'parent' ? await childrenIds(tx, actor.id) : []
+  const wall = (column: SQL) => sql`to_char(${column} at time zone ${zone}, 'YYYY-MM-DD"T"HH24:MI')`
+  const row = (await tx.execute(sql`select m.title, m.note, m.url, m.status, m.safeguarded, m.host_id, m.ends_at <= now() as over,
+      m.starts_at::text as start, m.ends_at::text as "end", ${wall(sql`m.starts_at`)} as "startWall", ${wall(sql`m.ends_at`)} as "endWall",
+      ${reasonSql(actor.id, role, children, zone)} as reason
+    from meetings m where m.id = ${meetingId}`)).rows[0] as (Locked & { safeguarded: boolean; host_id: string; reason: Reason | null }) | undefined
+  if (!row?.reason) throw refusal('not_found')
+  if (row.reason !== 'host' && !(row.safeguarded && isAdmin(role))) throw refusal('not_host')
+  return { inst, role, zone, meeting: row, hostId: row.host_id }
+}
+
+/** A cancelled or ended meeting is not changed. */
+function assertOpen(meeting: Locked) {
+  if (meeting.status === 'cancelled') throw refusal('meeting_cancelled')
+  if (meeting.over) throw refusal('meeting_not_open')
+}
+
+async function tell(tx: Tx, inst: string, meetingId: string, userIds: string[], title: string, body: string) {
+  if (userIds.length > 0) await notify(tx, inst, { userIds, moduleId: 'meetings', link: meetingLink(meetingId), title, body })
+}
+
+export async function updateMeeting(actor: Actor, input: unknown): Promise<{ notice: string }> {
+  tenant(actor, STAFF)
+  const data = updateSchema.parse(input)
+  return withTenant(actor.institutionId!, async (tx) => {
+    const { inst, zone, meeting } = await locked(tx, actor, data.meetingId)
+    assertOpen(meeting)
+    let url: string | null = null
+    let provider: Provider | null = null
+    if (data.link !== undefined) {
+      const link = parseMeetingLink(data.link)
+      if ('problem' in link) throw refusal(link.problem)
+      if (link.url !== meeting.url) ({ url, provider } = link)
+    }
+    const title = data.title !== undefined && data.title !== meeting.title ? data.title : null
+    const note = data.note !== undefined && data.note.trim() !== (meeting.note ?? '') ? data.note.trim() : null
+    const newStart = data.startsAt !== undefined && data.startsAt !== meeting.startWall
+    const newEnd = data.endsAt !== undefined && data.endsAt !== meeting.endWall
+    const t = newStart || newEnd
+      ? await instants(tx, newStart ? instantOf(data.startsAt!, zone) : sql`${meeting.start}::timestamptz`, newEnd ? instantOf(data.endsAt!, zone) : sql`${meeting.end}::timestamptz`, newStart)
+      : null
+    const fields = [title !== null && 'title', note !== null && 'note', newStart && 'startsAt', newEnd && 'endsAt'].filter((f): f is string => Boolean(f))
+    if (fields.length === 0 && url === null) return { notice: 'Nothing changed.' }
+    const sets = [sql`updated_at = now()`]
+    if (title !== null) sets.push(sql`title = ${title}`)
+    if (note !== null) sets.push(sql`note = ${note || null}`)
+    if (url !== null) sets.push(sql`url = ${url}`, sql`provider = ${provider}`)
+    if (t) sets.push(sql`starts_at = ${t.start}::timestamptz`, sql`ends_at = ${t.end}::timestamptz`)
+    if (t && newStart) sets.push(t.soon ? sql`reminded_at = now()` : sql`reminded_at = null`)
+    await withoutLink(tx.execute(sql`update meetings set ${sql.join(sets, sql`, `)} where id = ${data.meetingId}`))
+    await logMeeting(tx, actor, 'meeting.changed', data.meetingId, { fields, ...(url !== null ? { linkReplaced: true } : {}) })
+    if (t || url !== null) {
+      await tell(tx, inst, data.meetingId, await recipients(tx, data.meetingId, zone), `Online meeting changed: ${await whenOf(tx, data.meetingId, zone)}`, 'Open it in Pixan to join. An older link no longer counts.')
+    }
+    return { notice: 'Saved.' }
+  })
+}
+
+export async function cancelMeeting(actor: Actor, input: unknown): Promise<{ notice: string }> {
+  tenant(actor, STAFF)
+  const { meetingId } = meetingIdSchema.parse(input)
+  return withTenant(actor.institutionId!, async (tx) => {
+    const { inst, zone, meeting } = await locked(tx, actor, meetingId)
+    const answer = { notice: 'Cancelled. The link was removed.' }
+    if (meeting.status === 'cancelled') return answer
+    assertOpen(meeting)
+    const told = await recipients(tx, meetingId, zone)
+    await tx.execute(sql`update meetings set status = 'cancelled', url = null, updated_at = now() where id = ${meetingId}`)
+    await logMeeting(tx, actor, 'meeting.cancelled', meetingId)
+    await tell(tx, inst, meetingId, told, `Online meeting cancelled: ${await whenOf(tx, meetingId, zone)}`, `${await displayName(tx, actor.id)} cancelled it.`)
+    return answer
+  })
+}
+
+export async function invite(actor: Actor, input: unknown): Promise<{ notice: string }> {
+  tenant(actor, STAFF)
+  const data = inviteSchema.parse(input)
+  return withTenant(actor.institutionId!, async (tx) => {
+    const { inst, role, zone, meeting, hostId } = await locked(tx, actor, data.meetingId)
+    assertOpen(meeting)
+    const before = new Set(await recipients(tx, data.meetingId, zone))
+    const added = await addInvites(tx, actor, role, data.meetingId, hostId, data)
+    if (added > 0) await logMeeting(tx, actor, 'meeting.invited', data.meetingId, { invites: added })
+    const fresh = (await recipients(tx, data.meetingId, zone)).filter((id) => !before.has(id))
+    await tell(tx, inst, data.meetingId, fresh, `Online meeting on ${await whenOf(tx, data.meetingId, zone)}`, `${await displayName(tx, hostId)} invites you. Open it in Pixan to join.`)
+    return { notice: 'Saved. The people you added have been told.' }
+  })
+}
+
+export async function uninvite(actor: Actor, input: unknown): Promise<{ notice: string }> {
+  tenant(actor, STAFF)
+  const { inviteId } = uninviteSchema.parse(input)
+  if (!isUuid(inviteId)) throw refusal('not_found')
+  return withTenant(actor.institutionId!, async (tx) => {
+    const found = (await tx.execute(sql`select meeting_id from meetings_invites where id = ${inviteId}`)).rows[0] as { meeting_id: string } | undefined
+    if (!found) throw refusal('not_found')
+    const { meeting } = await locked(tx, actor, found.meeting_id)
+    assertOpen(meeting)
+    const gone = (await tx.execute(sql`delete from meetings_invites where id = ${inviteId} returning id`)).rows
+    if (gone.length === 0) throw refusal('not_found')
+    await logMeeting(tx, actor, 'meeting.uninvited', found.meeting_id, { invites: 1 })
+    return { notice: 'Removed. If this person already opened the link, change the link as well.' }
   })
 }
 

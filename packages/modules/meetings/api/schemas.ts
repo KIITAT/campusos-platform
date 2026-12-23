@@ -10,4 +10,13 @@ export const createSchema = z.object({
   title, note: text(1000).optional(), link: text(2000).min(1), startsAt: wallClock, endsAt: wallClock,
   emails: text(4000).optional(), allStaff: formBoolean.optional(),
 })
+/** A form sends an untouched field as an empty text: that means "not given". */
+const optional = <T extends z.ZodType>(schema: T) => z.preprocess((v) => (v === '' ? undefined : v), schema.optional())
+export const updateSchema = z.object({
+  meetingId: z.string(), title: optional(title), note: optional(text(1000)), link: optional(text(2000)),
+  startsAt: optional(wallClock), endsAt: optional(wallClock),
+})
+export const meetingIdSchema = z.object({ meetingId: z.string() })
+export const inviteSchema = z.object({ meetingId: z.string(), emails: text(4000).optional(), allStaff: formBoolean.optional() })
+export const uninviteSchema = z.object({ inviteId: z.string() })
 export const settingsSchema = z.object({ timeZone: text(64).min(1) })
