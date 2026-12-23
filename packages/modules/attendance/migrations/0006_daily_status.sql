@@ -3,11 +3,13 @@
 -- (late is present; absent and leave are not), so every reader that only knows
 -- present keeps working. A row with no status is read by its present flag.
 --
--- Rollback (before redeploying code older than this change, drop the constraint
--- or the whole column; older code writes present only, which the check rejects
--- when status is left stale):
---   ALTER TABLE attendance_daily_marks DROP CONSTRAINT attendance_daily_marks_status;
+-- Rollback (before redeploying code older than this change): drop the COLUMN, which
+-- takes the constraint with it. Dropping only the constraint leaves stale statuses
+-- that older code, writing present alone, does not correct and the new code reads.
+-- Then delete this file's plugin_migrations row, or the next upgrade skips it and
+-- the register fails on the missing column.
 --   ALTER TABLE attendance_daily_marks DROP COLUMN status;
+--   DELETE FROM plugin_migrations WHERE module_id = 'attendance' AND filename = '0006_daily_status.sql';
 
 SET LOCAL lock_timeout = '5s';
 --> statement-breakpoint
