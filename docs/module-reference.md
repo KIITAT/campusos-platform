@@ -22,7 +22,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Examinations & Grading](#examinations) | 0.53.0 | 12 | 58 | academic, notices |
 | [Feedback](#feedback) | 0.20.0 | 8 | 19 | academic |
 | [Fees & Finance](#fees) | 0.48.0 | 14 | 56 | academic, finance, notices |
-| [Finance & Books](#finance) | 0.31.0 | 92 | 209 | None |
+| [Finance & Books](#finance) | 0.33.0 | 94 | 212 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.6.0 | 2 | 7 | None |
 | [Hostel](#hostel) | 0.37.0 | 16 | 81 | academic, notices |
 | [HR & Payroll](#hr) | 0.42.0 | 18 | 134 | finance, notices |
@@ -865,6 +865,8 @@ Source: `campusos-platform/packages/modules/finance/`.
 | `/m/finance/bank-line` | Match statement line | institution_admin, super_admin, accounts_staff |
 | `/m/finance/bank-rules` | Bank rules | institution_admin, super_admin, accounts_staff |
 | `/m/finance/bank/reconciliation` | Bank reconciliation | institution_admin, super_admin, accounts_staff |
+| `/m/finance/ai-proposals` | Bank match proposals | institution_admin, super_admin, accounts_staff |
+| `/m/finance/ai-proposal` | Bank match proposal | institution_admin, super_admin, accounts_staff |
 | `/m/finance/reports/aging` | Receivable and payable aging | institution_admin, super_admin, accounts_staff |
 | `/m/finance/reports/subledgers` | Sub-ledgers against the books | institution_admin, super_admin, accounts_staff |
 | `/m/finance/reports/funds` | Fund balances | institution_admin, super_admin, accounts_staff |
@@ -1060,6 +1062,9 @@ Source: `campusos-platform/packages/modules/finance/`.
 | `POST /api/v1/modules/finance/bank-rules` | Add a bank rule | `bankAccountId`, `contains`, `direction`, `accountId`, `costCenter`, `priority` |
 | `POST /api/v1/modules/finance/bank-rules/delete` | Remove a bank rule | See runtime OpenAPI schema |
 | `POST /api/v1/modules/finance/bank-rules/apply` | Post and match every unmatched line a rule recognises | See runtime OpenAPI schema |
+| `POST /api/v1/modules/finance/ai-proposals/run` | Look for bank matches now | See runtime OpenAPI schema |
+| `POST /api/v1/modules/finance/ai-proposals/switch` | Switch bank match proposals on or off | `enabled` |
+| `POST /api/v1/modules/finance/ai-proposals/decide` | Approve or refuse a bank match proposal | `proposalId`, `step`, `decision`, `note` |
 | `GET /api/v1/modules/finance/bank/reconciliation` | The bank reconciliation statement on a day | See runtime OpenAPI schema |
 | `GET /api/v1/modules/finance/reports/trial-balance` | Trial balance with opening and closing, as a tree | See runtime OpenAPI schema |
 | `GET /api/v1/modules/finance/reports/subledgers` | Each sub-ledger beside its control account | See runtime OpenAPI schema |
@@ -1102,6 +1107,8 @@ Source: `campusos-platform/packages/modules/finance/`.
 
 - `finance.recurring`: daily scheduled; roles institution_admin, accounts_staff, super_admin.
 - `finance.depreciation`: daily scheduled; roles institution_admin, accounts_staff, super_admin.
+- `finance.ai-bank-match-nightly`: daily scheduled; roles institution_admin, accounts_staff, super_admin.
+- `finance.ai-bank-match`: explicitly queued; roles institution_admin, accounts_staff, super_admin.
 
 <a id="helpdesk"></a>
 ## Helpdesk and grievance
