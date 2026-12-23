@@ -1,0 +1,48 @@
+import * as z from 'zod'
+import { manifest } from '../manifest'
+import { postSchema, ticksSchema, updatePostSchema, withdrawSchema } from './schemas'
+
+const base = manifest.apiBasePath
+const err = z.object({ error: z.string(), message: z.string() })
+const json = (schema: z.ZodType) => ({ 'application/json': { schema } })
+const ok = {
+  '200': { description: 'OK' },
+  '403': { description: 'Forbidden, or the module is not enabled', content: json(err) },
+  '404': { description: 'No such class or post for this reader', content: json(err) },
+  '409': { description: 'Refused', content: json(err) },
+}
+const post = (summary: string, schema: z.ZodType, description?: string) => ({
+  post: { summary, ...(description ? { description } : {}), tags: ['learning'], requestBody: { content: json(schema) }, responses: ok },
+})
+const get = (summary: string, required: string[] = [], optional: string[] = []) => ({
+  get: {
+    summary,
+    tags: ['learning'],
+    parameters: [
+      ...required.map((name) => ({ name, in: 'query', required: true, schema: { type: 'string' } })),
+      ...optional.map((name) => ({ name, in: 'query', required: false, schema: { type: 'string' } })),
+    ],
+    responses: ok,
+  },
+})
+
+export const paths = {
+  [`${base}/classes`]: get('Classes this person may post to'),
+  [`${base}/posts`]: {
+    ...get("A class's homework and diary, with tick counts", ['target']),
+    ...post('Post homework or a diary entry', postSchema, 'The class and its guardians are told of homework at most once in twelve hours.'),
+  },
+  [`${base}/posts/update`]: post('Correct a post', updatePostSchema, 'The whole post is sent. The due time can only move later.'),
+  [`${base}/posts/withdraw`]: post('Withdraw a post, with a reason', withdrawSchema),
+  [`${base}/ticks`]: post('Save who did the homework', ticksSchema, 'A tick changed by somebody else since the page was loaded refuses the whole save.'),
+  [`${base}/me`]: get("The signed-in student's homework and diary"),
+  [`${base}/post`]: get('One post, as this reader may see it', ['postId'], ['studentId']),
+  [`${base}/link`]: {
+    get: {
+      summary: "Open the post's link",
+      tags: ['learning'],
+      parameters: [{ name: 'postId', in: 'query', required: true, schema: { type: 'string' } }],
+      responses: { '303': { description: 'To the stored address' }, '404': { description: 'No such post for this reader', content: json(err) } },
+    },
+  },
+}

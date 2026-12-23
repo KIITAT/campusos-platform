@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm'
+import { assertZone } from './time'
 import { withTenant } from '@campusos/db'
 import type { PluginActor, Role } from '@campusos/module-framework'
 
@@ -194,4 +195,22 @@ export function safeLink(value: string): string {
   }
   if (url.username || url.password || !url.hostname.slice(0, -1).includes('.')) throw bad
   return value
+}
+
+let zones: string[] | undefined
+
+/** `UTC` and every named zone of the database that this process understands (D2722); read once. */
+export async function zoneChoices(tx: Tx): Promise<Choice[]> {
+  if (!zones) {
+    const found = await tx.execute<{ name: string }>(sql`select name from pg_timezone_names order by name`)
+    zones = ['UTC', ...found.rows.map((r) => r.name).filter((name) => {
+      if (!name.includes('/') || /^(posix|right|Etc)\//.test(name)) return false
+      try {
+        return Boolean(assertZone(name))
+      } catch {
+        return false
+      }
+    })]
+  }
+  return zones.map((value) => ({ value, label: value }))
 }
