@@ -223,11 +223,33 @@ test('meetings 0000 rolls back completely, refuses parked tables and can be reap
           from pg_proc p join pg_namespace n on n.oid = p.pronamespace
          where nspname in ('public', 'dpdp_subject', 'dpdp_retention')
         order by kind, nspname, name, oid`)).rows
+      // The host's broad grants, on what is there and on what a module adds: meetings then narrows its own.
+      await c.query(`
+        grant select, insert, update, delete on all tables in schema public to campusos_app;
+        grant usage, select on all sequences in schema public to campusos_app;
+        alter default privileges in schema public grant select, insert, update, delete on tables to campusos_app;
+      `)
       const before = await catalog()
       await c.query(migration)
       await c.query(rollback.replace(/^--\s{2,}/gm, ''))
       assert.deepEqual(await catalog(), before, 'rollback removes the meetings tables and functions only')
       await c.query(migration)
+
+      await t.test('meetings works without the parents module, list page included', (testContext) => {
+        const app = new URL(process.env.DATABASE_URL)
+        app.pathname = `/${name}`
+        const cwd = join(MODULES, 'meetings')
+        const env = { ...process.env, DATABASE_URL: app.toString(), MIGRATION_DATABASE_URL: at(name) }
+        delete env.AUTH_DATABASE_URL
+        delete env.NODE_TEST_CONTEXT
+        const files = readdirSync(cwd).filter((file) => file.endsWith('.test.ts'))
+        const run = spawnSync(process.execPath, ['--import', 'tsx', '--test', '--test-concurrency=1', '--test-reporter=tap', ...files], { cwd, env, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 })
+        assert.ifError(run.error)
+        assert.equal(run.status, 0, run.stdout + run.stderr)
+        const passed = run.stdout.match(/^# pass ([1-9]\d*)$/m)
+        assert.ok(passed, `the meetings suite must run\n${run.stdout}${run.stderr}`)
+        testContext.diagnostic(`${passed[1]} meetings tests passed without parents`)
+      })
     })
   } finally {
     await admin((c) => c.query(`drop database "${name}"`))

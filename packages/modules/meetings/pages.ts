@@ -1,3 +1,131 @@
-import type { PluginPage } from '@campusos/module-framework'
+import type { PluginActor, PluginField, PluginPage, PluginSection } from '@campusos/module-framework'
+import { ADMIN, MEMBERS, MESSAGES, MeetingError, STAFF, formState, listMeetings, meetingView, settingsChoices, type MeetingRow, type MeetingView } from './api'
 
-export const pages: PluginPage[] = []
+const API = '/api/v1/modules/meetings'
+const NOT_HERE = 'In the Pixan phone app, Join needs the newest version. Until then open Pixan in your phone’s browser.'
+const childNotice = (provider: string) => `This meeting takes place in ${provider}, outside Pixan. ${provider} sees your name, picture and voice under your organisation’s agreement with it. Ask the organiser whether it is recorded. Under 18: join only with a parent’s or guardian’s knowledge.`
+const creatorNotice = 'Keep the waiting room on. Do not record children unless your organisation has told the parents and has a rule for it. Never use a personal room.'
+const LINK_HINT = 'Make the meeting in Zoom, Google Meet or Teams and paste the invitation link. Do not use your personal room.'
+const EMAILS: PluginField = { name: 'emails', label: 'Colleagues', kind: 'textarea', hint: 'E-mail addresses, one on each line.', optional: true }
+const ALL_STAFF: PluginField = { name: 'allStaff', label: 'Invite all staff', kind: 'checkbox', optional: true }
+
+/** A refusal is the page's content; any other error goes up. */
+async function orRefusal<T>(read: () => Promise<T>): Promise<T | { refusal: string }> {
+  try {
+    return await read()
+  } catch (e) {
+    if (e instanceof MeetingError) return { refusal: e.message }
+    throw e
+  }
+}
+const note = (text: string, tone: 'info' | 'warn' = 'info'): PluginSection => ({ kind: 'note', tone, text })
+
+/** The fixed words for a `refused` code in the page's address; anything else is shown as nothing. */
+const refusedText = (code: string | null) => (code && Object.hasOwn(MESSAGES, code) ? MESSAGES[code as keyof typeof MESSAGES][1] : null)
+
+function meetingSections(m: MeetingView, admin: boolean): PluginSection[] {
+  const sections: PluginSection[] = [
+    { kind: 'figures', title: m.title, figures: [
+      { label: 'When', value: `${m.when} to ${m.until}`, hint: m.zone },
+      { label: 'Organiser', value: m.host },
+      { label: 'On', value: m.provider },
+    ] },
+  ]
+  if (m.note) sections.push({ kind: 'prose', title: 'Note', text: m.note })
+  if (m.status === 'cancelled') sections.push(note(MESSAGES.meeting_cancelled[1], 'warn'))
+  else if (m.canJoin) sections.push({ kind: 'shortcuts', items: [{ label: `Join on ${m.provider}`, href: `${API}/join?id=${m.id}` }] })
+  else sections.push(note(MESSAGES.meeting_not_open[1]))
+  sections.push(note(`Anyone who has the link can try to use it. Keep the waiting room on in ${m.provider} and let in only people you know.`), note(NOT_HERE))
+  if (m.safeguarded) sections.push(note(childNotice(m.provider), 'warn'))
+  // The invitations are there for whoever may change the meeting.
+  if (!m.invites) return sections
+  if (m.status === 'scheduled' && !m.ended) {
+    const id: PluginField = { name: 'meetingId', label: 'Meeting', kind: 'hidden', value: m.id }
+    sections.push(
+      { kind: 'form', title: 'Change the meeting', submit: 'Save changes', path: '/meetings/update', placement: 'inline', note: 'Leave a field empty to keep it.', fields: [
+        id,
+        { name: 'title', label: 'Title', value: m.title, optional: true },
+        { name: 'startsAt', label: 'Starts', kind: 'datetime', optional: true },
+        { name: 'endsAt', label: 'Ends', kind: 'datetime', optional: true },
+        { name: 'note', label: 'Note', kind: 'textarea', value: m.note ?? '', optional: true },
+      ] },
+      { kind: 'form', title: 'Replace the link', submit: 'Replace the link', path: '/meetings/update', placement: 'inline', note: `${m.provider} link set.`, fields: [id, { name: 'link', label: 'New link', hint: LINK_HINT }] },
+      { kind: 'form', title: 'Invite more', submit: 'Invite', path: '/invite', placement: 'inline', fields: [id, EMAILS, ...(admin ? [ALL_STAFF] : [])] },
+    )
+    if (m.invites.length > 0) {
+      sections.push({ kind: 'form', title: 'Remove an invitation', submit: 'Remove', path: '/uninvite', placement: 'inline', fields: [
+        { name: 'inviteId', label: 'Invited', kind: 'select', options: 'inviteOptions' },
+      ] })
+    }
+    sections.push({ kind: 'form', title: 'Cancel', submit: 'Cancel this meeting', path: '/meetings/cancel', placement: 'inline', note: 'The link is removed and the invited are told.', fields: [id] })
+  }
+  sections.push(
+    { kind: 'table', title: 'Invited', rows: 'invites', empty: 'Nobody is invited.', columns: [{ key: 'who', label: 'Who' }] },
+    { kind: 'table', title: 'Opened the link', rows: 'opens', empty: 'Nobody has pressed Join yet.', note: 'This shows who pressed Join here. It does not show who was in the meeting.',
+      columns: [{ key: 'name', label: 'Name' }, { key: 'first', label: 'First time' }, { key: 'times', label: 'Times' }] },
+  )
+  return sections
+}
+
+export const pages: PluginPage[] = [
+  {
+    path: '/', title: 'Meetings', menu: 'Meetings', roles: [...MEMBERS],
+    load: async (actor: PluginActor) => {
+      const list = await orRefusal(async () => ({ rows: await listMeetings(actor), ...(await formState(actor)) }))
+      return 'refusal' in list ? list : { meetings: list.rows.map((m: MeetingRow) => ({ ...m, status: m.status === 'cancelled' ? 'Cancelled' : 'Scheduled' })), staff: list.staff, admin: list.admin, hasZone: list.hasZone }
+    },
+    sections: (data) => {
+      if (typeof data.refusal === 'string') return [note(data.refusal, 'warn')]
+      const sections: PluginSection[] = [
+        { kind: 'table', title: 'Meetings', rows: 'meetings', empty: 'No meetings. You see one here when somebody invites you.', fixedOrder: true, columns: [
+          { key: 'when', label: 'When' }, { key: 'title', label: 'Title', href: '/m/meetings/meeting?id={id}' }, { key: 'host', label: 'With' },
+          { key: 'provider', label: 'On' }, { key: 'status', label: 'Status' },
+        ] },
+      ]
+      if (!data.staff) return sections
+      if (!data.hasZone) {
+        sections.unshift(note(MESSAGES.time_zone_missing[1], 'warn'))
+        if (data.admin) sections.push({ kind: 'shortcuts', items: [{ label: 'Choose the time zone', href: '/m/meetings/settings' }] })
+        return sections
+      }
+      sections.push(note(creatorNotice), { kind: 'form', title: 'New meeting', submit: 'Create', path: '/meetings', placement: 'action', roles: [...STAFF], fields: [
+        { name: 'title', label: 'Title' },
+        { name: 'startsAt', label: 'Starts', kind: 'datetime' },
+        { name: 'endsAt', label: 'Ends', kind: 'datetime' },
+        { name: 'link', label: 'Meeting link', hint: LINK_HINT },
+        EMAILS,
+        ...(data.admin ? [ALL_STAFF] : []),
+        { name: 'note', label: 'Note', kind: 'textarea', optional: true },
+      ] })
+      return sections
+    },
+  },
+  {
+    path: '/meeting', title: 'Meeting', roles: [...MEMBERS],
+    load: async (actor: PluginActor, request: Request) => {
+      const params = new URL(request.url).searchParams
+      const refused = refusedText(params.get('refused'))
+      const found = await orRefusal(async () => ({ meeting: await meetingView(actor, params.get('id') ?? ''), ...(await formState(actor)) }))
+      if ('refusal' in found) return { ...found, refused }
+      const { meeting, admin } = found
+      return { meeting, admin, refused, invites: meeting.invites ?? [], opens: meeting.opens ?? [], inviteOptions: (meeting.invites ?? []).map((i) => ({ value: i.id, label: i.who })) }
+    },
+    sections: (data) => {
+      const refused = typeof data.refused === 'string' ? data.refused : null
+      if (typeof data.refusal === 'string') return [note(data.refusal, 'warn'), ...(refused && refused !== data.refusal ? [note(refused, 'warn')] : [])]
+      return [...(refused ? [note(refused, 'warn')] : []), ...meetingSections(data.meeting as MeetingView, data.admin === true)]
+    },
+  },
+  {
+    path: '/settings', title: 'Meeting settings', menu: 'Settings', roles: [...ADMIN],
+    load: async (actor: PluginActor) => orRefusal(() => settingsChoices(actor)),
+    sections: (data) => {
+      if (typeof data.refusal === 'string') return [note(data.refusal, 'warn')]
+      return [
+        { kind: 'form', title: 'Time zone', submit: 'Save', path: '/settings', placement: 'inline', roles: [...ADMIN], note: 'Meeting times are entered and shown in this zone.', fields: [
+          { name: 'timeZone', label: 'Time zone', kind: 'select', options: 'zones', value: String(data.timeZone ?? '') },
+        ] },
+      ]
+    },
+  },
+]
