@@ -707,8 +707,8 @@ test('the Dr/Cr column of the balance is never the side of the amount (NEW-1860)
   const none = csvOf('Date,Description,Amount,Balance,Dr/Cr', ['a,500.00,900.00,CR', 'b,400.00,500.00,CR'])
   await layout(b, none, 'none', undefined, /amount "500.00" has no sign/, 'balance mark only')
   await layout(b, none, 'main', { amount: 'Amount', drCr: 'Dr/Cr', balance: 'Balance' }, /has no sign/, 'balance mark only')
-  // A person who set it is followed, and the balance then refuses the wrong side.
-  await layout(b, none, 'person', { amount: 'Amount', drCr: 'Dr/Cr', balance: 'Balance' }, /Row 3: the balance/, 'balance mark only')
+  // Even set by a person, the balance's mark is refused.
+  await layout(b, none, 'person', { amount: 'Amount', drCr: 'Dr/Cr', balance: 'Balance' }, /is the balance's own/, 'balance mark only')
   const before = csvOf('Date,Description,Balance,Dr/Cr,Amount,Dr/Cr', ['a,900.00,CR,500.00,DR', 'b,1000.00,CR,100.00,CR'])
   await layout(b, before, 'none', undefined, want, 'balance first')
   await layout(b, before, 'person', { amount: 'Amount', drCr: 'Dr/Cr', balance: 'Balance' }, want, 'balance first')
@@ -823,4 +823,36 @@ test('a stray figure under Dr/Cr, an empty Type column and two headings alike (R
   const twice = csvOf('Date,Description,Amount,Dr/Cr,Dr/Cr', ['a,500.00,DR,CR'])
   await layout(b, twice, 'none', undefined, /"Dr\/Cr" and "Dr\/Cr"/, 'alike')
   await layout(b, twice, 'person', { amount: 'Amount', drCr: 'Dr/Cr' }, /two columns are headed "Dr\/Cr"; rename/, 'alike')
+})
+
+// --- two saved mappings that can never be right, whoever saved them ------------------------
+
+test('"Dr Cr" set to the balance’s own column is refused and emptied', async () => {
+  const b = await books()
+  const set = { amount: 'Amount', drCr: 'Dr/Cr', balance: 'Balance' }
+  const H = 'Date,Description,Amount,Balance,Dr/Cr'
+  for (const rows of [['a,500.00,900.00,CR'], ['a,500.00,900.00,CR', 'b,100.00,1000.00,CR'], ['a,500.00,900.00,CR', 'b,400.00,500.00,CR']]) {
+    const ba = (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: String(Math.floor(Math.random() * 1e9)).padStart(9, '1'), ifsc: 'SBIN0001234' })) as { id: string }
+    await setMapping(b.staff, { bankAccountId: ba.id, date: 'Date', description: 'Description', ...set })
+    await assert.rejects(importStatement(b.staff, { bankAccountId: ba.id, file: upload(csvOf(H, rows)) }), /column "Dr\/Cr" is the balance's own.*"Dr Cr".*Save column mapping/, rows.join())
+    assert.equal((await statementLines(b.staff, { bankAccountId: ba.id })).length, 0)
+    const [account] = await withTenant(b.id, (tx) => tx.select().from(bankAccounts).where(eq(bankAccounts.id, ba.id)))
+    assert.deepEqual(account!.csvMapping, { date: 'Date', description: 'Description', amount: 'Amount', balance: 'Balance', dateOrder: 'dmy' })
+  }
+})
+
+test('a column that names both sides is refused as Withdrawal or Deposit, and emptied', async () => {
+  const b = await books()
+  const h = 'Debit/Credit Amount'
+  for (const key of ['withdrawal', 'deposit'] as const) {
+    for (const rows of [['a,500.00'], ['a,500.00', 'b,600.00']]) {
+      const ba = (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: String(Math.floor(Math.random() * 1e9)).padStart(9, '1'), ifsc: 'SBIN0001234' })) as { id: string }
+      await setMapping(b.staff, { bankAccountId: ba.id, date: 'Date', description: 'Description', [key]: h })
+      await assert.rejects(importStatement(b.staff, { bankAccountId: ba.id, file: upload(csvOf('Date,Description,' + h, rows)) }), /column "Debit\/Credit Amount" names both.*set it as Amount.*Save column mapping/, key)
+      assert.equal((await statementLines(b.staff, { bankAccountId: ba.id })).length, 0)
+      // No money column is left, so nothing is offered again.
+      const [account] = await withTenant(b.id, (tx) => tx.select().from(bankAccounts).where(eq(bankAccounts.id, ba.id)))
+      assert.equal(account!.csvMapping, null)
+    }
+  }
 })
