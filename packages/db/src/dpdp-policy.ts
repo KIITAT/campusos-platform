@@ -99,6 +99,9 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   workflow_decisions: { only: ['id', 'request_id', 'step', 'decision', 'decided_by', 'on_behalf_of', 'created_at'] },
   workflow_delegations: { omit: ['reason'] },
   workflow_rules: { only: ['id', 'doc_type', 'created_by', 'created_at'] },
+  // The assistant's proposals (P2-31): which agent a person switched on or started. No proposal names a person.
+  ai_settings: { only: ['agent', 'enabled', 'updated_at'] },
+  ai_runs: { only: ['id', 'agent', 'trigger_kind', 'status', 'created_at', 'finished_at'] },
 
   // academic
   academic_class_changes: 'export',

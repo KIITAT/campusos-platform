@@ -30,7 +30,7 @@ let n = 0
 
 async function side(slug: string): Promise<Side> {
   const id = (await owner.query<{ id: string }>(`insert into institutions (slug, name) values ($1, $1) returning id::text as id`, [slug])).rows[0]!.id
-  const admin = (await owner.query<{ id: string }>(`insert into users (email, institution_id, role, name) values ($1, $2, 'institution_admin', 'Admin') returning id`, [`admin@${slug}.test`, id])).rows[0]!.id
+  const admin = (await owner.query<{ id: string }>(`insert into users (id, email, institution_id, role, name) values (gen_random_uuid()::text, $1, $2, 'institution_admin', 'Admin') returning id`, [`admin@${slug}.test`, id])).rows[0]!.id
   const run = (await owner.query<{ id: string }>(`insert into ai_runs (institution_id, agent, trigger_kind, started_by, code_version) values ($1, $2, 'person', $3, 'test/1') returning id::text as id`, [id, AGENT, admin])).rows[0]!.id
   return { id, admin, run }
 }
