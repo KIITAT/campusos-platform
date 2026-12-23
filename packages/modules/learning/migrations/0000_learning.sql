@@ -130,9 +130,9 @@ BEGIN
   IF OLD.withdrawn_at IS NOT NULL THEN
     RAISE EXCEPTION 'withdrawn homework is final' USING ERRCODE = '23514', CONSTRAINT = 'learn_post_withdrawn';
   END IF;
-  IF (NEW.id, NEW.institution_id, NEW.space_id, NEW.kind, NEW.time_zone, NEW.created_at)
-     IS DISTINCT FROM (OLD.id, OLD.institution_id, OLD.space_id, OLD.kind, OLD.time_zone, OLD.created_at) THEN
-    RAISE EXCEPTION 'a post keeps its class and kind' USING ERRCODE = '23514', CONSTRAINT = 'learn_post_fixed';
+  IF (NEW.id, NEW.institution_id, NEW.space_id, NEW.kind, NEW.time_zone, NEW.created_at, NEW.for_date)
+     IS DISTINCT FROM (OLD.id, OLD.institution_id, OLD.space_id, OLD.kind, OLD.time_zone, OLD.created_at, OLD.for_date) THEN
+    RAISE EXCEPTION 'a post keeps its class, kind and lesson day' USING ERRCODE = '23514', CONSTRAINT = 'learn_post_fixed';
   END IF;
   IF NEW.due_at < OLD.due_at THEN
     RAISE EXCEPTION 'the due time only moves later' USING ERRCODE = '23514', CONSTRAINT = 'learn_post_due_later';
