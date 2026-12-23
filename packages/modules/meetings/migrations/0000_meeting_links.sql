@@ -3,7 +3,7 @@
 -- Rollback (nothing else depends on these; dump first in production):
 --   DROP FUNCTION dpdp_subject.erase_meetings(text), dpdp_retention.purge_meetings(uuid);
 --   DROP TABLE meetings_opens, meetings_invites, meetings, meetings_settings;
---   and this file's row in plugin_migrations, or installing again would skip it.
+-- Also delete the row of this file in plugin_migrations, or installing again would skip it.
 DO $$ BEGIN
   IF to_regclass('public.meetings') IS NOT NULL OR to_regclass('public.meetings_settings') IS NOT NULL
      OR to_regclass('public.meetings_invites') IS NOT NULL OR to_regclass('public.meetings_opens') IS NOT NULL THEN
