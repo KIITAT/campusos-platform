@@ -176,7 +176,9 @@ export async function importStatement(actor: Actor, input: unknown) {
       const bank = await bankWithin(tx, data.bankAccountId)
       let parsed
       try {
-        parsed = parseStatement(file.bytes, file.name, personMapping(bank.csvMapping))
+        const set = personMapping(bank.csvMapping)
+        // With its wrong column emptied a mapping may name no money column: the guess reads, in the same date order.
+        parsed = parseStatement(file.bytes, file.name, set && (set.amount || set.withdrawal || set.deposit) ? set : null, set?.dateOrder)
       } catch (e) {
         if (!(e instanceof StatementError)) throw e
         forget = e.forget
@@ -235,13 +237,12 @@ export async function importStatement(actor: Actor, input: unknown) {
     }),
   )
   return done.catch(async (e) => {
-    // After the refusal has rolled back. A mapping with no money column left is not one.
+    // After the refusal has rolled back.
     if (forget) {
-      const rest = sql`${bankAccounts.csvMapping} - ${forget}::text`
       await withTenant(tenant, (tx) =>
         tx
           .update(bankAccounts)
-          .set({ csvMapping: sql`case when (${rest}) ?| array['amount', 'withdrawal', 'deposit'] then ${rest} end` })
+          .set({ csvMapping: sql`${bankAccounts.csvMapping} - ${forget}::text` })
           .where(eq(bankAccounts.id, data.bankAccountId)),
       )
     }

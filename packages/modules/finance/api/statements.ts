@@ -325,7 +325,7 @@ function checkBalances(chain: (Anchor | null)[], dates: string[]) {
   const rupees = (p: number) => (p / 100).toFixed(2)
   throw new StatementError(
     `Row ${row.row}: the balance goes from ${rupees(before)} to ${rupees(row.balance!)}, but the row reads as money ${row.net > 0 ? 'in' : 'out'}. ` +
-      `Nothing was imported. Set the right columns ${SET}; if the balance column shows the amount owed, leave Balance empty.`,
+      `Nothing was imported. Set the right columns ${SET}. If the file is right (rows not in date order, say) or the balance is the amount owed, leave Balance empty there, import again and compare the closing balance with your file.`,
   )
 }
 
@@ -512,6 +512,8 @@ export function linesFromGrid(rows: string[][], mapping: ColumnMapping, skipped:
     })
   }
   checkBalances(chain, chainDates)
+  // Nothing here can tell a card statement from a bank's (NEW-1905).
+  if (at.amount >= 0 && at.balance < 0 && !(at.drCr >= 0 && marks(dated, at.drCr))) notes.unshift('Check that purchases and refunds are on the right side: a card statement often has them the other way round.')
   if (unsure) notes.unshift(SIDE_ADVICE)
   return out
 }
@@ -755,13 +757,14 @@ export function parseCamt053(text: string): ParsedStatement {
 // --- any of them --------------------------------------------------------------------
 
 /** Read a statement file, working out its format from its contents. */
-export function parseStatement(bytes: Buffer, fileName: string, mapping?: ColumnMapping | null): ParsedStatement {
+export function parseStatement(bytes: Buffer, fileName: string, mapping?: ColumnMapping | null, dateOrder?: DateOrder): ParsedStatement {
   let parsed: ParsedStatement
   const skipped: RowProblem[] = []
   const notes: string[] = []
   if (bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))) {
     const rows = xlsxRows(bytes)
-    const m = mapping ?? guessMapping(rows)?.mapping
+    const guess = mapping ? null : guessMapping(rows)?.mapping
+    const m = mapping ?? (guess && { ...guess, dateOrder })
     if (!m) throw new StatementError('could not find the date, narration and amount columns; set the columns for this bank first')
     parsed = { format: 'xlsx', lines: linesFromGrid(rows, m, skipped, false, notes), mapping: m, notes }
   } else if (bytes.subarray(0, 8).equals(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]))) {
@@ -772,7 +775,8 @@ export function parseStatement(bytes: Buffer, fileName: string, mapping?: Column
     else if (/^:20:/m.test(text) && /^:61:/m.test(text)) parsed = parseMt940(text)
     else {
       const rows = parseCsv(text)
-      const m = mapping ?? guessMapping(rows)?.mapping
+      const guess = mapping ? null : guessMapping(rows)?.mapping
+      const m = mapping ?? (guess && { ...guess, dateOrder })
       if (!m) throw new StatementError('could not find the date, narration and amount columns; set the columns for this bank first')
       parsed = { format: 'csv', lines: linesFromGrid(rows, m, skipped, true, notes), mapping: m, notes }
     }
