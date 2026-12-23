@@ -43,6 +43,15 @@ before(async () => {
     `insert into invitations (institution_id, email, role, token_hash, expires_at) values ($1, 'kavya@p111.test', 'student', md5(random()::text), now() + interval '1 day')`,
     [inst],
   )
+  // A teacher's words about people, on a post still shown and on a withdrawn one.
+  const space = (await client.query(`insert into learn_spaces (institution_id, kind, title) values ($1, 'training', 'Induction') returning id`, [inst])).rows[0]!.id
+  for (const withdrawn of [false, true]) {
+    await client.query(
+      `insert into learn_posts (institution_id, space_id, kind, title, body, link_url, for_date, time_zone, withdrawn_at, withdraw_reason)
+       values ($1, $2, 'diary', 'Asha Verma', 'Ask Asha Verma', 'https://a.example/asha', current_date, 'UTC', $3, $4)`,
+      [inst, space, withdrawn ? new Date() : null, withdrawn ? 'Asha Verma left the school' : null],
+    )
+  }
 })
 
 after(async () => {
@@ -82,6 +91,9 @@ test('anonymises inside the transaction', async () => {
     assert.match(staff.email, /@staging.invalid$/)
     const invited = (await client.query('select email from invitations where institution_id = $1', [inst])).rows
     assert.equal((await client.query('select count(*)::int as n from assistant_events')).rows[0].n, 0)
+    const posts = (await client.query('select title, body, link_url, withdraw_reason from learn_posts where institution_id = $1 order by withdrawn_at nulls first', [inst])).rows
+    const blank = { title: 'Removed for staging', body: '', link_url: null }
+    assert.deepEqual(posts, [{ ...blank, withdraw_reason: null }, { ...blank, withdraw_reason: 'removed for staging' }])
     assert.equal(invited.length, 1)
     assert.match(invited[0].email, /@staging.invalid$/)
   } finally {
