@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { sql } from 'drizzle-orm'
 import { authDb, withTenant } from '@campusos/db'
 import * as api from './api'
+import { pages } from './pages'
 import { menu, order, pos, sell, till } from './test-support.test'
 
 const code = (e: unknown) => (e as { code?: string }).code
@@ -203,4 +204,20 @@ test('points expiry uses one tenant value across outlets (NEW-1445)', async () =
   assert.equal(await withTenant(o.id, (tx) => api.expirePoints(tx, o.id)), 1)
   assert.equal(await withTenant(o.id, (tx) => api.expirePoints(tx, o.id)), 0)
   assert.deepEqual(await q(sql`select guest_id, points from pos_loyalty_ledger where institution_id = ${o.id} and kind = 'expire'`), [{ guest_id: old, points: -100 }])
+})
+
+test('every page of the second outlet loads its own records and its links stay there', async () => {
+  const o = await two()
+  const open = async (path: string, query = '') => {
+    const page = pages.find((p) => p.path === path)!
+    const data = await page.load(o.admin, new Request(`https://cafe.test/m/pos${path}?outletId=${o.city}${query}`))
+    return { data, sections: page.sections(data) }
+  }
+  for (const page of pages) await open(page.path)
+  await open('/reports', '&from=2026-01-01')
+  const menuPage = await open('/menu', `&itemId=${o.soup}`)
+  assert.deepEqual((menuPage.data.items as { code: string }[]).map((i) => i.code), ['SOUP'])
+  const links = menuPage.sections.flatMap((s) => (s.kind === 'table' ? s.columns.flatMap((c) => ((c as { href?: string }).href ? [(c as { href: string }).href] : [])) : []))
+  assert.ok(links.length > 0 && links.every((h) => h.endsWith(`&outletId=${o.city}`)), links.join(' '))
+  assert.deepEqual(((await open('/setup')).data.registers as { id: string }[]).map((r) => r.id), [o.creg])
 })

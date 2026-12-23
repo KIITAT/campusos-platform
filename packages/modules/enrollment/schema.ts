@@ -1,16 +1,20 @@
+import { sql } from 'drizzle-orm'
 import {
+  check,
   date,
+  foreignKey,
   index,
   pgEnum,
   pgTable,
   smallint,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
 import { institutions, tenantPolicy, users } from '@campusos/db'
-import { offerings, sections, terms } from '@campusos/module-academic/schema'
+import { offerings, programs, sections, termKindEnum, terms } from '@campusos/module-academic/schema'
 
 /**
  * Registration, as a record of events rather than as a flag.
@@ -182,4 +186,31 @@ export const fedSections = pgTable(
     createdAt: createdAt(),
   },
   () => [tenantPolicy('enrollment_fed_sections')],
+)
+
+// --- credit limits ----------------------------------------------------------
+
+/**
+ * How many credits a student may carry in a term (P3-01a, decision 2153). One row per institution
+ * (program null, every programme) and term kind, optionally narrowed to one programme; the most
+ * specific row wins. `minCredits` is advisory, `maxCredits` is enforced at registration.
+ */
+export const creditLimits = pgTable(
+  'enrollment_credit_limits',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    programId: uuid('program_id'),
+    termKind: termKindEnum('term_kind').notNull(),
+    minCredits: smallint('min_credits').notNull().default(0),
+    maxCredits: smallint('max_credits').notNull(),
+    updatedBy: text('updated_by').references(() => users.id, { onDelete: 'set null' }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('enrollment_credit_limits_range', sql`min_credits >= 0 and max_credits between 1 and 60 and min_credits <= max_credits`),
+    unique('enrollment_credit_limits_scope').on(t.institutionId, t.programId, t.termKind).nullsNotDistinct(),
+    foreignKey({ name: 'enrollment_credit_limits_program_fk', columns: [t.institutionId, t.programId], foreignColumns: [programs.institutionId, programs.id] }).onDelete('cascade'),
+    tenantPolicy('enrollment_credit_limits'),
+  ],
 )

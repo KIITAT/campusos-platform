@@ -177,6 +177,15 @@ export interface PluginField {
    * being edited -- each an object of the columns' values as strings.
    */
   lineCount?: number
+  /**
+   * For lines: exactly the rows `value` names -- no spare rows, no Add or Delete
+   * line -- for a sheet with one row per record, such as a marks grid. A
+   * `hidden` column carries each row's value unseen. An older host still draws
+   * the spare rows and the buttons, and the grid still posts.
+   */
+  fixed?: boolean
+  /** For a lines column: shown as the row's text and not posted. */
+  readonly?: boolean
 }
 
 export interface PluginForm {
@@ -437,6 +446,12 @@ export interface PluginPage {
 
 /** Substitute `{key}` placeholders in a template from a row. */
 export function fillTemplate(template: string, row: Record<string, unknown>): string {
+  // The whole address comes from the row: only a path on this host is one.
+  const whole = /^\{(\w+)\}$/.exec(template)
+  if (whole) {
+    const value = String(row[whole[1]!] ?? '')
+    return /^\/(?!\/)/.test(value) && !/[\\\s]/.test(value) ? value : ''
+  }
   return template.replace(/\{(\w+)\}/g, (_, key: string) =>
     encodeURIComponent(String(row[key] ?? '')),
   )

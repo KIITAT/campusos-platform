@@ -14,7 +14,7 @@ import {
 } from '@campusos/module-framework'
 import { accounts, journalLines, journals, lines as glLines, parties, partyLedger } from '../schema'
 import { FinanceError, named, requireOperate, requireRead, without, type Actor, type Tx } from './core'
-import { parseDecimal, toBase } from './numbers'
+import { cleanRate, parseDecimal, toBase } from './numbers'
 import { accountFor, postWithin, reverseWithin } from './operations'
 import { unapplyAdvances } from './parties'
 import { approvalsFor, assertApproved, minorUnitsOf, nextNumber } from './setup'
@@ -126,7 +126,7 @@ export async function saveJournal(actor: Actor, input: unknown) {
         if (currency) {
           const minor = await minorUnitsOf(tx, tenant, currency)
           amountFc = l.amountFc ? parseDecimal(l.amountFc, minor) : null
-          exchangeRate = l.exchangeRate ?? null
+          exchangeRate = l.exchangeRate ? cleanRate(l.exchangeRate) : null
           if (amountFc === null || !exchangeRate) {
             throw new FinanceError(400, 'fc_required', `${at}: say how much ${currency} and at what rate`)
           }

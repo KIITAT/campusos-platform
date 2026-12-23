@@ -22,7 +22,7 @@ export const manifest: ModuleManifest = {
   name: 'Enrollment',
   description:
     'Registration windows, prerequisite checking, seat limits and waitlists, and add/drop with a dated event for every change.',
-  version: '0.17.0',
+  version: '0.19.0',
   alwaysEnabled: false,
   dependsOn: ['academic'],
   pricing: { model: 'not_priced_yet', priceINR: null },
@@ -45,6 +45,11 @@ export const manifest: ModuleManifest = {
       label: 'Roster',
       href: '/m/enrollment/roster',
       roles: ['super_admin', 'institution_admin', 'hod', 'faculty'],
+    },
+    {
+      label: 'Credit limits',
+      href: '/m/enrollment/credit-limits',
+      roles: ['super_admin', 'institution_admin'],
     },
     {
       label: 'Seats',

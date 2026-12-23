@@ -1,6 +1,7 @@
 import { type PluginPage } from '@campusos/module-framework'
 import { listStaff, taxDetails, WORK_STATES, type Actor } from './api'
 import { taxYearOf } from './api/payroll'
+import { indiaDay } from './api/clock'
 
 /**
  * A person's tax inputs in one place (P1-06b, NEW-51): their statutory
@@ -38,7 +39,7 @@ export const taxPages: PluginPage[] = [
       const asked = Number(q.get('taxYear'))
       const taxYear = Number.isInteger(asked) && asked >= 2000 && asked <= 2100
         ? asked
-        : taxYearOf(new Date().toISOString().slice(0, 7) + '-01', 4)
+        : taxYearOf(indiaDay().slice(0, 7) + '-01', 4)
       const staffId = q.get('staffId') ?? ''
       const base = {
         staffOptions: staff.map((s) => ({ value: s.id, label: `${s.employeeCode} - ${s.name}` })),

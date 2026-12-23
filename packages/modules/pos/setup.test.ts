@@ -33,14 +33,14 @@ test('a ninth register is refused', async () => {
   const o = await pos()
   for (let i = 3; i <= 8; i++) await api.saveRegister(o.admin, { code: 'R' + i, name: 'Till ' + i, seriesCode: String(i) })
   await assert.rejects(api.saveRegister(o.admin, { code: 'R9', name: 'Till 9', seriesCode: '9' }), (e) => code(e) === 'limit_reached')
-  await assert.rejects(api.saveRegister(o.admin, { code: 'RX', name: 'Dup', seriesCode: 'A' }), (e) => code(e) === 'bad_state' || code(e) === 'limit_reached')
+  await assert.rejects(api.saveRegister(o.admin, { code: 'RX', name: 'Dup', seriesCode: 'A' }), (e) => code(e) === 'register_series_taken' || code(e) === 'limit_reached')
 })
 
 test('an existing register series is refused before the outlet reaches its register limit', async () => {
   const o = await pos()
   await assert.rejects(
     api.saveRegister(o.admin, { code: 'RX', name: 'Duplicate series', seriesCode: 'A' }),
-    (e) => code(e) === 'bad_state',
+    (e) => code(e) === 'register_series_taken',
   )
   assert.equal((await api.getOutlet(o.admin)).registers.length, 2)
 })
@@ -63,8 +63,8 @@ test('a staff member without an appointment is refused everywhere', async () => 
 
 test('appointments', async () => {
   const o = await pos()
-  await assert.rejects(api.appointStaff(o.admin, { userId: o.student.id, capability: 'cashier' }), (e) => code(e) === 'bad_state')
-  await assert.rejects(api.appointStaff(o.admin, { userId: o.admin.id, capability: 'cashier' }), (e) => code(e) === 'bad_state')
+  await assert.rejects(api.appointStaff(o.admin, { userId: o.student.id, capability: 'cashier' }), (e) => code(e) === 'not_staff')
+  await assert.rejects(api.appointStaff(o.admin, { userId: o.admin.id, capability: 'cashier' }), (e) => code(e) === 'appoint_self')
   await api.appointStaff(o.admin, { userId: o.outsider.id, capability: 'cashier' })
   await api.appointStaff(o.admin, { userId: o.outsider.id, capability: 'manager' })
   const n = await withTenant(o.id, async (tx) => (await tx.execute(sql`select capability from pos_staff where user_id = ${o.outsider.id}`)).rows as { capability: string }[])

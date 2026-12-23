@@ -1,4 +1,5 @@
 import * as z from 'zod'
+import { ticked } from '@campusos/module-framework'
 import { examKindEnum, schemeKindEnum } from '../schema'
 
 const uuid = z.uuid()
@@ -6,6 +7,8 @@ const name = z.string().min(1).max(200).trim()
 
 /** Two decimals, because that is what the numeric columns hold. */
 const marks = z.coerce.number().min(0).max(10_000).multipleOf(0.01)
+/** A blank or whitespace-only cell is no mark; z.coerce.number would make it a false zero. */
+const cell = <T extends z.ZodType>(t: T) => z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? null : v), t)
 
 export const createExamSchema = z
   .object({
@@ -36,8 +39,12 @@ export const createExamSchema = z
 export const markEntrySchema = z
   .object({
     studentId: z.string().min(1),
-    obtained: marks.nullish(),
-    absent: z.boolean().default(false),
+    obtained: cell(marks.nullish()),
+    absent: z.preprocess(ticked, z.boolean()).default(false),
+    // What the grid showed when it was loaded (hidden columns). Present only
+    // from the browser form; a JSON caller that omits them overwrites as before.
+    wasObtained: cell(marks.nullish()),
+    wasAbsent: z.preprocess(ticked, z.boolean()).optional(),
   })
   .refine((m) => !(m.absent && m.obtained !== null && m.obtained !== undefined), {
     message: 'an absent student cannot also have a score',
@@ -231,3 +238,39 @@ export const transcriptSchema = z
 
 export type Transcript = z.infer<typeof transcriptSchema>
 export type Grade = z.infer<typeof gradeSchema>
+
+// --- outcome-based education (P3-02b, decisions 2176 to 2179) -------------------
+
+const statement = z.string().trim().min(5).max(500)
+
+export const saveCourseOutcomeSchema = z
+  .object({ id: uuid.optional(), courseId: uuid, code: z.string().regex(/^CO[1-9][0-9]?$/), statement })
+  .meta({ id: 'ExamSaveCourseOutcome' })
+export const saveProgrammeOutcomeSchema = z
+  .object({ id: uuid.optional(), programId: uuid, code: z.string().regex(/^(PO|PSO)[1-9][0-9]?$/), statement })
+  .meta({ id: 'ExamSaveProgrammeOutcome' })
+export const deleteOutcomeSchema = z.object({ id: uuid }).meta({ id: 'ExamDeleteOutcome' })
+export const setCoPoSchema = z
+  .object({
+    coId: uuid,
+    poId: uuid,
+    // A form posts text, and an empty field not at all: `none` is how it removes a link (NEW-1603).
+    strength: z.preprocess((v) => (v === 'none' ? null : typeof v === 'string' ? Number(v) : v), z.union([z.literal(1), z.literal(2), z.literal(3), z.null()])),
+  })
+  .meta({ id: 'ExamSetCoPo' })
+export const mapExamSchema = z
+  // A missing list is refused, not read as empty (V-3). A form cannot post an empty list, so its `none` box stands for one.
+  .object({ examId: uuid, coIds: z.preprocess((v) => (Array.isArray(v) && v.length === 1 && v[0] === 'none' ? [] : v), z.array(z.uuid({ error: (i) => (i.input === 'none' ? 'Tick either outcomes or None of them' : undefined) })).max(99)) })
+  .meta({ id: 'ExamMapExam' })
+export const offeringIdSchema = uuid
+export const programmeYearSchema = z.object({ programId: uuid, academicYear: z.number().int().min(2000).max(2100) })
+
+export const saveObeSettingsSchema = z
+  .object({
+    targetPercent: z.coerce.number().gt(0).max(100),
+    level1: z.coerce.number().gt(0).max(100),
+    level2: z.coerce.number().gt(0).max(100),
+    level3: z.coerce.number().gt(0).max(100),
+  })
+  .refine((s) => s.level1 < s.level2 && s.level2 < s.level3, { message: 'levels must rise: level 1 < level 2 < level 3' })
+  .meta({ id: 'ExamSaveObeSettings' })

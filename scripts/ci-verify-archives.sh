@@ -7,14 +7,19 @@ export PLUGIN_VERSION=0.0.0-ci
 export DATABASE_URL=postgresql://pack:pack@127.0.0.1:1/pack
 export AUTH_SECRET=packing-only-never-used-at-runtime
 
+# --depth=1 only in a repository that is already shallow: in a full clone it grafts the history, and every
+# linked worktree shares that .git.
+depth=""
+[ "$(git rev-parse --is-shallow-repository)" != true ] || depth="--depth=1"
+
 # Base: PR base SHA, push "before" SHA, or the current origin/main (release, dispatch, new branch).
 base="${CI_BASE_SHA:-}"
 if [ -z "$base" ] || [[ "$base" =~ ^0+$ ]]; then
-  git fetch --no-tags --depth=1 origin main
+  git fetch --no-tags $depth origin main
   base=$(git rev-parse FETCH_HEAD)
 fi
 [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::base is not a commit SHA"; exit 1; }
-git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$base"
+git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --no-tags $depth origin "$base"
 git cat-file -e "$base^{commit}" || { echo "::error::base commit $base is not available"; exit 1; }
 echo "archive comparison base: $base"
 

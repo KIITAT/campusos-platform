@@ -1,7 +1,7 @@
 import type { CellKind, PluginActor, PluginColumn, PluginField, PluginForm, PluginPage, PluginSection, PluginTable, Role } from '@campusos/module-framework'
 import { FinanceError, formatDecimal, formatQty, requireStaff } from '../api'
 import { specs } from '../routes'
-import { ADMIN, OFFICE, as, choices, fc, monthStart, q, today } from './kit'
+import { ADMIN, OFFICE, as, choices, fc, q } from './kit'
 
 export type Data = Record<string, unknown>
 export const object = (value: unknown): Data => value && typeof value === 'object' && !Array.isArray(value) ? value as Data : {}
@@ -29,7 +29,7 @@ export async function context(actor: PluginActor, request: Request, scope: 'offi
       : all
   const currencyRows = office ? rows(object(await read(actor, '/currencies')).currencies) : []
   return { ...selected, query, office, admin: ADMIN.includes(actor.role), actorId: actor.id,
-    from: query.from || monthStart(), to: query.to || today(), on: query.on || today(),
+    today: all.today, from: query.from || `${all.today.slice(0, 8)}01`, to: query.to || all.today, on: query.on || all.today,
     minorUnits: Object.fromEntries(currencyRows.map(currency => [str(currency.code), Number(currency.minorUnits)])),
   }
 }

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { sql } from 'drizzle-orm'
 import { authDb } from '@campusos/db'
-import { updateSettings } from '@campusos/module-finance/api'
+import { createItem, updateSettings } from '@campusos/module-finance/api'
 import * as api from './api'
 import { pages } from './pages'
 import { menu, order, pos, sell, till } from './test-support.test'
@@ -73,4 +73,25 @@ test('saving the prefilled outlet form unchanged changes nothing', async () => {
   const body = Object.fromEntries(form.fields.flatMap((f) => (f.value === undefined || (f.kind === 'checkbox' && f.value !== 'true') ? [] : [[f.name, f.value]])))
   await api.saveOutlet(o.admin, body)
   assert.deepEqual(await row(), before)
+})
+
+test('a saved recipe comes back in its grid, and clearing it has its own button', async () => {
+  const o = await pos()
+  const m = await menu(o)
+  await authDb.execute(sql`insert into finance_warehouses (institution_id, code, name) select ${o.id}, 'KS', 'Kitchen store' where not exists (select 1 from finance_warehouses where institution_id = ${o.id})`)
+  await authDb.execute(sql`update pos_outlets set warehouse_id = (select id from finance_warehouses where institution_id = ${o.id} limit 1) where id = ${o.outletId}`)
+  const leaf = (await createItem(o.admin, { code: 'LEAF', name: 'Tea leaf', uom: 'Kg', isStock: true })) as { id: string }
+  const page = pages.find((p) => p.path === '/stock')!
+  const open = async () => {
+    const data = await page.load(o.admin, req(`/stock?targetKind=item&targetId=${m.tea}`))
+    return { data, form: (title: string) => page.sections(data).find((s) => s.kind === 'form' && s.title === title) as unknown as { fields: { name: string; value?: string }[] } }
+  }
+  const target = { targetKind: 'item', targetId: m.tea }
+  await api.saveRecipe(o.admin, { ...target, lines: [{ financeItemId: leaf.id, qty: '0.005', uom: 'Kg' }] })
+  const saved = (await open()).data.recipeRows as unknown[]
+  assert.deepEqual(saved, [{ financeItemId: leaf.id, qty: '0.005', uom: 'Kg' }])
+  await api.saveRecipe(o.admin, { ...target, lines: saved })
+  const clear = (await open()).form('Clear this recipe')
+  await api.saveRecipe(o.admin, Object.fromEntries(clear.fields.map((f) => [f.name, f.value])))
+  assert.deepEqual((await open()).data.recipeRows, [])
 })

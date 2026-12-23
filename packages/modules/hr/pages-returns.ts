@@ -1,6 +1,7 @@
 import { param, type PluginPage } from '@campusos/module-framework'
 import { listStaff, TAX_FORM, type Actor } from './api'
 import { taxYearOf } from './api/payroll'
+import { indiaDay } from './api/clock'
 
 /**
  * Tax returns (P1-06c, ACC-17): each person's annual statement, and the
@@ -18,7 +19,7 @@ export const returnsPages: PluginPage[] = [
     async load(actor, req) {
       const a = actor as Actor
       const asked = Number(param(req, 'taxYear'))
-      const taxYear = Number.isInteger(asked) && asked >= 2000 && asked <= 2100 ? asked : taxYearOf(new Date().toISOString().slice(0, 10), 4)
+      const taxYear = Number.isInteger(asked) && asked >= 2000 && asked <= 2100 ? asked : taxYearOf(indiaDay(), 4)
       const q = Number(param(req, 'quarter'))
       const quarter = Number.isInteger(q) && q >= 1 && q <= 4 ? q : 1
       const form = taxYear >= TAX_FORM.cutOverTaxYear ? TAX_FORM.from : TAX_FORM.before

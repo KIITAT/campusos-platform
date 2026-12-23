@@ -44,19 +44,39 @@ import { gate } from './archive-version-gate.mjs'
 import { snapshotDirectory } from './chart-archive-baseline.mjs'
 
 /** An unpacked archive directory: plugin.json (with its version), server.mjs and one migration. */
-function fixture(root, id, version, body) {
+function fixture(root, id, version, body, stamp = '0.1.0') {
   const dir = join(root, id)
   mkdirSync(join(dir, 'migrations'), { recursive: true })
-  writeFileSync(join(dir, 'plugin.json'), JSON.stringify({ manifest: { id, version }, files: {} }))
+  writeFileSync(join(dir, 'plugin.json'), JSON.stringify({ version: stamp, manifest: { id, version }, files: {} }))
   writeFileSync(join(dir, 'server.mjs'), body)
   writeFileSync(join(dir, 'migrations', '0000_init.sql'), 'select 1;\n')
 }
 const tmp = () => mkdtempSync(join(tmpdir(), 'archive-gate-'))
 
+test('archive gate ignores only the pack-time version stamp in plugin.json', () => {
+  const base = tmp(); const cand = tmp()
+  try {
+    for (const id of ['alpha', 'beta']) {
+      fixture(base, id, '1.0.0', 'export {}\n')
+      fixture(cand, id, '1.0.0', 'export {}\n', '0.0.0-ci')
+    }
+    assert.deepEqual(gate(snapshotDirectory(base), snapshotDirectory(cand)), {
+      failures: [], unchanged: ['alpha', 'beta'], changed: [],
+    })
+
+    writeFileSync(join(cand, 'beta', 'plugin.json'), JSON.stringify({
+      version: '0.0.0-ci', manifest: { id: 'beta', version: '1.0.0' }, files: {}, endpoints: ['GET /beta'],
+    }))
+    assert.deepEqual(gate(snapshotDirectory(base), snapshotDirectory(cand)).failures, [
+      'beta: plugin.json changed but version 1.0.0 was not raised',
+    ])
+  } finally { rmSync(base, { recursive: true, force: true }); rmSync(cand, { recursive: true, force: true }) }
+})
+
 test('archive gate fails any changed body released under the same version', () => {
   const base = tmp(); const cand = tmp()
   try {
-    fixture(base, 'alpha', '1.0.0', 'export const a = 1\n'); fixture(cand, 'alpha', '1.0.0', 'export const a = 2\n')
+    fixture(base, 'alpha', '1.0.0', 'export const a = 1\n'); fixture(cand, 'alpha', '1.0.0', 'export const a = 2\n', '0.0.0-ci')
     fixture(base, 'beta', '2.0.0', 'export {}\n'); fixture(cand, 'beta', '2.0.0', 'export {}\n')
     const result = gate(snapshotDirectory(base), snapshotDirectory(cand))
     assert.deepEqual(result.failures, ['alpha: server.mjs changed but version 1.0.0 was not raised'])
