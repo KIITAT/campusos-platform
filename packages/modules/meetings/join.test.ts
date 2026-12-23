@@ -102,6 +102,7 @@ test('pressing Join writes no audit row, an administrator of a safeguarded meeti
   await owner.query('update meetings set safeguarded = true where id = $1', [id])
   assert.equal((await join(c, 0, id)).url, LINK)
   assert.deepEqual(await audited(), [{ action: 'meeting.admin-joined', actor_id: c.people[0]!.id }])
+  assert.ok(!JSON.stringify((await owner.query('select * from audit_log where institution_id = $1', [c.id])).rows).includes('MARKER7f3a'))
 })
 
 test('a stored link to another host is not handed out', async () => {
