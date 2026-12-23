@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { sql } from 'drizzle-orm'
 import { AiError, closeAiPool, decideProposal, publishAiPool, type ProposalKind } from './ai'
-import { aiUrl, fixtures, KIND, type Office } from './ai-fixtures'
+import { aiUrl, fixtures, KIND, type Office } from './ai-fixtures.test'
 import { authDb, withTenant } from './client'
 import * as wf from './workflow'
 import type { WfActor } from './workflow'
@@ -67,6 +67,8 @@ test('approval carries it out as the approver, once', async () => {
   const s = await state(p.id)
   assert.deepEqual([s.status, s.request, s.decisions], ['carried_out', 'done', 1])
   assert.deepEqual(s.audits, [`${KIND}.approved`, `${KIND}.carried_out`])
+  const by = (await authDb.execute(sql`select actor_id from audit_log where entity_id = ${p.id} and action in (${KIND + '.approved'}, ${KIND + '.carried_out'})`)).rows
+  assert.deepEqual(by.map((r) => r.actor_id), [f.admin.id, f.admin.id])
   await assert.rejects(approve(f, f.admin2, p.id), code('already_decided', 409))
 })
 
@@ -79,6 +81,12 @@ test('whoever started it cannot approve, and neither can one they delegate to or
   await x.end(f, run)
   const id = (await x.proposals(f))[0]!.id
   await assert.rejects(approve(f, f.admin, id), code('separation_of_duties', 403))
+  // Finance's single-officer mode never lifts it for a proposal: the type has no self check (D2529).
+  const [finance] = (await authDb.execute(sql`select to_regclass('public.finance_sod_settings') is not null as there`)).rows
+  if (finance!.there) {
+    await authDb.execute(sql`insert into finance_sod_settings (institution_id, single_officer) values (${f.id}::uuid, true)`)
+    await assert.rejects(approve(f, f.admin, id), code('separation_of_duties', 403))
+  }
   await assert.rejects(approve(f, f.clerk, id), (e) => (e as { status?: number }).status === 403)
   await withTenant(f.id, (tx) => tx.execute(sql`
     insert into workflow_delegations (institution_id, delegator_id, delegate_id, starts_on, ends_on, reason, created_by)
