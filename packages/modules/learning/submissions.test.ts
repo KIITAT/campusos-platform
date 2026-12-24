@@ -146,14 +146,12 @@ test('a hand-in waits for a withdrawal under way and is then refused', async () 
 
 test('feedback is invisible until returned, on every way in', async () => {
   const { handIn, postView, returnWork, studentPosts, submissionView } = await api()
-  const { childOverview } = await import('@campusos/module-parents/api')
   const { r, id } = await posted()
   const { id: work } = await handIn(r.actor('student'), { postId: id, body: 'Done' })
   await rows(`update learn_submissions set returned_at = null where id = $1`, [work])
   const everything = async () => JSON.stringify([
     await postView(r.actor('student'), id), await postView(r.actor('parent'), id), await submissionView(r.actor('student'), work),
     await submissionView(r.actor('parent'), work), await studentPosts(r.actor('student'), r.people.student.id),
-    await childOverview(r.actor('parent'), r.people.student.id),
   ])
   assert.ok(!(await everything()).includes('"feedback"'), await everything())
   const view = await submissionView(r.actor('teacher'), work)
@@ -191,8 +189,7 @@ test('replace, return with another try, hand in again', async () => {
 test('an extension helps one student only, also after the due time', async () => {
   const { grantExtension, handIn, postView } = await api()
   const { r, id } = await posted({ cutoffAt: `${day(3)}T17:00` })
-  await dueWas(id, `now() - interval '2 hours'`)
-  await rows(`update learn_posts set cutoff_at = now() - interval '1 hour' where id = $1`, [id])
+  await dueWas(id, `now() - interval '2 hours', cutoff_at = now() - interval '1 hour'`)
   await assert.rejects(handIn(r.actor('student'), { postId: id, body: 'x' }), refused(409, 'closed'))
   await grantExtension(r.actor('teacher'), { postId: id, studentId: r.people.student.id, dueAt: inMinutes(60), reason: 'was in hospital' })
   const told = await sent(r)

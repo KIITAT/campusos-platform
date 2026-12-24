@@ -137,3 +137,18 @@ test('the child page says when homework is left out', async () => {
   assert.equal((data.homework as unknown[]).length, 60)
   assert.ok(sections.some((s) => s.kind === 'note' && s.text.includes('not shown')))
 })
+
+test("the child's page says where a hand-in stands and keeps unreturned feedback to the teacher", async () => {
+  const { createPost, handIn, returnWork, submissionView } = await import('@campusos/module-learning/api')
+  const r = await room()
+  const { id } = await createPost(r.actor('teacher'), { target: `offering:${r.offering}`, kind: 'homework', title: 'Essay', forDate: day(0), dueAt: `${day(1)}T17:00`, timeZone: 'UTC', accepts: 'text' })
+  const rows = async () => (await open(r)).data.homework as { state: string }[]
+  assert.equal((await rows())[0]!.state, 'To hand in')
+  const { id: work } = await handIn(r.actor('student'), { postId: id, body: 'Done' })
+  assert.equal((await rows())[0]!.state, 'Handed in')
+  const view = await submissionView(r.actor('teacher'), work)
+  const seen = async () => JSON.stringify([await childOverview(parent(r), r.people.student.id), (await open(r)).data])
+  assert.ok(!(await seen()).includes('Show your working'))
+  await returnWork(r.actor('teacher'), { submissionId: work, handedInAt: view.handedInAt, feedback: 'Show your working', again: false })
+  assert.equal((await rows())[0]!.state, 'Returned')
+})

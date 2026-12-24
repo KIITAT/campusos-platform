@@ -25,6 +25,26 @@ export const noPost = () => new LearnError(404, 'no_such_post', 'No such homewor
 export const withdrawn = () => new LearnError(410, 'post_withdrawn', 'The teacher withdrew this.')
 export const notYourClass = () => new LearnError(403, 'not_your_class', 'You do not teach this class.')
 
+/** What the database's guards refuse with, and what the person reads. */
+const REFUSALS: Record<string, [code: string, message: string]> = {
+  learn_submission_closed: ['closed', 'The last time to hand in has passed.'],
+  learn_submission_not_open: ['not_open', 'Nothing is handed in for this homework.'],
+  learn_submission_attempt: ['already_returned', 'Your teacher has already returned this.'],
+  learn_submission_returned: ['already_returned', 'Your teacher has already returned this.'],
+  // Two hand-ins at the same moment: the second one lost.
+  learn_submissions_attempt: ['changed_since', 'Someone changed this since you opened it. Reload the page.'],
+}
+
+export async function refusing<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work()
+  } catch (e) {
+    const found = REFUSALS[(e as { cause?: { constraint?: string } }).cause?.constraint ?? '']
+    if (found) throw new LearnError(409, ...found)
+    throw e
+  }
+}
+
 export function tenantOf(actor: Actor): string {
   if (!actor.institutionId) throw new LearnError(400, 'no_institution', 'An institution is required.')
   return actor.institutionId
@@ -152,18 +172,21 @@ export type PostRow = {
   timeZone: string
   revision: number
   withdrawnAt: Date | null
+  accepts: 'none' | 'text' | 'file' | 'text_or_file'
+  cutoffAt: Date | null
   sectionId: string
   target: Target
 }
 
 /** The post with its section and target; 404 no_such_post when absent. */
-export async function loadPost(tx: Tx, id: string, lock = false): Promise<PostRow> {
+export async function loadPost(tx: Tx, id: string, lock: boolean | 'share' = false): Promise<PostRow> {
   if (!new RegExp(`^${UUID}$`, 'i').test(id)) throw noPost()
   // Locked first, then read: the read is a new statement, so it sees what a waited-for change left.
-  if (lock) await tx.execute(sql`select 1 from learn_posts where id = ${id} for update`)
+  // Shared: many pupils hand in at once without waiting for each other, and a teacher's change still waits for them.
+  if (lock) await tx.execute(sql`select 1 from learn_posts where id = ${id} ${sql.raw(lock === 'share' ? 'for share' : 'for update')}`)
   const found = await tx.execute<Record<string, string | number | null>>(sql`
     select p.id, p.kind, p.title, p.body, p.link_url, p.for_date::text as for_date, p.due_at, p.time_zone, p.revision,
-           p.withdrawn_at, s.offering_id, coalesce(s.section_id, o.section_id) as section_id
+           p.withdrawn_at, p.accepts, p.cutoff_at, s.offering_id, coalesce(s.section_id, o.section_id) as section_id
       from learn_posts p
       join learn_spaces s on s.id = p.space_id
       left join academic_offerings o on o.id = s.offering_id
@@ -181,6 +204,8 @@ export async function loadPost(tx: Tx, id: string, lock = false): Promise<PostRo
     timeZone: r.time_zone as string,
     revision: r.revision as number,
     withdrawnAt: r.withdrawn_at === null ? null : new Date(r.withdrawn_at as string),
+    accepts: r.accepts as PostRow['accepts'],
+    cutoffAt: r.cutoff_at === null ? null : new Date(r.cutoff_at as string),
     sectionId: r.section_id as string,
     target: r.offering_id ? { kind: 'class', offeringId: r.offering_id as string } : { kind: 'section', sectionId: r.section_id as string },
   }

@@ -21,12 +21,12 @@ function zone(name: string): string {
 const YEAR = 366 * 86_400_000
 
 /** The due instant, to the minute: what the form shows and sends back. A date that does not exist is not moved on. */
-function dueInstant(value: string, timeZone: string): Date {
+export function dueInstant(value: string, timeZone: string, field = 'dueAt'): Date {
   const [y, mo, d, h, mi] = value.split(/\D+/, 5).map(Number) as [number, number, number, number, number]
   const exists = new Date(Date.UTC(y, mo - 1, d, h, mi)).toISOString().slice(0, 16) === value.slice(0, 16)
   const at = exists ? instant(value, timeZone).getTime() : Number.NaN
-  if (Number.isNaN(at)) throw fieldError('dueAt', 'That date or time does not exist.')
-  if (at > Date.now() + YEAR) throw fieldError('dueAt', 'Choose a due time within a year.')
+  if (Number.isNaN(at)) throw fieldError(field, 'That date or time does not exist.')
+  if (at > Date.now() + YEAR) throw fieldError(field, 'Choose a time within a year.')
   return new Date(Math.floor(at / 60_000) * 60_000)
 }
 
@@ -34,6 +34,16 @@ function dueInstant(value: string, timeZone: string): Date {
 function dueRule(kind: 'homework' | 'diary', dueAt: string | undefined) {
   if (kind === 'homework' && !dueAt) throw new LearnError(400, 'due_required', 'Homework needs a due time.')
   if (kind === 'diary' && dueAt) throw new LearnError(400, 'due_not_allowed', 'A diary entry has no due time.')
+}
+
+/** Work is handed in for homework only, and a last time to hand in belongs to work that is. */
+function acceptsRule(kind: 'homework' | 'diary', accepts: string, cutoffAt: string | undefined) {
+  if (kind === 'diary' && accepts !== 'none') throw fieldError('accepts', 'Nothing is handed in for a diary entry.')
+  if (cutoffAt && accepts === 'none') throw fieldError('cutoffAt', 'Set a last time only when work is handed in here.')
+}
+
+const notBeforeDue = (cutoffAt: Date | null, dueAt: Date | null) => {
+  if (cutoffAt && dueAt && cutoffAt < dueAt) throw new LearnError(400, 'cutoff_before_due', 'The last time to hand in must not be before the due time.')
 }
 
 /** The lesson day lies within 366 days of today: a wrong year would hide the post and move its purge. */
@@ -66,15 +76,19 @@ export async function createPost(actor: Actor, input: unknown): Promise<Result> 
         const dueAt = data.dueAt ? dueInstant(data.dueAt, timeZone) : null
         if (dueAt && dueAt.getTime() <= Date.now()) throw fieldError('dueAt', 'The due time has already passed.')
         if (dueAt && localInput(dueAt, timeZone).slice(0, 10) < data.forDate) throw fieldError('dueAt', 'The due time cannot be before the lesson day.')
+        const accepts = data.accepts ?? 'none'
+        acceptsRule(data.kind, accepts, data.cutoffAt)
+        const cutoffAt = data.cutoffAt ? dueInstant(data.cutoffAt, timeZone, 'cutoffAt') : null
+        notBeforeDue(cutoffAt, dueAt)
         const spaceId = await spaceFor(tx, actor, target)
         const made = await tx.execute<{ id: string }>(sql`
-          insert into learn_posts (institution_id, space_id, kind, title, body, link_url, for_date, due_at, time_zone, created_by)
-          values (${tenant}, ${spaceId}, ${data.kind}, ${data.title}, ${data.body}, ${link}, ${data.forDate}, ${dueAt?.toISOString() ?? null}, ${timeZone}, ${actor.id})
+          insert into learn_posts (institution_id, space_id, kind, title, body, link_url, for_date, due_at, time_zone, created_by, accepts, cutoff_at)
+          values (${tenant}, ${spaceId}, ${data.kind}, ${data.title}, ${data.body}, ${link}, ${data.forDate}, ${dueAt?.toISOString() ?? null}, ${timeZone}, ${actor.id}, ${accepts}, ${cutoffAt?.toISOString() ?? null})
           returning id`)
         const id = made.rows[0]!.id
         await audit(tx, {
           ...who(actor, tenant), action: 'learning.posted', entity: 'learn_posts', entityId: id, reason: `${named(data.kind)} posted`,
-          detail: { kind: data.kind, target: targetText(target), forDate: data.forDate, dueAt: dueAt?.toISOString() ?? null },
+          detail: { kind: data.kind, target: targetText(target), forDate: data.forDate, dueAt: dueAt?.toISOString() ?? null, accepts, cutoffAt: cutoffAt?.toISOString() ?? null },
         })
         if (data.kind === 'homework') await alertClass(tx, tenant, sectionId, data.forDate)
         // A promoted section is still offered through its course: say that nobody is there, and post all the same.
@@ -109,13 +123,31 @@ export async function updatePost(actor: Actor, input: unknown): Promise<Result> 
       dueAt = dueInstant(data.dueAt, post.timeZone)
       if (dueAt < post.dueAt) throw new LearnError(409, 'due_only_later', 'The due time can only move later. Withdraw this and post it again to make it earlier.')
     }
-    await tx.execute(sql`update learn_posts set title = ${data.title}, body = ${data.body}, link_url = ${link}, due_at = ${dueAt?.toISOString() ?? null}
+    const accepts = data.accepts ?? post.accepts
+    acceptsRule(post.kind, accepts, data.cutoffAt)
+    // The post is locked, so no hand-in can arrive between this count and the change.
+    if (post.accepts !== 'none' && accepts === 'none'
+      && (await tx.execute(sql`select 1 from learn_submissions where post_id = ${post.id} limit 1`)).rows.length > 0) {
+      throw new LearnError(409, 'has_hand_ins', 'Work has already been handed in.')
+    }
+    let cutoffAt: Date | null = null
+    if (data.cutoffAt) {
+      const unchanged = post.cutoffAt && data.cutoffAt === localInput(post.cutoffAt, post.timeZone)
+      cutoffAt = unchanged ? post.cutoffAt : dueInstant(data.cutoffAt, post.timeZone, 'cutoffAt')
+      // Set with the post, or when handing in is first turned on; after that it may only move later or go (D2747).
+      if (post.accepts !== 'none' && (!post.cutoffAt || cutoffAt! < post.cutoffAt)) {
+        throw new LearnError(409, 'cutoff_only_later', 'The last time to hand in can only move later or be removed.')
+      }
+    }
+    notBeforeDue(cutoffAt, dueAt)
+    await tx.execute(sql`update learn_posts set title = ${data.title}, body = ${data.body}, link_url = ${link}, due_at = ${dueAt?.toISOString() ?? null},
+      accepts = ${accepts}, cutoff_at = ${cutoffAt?.toISOString() ?? null}
       where id = ${post.id}`)
     await audit(tx, {
       ...who(actor, tenant), action: 'learning.corrected', entity: 'learn_posts', entityId: post.id, reason: `${named(post.kind)} corrected`,
       detail: {
-        old: { title: post.title, body: post.body, link: post.linkUrl, dueAt: post.dueAt?.toISOString() ?? null },
-        new: { title: data.title, body: data.body, link, dueAt: dueAt?.toISOString() ?? null },
+        old: { title: post.title, body: post.body, link: post.linkUrl, dueAt: post.dueAt?.toISOString() ?? null, accepts: post.accepts, cutoffAt: post.cutoffAt?.toISOString() ?? null },
+        new: { title: data.title, body: data.body, link, dueAt: dueAt?.toISOString() ?? null, accepts, cutoffAt: cutoffAt?.toISOString() ?? null },
       },
     })
     if (dueAt && post.dueAt && dueAt.getTime() !== post.dueAt.getTime()) await alertMoved(tx, tenant, post.sectionId, post.forDate)
