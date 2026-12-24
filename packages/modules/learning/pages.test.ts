@@ -65,7 +65,7 @@ test('a teacher with one class sees the form at once', async () => {
   const sections = await open(r.actor('teacher'), '/')
   assert.deepEqual(changing(sections), ['New homework', 'New diary entry'])
   const homework = forms(sections).find((f) => f.title === 'New homework')!
-  assert.deepEqual(homework.fields.filter((f) => f.kind !== 'hidden').map((f) => f.name), ['title', 'body', 'dueAt', 'link', 'forDate', 'timeZone'])
+  assert.deepEqual(homework.fields.filter((f) => f.kind !== 'hidden').map((f) => f.name), ['title', 'body', 'dueAt', 'accepts', 'cutoffAt', 'link', 'forDate', 'timeZone'])
   assert.equal(homework.fields.find((f) => f.name === 'dueAt')!.hint, 'After now, not before the lesson day, within a year.')
   assert.equal(homework.fields.find((f) => f.name === 'target')!.value, `offering:${r.offering}`)
   // No post yet in this institution: the zone and the day are left to the teacher.
@@ -119,4 +119,58 @@ test('a diary row shows its day, and the list says when rows are left out', asyn
 
 test('a page asks nobody to narrow by a filter it does not have', () => {
   assert.ok(!readFileSync(new URL('./pages.ts', import.meta.url), 'utf8').includes('narrow by term'))
+})
+
+async function handedIn() {
+  const { createPost, handIn } = await import('./api')
+  const r = await classroom()
+  await portalOn(r.id)
+  const { id } = await createPost(r.actor('teacher'), { target: `offering:${r.offering}`, kind: 'homework', title: 'Essay', forDate: day(0), dueAt: `${day(1)}T17:00`, timeZone: 'UTC', accepts: 'text' })
+  const first = await handIn(r.actor('classmate'), { postId: id, body: 'Classmate words' })
+  const second = await handIn(r.actor('student'), { postId: id, body: 'Student words' })
+  return { r, id, first: first.id, second: second.id }
+}
+const text = (sections: PluginSection[]) => JSON.stringify(sections)
+
+test('each hand-in page loads for its roles', async () => {
+  const { r, id, second } = await handedIn()
+  const mine = await open(r.actor('student'), '/item', `?postId=${id}`)
+  assert.deepEqual(changing(mine), ['Hand in'])
+  const form = forms(mine)[0]!
+  assert.equal(form.path, '/submissions')
+  assert.equal(form.fields.find((f) => f.name === 'body')!.value, 'Student words')
+  const staff = await open(r.actor('teacher'), '/item', `?postId=${id}`)
+  assert.deepEqual(changing(staff), ['More time', 'Who did it', 'Correct', 'Withdraw'])
+  assert.ok(staff.some((s) => s.kind === 'table' && s.title === 'Hand-ins'))
+  const work = await open(r.actor('teacher'), '/work', `?submissionId=${second}`)
+  assert.deepEqual(changing(work), ['Return'])
+  assert.ok(text(work).includes('Student words'))
+  const correct = forms(staff).find((f) => f.title === 'Correct')!
+  assert.equal(correct.fields.find((f) => f.name === 'accepts')!.value, 'text')
+})
+
+test('Next hand-in walks through all and ends', async () => {
+  const { r, first, second } = await handedIn()
+  const next = async (id: string) => /\/m\/learning\/work\?submissionId=([0-9a-f-]{36})/.exec(text(await open(r.actor('teacher'), '/work', `?submissionId=${id}`)))?.[1]
+  assert.equal(await next(first), second)
+  assert.equal(await next(second), undefined)
+  const { returnWork, submissionView } = await import('./api')
+  const view = await submissionView(r.actor('teacher'), second)
+  await returnWork(r.actor('teacher'), { submissionId: second, handedInAt: view.handedInAt, again: false })
+  assert.equal(await next(second), first)
+  assert.deepEqual(changing(await open(r.actor('teacher'), '/work', `?submissionId=${second}`)), [], 'nothing left to do with a returned one')
+})
+
+test('a guardian sees the state and the returned feedback and no form', async () => {
+  const { r, id, second } = await handedIn()
+  const { returnWork, submissionView } = await import('./api')
+  const view = await submissionView(r.actor('teacher'), second)
+  await returnWork(r.actor('teacher'), { submissionId: second, handedInAt: view.handedInAt, feedback: 'Show your working', again: true })
+  const seen = await open(r.actor('parent'), '/item', `?postId=${id}&studentId=${r.people.student.id}`)
+  assert.deepEqual(changing(seen), [])
+  for (const words of ['Returned, try again', 'Show your working', 'Student words']) assert.ok(text(seen).includes(words), words)
+  assert.ok(!text(seen).includes('Classmate words'))
+  const mine = await open(r.actor('student'), '/item', `?postId=${id}`)
+  assert.deepEqual(changing(mine), ['Hand in'])
+  assert.equal(forms(mine)[0]!.fields.find((f) => f.name === 'body')!.value, 'Student words')
 })
