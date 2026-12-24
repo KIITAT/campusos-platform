@@ -161,6 +161,8 @@ test('erasing a person reaches the waiting entries that name them, and their dev
   const row = await one(sql`select summary, message, body from offline_held where id = ${theirs}`)
   assert.deepEqual(row, { summary: 'erased', message: '', body: { studentId: pupil, amount: '100' } })
   assert.equal((await one(sql`select summary from offline_held where id = ${unrelated}`)).summary, 'Slip A7K2-0001')
+  // Erasure lets the words go, not be rewritten (NEW-1791).
+  for (const set of ["summary = 'anything new'", "message = 'anything new'"]) await refused(a, sql`update offline_held set ${sql.raw(set)} where id = ${theirs}`, set)
   await inside(a, settle(theirs, admin))
 
   await device(a)
@@ -172,4 +174,5 @@ test('erasing a person reaches the waiting entries that name them, and their dev
   assert.equal(d.label, 'erased')
   assert.ok(d.revoked_at)
   assert.equal(d.data_key, KEY) // kept: it is what opens entries still waiting on the device
+  await refused(a, sql`update offline_devices set label = 'Asha again' where user_id = ${a.id}`, 'relabel')
 })
