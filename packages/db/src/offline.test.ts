@@ -166,7 +166,7 @@ test('erasing a person reaches the waiting entries that name them, and their dev
   await device(a)
   const own = await eraseSubject(a.institutionId, a.id, by)
   assert.equal(own.redacted.offline_devices, 1)
-  assert.equal(own.retained.offline_devices, 1)
+  assert.equal(own.retained['offline_devices.user_id'], 1)
   assert.match(own.retainedBecause.offline_devices!, /code and encryption key/)
   const d = await one(sql`select label, data_key, revoked_at from offline_devices where user_id = ${a.id}`)
   assert.equal(d.label, 'erased')
