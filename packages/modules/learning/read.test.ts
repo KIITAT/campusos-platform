@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
-import { classroom, cleanup, ownerClient } from './fixtures.test'
+import { classroom, cleanup, ownerClient, portalOn } from './fixtures.test'
 
 after(cleanup)
 
@@ -22,6 +22,7 @@ async function rows(text: string, values: unknown[] = []) {
 async function posted(over: Record<string, unknown> = {}) {
   const { createPost } = await api()
   const r = await classroom()
+  await portalOn(r.id)
   const { id } = await createPost(r.actor('teacher'), homework(r, over))
   return { r, id }
 }
@@ -112,6 +113,15 @@ test('a pupil or guardian with an old link reads that it was withdrawn, and noth
   }
   await assert.rejects(postView(r.actor('parent'), id, r.people.classmate.id), refused(404, 'no_such_post'))
   for (const who of ['stranger', 'unverified', 'accounts'] as const) await assert.rejects(postView(r.actor(who), id), refused(404, 'no_such_post'), who)
+})
+
+test('with the parent portal off a guardian reads nothing and opens no link', async () => {
+  const { openLink, postView } = await api()
+  const { r, id } = await posted()
+  await rows(`update institution_modules set enabled = false where institution_id = $1 and module_id = 'parents'`, [r.id])
+  await assert.rejects(postView(r.actor('parent'), id), refused(404, 'no_such_post'))
+  await assert.rejects(openLink(r.actor('parent'), id), refused(404, 'no_such_post'))
+  assert.equal((await postView(r.actor('student'), id)).title, 'Sums')
 })
 
 test('homework still due comes before newer diary entries, and the list says when rows are left out', async () => {

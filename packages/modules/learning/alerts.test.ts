@@ -93,17 +93,26 @@ test('a diary entry, a corrected text and a withdrawal tell nobody', async () =>
   assert.equal((await sent(r)).length, 0)
 })
 
-test('a corrected due time is told to the class, under the same limit', async () => {
+const MOVED = { title: 'Homework time changed', body: 'The due time of some homework has changed. Open your homework list to see it.', link: '/m/learning/me' }
+const moved = async (r: Room) => (await sent(r)).filter((n) => n.title === MOVED.title)
+
+test('a due time moved just after posting is told, once to each pupil', async () => {
   const { createPost, updatePost } = await api()
   const r = await classroom()
   const { id } = await createPost(r.actor('teacher'), homework(r))
   await updatePost(r.actor('teacher'), { postId: id, revision: 1, title: 'Sums', dueAt: later(2) })
-  assert.equal((await sent(r)).length, 2, 'told an hour ago')
+  assert.deepEqual(await moved(r), everybody(r).map((user_id) => ({ user_id, ...MOVED })))
+})
+
+test('a moved due time does not silence the next new homework', async () => {
+  const { createPost, updatePost } = await api()
+  const r = await classroom()
+  const { id } = await createPost(r.actor('teacher'), homework(r))
   await hoursAgo(r, 9)
   await rows('delete from notifications where institution_id = $1', [r.id])
-  await updatePost(r.actor('teacher'), { postId: id, revision: 2, title: 'Sums', dueAt: later(3) })
-  const message = { title: 'Homework time changed', body: 'The due time of some homework has changed. Open your homework list to see it.', link: '/m/learning/me' }
-  assert.deepEqual(await sent(r), everybody(r).map((user_id) => ({ user_id, ...message })))
+  await updatePost(r.actor('teacher'), { postId: id, revision: 1, title: 'Sums', dueAt: later(2) })
+  await createPost(r.actor('teacher'), homework(r))
+  assert.deepEqual((await sent(r)).map((n) => n.title).sort(), [MOVED.title, MOVED.title, 'New homework', 'New homework'].sort())
 })
 
 test('homework withdrawn and set again with an earlier time is told', async () => {
@@ -114,6 +123,16 @@ test('homework withdrawn and set again with an earlier time is told', async () =
   await rows('delete from notifications where institution_id = $1', [r.id])
   await createPost(r.actor('teacher'), homework(r, { dueAt: later(2) }))
   assert.deepEqual(await recipients(r), everybody(r))
+})
+
+test('withdrawing homework whose due time has passed leaves the limit as it is', async () => {
+  const { createPost, withdrawPost } = await api()
+  const r = await classroom()
+  const { id } = await createPost(r.actor('teacher'), homework(r))
+  const [old] = await rows(`insert into learn_posts (institution_id, space_id, kind, title, for_date, due_at, time_zone, created_by)
+    select institution_id, space_id, 'homework', 'Old', current_date - 3, now() - interval '1 day', 'UTC', created_by from learn_posts where id = $1 returning id`, [id])
+  await withdrawPost(r.actor('teacher'), { postId: old!.id, reason: 'set by mistake' })
+  assert.equal((await rows('select 1 from learn_alerts where institution_id = $1', [r.id])).length, 2)
 })
 
 test('withdrawing a diary entry leaves the limit as it is', async () => {
@@ -151,12 +170,11 @@ test('a guardian is told in their own words, with a link to that child', async (
   await parentsOn(r)
   const { id } = await createPost(r.actor('teacher'), homework(r))
   const child = `/m/parents?studentId=${r.people.student.id}`
-  assert.deepEqual(await toGuardians(r), [{ user_id: r.people.parent.id, title: 'New homework for your child', body: "New homework is posted for your child. Open your child's page to see it.", link: child }])
+  assert.deepEqual(await toGuardians(r), [{ user_id: r.people.parent.id, title: 'New homework for your child', body: "New homework is posted for Person student. Open the child's page to see it.", link: child }])
   assert.equal((await sent(r)).length, 3, 'the unverified one is not told')
-  await hoursAgo(r, 9)
   await rows('delete from notifications where institution_id = $1', [r.id])
   await updatePost(r.actor('teacher'), { postId: id, revision: 1, title: 'Sums', dueAt: later(2) })
-  assert.deepEqual(await toGuardians(r), [{ user_id: r.people.parent.id, title: 'Homework time changed for your child', body: "The due time of some of your child's homework has changed. Open your child's page to see it.", link: child }])
+  assert.deepEqual(await toGuardians(r), [{ user_id: r.people.parent.id, title: 'Homework time changed for your child', body: "The due time of some of Person student's homework has changed. Open the child's page to see it.", link: child }])
 })
 
 test('a guardian of two children is told of each, with each one’s own link', async () => {
@@ -167,6 +185,15 @@ test('a guardian of two children is told of each, with each one’s own link', a
   await createPost(r.actor('teacher'), homework(r))
   const links = (await toGuardians(r)).map((n) => n.link).sort()
   assert.deepEqual(links, [r.people.student.id, r.people.classmate.id].map((s) => `/m/parents?studentId=${s}`).sort())
+})
+
+test('a pupil who is also a guardian is not told twice', async () => {
+  const { createPost } = await api()
+  const r = await classroom()
+  await parentsOn(r)
+  await rows(`insert into parent_links (institution_id, parent_id, student_id, relation, verified_at) values ($1, $2, $3, 'guardian', now())`, [r.id, r.people.classmate.id, r.people.student.id])
+  await createPost(r.actor('teacher'), homework(r))
+  assert.deepEqual(await recipients(r), [...everybody(r), r.people.parent.id].sort())
 })
 
 test('without the parent portal, and for an adult pupil, no guardian is told', async () => {
