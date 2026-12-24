@@ -369,7 +369,7 @@ test('a returned cheque is left out and the fees are owed again', async () => {
   const c = await campus()
   await charge(c, 'Tuition', '45000')
   await issueInvoices(c.admin, { termId: c.termId })
-  const p = await recordPayment(c.clerk, { studentId: c.s1, termId: c.termId, amount: '45000', method: 'cheque', reference: '000123' })
+  const p = await recordPayment(c.clerk, { studentId: c.s1, termId: c.termId, amount: '45000', method: 'cheque', reference: '000123', drawerIfsc: 'SBIN0001234', drawerAccount: '12345678901' })
   await api.bouncePayment(c.admin, { paymentId: p.id, bouncedOn: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }), reason: 'insufficient funds' })
   const s = await statement(c)
   assert.deepEqual(s.rows.map((r: { balancePaise: number }) => r.balancePaise), [4_500_000])
@@ -409,6 +409,9 @@ test('the statement reads its own journal entries, not the books (NEW-1884)', as
   const c = await campus()
   const item = await charge(c, 'Tuition', '45000')
   await issueInvoices(c.admin, { termId: c.termId })
+  // A voided invoice first, so the lookup of the void's own entry is in the plan too.
+  await api.voidInvoice(c.admin, { studentId: c.s1, termId: c.termId, reason: 'issued against the wrong term' })
+  await issueInvoices(c.admin, { termId: c.termId })
   await grantWaiver(c.admin, { studentId: c.s1, feeItemId: item.id, amount: '3000', reason: 'merit concession' })
   await chargeStudent(c.clerk, { studentId: c.s1, termId: c.termId, label: 'Lab fee', amount: '2000' })
   await issueInvoices(c.admin, { termId: c.termId })
@@ -431,7 +434,7 @@ test('the statement reads its own journal entries, not the books (NEW-1884)', as
       select e.institution_id, e.id, a.id, v.dr, v.cr
         from e
         cross join (values ('cash', 100, 0), ('fee_income', 0, 100)) v(purpose, dr, cr)
-        join finance_accounts a on a.institution_id = e.institution_id and a.purpose = v.purpose`)
+        join finance_accounts a on a.institution_id = e.institution_id and a.purpose::text = v.purpose`)
     const stale = await worst()
     await each((t) => `analyze ${t}`)
     const known = await worst()

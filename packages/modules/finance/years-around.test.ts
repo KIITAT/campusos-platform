@@ -20,7 +20,8 @@ test('looking at the trial balance creates no financial year (NEW-1885)', async 
   assert.equal(await years(), 0)
   // A year the institution does have is still found by its dates.
   await authDb.execute(sql`insert into finance_fiscal_years (institution_id, label, starts_on, ends_on) values (${i!.id}, 'first', '2025-01-01', '2026-03-31')`)
-  assert.deepEqual(await fiscalYearsAround(actor, '2026-10-01'), { current: undefined, last: undefined })
+  // No year covers October 2026, but the one ending the day before that April-to-March year does.
+  assert.deepEqual(await fiscalYearsAround(actor, '2026-10-01'), { current: undefined, last: { startsOn: '2025-01-01', endsOn: '2026-03-31' } })
   assert.deepEqual(await fiscalYearsAround(actor, '2026-02-01'), { current: { startsOn: '2025-01-01', endsOn: '2026-03-31' }, last: undefined })
   assert.equal(await years(), 1)
 })
