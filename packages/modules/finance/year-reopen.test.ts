@@ -7,11 +7,14 @@ import type { Role } from '@campusos/module-framework'
 import {
   accountFor,
   closeFiscalYear,
+  fiscalYearsAround,
   listFiscalYears,
   loadIndiaPreset,
+  postEntry,
   reopenFiscalYear,
   saveJournal,
   setSingleOfficer,
+  trialBalanceReport,
   type Actor,
 } from './api'
 
@@ -109,3 +112,29 @@ test('a configured rule wins over the default', async () => {
   await reopenFiscalYear(b.admin, { label: b.label, reason: 'an audit adjustment is needed' })
   assert.equal(await statusOf(b), 'open')
 })
+
+/** NEW-2149: entries posted straight into an earlier year make no row for it, and only a row can be closed. */
+for (const [how, listFirst] of [['as Settings lists it', true], ['by its name alone', false]] as const) {
+  test(`a year that holds entries can be closed, ${how}, and no report makes it (NEW-2149)`, async () => {
+    const tag = `${SLUG}${++n}`
+    const [i] = await authDb.insert(institutions).values({ slug: tag, name: 'Year College', allowedEmailDomains: [`${tag}.test`] }).returning({ id: institutions.id })
+    const id = i!.id
+    const [u] = await authDb.insert(users).values({ email: `adm@${tag}.test`, institutionId: id, role: 'institution_admin', name: 'Adm' }).returning({ id: users.id })
+    const admin: Actor = { id: u!.id, email: `adm@${tag}.test`, role: 'institution_admin', institutionId: id }
+    await loadIndiaPreset(admin)
+    const [bank, charges] = await withTenant(id, async (tx) => [await accountFor(tx, id, 'bank'), await accountFor(tx, id, 'bank_charges')])
+    await postEntry(admin, {
+      postingDate: '2024-06-15', memo: 'Bank charges', sourceModule: 'finance', sourceRef: 'test:straight',
+      lines: [{ accountId: charges, debitPaise: 100, creditPaise: 0 }, { accountId: bank, debitPaise: 0, creditPaise: 100 }],
+    })
+    const years = async () => (await authDb.execute<{ label: string }>(sql`select label from finance_fiscal_years where institution_id = ${id} order by label`)).rows.map((r) => r.label)
+    await trialBalanceReport(admin, { from: '2024-04-01', to: '2025-03-31' })
+    await fiscalYearsAround(admin, '2025-05-01')
+    assert.deepEqual(await years(), [])
+
+    if (listFirst) assert.ok((await listFiscalYears(admin)).some((y) => y.label === '2024-25'))
+    await closeFiscalYear(admin, { label: '2024-25' })
+    assert.equal(await statusOf({ id, label: '2024-25' }), 'closed')
+    await assert.rejects(closeFiscalYear(admin, { label: '2019-20' }), /no such fiscal year/)
+  })
+}
