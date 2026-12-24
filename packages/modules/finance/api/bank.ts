@@ -379,11 +379,14 @@ async function autoMatchWithin(tx: Tx, actor: Actor, bankAccountId: string): Pro
       }
     }
     if (!pick) continue
-    used.add(pick.id)
-    await tx
+    // Only a line still unmatched is taken: one matched since it was read keeps its match.
+    const changed = await tx
       .update(bankStatementLines)
       .set({ status: 'matched', matchedLineId: pick.id, matchedBy: actor.id, matchedAt: new Date() })
-      .where(eq(bankStatementLines.id, line.id))
+      .where(and(eq(bankStatementLines.id, line.id), eq(bankStatementLines.status, 'unmatched')))
+      .returning({ id: bankStatementLines.id })
+    if (changed.length === 0) continue
+    used.add(pick.id)
     matched++
   }
   return matched
