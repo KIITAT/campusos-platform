@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { withTenant } from '@campusos/db'
-import { businessDate, fail, idem, isManager, need, one, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Tx } from './core'
+import { businessDate, fail, idem, isManager, need, needAt, one, outletHint, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Tx } from './core'
 
 export const openSchema = z.object({ registerId: z.uuid(), openingFloatPaise: z.coerce.number().int().min(0).max(10_000_000).default(0) }).meta({ id: 'PosOpenSession' })
 export const cashSchema = z.object({ sessionId: z.uuid(), kind: z.enum(['pay_in', 'pay_out', 'deposit']), amountPaise: z.coerce.number().int().min(1).max(10_000_000), reason: z.string().trim().min(3).max(120) }).meta({ id: 'PosCashMove' })
@@ -12,7 +12,7 @@ const SESSION = sql`s.id, s.register_id as "registerId", r.code as "registerCode
 
 export async function openSession(actor: Actor, input: unknown) {
   return run(actor, openSchema, input, async (tx, d, tenant) => {
-    const { outlet } = await need(tx, actor, 'cashier')
+    const { outlet } = await needAt(tx, actor, 'cashier', 'pos_registers', d.registerId)
     const out = await idem(tx, actor, 'session_open', d, async () => {
       const reg = await one<{ id: string; active: boolean }>(tx, sql`select id, active from pos_registers where id = ${d.registerId}`)
       if (!reg || !reg.active) fail('no_such_record')
@@ -45,9 +45,9 @@ export async function expectedCash(tx: Tx, sessionId: string): Promise<number> {
 /** The caller's open or counting session, or the named register's for a manager. Expected cash stays hidden until the count. */
 export async function getSession(actor: Actor, input: unknown = {}) {
   const tenant = tenantOf(actor)
-  const d = z.object({ registerId: z.preprocess((v) => (v === '' ? undefined : v), z.uuid().optional()) }).parse(input ?? {})
+  const d = z.object({ registerId: z.preprocess((v) => (v === '' ? undefined : v), z.uuid().optional()), ...outletHint }).parse(input ?? {})
   return withTenant(tenant, async (tx) => {
-    const { cap } = await need(tx, actor, 'cashier')
+    const { cap } = d.registerId ? await needAt(tx, actor, 'cashier', 'pos_registers', d.registerId) : await need(tx, actor, 'cashier', d.outletId)
     const s = d.registerId && isManager(cap)
       ? await one<SessionRow>(tx, sql`select ${SESSION} from pos_sessions s join pos_registers r on r.id = s.register_id where s.register_id = ${d.registerId} and s.status in ('open','counting')`)
       : await one<SessionRow>(tx, sql`select ${SESSION} from pos_sessions s join pos_registers r on r.id = s.register_id where s.opened_by = ${actor.id} and s.status in ('open','counting')`)
@@ -61,7 +61,7 @@ export async function getSession(actor: Actor, input: unknown = {}) {
 
 export async function moveCash(actor: Actor, input: unknown) {
   return run(actor, cashSchema, input, async (tx, d, tenant) => {
-    const { cap } = await need(tx, actor, 'cashier')
+    const { cap } = await needAt(tx, actor, 'cashier', 'pos_sessions', d.sessionId)
     if (d.kind !== 'pay_in' && !isManager(cap)) fail('not_manager')
     rejectCardNumber(d.reason)
     const s = await one<{ status: string }>(tx, sql`select status from pos_sessions where id = ${d.sessionId} for update`)
@@ -74,6 +74,12 @@ export async function moveCash(actor: Actor, input: unknown) {
 }
 
 export async function sessionIdOf(tx: Tx, actor: Actor) {
-  return (await one<{ id: string; registerId: string; businessDate: string }>(tx, sql`select id, register_id as "registerId", business_date::text as "businessDate" from pos_sessions where opened_by = ${actor.id} and status = 'open'`)) ?? null
+  return (await one<{ id: string; registerId: string; businessDate: string; outletId: string }>(tx, sql`select id, register_id as "registerId", business_date::text as "businessDate", outlet_id as "outletId" from pos_sessions where opened_by = ${actor.id} and status = 'open'`)) ?? null
+}
+
+/** The caller's open session only when it is at this outlet, so no bill takes another outlet's register (D2331). */
+export async function sessionAt(tx: Tx, actor: Actor, outletId: string) {
+  const s = await sessionIdOf(tx, actor)
+  return s && s.outletId === outletId ? s : null
 }
 export { rows }

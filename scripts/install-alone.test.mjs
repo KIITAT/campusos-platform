@@ -164,6 +164,12 @@ test('POS 0000 rolls back completely and can be reapplied on a fresh database', 
                has_table_privilege('campusos_app', 'pos_sessions', 'DELETE') as session_delete
       `)
       assert.deepEqual(grants, { table_update: false, id_update: true, session_delete: false })
+
+      // The POS suite below needs the whole module, not 0000 alone (NEW-1473).
+      const pos = join(MODULES, 'pos', 'migrations')
+      for (const file of readdirSync(pos).filter((f) => f.endsWith('.sql') && !f.startsWith('0000')).sort()) {
+        await c.query(readFileSync(join(pos, file), 'utf8').replaceAll('--> statement-breakpoint', ''))
+      }
     })
 
     await t.test('POS operates with its migration grants', (testContext) => {

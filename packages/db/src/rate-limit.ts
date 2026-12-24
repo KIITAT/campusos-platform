@@ -41,6 +41,12 @@ export const RATE_LIMITS = {
   'meetings.write': { limit: 30, windowSeconds: 60 },
   // Restaurant POS (P2-24): receipt mail attempts for the till that issued the bill.
   'pos.receipt.till': { limit: 120, windowSeconds: 3600 },
+  // QR table ordering (P2-24c, decision 2355): a whole dining room can share one address.
+  'pos.table.read': { limit: 3000, windowSeconds: 600 },
+  'pos.table.status.ip': { limit: 6000, windowSeconds: 600 },
+  'pos.table.status': { limit: 120, windowSeconds: 600 },
+  'pos.table.ip': { limit: 120, windowSeconds: 600 },
+  'pos.table.token': { limit: 10, windowSeconds: 600 },
 } as const
 
 export type RateBucket = keyof typeof RATE_LIMITS
