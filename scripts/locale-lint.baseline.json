@@ -1,0 +1,481 @@
+{
+ "packages/db/migrations/0014_minors_and_consent.sql": {
+  "sql-today": 1,
+  "zone": 1
+ },
+ "packages/db/migrations/0027_institution_profile.sql": {
+  "zone": 3,
+  "rupee": 3,
+  "locale": 2
+ },
+ "packages/db/src/profile.ts": {
+  "zone": 1,
+  "rupee": 1,
+  "locale": 1
+ },
+ "packages/db/src/schema.ts": {
+  "sql-today": 1
+ },
+ "packages/db/src/sensitive-reads.ts": {
+  "zone": 3
+ },
+ "packages/db/src/workflow.ts": {
+  "zone": 1
+ },
+ "packages/module-framework/src/chart-datasets.ts": {
+  "utc-day": 1,
+  "zone": 1
+ },
+ "packages/modules/academic/api/changes.ts": {
+  "local-parts": 1,
+  "utc-day": 1
+ },
+ "packages/modules/academic/api/curriculum.ts": {
+  "utc-day": 1
+ },
+ "packages/modules/academic/api/promotion.ts": {
+  "zone": 1
+ },
+ "packages/modules/academic/api/records.ts": {
+  "sql-today": 1
+ },
+ "packages/modules/academic/api/section-roster.ts": {
+  "zone": 1
+ },
+ "packages/modules/academic/migrations/0007_student_relations.sql": {
+  "sql-today": 2
+ },
+ "packages/modules/academic/migrations/0008_gpa_policy.sql": {
+  "sql-today": 1
+ },
+ "packages/modules/academic/pages.ts": {
+  "utc-day": 2
+ },
+ "packages/modules/admissions/api/index.ts": {
+  "utc-day": 1
+ },
+ "packages/modules/admissions/landing-chart.ts": {
+  "zone": 1,
+  "utc-day": 2
+ },
+ "packages/modules/approvals/pages.ts": {
+  "zone": 1,
+  "locale": 1,
+  "rupee": 1
+ },
+ "packages/modules/attendance/api/daily.ts": {
+  "locale": 1
+ },
+ "packages/modules/attendance/api/excuses.ts": {
+  "zone": 1,
+  "locale": 1
+ },
+ "packages/modules/attendance/api/offline.ts": {
+  "zone": 1
+ },
+ "packages/modules/attendance/api/operations.ts": {
+  "locale": 1,
+  "zone": 1
+ },
+ "packages/modules/attendance/chart-data.ts": {
+  "utc-day": 1,
+  "zone": 1
+ },
+ "packages/modules/attendance/landing-chart.ts": {
+  "zone": 2,
+  "utc-day": 2
+ },
+ "packages/modules/attendance/migrations/0001_excuses_and_rules.sql": {
+  "zone": 1
+ },
+ "packages/modules/attendance/schema.ts": {
+  "zone": 1
+ },
+ "packages/modules/care/api/operations.ts": {
+  "zone": 1
+ },
+ "packages/modules/care/api/schemas.ts": {
+  "zone": 1
+ },
+ "packages/modules/care/api/statistics.ts": {
+  "zone": 1
+ },
+ "packages/modules/care/api/time.ts": {
+  "locale": 2
+ },
+ "packages/modules/care/migrations/0000_care.sql": {
+  "zone": 1
+ },
+ "packages/modules/care/schema.ts": {
+  "zone": 1
+ },
+ "packages/modules/ceremonies/api/transfer.ts": {
+  "zone": 1
+ },
+ "packages/modules/crm/api/activities.ts": {
+  "zone": 2,
+  "locale": 2
+ },
+ "packages/modules/crm/api/sales.ts": {
+  "zone": 5
+ },
+ "packages/modules/crm/ui.ts": {
+  "rupee": 1,
+  "locale": 1
+ },
+ "packages/modules/enrollment/migrations/0001_student_relations.sql": {
+  "sql-today": 1
+ },
+ "packages/modules/examinations/api/cycle-schemas.ts": {
+  "zone": 1
+ },
+ "packages/modules/examinations/api/cycle.ts": {
+  "zone": 1
+ },
+ "packages/modules/examinations/api/report-card-pdf.ts": {
+  "zone": 1,
+  "local-parts": 1
+ },
+ "packages/modules/examinations/api/schemas.ts": {
+  "zone": 1
+ },
+ "packages/modules/examinations/api/time.ts": {
+  "locale": 2
+ },
+ "packages/modules/examinations/api/transcript-pdf.ts": {
+  "utc-day": 1
+ },
+ "packages/modules/examinations/chart-data.ts": {
+  "zone": 1
+ },
+ "packages/modules/examinations/cycle-pages.ts": {
+  "zone": 2
+ },
+ "packages/modules/examinations/landing-chart.ts": {
+  "zone": 1,
+  "utc-day": 2
+ },
+ "packages/modules/examinations/migrations/0004_the_examination_cycle.sql": {
+  "zone": 1
+ },
+ "packages/modules/examinations/pages.ts": {
+  "zone": 1
+ },
+ "packages/modules/examinations/schema.ts": {
+  "zone": 1
+ },
+ "packages/modules/feedback/api/schemas.ts": {
+  "zone": 1
+ },
+ "packages/modules/feedback/api/time.ts": {
+  "locale": 2
+ },
+ "packages/modules/feedback/pages.ts": {
+  "zone": 2
+ },
+ "packages/modules/fees/ai-tools.ts": {
+  "utc-day": 1
+ },
+ "packages/modules/fees/api/corrections.ts": {
+  "rupee": 2,
+  "locale": 1
+ },
+ "packages/modules/fees/api/demand-letter-pdf.ts": {
+  "rupee": 1,
+  "utc-day": 1
+ },
+ "packages/modules/fees/api/operations.ts": {
+  "rupee": 1,
+  "locale": 1,
+  "utc-day": 1
+ },
+ "packages/modules/fees/api/posting.ts": {
+  "lakh": 2
+ },
+ "packages/modules/fees/api/receipt-pdf.ts": {
+  "utc-day": 3,
+  "rupee": 3
+ },
+ "packages/modules/fees/api/receipt-repairs.ts": {
+  "rupee": 1,
+  "locale": 1
+ },
+ "packages/modules/fees/api/schemas.ts": {
+  "rupee": 1
+ },
+ "packages/modules/fees/api/statement.ts": {
+  "zone": 1,
+  "utc-day": 1
+ },
+ "packages/modules/fees/api/transfers.ts": {
+  "zone": 1
+ },
+ "packages/modules/fees/api/words.ts": {
+  "lakh": 6
+ },
+ "packages/modules/fees/correction-pages.ts": {
+  "utc-day": 1
+ },
+ "packages/modules/fees/migrations/0005_transfers_and_demand_letters.sql": {
+  "sql-today": 1
+ },
+ "packages/modules/fees/migrations/0008_reporting.sql": {
+  "zone": 1
+ },
+ "packages/modules/fees/migrations/0009_void_bounce_receipts.sql": {
+  "zone": 1
+ },
+ "packages/modules/fees/transfer-pages.ts": {
+  "utc-day": 1
+ },
+ "packages/modules/finance/ai-tools.ts": {
+  "utc-day": 1
+ },
+ "packages/modules/finance/api/assets.ts": {
+  "utc-day": 1
+ },
+ "packages/modules/finance/api/gst.ts": {
+  "minor-units": 1
+ },
+ "packages/modules/finance/api/numbers.ts": {
+  "rupee": 6,
+  "lakh": 5,
+  "minor-units": 2,
+  "locale": 1,
+  "local-parts": 2,
+  "utc-day": 3
+ },
+ "packages/modules/finance/api/operations.ts": {
+  "utc-day": 3
+ },
+ "packages/modules/finance/api/payments.ts": {
+  "local-parts": 1,
+  "utc-day": 1
+ },
+ "packages/modules/finance/api/pdf.ts": {
+  "rupee": 5,
+  "minor-units": 1
+ },
+ "packages/modules/finance/api/periods.ts": {
+  "rupee": 1
+ },
+ "packages/modules/finance/api/setup.ts": {
+  "rupee": 2
+ },
+ "packages/modules/finance/api/statements.ts": {
+  "rupee": 2,
+  "local-parts": 1,
+  "utc-day": 2
+ },
+ "packages/modules/finance/api/years.ts": {
+  "rupee": 1,
+  "zone": 1,
+  "utc-day": 1
+ },
+ "packages/modules/finance/migrations/0005_business_books.sql": {
+  "zone": 3,
+  "rupee": 1
+ },
+ "packages/modules/finance/migrations/0006_parties_and_documents.sql": {
+  "rupee": 2
+ },
+ "packages/modules/finance/schema/foundation.ts": {
+  "rupee": 1,
+  "zone": 1
+ },
+ "packages/modules/finance/screens/kit.ts": {
+  "rupee": 2,
+  "minor-units": 1
+ },
+ "packages/modules/finance/screens/screen-kit.ts": {
+  "rupee": 1
+ },
+ "packages/modules/hostel/api/clock.ts": {
+  "zone": 1
+ },
+ "packages/modules/hostel/api/late-stay.ts": {
+  "sql-today": 1
+ },
+ "packages/modules/hostel/api/mess.ts": {
+  "utc-day": 1
+ },
+ "packages/modules/hostel/migrations/0004_presence_and_curfew.sql": {
+  "sql-today": 2
+ },
+ "packages/modules/hostel/migrations/0005_warden_portal.sql": {
+  "sql-today": 2
+ },
+ "packages/modules/hostel/migrations/0006_mess_room_requests.sql": {
+  "sql-today": 3
+ },
+ "packages/modules/hostel/migrations/0007_maintenance_tickets.sql": {
+  "sql-today": 2
+ },
+ "packages/modules/hostel/migrations/0008_mess_fixes.sql": {
+  "sql-today": 3
+ },
+ "packages/modules/hostel/pages-mess.ts": {
+  "rupee": 1
+ },
+ "packages/modules/hr/api/documents.ts": {
+  "local-parts": 1,
+  "utc-day": 1
+ },
+ "packages/modules/hr/api/expenses.ts": {
+  "local-parts": 1,
+  "utc-day": 1
+ },
+ "packages/modules/hr/api/guards.ts": {
+  "local-parts": 1,
+  "utc-day": 1
+ },
+ "packages/modules/hr/api/operations.ts": {
+  "local-parts": 1,
+  "utc-day": 1
+ },
+ "packages/modules/hr/api/pay.ts": {
+  "utc-day": 1
+ },
+ "packages/modules/hr/api/payroll.ts": {
+  "local-parts": 2
+ },
+ "packages/modules/hr/api/posting.ts": {
+  "utc-day": 1
+ },
+ "packages/modules/hr/api/remittance.ts": {
+  "utc-day": 1,
+  "zone": 1
+ },
+ "packages/modules/hr/api/schemas.ts": {
+  "utc-day": 1
+ },
+ "packages/modules/hr/api/shifts.ts": {
+  "local-parts": 1,
+  "utc-day": 1
+ },
+ "packages/modules/hr/api/tds.ts": {
+  "rupee": 1
+ },
+ "packages/modules/hr/chart-data.ts": {
+  "zone": 1,
+  "utc-day": 1
+ },
+ "packages/modules/hr/landing-chart.ts": {
+  "zone": 1,
+  "utc-day": 1
+ },
+ "packages/modules/hr/migrations/0019_reporting.sql": {
+  "zone": 1
+ },
+ "packages/modules/library/api/rules.ts": {
+  "zone": 1,
+  "locale": 1,
+  "local-parts": 1
+ },
+ "packages/modules/library/chart-data.ts": {
+  "zone": 2
+ },
+ "packages/modules/library/landing-chart.ts": {
+  "zone": 3,
+  "utc-day": 3
+ },
+ "packages/modules/mentoring/api/operations.ts": {
+  "zone": 1
+ },
+ "packages/modules/mentoring/api/time.ts": {
+  "locale": 2
+ },
+ "packages/modules/mentoring/pages.ts": {
+  "zone": 1
+ },
+ "packages/modules/notices/api/department-audience.ts": {
+  "zone": 3
+ },
+ "packages/modules/parents/api/operations.ts": {
+  "utc-day": 1
+ },
+ "packages/modules/parents/pages.ts": {
+  "utc-day": 2
+ },
+ "packages/modules/placement/pages.ts": {
+  "zone": 1
+ },
+ "packages/modules/pos/api/close.ts": {
+  "zone": 1
+ },
+ "packages/modules/pos/api/posting.ts": {
+  "zone": 1
+ },
+ "packages/modules/pos/api/print.ts": {
+  "zone": 1
+ },
+ "packages/modules/pos/api/receipt-email.ts": {
+  "rupee": 1
+ },
+ "packages/modules/pos/api/reports.ts": {
+  "zone": 1
+ },
+ "packages/modules/pos/api/setup.ts": {
+  "zone": 1
+ },
+ "packages/modules/pos/api/snapshot.ts": {
+  "rupee": 1
+ },
+ "packages/modules/pos/pages.ts": {
+  "utc-day": 2,
+  "rupee": 2
+ },
+ "packages/modules/projects/api/costing.ts": {
+  "utc-day": 1
+ },
+ "packages/modules/projects/pages.ts": {
+  "rupee": 5
+ },
+ "packages/modules/quizzes/api/schemas.ts": {
+  "zone": 1
+ },
+ "packages/modules/quizzes/api/time.ts": {
+  "locale": 2
+ },
+ "packages/modules/quizzes/pages.ts": {
+  "zone": 2
+ },
+ "packages/modules/reports/api/compile.ts": {
+  "local-parts": 2
+ },
+ "packages/modules/reports/api/schedule.ts": {
+  "zone": 2,
+  "local-parts": 1,
+  "utc-day": 1
+ },
+ "packages/modules/skills/api/operations.ts": {
+  "utc-day": 1
+ },
+ "packages/modules/skills/migrations/0000_skills.sql": {
+  "sql-today": 2
+ },
+ "packages/modules/skills/migrations/0001_dpdp_subject.sql": {
+  "sql-today": 1
+ },
+ "packages/modules/skills/schema.ts": {
+  "sql-today": 1
+ },
+ "packages/modules/timetable/api/pdf.ts": {
+  "utc-day": 1
+ },
+ "packages/modules/timetable/api/views.ts": {
+  "utc-day": 1
+ },
+ "packages/modules/transport/api/index.ts": {
+  "zone": 2
+ },
+ "packages/money/index.ts": {
+  "lakh": 1,
+  "locale": 1,
+  "rupee": 2
+ },
+ "scripts/demo-finance.ts": {
+  "zone": 1,
+  "rupee": 1
+ }
+}
