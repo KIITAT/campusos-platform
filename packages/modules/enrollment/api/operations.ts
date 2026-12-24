@@ -3,15 +3,17 @@ import { audit, users, withTenant } from '@campusos/db'
 import { assertCanAccessStudent, type Role } from '@campusos/module-framework'
 import { checkEligibility } from '@campusos/module-academic/api'
 import { courses, offerings, programs, sectionMembers, sections, terms } from '@campusos/module-academic/schema'
-import { fedSections, offeringLimits, registrationEvents, registrations } from '../schema'
+import { creditLimits, fedSections, offeringLimits, registrationEvents, registrations } from '../schema'
 import {
   creditLoadQuerySchema,
+  deleteCreditLimitSchema,
   dropSchema,
   eventsQuerySchema,
   registerSchema,
   registrationsQuerySchema,
   rosterQuerySchema,
   sectionFeedSchema,
+  setCreditLimitSchema,
   setOfferingLimitSchema,
   type CreditLoad,
 } from './schemas'
@@ -57,6 +59,13 @@ function requireStaff(actor: Actor): string {
     throw new EnrollmentError(400, 'no_institution', 'no institution for this session')
   }
   return actor.institutionId
+}
+
+const ADMINS: Role[] = ['institution_admin', 'super_admin']
+
+function requireAdmin(actor: Actor): string {
+  if (!ADMINS.includes(actor.role)) throw new EnrollmentError(403, 'forbidden', 'not permitted')
+  return requireMember(actor)
 }
 
 function requireMember(actor: Actor): string {
@@ -306,6 +315,24 @@ export async function register(actor: Actor, input: unknown) {
   }
 
   return withTenant(tenant, async (tx) => {
+    // One student's load in one term changes under this lock, taken before the seat count (decision 2154):
+    // two registrations at once cannot both pass the cap. Waitlisted credits count, so promotion needs no check.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'enrollment.load:' + detail.termId + ':' + studentId}, 0))`)
+    let overLimit = false
+    const cap = await limitFor(tx, studentId, detail.termId)
+    if (cap) {
+      const held = await tx.execute(sql`
+        select coalesce(sum(credits), 0)::int as n from enrollment_registrations
+         where student_id = ${studentId} and term_id = ${detail.termId}::uuid
+           and status in ('registered', 'waitlisted') and offering_id <> ${data.offeringId}::uuid`)
+      if (Number((held.rows[0] as { n: number }).n) + detail.credits > cap.maxCredits) {
+        const reasoned = staff && data.reason !== undefined && data.reason.length >= 10 && data.reason.length <= 300
+        if (!reasoned) {
+          throw new EnrollmentError(409, 'credit_limit_exceeded', 'That would take you past the credit limit for this term.')
+        }
+        overLimit = true
+      }
+    }
     const [limit] = await tx
       .select({
         capacity: offeringLimits.capacity,
@@ -396,7 +423,7 @@ export async function register(actor: Actor, input: unknown) {
             ? 'registered for the course'
             : 'joined the waiting list'
           : 'outside the registration window'),
-      detail: { studentId, offeringId: data.offeringId, effectiveOn: on, joinedSection },
+      detail: { studentId, offeringId: data.offeringId, effectiveOn: on, joinedSection, ...(overLimit ? { overLimit: true } : {}) },
     })
 
     return { ...row, courseCode: detail.courseCode, courseTitle: detail.courseTitle }
@@ -654,6 +681,97 @@ export async function listRegistrations(actor: Actor, input: unknown) {
 }
 
 /**
+ * The credit limit that applies to a student in a term (decision 2153): the row for the student's
+ * primary active programme and the term's kind, else the institution row for that kind, else none.
+ */
+async function limitFor(tx: Tx, studentId: string, termId: string): Promise<{ minCredits: number; maxCredits: number } | null> {
+  const res = await tx.execute(sql`
+    select l.min_credits, l.max_credits
+      from enrollment_credit_limits l
+      join academic_terms t on t.id = ${termId}::uuid and t.kind = l.term_kind
+     where l.program_id is null
+        or l.program_id = (select sp.program_id from academic_student_programs sp
+                            where sp.student_id = ${studentId} and sp.status = 'active' and sp.is_primary limit 1)
+     order by (l.program_id is null)
+     limit 1`)
+  const r = res.rows[0] as { min_credits: number; max_credits: number } | undefined
+  return r ? { minCredits: Number(r.min_credits), maxCredits: Number(r.max_credits) } : null
+}
+
+// --- credit limits ----------------------------------------------------------
+
+export async function setCreditLimit(actor: Actor, input: unknown) {
+  const tenant = requireAdmin(actor)
+  const data = setCreditLimitSchema.parse(input)
+  if (data.minCredits > data.maxCredits) throw new EnrollmentError(400, 'invalid', 'the minimum cannot be above the maximum')
+  return withTenant(tenant, async (tx) => {
+    if (data.programId) {
+      const [p] = await tx.select({ id: programs.id }).from(programs).where(eq(programs.id, data.programId))
+      if (!p) throw new EnrollmentError(404, 'not_found', 'no such programme')
+    }
+    const [row] = await tx
+      .insert(creditLimits)
+      .values({ institutionId: tenant, programId: data.programId, termKind: data.termKind, minCredits: data.minCredits, maxCredits: data.maxCredits, updatedBy: actor.id })
+      .onConflictDoUpdate({
+        target: [creditLimits.institutionId, creditLimits.programId, creditLimits.termKind],
+        set: { minCredits: data.minCredits, maxCredits: data.maxCredits, updatedBy: actor.id, updatedAt: new Date() },
+      })
+      .returning()
+    await audit(tx, {
+      institutionId: tenant,
+      actorId: actor.id,
+      actorEmail: actor.email ?? null,
+      moduleId: MODULE,
+      action: 'credit_limit.set',
+      entity: 'enrollment_credit_limits',
+      entityId: row!.id,
+      reason: `credits ${data.minCredits} to ${data.maxCredits}`,
+      detail: { programId: data.programId, termKind: data.termKind, minCredits: data.minCredits, maxCredits: data.maxCredits },
+    })
+    return row!
+  })
+}
+
+export async function deleteCreditLimit(actor: Actor, input: unknown) {
+  const tenant = requireAdmin(actor)
+  const data = deleteCreditLimitSchema.parse(input)
+  return withTenant(tenant, async (tx) => {
+    const [row] = await tx.delete(creditLimits).where(eq(creditLimits.id, data.id)).returning()
+    if (!row) throw new EnrollmentError(404, 'not_found', 'no such credit limit')
+    await audit(tx, {
+      institutionId: tenant,
+      actorId: actor.id,
+      actorEmail: actor.email ?? null,
+      moduleId: MODULE,
+      action: 'credit_limit.deleted',
+      entity: 'enrollment_credit_limits',
+      entityId: row.id,
+      reason: 'credit limit removed',
+      detail: { programId: row.programId, termKind: row.termKind },
+    })
+    return row
+  })
+}
+
+export async function listCreditLimits(actor: Actor) {
+  const tenant = requireStaff(actor)
+  return withTenant(tenant, (tx) =>
+    tx
+      .select({
+        id: creditLimits.id,
+        programId: creditLimits.programId,
+        programCode: programs.code,
+        termKind: creditLimits.termKind,
+        minCredits: creditLimits.minCredits,
+        maxCredits: creditLimits.maxCredits,
+      })
+      .from(creditLimits)
+      .leftJoin(programs, eq(programs.id, creditLimits.programId))
+      .orderBy(creditLimits.termKind, programs.code),
+  )
+}
+
+/**
  * What a student is carrying this term, which is the number financial aid
  * eligibility is computed from. Registered only: a waitlisted course is a hope,
  * not a load, and a dropped one stopped counting on the day it was dropped.
@@ -678,11 +796,14 @@ export async function creditLoad(actor: Actor, input: unknown): Promise<CreditLo
           eq(registrations.status, 'registered'),
         ),
       )
+    const limit = await limitFor(tx, studentId, data.termId)
     return {
       studentId,
       termId: data.termId,
       credits: row?.credits ?? 0,
       courses: row?.courses ?? 0,
+      minCredits: limit?.minCredits ?? null,
+      maxCredits: limit?.maxCredits ?? null,
     }
   })
 }

@@ -12,6 +12,12 @@ import {
 } from './cycle-schemas'
 import {
   decideMarkReviewSchema,
+  deleteOutcomeSchema,
+  mapExamSchema,
+  saveCourseOutcomeSchema,
+  saveObeSettingsSchema,
+  saveProgrammeOutcomeSchema,
+  setCoPoSchema,
   markReviewPageSchema,
   markReviewResultSchema,
   requestMarkReviewSchema,
@@ -285,6 +291,12 @@ function cycle() {
       responses: { '200': { description: 'OK', content: { 'application/pdf': {} } }, ...gated, '409': { description: 'Refused', content: json(err) } },
     },
   })
+  const csvGet = (summary: string, query: string[]) => ({
+    get: {
+      ...get(summary, query).get,
+      responses: { '200': { description: 'OK', content: { 'text/csv': {} } }, ...gated, '409': { description: 'Refused', content: json(err) } },
+    },
+  })
   return {
     [`${base}/cycle/settings`]: {
       ...get('How long before an exam its paper opens, and whether a grade report waits for feedback'),
@@ -379,6 +391,22 @@ function cycle() {
       ...post('Upload a question paper (PDF), sealed until shortly before the exam', uploadPaperSchema),
     },
     [`${base}/paper.pdf`]: pdf('A question paper, for the examination cell, from its release time', ['paperId']),
+    [`${base}/outcomes/course`]: get('A course’s outcomes with their programme-outcome links and mapped exams', ['courseId']),
+    [`${base}/outcomes/programme`]: get('A programme’s outcomes', ['programId']),
+    [`${base}/outcomes/course-outcomes`]: post('Create or edit a course outcome (administrator, or the head of the course’s department)', saveCourseOutcomeSchema),
+    [`${base}/outcomes/course-outcomes/delete`]: post('Delete a course outcome that no published exam assesses', deleteOutcomeSchema),
+    [`${base}/outcomes/programme-outcomes`]: post('Create or edit a programme outcome', saveProgrammeOutcomeSchema),
+    [`${base}/outcomes/programme-outcomes/delete`]: post('Delete a programme outcome', deleteOutcomeSchema),
+    [`${base}/outcomes/co-po`]: post('Set how strongly a course outcome supports a programme outcome (1 to 3), or null to remove it', setCoPoSchema),
+    [`${base}/outcomes/exam-map`]: post('Replace the course outcomes an exam assesses; refused once its results were published (obe_mapping_frozen)', mapExamSchema),
+    [`${base}/outcomes/settings`]: {
+      ...get('The attainment thresholds (target score and the three share levels)'),
+      ...post('Set the attainment thresholds', saveObeSettingsSchema),
+    },
+    [`${base}/outcomes/attainment`]: get('Course-outcome attainment for an offering, from published exam marks', ['offeringId']),
+    [`${base}/outcomes/programme-attainment`]: get('Programme-outcome attainment for an academic year, from the course outcomes of its offerings', ['programId', 'year']),
+    [`${base}/outcomes/attainment.csv`]: csvGet('CO attainment for an offering as CSV', ['offeringId']),
+    [`${base}/outcomes/programme-attainment.csv`]: csvGet('PO attainment for an academic year as CSV', ['programId', 'year']),
     [`${base}/stats`]: get('How an exam went: spread, middle, pass rate', ['examId']),
     [`${base}/performance`]: get('One student across every published exam, beside their class', ['studentId?']),
   }
