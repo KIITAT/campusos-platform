@@ -180,13 +180,16 @@ export async function gstr1(actor: Actor, input: { from: string; to: string }) {
       originalDate: r.return_date,
     })
 
+    // One row for each number series: what stands before the running number, in the order of the running numbers.
     const docs = await tx.execute(sql`
       select case when is_return then 'Credit note' else 'Invoice for outward supply' end as nature,
-             min(number) as first, max(number) as last, count(*)::int as total,
-             count(*) filter (where docstatus = 'cancelled')::int as cancelled
-        from finance_invoices
-       where kind = 'sales' and docstatus <> 'draft' and posting_date between ${input.from}::date and ${input.to}::date
-       group by is_return`)
+             (array_agg(number order by running, number))[1] as first, (array_agg(number order by running desc, number desc))[1] as last,
+             count(*)::int as total, count(*) filter (where docstatus = 'cancelled')::int as cancelled
+        from (select is_return, number, docstatus, regexp_replace(number, '[0-9]+$', '') as series, substring(number from '[0-9]+$')::numeric as running
+                from finance_invoices
+               where kind = 'sales' and docstatus <> 'draft' and posting_date between ${input.from}::date and ${input.to}::date) d
+       group by is_return, series
+       order by is_return desc, series`)
 
     return {
       from: input.from,
