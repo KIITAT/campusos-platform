@@ -6,7 +6,7 @@ import {
   autoMatch, candidatesFor, cashMovements, closeFiscalYear, costCenterReport, dayBook, dayBookPage, fundBalances, fundStatement,
   generalLedger, glPage, reconciliation,
 } from './api'
-import { books, staleStats, worst } from './ledger-probe'
+import { books, staleStats, worst } from './ledger-probe.test'
 
 /**
  * NEW-1960: a report that joins journal lines to entries must not read lines

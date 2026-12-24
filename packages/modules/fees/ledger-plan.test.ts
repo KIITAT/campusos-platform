@@ -2,7 +2,7 @@ import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { like, sql } from 'drizzle-orm'
 import { authDb, institutions, withTenant } from '@campusos/db'
-import { books, staleStats, worst } from '../finance/ledger-probe'
+import { books, staleStats, worst } from '../finance/ledger-probe.test'
 import { receivableReport, studentBooksMismatch } from './api/books'
 
 /** NEW-2141: the fee receivable report must not read journal lines times entries on stale statistics. */

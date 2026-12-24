@@ -2,7 +2,7 @@ import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { like, sql } from 'drizzle-orm'
 import { authDb, institutions } from '@campusos/db'
-import { books, staleStats, worst } from '../finance/ledger-probe'
+import { books, staleStats, worst } from '../finance/ledger-probe.test'
 import * as reg from './api'
 
 /** NEW-2141: the ranking return's expenditure tables must not read journal lines times entries on stale statistics. */
