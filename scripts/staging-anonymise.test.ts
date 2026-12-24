@@ -132,16 +132,24 @@ test('anonymises the people the POS tables hold (NEW-1803)', async () => {
 })
 
 // NEW-2102: every column of the database is judged. It is either listed by the script, with what replaces it, or it is
-// in staging-kept-columns.json as holding nothing about a person. Ids, timestamps and times of day are not asked about.
-const kept: Record<string, string> = JSON.parse(readFileSync(join(resolve(import.meta.dirname), 'staging-kept-columns.json'), 'utf8'))
+// in staging-kept-columns.json as holding nothing about a person. Not asked about: created_at, updated_at and the uuids
+// of primary and foreign keys. A table outside the schema public is named with its schema.
+const read = (name: string) => JSON.parse(readFileSync(join(resolve(import.meta.dirname), name), 'utf8'))
+const kept: Record<string, string> = read('staging-kept-columns.json')
+// The keys each kept document column holds at any depth; "*" where the keys are ids or names of columns and settings.
+const documents: Record<string, string> = read('staging-kept-documents.json')
 const catalogue = `
-  select c.table_name as t, c.column_name as c, c.data_type as type, c.udt_name as udt, c.is_generated as generated,
-         c.is_nullable as nullable, c.column_default as def, c.is_identity as identity
+  select case when c.table_schema = 'public' then '' else c.table_schema || '.' end || c.table_name as t,
+         c.column_name as c, c.data_type as type, c.udt_name as udt, c.is_generated as generated,
+         c.is_nullable as nullable, c.column_default as def, c.is_identity as identity,
+         exists (select 1 from pg_constraint o join pg_attribute a on a.attrelid = o.conrelid and a.attnum = any(o.conkey)
+                  where o.conrelid = k.oid and o.contype in ('p', 'f') and a.attname = c.column_name) as keyed
     from information_schema.columns c
-    join pg_class k on k.relname = c.table_name and k.relnamespace = 'public'::regnamespace and k.relkind in ('r', 'p')
-   where c.table_schema = 'public' order by 1, c.ordinal_position`
-const notAsked = ['uuid', 'timestamp with time zone', 'timestamp without time zone', 'time without time zone']
-type Column = { t: string; c: string; type: string; udt: string; generated: string; nullable: string; def: string | null; identity: string }
+    join pg_namespace n on n.nspname = c.table_schema
+    join pg_class k on k.relname = c.table_name and k.relnamespace = n.oid and k.relkind in ('r', 'p')
+   where c.table_schema not in ('pg_catalog', 'information_schema') order by 1, c.ordinal_position`
+const structural = (c: Column) => c.c === 'created_at' || c.c === 'updated_at' || (c.type === 'uuid' && c.keyed)
+type Column = { t: string; c: string; type: string; udt: string; generated: string; nullable: string; def: string | null; identity: string; keyed: boolean }
 type Listed = { t: string; col: string; kind: string }
 
 async function anonymise(): Promise<Listed[]> {
@@ -167,7 +175,7 @@ test('every column is judged', async () => {
     const emptied = new Set(listed.filter((l) => l.col === '*').map((l) => l.t))
     const isKept = new Set(Object.entries(kept).flatMap(([t, cols]) => cols.split(' ').map((c) => `${t}.${c}`)))
     const exists = new Set(columns.map((c) => `${c.t}.${c.c}`))
-    const unjudged = columns.filter((c) => !notAsked.includes(c.type) && !emptied.has(c.t))
+    const unjudged = columns.filter((c) => !structural(c) && !emptied.has(c.t))
       .map((c) => `${c.t}.${c.c}`).filter((k) => !isListed.has(k) && !isKept.has(k))
     assert.deepEqual(unjudged, [], 'judge these: a line in staging-anonymise.sql, or staging-kept-columns.json')
     assert.deepEqual([...isKept].filter((k) => !exists.has(k)), [], 'kept columns that do not exist')
@@ -175,6 +183,39 @@ test('every column is judged', async () => {
     assert.deepEqual([...isKept].filter((k) => isListed.has(k)), [], 'both kept and replaced')
   })
 })
+
+async function values() {
+  const enumFirst = new Map<string, string>((await client.query(`select t.typname, (array_agg(e.enumlabel order by e.enumsortorder))[1] as label from pg_enum e join pg_type t on t.oid = e.enumtypid group by 1`)).rows.map((r: { typname: string; label: string }) => [r.typname, r.label]))
+  const value = (c: Column, n: number, mark: boolean): string => {
+    // A filler is particular to its column, so that no seeded row points at another.
+    const text = mark ? `SENTINEL${n}` : `${c.t}.${c.c}.${n}`
+    if (c.t === 'care_requests' && c.c === 'topic') return `'health'`
+    if (c.t === 'reports_reports' && c.c === 'spec') return `'{"filters":[{"column":"a","op":"eq","value":"${text}"}]}'`
+    // Documents whose check asks for a shape.
+    if (c.t === 'pos_table_orders' && c.c === 'lines') return `'[{"note":"${text}"}]'`
+    if (c.t === 'exam_report_card_templates' && c.c === 'template') return `'{"version":1,"signatory":"${text}"}'`
+    if (c.t === 'exam_report_card_versions' && c.c === 'payload') return `'{"format":1,"templateRevision":1,"template":{},"report":{"name":"${text}","attendance":{}}}'`
+    if (c.c === 'institution_id' && !mark) return `'${inst}'`
+    switch (c.type) {
+      case 'uuid': return 'gen_random_uuid()'
+      case 'text': case 'character varying': return `'${text}'`
+      case 'smallint': case 'integer': case 'bigint': case 'numeric': case 'double precision': return mark ? '7' : String(9000 + n)
+      case 'boolean': return mark ? 'true' : 'false'
+      case 'date': return `date '1987-06-0${n}'`
+      case 'timestamp with time zone': case 'timestamp without time zone': return 'now()'
+      case 'time without time zone': return `time '0${n}:00'`
+      case 'jsonb': case 'json': return mark ? `'{"a":"${text}","b":[{"c":"${text}"}]}'` : `'{}'`
+      case 'bytea': return `convert_to('${text}', 'UTF8')`
+      case 'ARRAY': return c.udt === '_text' ? `array['${text}']` : c.udt.startsWith('_int') ? `array[${mark ? 7 : n}]` : `'{}'`
+      case 'daterange': return `daterange(date '2026-01-0${n}', date '2026-01-0${n + 1}')`
+      case 'xid8': return `'1'`
+      case 'USER-DEFINED': return `'${enumFirst.get(c.udt)}'`
+      default: throw new Error(`no seed value for ${c.t}.${c.c} (${c.type})`)
+    }
+  }
+
+  return value
+}
 
 // One row per institution, so the seed has one.
 const ONE_ROW = ['care_settings', 'fee_letter_settings', 'finance_tds_deductor']
@@ -204,35 +245,7 @@ test('nothing listed survives', async () => {
       }
     }
 
-    const enumFirst = new Map<string, string>((await client.query(`select t.typname, (array_agg(e.enumlabel order by e.enumsortorder))[1] as label from pg_enum e join pg_type t on t.oid = e.enumtypid group by 1`)).rows.map((r: { typname: string; label: string }) => [r.typname, r.label]))
-    const value = (c: Column, n: number, mark: boolean): string => {
-      // A filler is particular to its column, so that no seeded row points at another.
-      const text = mark ? `SENTINEL${n}` : `${c.t}.${c.c}.${n}`
-      if (c.t === 'care_requests' && c.c === 'topic') return `'health'`
-      if (c.t === 'reports_reports' && c.c === 'spec') return `'{"filters":[{"column":"a","op":"eq","value":"${text}"}]}'`
-      // Documents whose check asks for a shape.
-      if (c.t === 'pos_table_orders' && c.c === 'lines') return `'[{"note":"${text}"}]'`
-      if (c.t === 'exam_report_card_templates' && c.c === 'template') return `'{"version":1,"signatory":"${text}"}'`
-      if (c.t === 'exam_report_card_versions' && c.c === 'payload') return `'{"format":1,"templateRevision":1,"template":{},"report":{"name":"${text}","attendance":{}}}'`
-      if (c.c === 'institution_id' && !mark) return `'${inst}'`
-      switch (c.type) {
-        case 'uuid': return 'gen_random_uuid()'
-        case 'text': case 'character varying': return `'${text}'`
-        case 'smallint': case 'integer': case 'bigint': case 'numeric': case 'double precision': return mark ? '7' : String(9000 + n)
-        case 'boolean': return mark ? 'true' : 'false'
-        case 'date': return `date '1987-06-0${n}'`
-        case 'timestamp with time zone': case 'timestamp without time zone': return 'now()'
-        case 'time without time zone': return `time '0${n}:00'`
-        case 'jsonb': case 'json': return mark ? `'{"a":"${text}","b":[{"c":"${text}"}]}'` : `'{}'`
-        case 'bytea': return `convert_to('${text}', 'UTF8')`
-        case 'ARRAY': return c.udt === '_text' ? `array['${text}']` : c.udt.startsWith('_int') ? `array[${mark ? 7 : n}]` : `'{}'`
-        case 'daterange': return `daterange(date '2026-01-0${n}', date '2026-01-0${n + 1}')`
-        case 'xid8': return `'1'`
-        case 'USER-DEFINED': return `'${enumFirst.get(c.udt)}'`
-        default: throw new Error(`no seed value for ${c.t}.${c.c} (${c.type})`)
-      }
-    }
-
+    const value = await values()
     await client.query('SET LOCAL session_replication_role = replica')
     for (const t of tables) {
       const own = columns.filter((c) => c.t === t && c.generated === 'NEVER')
@@ -318,4 +331,186 @@ test('a unique index keeps its rows apart', async () => {
     })
     assert.deepEqual(clash.map((i) => i.name), [])
   })
+})
+
+// A row written past triggers, checks and foreign keys: the given values, and a filler wherever a value is required.
+async function seed(t: string, set: Record<string, string>) {
+  const columns: Column[] = (await client.query(catalogue)).rows.filter((c: Column) => c.t === t && c.generated === 'NEVER')
+  const value = await values()
+  const filled = columns.filter((c) => c.c in set || (c.nullable === 'NO' && c.def === null && c.identity === 'NO'))
+  for (const c of (await client.query(`select conname from pg_constraint where contype = 'c' and conrelid = $1::regclass`, [t])).rows) {
+    await client.query(`alter table "${t}" drop constraint "${c.conname}"`)
+  }
+  await client.query('SET LOCAL session_replication_role = replica')
+  await client.query(`insert into "${t}" (${filled.map((c) => `"${c.c}"`).join(', ')}) values (${filled.map((c) => set[c.c] ?? value(c, 1, false)).join(', ')})`)
+  await client.query('SET LOCAL session_replication_role = origin')
+}
+const only = async (table: string, cols: string) => (await client.query(`select ${cols} from ${table} where institution_id = $1`, [inst])).rows
+
+test('the staging copy clears the salt with the content (NEW-2156)', async () => {
+  await rolledBack(async () => {
+    const i = `'${inst}'`
+    await seed('platform_audit_log', { institution_id: i })
+    await seed('sensitive_reads', { institution_id: i })
+    await anonymise()
+    for (const t of ['audit_log', 'platform_audit_log', 'sensitive_reads']) {
+      const rows = await only(t, 'salt')
+      assert.ok(rows.length > 0, t)
+      assert.deepEqual(rows.filter((r: { salt: unknown }) => r.salt !== null), [], t)
+    }
+  })
+})
+
+test('a recorded stock check passes, and typed names are replaced everywhere (NEW-2155, NEW-2157)', async () => {
+  await rolledBack(async () => {
+    const i = `'${inst}'`
+    await seed('finance_asset_events', { institution_id: i, kind: `'verification'`, finding: `'found'`, note: `'R. Sharma'` })
+    await seed('fee_payments', { institution_id: i, breakup: `'{"heads":[{"label":"Damage by R. Sharma","chargedPaise":5,"waivedPaise":0}]}'` })
+    await seed('finance_accounts', { institution_id: i, code: `'ADV-1'`, name: `'Advance R. Sharma'`, description: `'R. Sharma'`, type: `'asset'` })
+    await seed('finance_cost_centers', { institution_id: i, code: `'CC-1'`, name: `'R. Sharma'` })
+    await seed('finance_funds', { institution_id: i, code: `'F-1'`, name: `'R. Sharma'` })
+    await seed('finance_assets', { institution_id: i, number: `'AST-1'`, name: `'Laptop Asha'` })
+    await seed('fee_scholarships', { institution_id: i, code: `'S-1'`, name: `'R. Sharma'` })
+    await seed('reports_reports', { institution_id: i, name: `'R. Sharma'`, spec: `'{"filters":[]}'` })
+    await anonymise()
+    assert.deepEqual(await only('finance_asset_events', 'kind, finding, note'), [{ kind: 'verification', finding: 'found', note: 'redacted for staging' }])
+    assert.deepEqual((await only('fee_payments', 'breakup'))[0].breakup, { heads: [{ label: 'redacted', chargedPaise: 5, waivedPaise: 0 }] })
+    assert.deepEqual(await only('finance_accounts', 'code, type::text, name, description'), [{ code: 'ADV-1', type: 'asset', name: 'Account ADV-1', description: 'redacted for staging' }])
+    assert.deepEqual(await only('finance_cost_centers', 'name'), [{ name: 'Cost centre CC-1' }])
+    assert.deepEqual(await only('finance_funds', 'name'), [{ name: 'Fund F-1' }])
+    assert.deepEqual(await only('finance_assets', 'name'), [{ name: 'Asset AST-1' }])
+    assert.deepEqual(await only('fee_scholarships', 'name'), [{ name: 'Scholarship S-1' }])
+    assert.match((await only('reports_reports', 'name'))[0].name, /^Report [0-9a-f]{8}$/)
+  })
+})
+
+test('titles are replaced and the care records are not copied (NEW-2158)', async () => {
+  await rolledBack(async () => {
+    const i = `'${inst}'`
+    const u = `'${userId}'`
+    await seed('hr_staff', { institution_id: i, designation: `'Principal'` })
+    await seed('hr_employment_changes', { institution_id: i, from_designation: `'Bursar'`, to_designation: `'Principal'` })
+    await seed('hr_job_offers', { institution_id: i, designation: `'Principal'` })
+    await seed('hr_job_requisitions', { institution_id: i, designation: `'Principal'` })
+    await seed('care_counsellors', { institution_id: i, title: `'Head counsellor'` })
+    await seed('finance_tds_deductor', { institution_id: i, responsible_designation: `'Bursar'` })
+    await seed('fee_letter_settings', { institution_id: i, signatory_title: `'Principal'` })
+    const care = ['care_requests', 'care_results', 'care_appointments', 'care_notes', 'care_shared_results']
+    for (const t of care) await seed(t, { institution_id: i, ...(t === 'care_requests' && { student_id: u }) })
+    for (const t of ['notifications', 'sensitive_reads']) await seed(t, { institution_id: i, module_id: `'care'` })
+    await seed('audit_log', { institution_id: i, module_id: `'care'`, actor_id: u })
+    await anonymise()
+    const titles = [['hr_staff', 'designation'], ['hr_employment_changes', 'from_designation'], ['hr_employment_changes', 'to_designation'], ['hr_job_offers', 'designation'], ['hr_job_requisitions', 'designation'], ['care_counsellors', 'title'], ['finance_tds_deductor', 'responsible_designation'], ['fee_letter_settings', 'signatory_title']]
+    for (const [t, c] of titles) assert.deepEqual(await only(t!, `${c} as v`), [{ v: 'redacted for staging' }], `${t}.${c}`)
+    for (const t of care) assert.deepEqual(await only(t, '1'), [], t)
+    for (const t of ['notifications', 'sensitive_reads', 'audit_log']) assert.deepEqual(await only(t, `module_id`).then((r) => r.filter((x: { module_id: string }) => x.module_id === 'care')), [], t)
+  })
+})
+
+// NEW-2161: a CHECK over a replaced column still holds for every row it accepted before.
+// A value of the form a CHECK asks for, by the name of the column.
+const EXAMPLES: [RegExp, string][] = [
+  [/_country$/, `'91'`], [/pincode/, `'560001'`], [/nationality|domicile_state/, `'IN'`], [/uan/, `'123456789012'`], [/^pen$|esi_number/, `'1234567890'`], [/upi_vpa/, `'ab@okbank'`],
+  [/hash/, `repeat('a', 64)`], [/employee_code|purpose/, `'a reason long enough'`], [/gstin/, `'27AAPFU0939F1ZV'`], [/ifsc/, `'SBIN0001234'`], [/phone/, `'9876543210'`], [/(^|_)pan$/, `'ABCDE1234F'`],
+  [/account|apaar_id/, `'123456789012'`], [/sha256|token_hash/, `repeat('a', 64)`], [/email|^address$/, `'a@b.test'`],
+  [/^snapshot$/, `'{"format":"cbse_annexure_i_v1"}'`], [/^blocked$/, `'[]'`], [/^(size|size_bytes)$/, '9'],
+  [/reason|description|body|memo|challan_ref/, `'a reason long enough'`],
+]
+test('every check over a replaced column holds after the script', async () => {
+  let listed: Listed[] = []
+  await rolledBack(async () => { listed = await anonymise() })
+  const columns: Column[] = (await client.query(catalogue)).rows
+  const replaced = new Set(listed.map((l) => `${l.t}.${l.col}`))
+  const emptied = new Set(listed.filter((l) => l.col === '*').map((l) => l.t))
+  const checks: { t: string; name: string; expr: string; cols: string[] }[] = (await client.query(`
+    select k.relname as t, o.conname as name, pg_get_expr(o.conbin, o.conrelid) as expr,
+           array(select a.attname::text from pg_attribute a where a.attrelid = o.conrelid and a.attnum = any(o.conkey)) as cols
+      from pg_constraint o join pg_class k on k.oid = o.conrelid
+     where o.contype = 'c' and o.connamespace = 'public'::regnamespace order by 1, 2`)).rows
+    .filter((k: { t: string; cols: string[] }) => !emptied.has(k.t) && k.cols.some((c) => replaced.has(`${k.t}.${c}`)))
+  const value = await values()
+  const labels = new Map<string, string[]>((await client.query(`select t.typname, array_agg(e.enumlabel::text order by e.enumsortorder) as l from pg_enum e join pg_type t on t.oid = e.enumtypid group by 1`)).rows.map((r: { typname: string; l: string[] }) => [r.typname, r.l]))
+  const candidates = (c: Column, expr: string): string[] => {
+    const literals = [...expr.matchAll(/'((?:[^']|'')*)'::(?:text|character varying|bpchar)/g)].map((m) => `'${m[1]}'`)
+    const example = EXAMPLES.find(([name]) => name.test(c.c))?.[1]
+    const own =
+      c.type === 'boolean' ? ['true', 'false']
+      : c.type === 'USER-DEFINED' ? labels.get(c.udt)!.map((l) => `'${l}'`)
+      : replaced.has(`${c.t}.${c.c}`) || example ? [...literals, example ?? value(c, 1, true)]
+      : ['smallint', 'integer', 'bigint', 'numeric', 'double precision'].includes(c.type) ? ['0', '1', '7', ...[...expr.matchAll(/(?<![\w'])(\d+)(?![\w'])/g)].map((m) => m[1]!)]
+      : c.type === 'text' || c.type === 'character varying' ? [...literals, value(c, 1, true)]
+      : [value(c, 1, true)]
+    return [...new Set([...(c.nullable === 'YES' ? ['NULL'] : []), ...own])]
+  }
+  // One check of each table at a time, so that the rows made for one are not asked about another.
+  const rounds: (typeof checks)[] = []
+  for (const k of checks) {
+    const round = rounds.find((r) => !r.some((o) => o.t === k.t))
+    if (round) round.push(k)
+    else rounds.push([k])
+  }
+  const unseeded: string[] = []
+  const broken: string[] = []
+  for (const round of rounds) {
+    await rolledBack(async () => {
+      for (const k of round) {
+        for (const c of (await client.query(`select conname from pg_constraint where conrelid = format('public.%I', $1::text)::regclass and contype in ('c', 'f', 'u', 'p', 'x') order by contype = 'p'`, [k.t])).rows) {
+          await client.query(`alter table "${k.t}" drop constraint if exists "${c.conname}" cascade`)
+        }
+        for (const x of (await client.query(`select i.indexrelid::regclass::text as name from pg_index i where i.indisunique and i.indrelid = format('public.%I', $1::text)::regclass`, [k.t])).rows) {
+          await client.query(`drop index if exists ${x.name} cascade`)
+        }
+        const own = columns.filter((c) => c.t === k.t && c.generated === 'NEVER')
+        let rows: string[][] = [[]]
+        const asked = own.filter((c) => k.cols.includes(c.c))
+        for (const c of asked) rows = rows.flatMap((r) => candidates(c, k.expr).map((v) => [...r, v]))
+        const filled = own.filter((c) => !k.cols.includes(c.c) && c.nullable === 'NO' && c.def === null && c.identity === 'NO')
+        const names = [...asked, ...filled].map((c) => `"${c.c}"`).join(', ')
+        await client.query('SET LOCAL session_replication_role = replica')
+        let held = 0
+        for (const [n, row] of rows.entries()) {
+          await client.query('SAVEPOINT row')
+          try {
+            const at = (await client.query(`insert into "${k.t}" (${names}) values (${[...row, ...filled.map((c) => value(c, (n % 8) + 1, false))].join(', ')}) returning ctid::text as at`)).rows[0].at
+            const holds = (await client.query(`select (${k.expr}) is not false as ok from "${k.t}" where ctid = $1::tid`, [at])).rows[0].ok
+            if (holds) held++
+            else await client.query(`delete from "${k.t}" where ctid = $1::tid`, [at])
+          } catch {
+            await client.query('ROLLBACK TO SAVEPOINT row')
+          }
+        }
+        await client.query('SET LOCAL session_replication_role = origin')
+        const marked = (await client.query(`select count(*)::int as n from "${k.t}" where ${asked.map((c) => `"${c.c}" is not null`).join(' or ')}`)).rows[0].n
+        if (held === 0 || marked === 0) unseeded.push(`${k.t}.${k.name}: ${k.expr}`)
+      }
+      await anonymise()
+      for (const k of round) {
+        const n = (await client.query(`select count(*)::int as n from "${k.t}" where not (${k.expr})`)).rows[0].n
+        if (n > 0) broken.push(`${k.t}.${k.name}: ${k.expr}`)
+      }
+    })
+  }
+  assert.deepEqual(unseeded, [], 'give an example value for these in EXAMPLES')
+  assert.deepEqual(broken, [], 'a replacement value breaks a check')
+})
+
+test('a kept document column names its known keys (NEW-2161)', async () => {
+  const columns: Column[] = (await client.query(catalogue)).rows
+  const docs = columns.filter((c) => (c.type === 'jsonb' || c.type === 'json') && (kept[c.t] ?? '').split(' ').includes(c.c)).map((c) => `${c.t}.${c.c}`)
+  assert.deepEqual(docs.sort(), Object.keys(documents).sort(), 'name the keys in staging-kept-documents.json')
+  const unknown: string[] = []
+  for (const [name, keys] of Object.entries(documents)) {
+    if (keys === '*') continue
+    const [t, c] = name.split('.')
+    const found = (await client.query(`
+      with recursive v(j) as (
+        select "${c}"::jsonb from "${t}"
+        union all
+        select x.value from v, lateral (
+          select value from jsonb_each(case when jsonb_typeof(v.j) = 'object' then v.j else '{}' end)
+          union all select value from jsonb_array_elements(case when jsonb_typeof(v.j) = 'array' then v.j else '[]' end)) x)
+      select distinct k from v, lateral jsonb_object_keys(case when jsonb_typeof(v.j) = 'object' then v.j else '{}' end) k`)).rows
+    unknown.push(...found.filter((r: { k: string }) => !keys.split(' ').includes(r.k)).map((r: { k: string }) => `${name}: ${r.k}`))
+  }
+  assert.deepEqual(unknown, [])
 })
