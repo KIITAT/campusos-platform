@@ -311,7 +311,7 @@ test('the form that invites more says the notice for the organiser too', async (
 /** The people the job and the notices would tell, and the people whose reason to see the meeting is the invitation. */
 async function toldAndInvited(s: School, meetingId: string) {
   return withTenant(s.c.id, async (tx) => {
-    const told = (await recipients(tx, meetingId, 'UTC')).sort()
+    const told = (await recipients(tx, s.c.id, meetingId, 'UTC')).sort()
     const invited: string[] = []
     for (const person of s.c.people) {
       const role = (await owner.query('select role from users where id = $1', [person.id])).rows[0]!.role as 'student'
@@ -374,10 +374,10 @@ test('the teacher is told what an administrator does to the meeting', async () =
   await updateMeeting(s.c.actor(0), { meetingId: id, link: 'https://zoom.us/j/11111111111' })
   await expect(2, /changed/)
   await invite(s.c.actor(0), { meetingId: id, sectionId: s.other, students: true })
-  await expect(3, /invited/i)
+  await expect(3, /invitations changed/)
   const row = (await meetingView(s.c.actor(0), id)).invites!.find((i) => i.who.includes('P B'))!
   await uninvite(s.c.actor(0), { inviteId: row.id })
-  await expect(4, /invit/i)
+  await expect(4, /invitations changed/)
   await cancelMeeting(s.c.actor(0), { meetingId: id })
   await expect(5, /cancelled/)
   // The host's own changes are not sent to the host.

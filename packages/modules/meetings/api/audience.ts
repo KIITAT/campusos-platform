@@ -6,7 +6,7 @@ import { sql, type SQL } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import type { LookupResult, Role } from '@campusos/module-framework'
 import { findStudentChoicesWithin, lookupQuery, lookupTimeout, sectionRosterOn } from '@campusos/module-academic/api'
-import { STAFF, currentRole, findZone, guardiansInstalled, isAdmin, isUuid, refusal, tenant, todayIn, zoneOf, type Actor, type Tx } from './core'
+import { STAFF, currentRole, findZone, isAdmin, isUuid, parentsOn, refusal, tenant, todayIn, zoneOf, type Actor, type Tx } from './core'
 
 /** A class teacher, or the faculty of an offering in a term that contains today. */
 const teaches = (me: string, section: SQL, today: SQL) => sql`(
@@ -62,7 +62,7 @@ export async function studentChoices(actor: Actor, request: Request): Promise<Lo
   return withTenant(inst, async (tx) => {
     const role = await currentRole(tx, actor)
     if (!STAFF.includes(role)) throw refusal('forbidden')
-    if (!(await guardiansInstalled(tx))) return { hits: [] }
+    if (!(await parentsOn(tx, inst))) return { hits: [] }
     const zone = await zoneOf(tx, inst)
     await lookupTimeout(tx)
     if (isAdmin(role)) return { hits: (await findStudentChoicesWithin(tx, inst, query, false)).map((h) => ({ ...h, href: null })) }

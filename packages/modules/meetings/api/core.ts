@@ -28,6 +28,7 @@ export const MESSAGES = {
   nobody_invited: [400, 'Choose who to invite.'],
   too_many_people: [400, 'Invite at most 200 people by address.'],
   forbidden: [403, 'Your role cannot do this.'],
+  cancel_only: [403, 'You may no longer invite this class or these parents, so you can cancel this meeting but not change its time, link or invitations.'],
   not_host: [403, 'Only the person who made this meeting can change it.'],
   not_found: [404, 'There is no such meeting.'],
   time_zone_missing: [409, 'An administrator must first choose the time zone under Meetings, Settings.'],
@@ -78,15 +79,18 @@ export async function zoneOf(tx: Tx, institutionId: string): Promise<string> {
   return zone
 }
 
-/** Parents owns this function; without its migrations nobody is a guardian. */
-export async function guardiansInstalled(tx: Tx): Promise<boolean> {
+/**
+ * Whether parents count here: the module's function is installed and the institution has the module on.
+ * Without that nobody is a guardian, so parents are neither offered, told nor let in.
+ */
+export async function parentsOn(tx: Tx, institutionId: string): Promise<boolean> {
   const [ok] = (await tx.execute(sql`select to_regprocedure('public.campusos_guardians_of(text[])') is not null as ok`)).rows as { ok: boolean }[]
-  return ok?.ok === true
+  return ok?.ok === true && entitled(tx, institutionId, 'parents')
 }
 
-/** Children for whom this person is a guardian now; [] when parents is not installed. */
-export async function childrenIds(tx: Tx, userId: string): Promise<string[]> {
-  if (!(await guardiansInstalled(tx))) return []
+/** Children for whom this person is a guardian now; [] without the parents module. */
+export async function childrenIds(tx: Tx, institutionId: string, userId: string): Promise<string[]> {
+  if (!(await parentsOn(tx, institutionId))) return []
   const rows = (await tx.execute(sql`select distinct g.student_id
       from public.campusos_guardians_of(array(select l.student_id from parent_links l where l.parent_id = ${userId})) g
      where g.guardian_id = ${userId}`)).rows as { student_id: string }[]
@@ -124,21 +128,29 @@ export function reasonSql(me: string, role: Role, children: readonly string[], z
     end`
 }
 
-/** Everyone invited now, the host left out; the same rules as reasonSql read the other way. */
-export async function recipients(tx: Tx, meetingId: string, zone: string): Promise<string[]> {
+/**
+ * Everyone invited now, the host left out; the same rules as reasonSql read the other way. It starts from the
+ * invitations and reads only the accounts they name, so its cost follows the size of the audience, not of the
+ * institution. A kind of invitation counts only for the roles it is meant for.
+ */
+export async function recipients(tx: Tx, institutionId: string, meetingId: string, zone: string): Promise<string[]> {
   const today = todayIn(zone)
   const invite = (kind: string) => sql`i.meeting_id = ${meetingId} and i.kind = ${kind}`
-  const guardians = (students: SQL) => sql`u.role = 'parent' and u.id in (select g.guardian_id from public.campusos_guardians_of(array(${students})) g)`
-  const parents = await guardiansInstalled(tx)
-    ? sql`or (${guardians(sql`select s.user_id from meetings_invites i join academic_section_members s on s.section_id = i.section_id where ${invite('section_parents')} and ${sectionRosterOn(sql`i.section_id`, today)}`)})
-          or (${guardians(sql`select i.student_id from meetings_invites i where ${invite('student_parents')}`)})`
+  const staffRoles = sql`${ids(STAFF)}::text[]`
+  const guardians = (students: SQL) => sql`select g.guardian_id, 'parent' from public.campusos_guardians_of(array(${students})) g`
+  const parents = await parentsOn(tx, institutionId)
+    ? sql`union all ${guardians(sql`select s.user_id from meetings_invites i join academic_section_members s on s.section_id = i.section_id where ${invite('section_parents')} and ${sectionRosterOn(sql`i.section_id`, today)}`)}
+          union all ${guardians(sql`select i.student_id from meetings_invites i where ${invite('student_parents')}`)}`
     : sql``
-  const rows = (await tx.execute(sql`select u.id from users u
-     where u.erased_at is null and u.role <> 'pending' and u.id <> (select m.host_id from meetings m where m.id = ${meetingId})
-       and ((u.role::text = any(${ids(STAFF)}::text[]) and exists (select 1 from meetings_invites i where (${invite('user')} and i.user_id = u.id) or (${invite('all_staff')})))
-         or (u.role = 'student' and exists (select 1 from meetings_invites i join academic_section_members s on s.section_id = i.section_id
-               where ${invite('section')} and s.user_id = u.id and ${sectionRosterOn(sql`i.section_id`, today)}))
+  const rows = (await tx.execute(sql`with named(id, kind) as (
+         select i.user_id, 'staff' from meetings_invites i where ${invite('user')}
+         union all select x.id, 'staff' from meetings_invites i join users x on x.institution_id = i.institution_id and x.role::text = any(${staffRoles}) where ${invite('all_staff')}
+         union all select s.user_id, 'student' from meetings_invites i join academic_section_members s on s.section_id = i.section_id
+           where ${invite('section')} and ${sectionRosterOn(sql`i.section_id`, today)}
          ${parents})
+     select distinct u.id from named n join users u on u.id = n.id
+     where u.erased_at is null and u.id <> (select m.host_id from meetings m where m.id = ${meetingId})
+       and ((n.kind = 'staff' and u.role::text = any(${staffRoles})) or (n.kind <> 'staff' and u.role::text = n.kind))
      order by u.id`)).rows as { id: string }[]
   return rows.map((r) => r.id)
 }

@@ -25,7 +25,7 @@ async function joinRedirect(actor: api.Actor, request: Request): Promise<Respons
 }
 
 export const specs: RouteSpec[] = [
-  { method: 'GET', path: '/meetings', summary: 'Meetings the caller hosts or is invited to', query: [{ name: 'past' }], handler: (actor, request) => api.listMeetings(actor, { past: param(request, 'past') === '1' }) },
+  { method: 'GET', path: '/meetings', summary: 'Meetings the caller hosts or is invited to', query: [{ name: 'past' }, { name: 'from', format: 'date' }, { name: 'after', format: 'uuid' }], handler: (actor, request) => api.listMeetings(actor, { past: param(request, 'past') === '1', from: param(request, 'from'), after: param(request, 'after') }) },
   { method: 'GET', path: '/meeting', summary: 'One meeting, without its link', query: [{ name: 'id', format: 'uuid', required: true }], handler: (actor, request) => api.meetingView(actor, param(request, 'id')) },
   { method: 'POST', path: '/meetings', summary: 'Create a meeting with a link from Zoom, Google Meet or Teams', body: api.createSchema, handler: async (actor, request) => api.createMeeting(actor, await jsonBody(request)) },
   { method: 'POST', path: '/meetings/update', summary: 'Change a meeting or replace its link', body: api.updateSchema, handler: async (actor, request) => api.updateMeeting(actor, await jsonBody(request)) },
