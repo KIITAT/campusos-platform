@@ -1,7 +1,7 @@
-import { sql } from 'drizzle-orm'
+import { sql, type SQL } from 'drizzle-orm'
 import { enqueueJob, withTenant, type JobTransaction } from '@campusos/db'
 import {
-  AiError, agentState, aiPoolPublished, decideProposal, endRun, intake, propose, setAgent, startRun, withAi,
+  AiError, agentState, aiPoolPublished, decideProposal, digestOf, endRun, intake, propose, setAgent, startRun, withAi,
   type AiTx, type ProposalKind,
 } from '@campusos/db/ai'
 import * as wf from '@campusos/db/workflow'
@@ -28,11 +28,15 @@ const PER_RUN = 1000
 const command = z.object({ bankAccountId: z.uuid(), pairs: z.array(z.object({ lineId: z.uuid(), glLineId: z.uuid() }).strict()).min(1).max(PAIRS) }).strict()
 
 const money = z.number().int().nonnegative()
-/** What an approver may be asked to approve: the line open, the posting unclaimed and not reversed, the same money. */
+/**
+ * What an approver may be asked to approve: the line open, the posting unclaimed and not reversed, the same money,
+ * at most ${WINDOW_DAYS} days apart, and no other line or posting that fits either one.
+ */
 const inputSchema = z.object({
   lineId: z.uuid(), day: z.iso.date(), depositPaise: money, withdrawalPaise: money, status: z.literal('unmatched'),
-  glLineId: z.uuid(), postingDay: z.iso.date(), debitPaise: money, creditPaise: money, claimed: z.literal(false), reversed: z.literal(false),
-}).strict().refine((i) => (i.depositPaise > 0) !== (i.withdrawalPaise > 0) && (i.depositPaise > 0 ? i.debitPaise === i.depositPaise : i.creditPaise === i.withdrawalPaise))
+  glLineId: z.uuid(), postingDay: z.iso.date(), debitPaise: money, creditPaise: money, claimed: z.literal(false), reversed: z.literal(false), others: z.literal(0),
+}).strict().refine((i) => (i.depositPaise > 0) !== (i.withdrawalPaise > 0) && (i.depositPaise > 0 ? i.debitPaise === i.depositPaise : i.creditPaise === i.withdrawalPaise) &&
+  Math.abs(daysBetween(i.postingDay, i.day)) <= WINDOW_DAYS)
 
 type Line = { id: string; day: string; deposit: number; withdrawal: number }
 type Posting = { id: string; day: string; debit: number; credit: number; reversed?: boolean }
@@ -40,8 +44,13 @@ type Posting = { id: string; day: string; debit: number; credit: number; reverse
 /** One of these per pair, the same from the assistant's login and from the application's. */
 const input = (l: Line, g: Posting) => ({
   lineId: l.id, day: l.day, depositPaise: l.deposit, withdrawalPaise: l.withdrawal, status: 'unmatched',
-  glLineId: g.id, postingDay: g.day, debitPaise: g.debit, creditPaise: g.credit, claimed: false, reversed: false,
+  glLineId: g.id, postingDay: g.day, debitPaise: g.debit, creditPaise: g.credit, claimed: false, reversed: false, others: 0,
 })
+
+// The rule, once: the agent pairs by it and the approval counts by it.
+const lineKey = (l: Line) => (l.deposit > 0 ? `in${l.deposit}` : `out${l.withdrawal}`)
+const postingKey = (g: Posting) => (g.debit > 0 ? `in${g.debit}` : `out${g.credit}`)
+const near = (l: { day: string }, g: { day: string }) => Math.abs(daysBetween(g.day, l.day)) <= WINDOW_DAYS
 
 /**
  * Pairs where the line fits one posting only and the posting fits that line only. A reversed entry or a reversal
@@ -56,10 +65,8 @@ export function onlyPairs(lines: Line[], postings: Posting[]): [Line, Posting][]
     else map.set(k, [row])
     return map
   }, new Map<string, T[]>())
-  const lineKey = (l: Line) => (l.deposit > 0 ? `in${l.deposit}` : `out${l.withdrawal}`)
-  const byPosting = moved(postings, (g) => (g.debit > 0 ? `in${g.debit}` : `out${g.credit}`))
+  const byPosting = moved(postings, postingKey)
   const byLine = moved(lines, lineKey)
-  const near = (l: Line, g: Posting) => Math.abs(daysBetween(g.day, l.day)) <= WINDOW_DAYS
   return lines.flatMap((l) => {
     const mine = (byPosting.get(lineKey(l)) ?? []).filter((g) => near(l, g))
     const only = mine.length === 1 ? mine[0]! : null
@@ -84,40 +91,79 @@ export function reversalSets(reversals: { id: string; of: string }[], matched: S
 }
 const isReversed = sql`(e.reversal_of is not null or exists (select 1 from finance_journal_entries r where r.reversal_of = e.id))`
 
-async function look(ai: AiTx, institutionId: string, runId: string): Promise<void> {
-  const list = async <T>(q: ReturnType<typeof sql>) => (await ai.execute(q)).rows as T[]
-  const accounts = await list<{ id: string; account: string }>(sql`
-    select id::text as id, account_id::text as account from finance_bank_accounts where archived_at is null order by id`)
-  const reversals = await list<{ id: string; of: string }>(sql`select id::text as id, reversal_of::text as of from finance_journal_entries where reversal_of is not null`)
-  const matched = await list<{ id: string }>(sql`
+/** The assistant's transaction or the application's. */
+type Db = { execute: (q: SQL) => PromiseLike<unknown> }
+const list = async <T>(db: Db, q: SQL) => ((await db.execute(q)) as { rows: T[] }).rows
+type Bank = { id: string; account: string }
+
+/** Entries that are a reversal or reversed, and which of them do not compete. */
+async function reversalsNow(db: Db) {
+  const reversals = await list<{ id: string; of: string }>(db, sql`select id::text as id, reversal_of::text as of from finance_journal_entries where reversal_of is not null`)
+  const matched = await list<{ id: string }>(db, sql`
     select distinct g.entry_id::text as id from finance_bank_statement_lines s join finance_journal_lines g on g.id = s.matched_line_id`)
-  const { reversed, skip } = reversalSets(reversals, new Set(matched.map((m) => m.id)))
+  return reversalSets(reversals, new Set(matched.map((m) => m.id)))
+}
+
+/** One account's open lines, and the unclaimed postings near enough to any of them to compete. */
+async function openOn(db: Db, bank: Bank, { reversed, skip }: ReturnType<typeof reversalSets>) {
+  const lines = (await list<{ id: string; day: string; deposit: string; withdrawal: string }>(db, sql`
+    select id::text as id, txn_date::text as day, deposit_paise::text as deposit, withdrawal_paise::text as withdrawal
+      from finance_bank_statement_lines where bank_account_id = ${bank.id}::uuid and status = 'unmatched' order by txn_date, id`))
+    .map((l) => ({ ...l, deposit: Number(l.deposit), withdrawal: Number(l.withdrawal) }))
+  if (lines.length === 0) return { lines, postings: [] }
+  const postings = (await list<{ id: string; entry: string; day: string; debit: string; credit: string }>(db, sql`
+    select g.id::text as id, e.id::text as entry, e.posting_date::text as day, g.debit_paise::text as debit, g.credit_paise::text as credit
+      from finance_journal_lines g join finance_journal_entries e on e.id = g.entry_id
+     where g.account_id = ${bank.account}::uuid and e.posting_date between ${lines[0]!.day}::date - ${WINDOW_DAYS}::int and ${lines.at(-1)!.day}::date + ${WINDOW_DAYS}::int
+       and not exists (select 1 from finance_bank_statement_lines s where s.matched_line_id = g.id)
+     order by e.posting_date, g.id`))
+    .filter((g) => !skip.has(g.entry))
+    .map((g) => ({ id: g.id, day: g.day, debit: Number(g.debit), credit: Number(g.credit), reversed: reversed.has(g.entry) }))
+  return { lines, postings }
+}
+
+/**
+ * The assistant's login reads neither the chart of accounts nor its own proposals, so the application tells it
+ * which accounts are in a foreign currency and which batches were refused.
+ */
+interface Known { foreign: Set<string>; refused: Set<string> }
+const known = async (tx: Db): Promise<Known> => ({
+  foreign: new Set((await list<{ id: string }>(tx, sql`
+    select b.id::text as id from finance_bank_accounts b join finance_accounts a on a.id = b.account_id where a.currency is not null`)).map((r) => r.id)),
+  refused: new Set((await list<{ digest: string }>(tx, sql`
+    select inputs_digest as digest from ai_proposals where kind = ${`ai_${AGENT}`} and status = 'refused'`)).map((r) => r.digest)),
+})
+
+async function look(ai: AiTx, institutionId: string, runId: string, { foreign, refused }: Known): Promise<void> {
+  const accounts = await list<Bank>(ai, sql`
+    select id::text as id, account_id::text as account from finance_bank_accounts where archived_at is null order by id`)
+  const reversals = await reversalsNow(ai)
   let made = 0
   for (const bank of accounts) {
-    const lines = (await list<{ id: string; day: string; deposit: string; withdrawal: string }>(sql`
-      select id::text as id, txn_date::text as day, deposit_paise::text as deposit, withdrawal_paise::text as withdrawal
-        from finance_bank_statement_lines where bank_account_id = ${bank.id}::uuid and status = 'unmatched' order by txn_date, id`))
-      .map((l) => ({ ...l, deposit: Number(l.deposit), withdrawal: Number(l.withdrawal) }))
-    if (lines.length === 0) continue
-    const postings = (await list<{ id: string; entry: string; day: string; debit: string; credit: string }>(sql`
-      select g.id::text as id, e.id::text as entry, e.posting_date::text as day, g.debit_paise::text as debit, g.credit_paise::text as credit
-        from finance_journal_lines g join finance_journal_entries e on e.id = g.entry_id
-       where g.account_id = ${bank.account}::uuid and e.posting_date between ${lines[0]!.day}::date - ${WINDOW_DAYS}::int and ${lines.at(-1)!.day}::date + ${WINDOW_DAYS}::int
-         and not exists (select 1 from finance_bank_statement_lines s where s.matched_line_id = g.id)
-       order by e.posting_date, g.id`))
-      .filter((g) => !skip.has(g.entry))
-      .map((g) => ({ id: g.id, day: g.day, debit: Number(g.debit), credit: Number(g.credit), reversed: reversed.has(g.entry) }))
+    // In a foreign currency the bank's figure and the books' rupees cannot be compared (NEW-2047).
+    if (foreign.has(bank.id)) continue
+    const { lines, postings } = await openOn(ai, bank, reversals)
     const pairs = onlyPairs(lines, postings)
-    for (let n = 0; n < PROPOSALS && n * PAIRS < pairs.length && made < PER_RUN; n++, made++) {
-      const part = pairs.slice(n * PAIRS, (n + 1) * PAIRS)
+    for (let at = 0, batches = 0; batches < PROPOSALS && at < pairs.length && made < PER_RUN; at += PAIRS) {
+      const part = pairs.slice(at, at + PAIRS)
+      const inputs = part.map(([l, g]) => input(l, g))
+      const command = { bankAccountId: bank.id, pairs: part.map(([l, g]) => ({ lineId: l.id, glLineId: g.id })) }
+      // A refused batch is not made again as it was, and does not take one of the run's places (NEW-2049).
+      if (refused.has(digestOf({ inputs, command }))) continue
+      batches++
+      made++
       await propose(ai, {
-        institutionId, runId, agent: AGENT, subject: `${bank.id}:${part[0]![0].id}`, codeVersion: CODE_VERSION,
-        inputs: part.map(([l, g]) => input(l, g)),
-        command: { bankAccountId: bank.id, pairs: part.map(([l, g]) => ({ lineId: l.id, glLineId: g.id })) },
+        institutionId, runId, agent: AGENT, subject: `${bank.id}:${part[0]![0].id}`, codeVersion: CODE_VERSION, inputs, command,
         reason: `${part.length} bank line(s) each fit exactly one entry in the books: same amount, same direction, at most ${WINDOW_DAYS} days apart, and nothing else fits either.`,
       })
     }
   }
+}
+
+/** The lines of new proposals, locked at once and by date, the order "Apply bank rules" takes them in. */
+const lockLines = async (db: Db, ids: string[]) => {
+  if (ids.length === 0) return
+  await db.execute(sql`select id from finance_bank_statement_lines where id = any(${`{${ids.join(',')}}`}::uuid[]) order by txn_date, seq for update`)
 }
 
 export const bankMatchKind: ProposalKind = {
@@ -136,14 +182,33 @@ export const bankMatchKind: ProposalKind = {
   title: (p) => `Match ${p.inputs.length} bank line(s) to the books`,
   link: (id) => `/m/finance/ai-proposal?id=${id}`,
   amountPaise: (p) => (p.inputs as ReturnType<typeof input>[]).reduce((sum, i) => sum + i.depositPaise + i.withdrawalPaise, 0),
+  lock: lockLines,
   rebuild: async (tx, raw) => {
     const { pairs, bankAccountId } = command.parse(raw)
-    const list = (ids: string[]) => sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)
+    const among = (ids: string[]) => sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)
     // Every row the match relies on, lines first as matching and deleting a statement do. FOR UPDATE, so that a
     // reversal and another match, which take only the foreign key's KEY SHARE lock, wait until this is done.
-    await tx.execute(sql`select id from finance_bank_statement_lines where id in (${list(pairs.map((p) => p.lineId))}) order by txn_date, seq for update`)
+    await tx.execute(sql`select id from finance_bank_statement_lines where id in (${among(pairs.map((p) => p.lineId))}) order by txn_date, seq for update`)
     await tx.execute(sql`select g.id from finance_journal_lines g join finance_journal_entries e on e.id = g.entry_id
-      where g.id in (${list(pairs.map((p) => p.glLineId))}) order by g.id for update of g, e`)
+      where g.id in (${among(pairs.map((p) => p.glLineId))}) order by g.id for update of g, e`)
+    // Asked again, after the locks: is each pair still the only one (NEW-2045)? A line or entry added from here
+    // on is not seen, as matching by hand would not see it either.
+    const [bank] = await list<Bank>(tx, sql`
+      select b.id::text as id, b.account_id::text as account from finance_bank_accounts b join finance_accounts a on a.id = b.account_id
+       where b.id = ${bankAccountId}::uuid and a.currency is null`)
+    const { lines, postings } = bank ? await openOn(tx, bank, await reversalsNow(tx)) : { lines: [], postings: [] }
+    const byId = <T extends { id: string }>(rows: T[]) => new Map(rows.map((r) => [r.id, r]))
+    const [lineOf, postingOf] = [byId(lines), byId(postings)]
+    const grouped = <T>(rows: T[], key: (row: T) => string) => rows.reduce((map, row) => map.set(key(row), [...(map.get(key(row)) ?? []), row]), new Map<string, T[]>())
+    const [linesBy, postingsBy] = [grouped(lines, lineKey), grouped(postings, postingKey)]
+    const others = (lineId: string, glLineId: string) => {
+      const l = lineOf.get(lineId)
+      const g = postingOf.get(glLineId)
+      // A line no longer open or a posting no longer free is told by `status`, `claimed` or `reversed`.
+      if (!l || !g) return 0
+      return (postingsBy.get(lineKey(l)) ?? []).filter((o) => o.id !== g.id && near(l, o)).length +
+        (linesBy.get(postingKey(g)) ?? []).filter((o) => o.id !== l.id && near(o, g)).length
+    }
     const found: unknown[] = []
     for (const p of pairs) {
       const [r] = ((await tx.execute(sql`
@@ -155,8 +220,9 @@ export const bankMatchKind: ProposalKind = {
           join finance_journal_lines g on g.id = ${p.glLineId}::uuid and g.account_id = b.account_id
           join finance_journal_entries e on e.id = g.entry_id
          where l.id = ${p.lineId}::uuid and l.bank_account_id = ${bankAccountId}::uuid`)) as unknown as { rows: Record<string, string | boolean>[] }).rows
-      found.push(r ? { lineId: r.lineId, day: r.day, depositPaise: Number(r.deposit), withdrawalPaise: Number(r.withdrawal), status: r.status,
-        glLineId: r.glLineId, postingDay: r.postingDay, debitPaise: Number(r.debit), creditPaise: Number(r.credit), claimed: r.claimed, reversed: r.reversed } : null)
+      // In a foreign currency there is nothing to approve.
+      found.push(r && bank ? { lineId: r.lineId, day: r.day, depositPaise: Number(r.deposit), withdrawalPaise: Number(r.withdrawal), status: r.status,
+        glLineId: r.glLineId, postingDay: r.postingDay, debitPaise: Number(r.debit), creditPaise: Number(r.credit), claimed: r.claimed, reversed: r.reversed, others: others(p.lineId, p.glLineId) } : null)
     }
     return found
   },
@@ -211,8 +277,9 @@ export async function runJob(actor: Actor, tx: JobTransaction, payload: Record<s
     await endRun(tx, runId, 'failed', 'switched_off')
     return { proposals: 0 }
   }
+  const told = await known(tx)
   // Another connection: this transaction holds no lock on a run or the switch and has written no audit row yet.
-  await withAi(tenant, (ai) => look(ai, tenant, runId))
+  await withAi(tenant, (ai) => look(ai, tenant, runId, told))
   const proposals = await intake(tx, tenant, bankMatchKind)
   await endRun(tx, runId, 'finished', 'done', proposals)
   return { proposals }
@@ -249,27 +316,38 @@ export async function listBankMatches(actor: Actor) {
   }))
 }
 
+/** The page of whatever posted an entry; other entries have none. */
+const SOURCE_PAGES = { voucher: 'finance_journals', payment: 'finance_payments', invoice: 'finance_invoices' }
+
 /** One proposal with the bank's own words beside each pair, read as the person looking and not by the assistant. */
 export async function bankMatch(actor: Actor, id: string) {
   const tenant = requireRead(actor)
   return withTenant(tenant, async (tx) => {
     const [p] = (await tx.execute(sql`
-      select p.id::text as id, p.reason, p.status, p.command, p.created_at as "createdAt", r.trigger_kind as trigger, r.code_version as "codeVersion", r.model, u.name as "startedBy"
+      select p.id::text as id, p.status, p.command, p.created_at as "createdAt", r.trigger_kind as trigger, r.code_version as "codeVersion", r.model, u.name as "startedBy"
         from ai_proposals p join ai_runs r on r.id = p.run_id left join users u on u.id = r.started_by
-       where p.id = ${z.uuid().parse(id)}::uuid and p.kind = ${bankMatchKind.kind}`)).rows as { id: string; reason: string; status: string; command: unknown; createdAt: string; trigger: string; codeVersion: string; model: string | null; startedBy: string | null }[]
+       where p.id = ${z.uuid().parse(id)}::uuid and p.kind = ${bankMatchKind.kind}`)).rows as { id: string; status: string; command: unknown; createdAt: string; trigger: string; codeVersion: string; model: string | null; startedBy: string | null }[]
     if (!p) throw new FinanceError(404, 'no_such_proposal', 'no such proposal')
     // A proposal that was thrown out may hold a command that cannot be read.
     const parsed = command.safeParse(p.command)
     const lines = !parsed.success ? [] : (await tx.execute(sql`
       select l.txn_date::text as day, l.description, l.reference, (l.deposit_paise + l.withdrawal_paise)::text as amount,
-             case when l.deposit_paise > 0 then 'in' else 'out' end as direction, e.posting_date::text as "postingDay", e.memo
+             case when l.deposit_paise > 0 then 'in' else 'out' end as direction, e.posting_date::text as "postingDay", e.memo,
+             e.source_ref as "sourceRef", ${sql.join(Object.entries(SOURCE_PAGES).map(([page, t]) =>
+               sql`(select d.id::text || ' ' || d.number from ${sql.identifier(t)} d where d.entry_id = e.id) as ${sql.identifier(page)}`), sql`, `)}
         from (values ${sql.join(parsed.data.pairs.map((x) => sql`(${x.lineId}::uuid, ${x.glLineId}::uuid)`), sql`, `)}) as v(line_id, gl_id)
         join finance_bank_statement_lines l on l.id = v.line_id join finance_journal_lines g on g.id = v.gl_id
-        join finance_journal_entries e on e.id = g.entry_id order by l.txn_date, l.id`)).rows.map((r) => ({ ...r, amountPaise: Number(r.amount) }))
+        join finance_journal_entries e on e.id = g.entry_id order by l.txn_date, l.id`)).rows.map((r) => {
+      const page = Object.keys(SOURCE_PAGES).find((name) => r[name])
+      const [id, number] = page ? String(r[page]).split(' ') : []
+      return { ...r, amountPaise: Number(r.amount), entry: number ?? r.sourceRef, entryHref: page ? `/m/finance/${page}?id=${id}` : '' }
+    })
+    const [bank] = !parsed.success ? [] : await list<{ name: string; number: string }>(tx, sql`
+      select bank_name as name, account_number as number from finance_bank_accounts where id = ${parsed.data.bankAccountId}::uuid`)
     const request = await wf.liveRequest(tx, bankMatchKind.kind, p.id)
     const step = request ? (await wf.stateOf(tx, tenant, request)).step : 0
     const mayDecide = p.status === 'waiting' && request !== null && (await wf.mayDecide(tx, tenant, actor, request, step)).ok
     const { enabled } = await agentState(tx, AGENT)
-    return { ...p, lines, step, mayDecide, enabled, decisions: await wf.decisionsFor(tx, bankMatchKind.kind, p.id) }
+    return { ...p, bankAccount: bank ? `${bank.name}, account ending ${bank.number.slice(-4)}` : '', lines, step, mayDecide, enabled, decisions: await wf.decisionsFor(tx, bankMatchKind.kind, p.id) }
   })
 }

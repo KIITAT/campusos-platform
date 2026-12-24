@@ -17,6 +17,9 @@ const g = globalThis as Global
 
 export function publishAiPool(url: string): void {
   g.__campusosAiPool ??= new Pool({ connectionString: url, ssl: dbTlsOptions(process.env, url), max: 2, connectionTimeoutMillis: 5000, statement_timeout: 20000, application_name: 'campusos-ai' })
+  // An idle connection the server drops (restart, failover) is reported here; unheard, it ends the process (NEW-2053).
+  // The pool makes a new one at the next run.
+  if (g.__campusosAiPool.listenerCount('error') === 0) g.__campusosAiPool.on('error', (e: Error & { code?: string }) => console.error(`the assistant's database connection was lost (${e.code ?? 'no code'})`))
 }
 export const aiPoolPublished = (): boolean => g.__campusosAiPool !== undefined
 export async function closeAiPool(): Promise<void> {
@@ -122,6 +125,11 @@ export interface ProposalKind {
   rebuild: (tx: Tx, command: Record<string, unknown>) => Promise<unknown[]>
   /** The records a command acts on; an older open proposal that shares one is withdrawn. */
   touches: (command: Record<string, unknown>) => string[]
+  /**
+   * Intake holds what all new proposals touch, in one statement and in the order the module's other writers use,
+   * before it looks at the first: taken proposal by proposal, two writers can wait for each other (NEW-2050).
+   */
+  lock?: (tx: Tx, touched: string[]) => Promise<void>
   /** The module's ordinary command, as the approver. It opens its own `withTenant`, which joins the batch. */
   carryOut: (actor: WfActor, command: Record<string, unknown>) => Promise<void>
 }
@@ -167,6 +175,7 @@ export async function intake(tx: Tx, institutionId: string, kind: ProposalKind):
   const waiting = await rows<Proposal & { startedBy: string }>(tx, sql`
     select ${COLUMNS}, r.started_by as "startedBy" from ai_proposals p join ai_runs r on r.id = p.run_id
      where p.kind = ${kind.kind} and p.status = 'new' order by p.created_at, p.id for update of p`)
+  await kind.lock?.(tx, waiting.flatMap((p) => touchedBy(kind, p.command)))
   let opened = 0
   for (const p of waiting) {
     if (opened >= 100) break // the rest stay 'new'; the next intake takes them
