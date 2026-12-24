@@ -83,7 +83,8 @@ export async function allocateOrder(tx: Tx, outlet: Pick<Outlet, 'taxTemplateId'
     lines: lines.map((l) => ({ orderLineId: l.orderLineId, seq: l.seq, qty: l.qty, unitRatePaise: l.unitRatePaise, lineBp: l.lineBp, templateId: templateOf(l) })),
     order,
     inclusive: order.pricesIncludeTax,
-    rateBpOf: (id) => templates.get(id)!.components.filter((c) => c.applies !== 'inter').reduce((n, c) => n + c.rateBp, 0),
+    // A template that is not taxable adds no tax, whatever components it carries (NEW-2094).
+    rateBpOf: (id) => templates.get(id)!.treatment !== 'taxable' ? 0 : templates.get(id)!.components.filter((c) => c.applies !== 'inter').reduce((n, c) => n + c.rateBp, 0),
     taxOf: (id, amount) => computeTaxes([{ amount, templateId: id }], templates, true, 'sales').reduce((n, t) => n + t.tax, 0),
   })
 }
