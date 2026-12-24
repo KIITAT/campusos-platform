@@ -26,11 +26,11 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Helpdesk and grievance](#helpdesk) | 0.6.0 | 2 | 7 | None |
 | [Hostel](#hostel) | 0.37.1 | 16 | 81 | academic, notices |
 | [HR & Payroll](#hr) | 0.42.1 | 18 | 134 | finance, notices |
-| [Learning](#learning) | 0.2.0 | 3 | 9 | academic, notices |
+| [Learning](#learning) | 0.3.0 | 4 | 13 | academic, notices |
 | [Library](#library) | 0.37.1 | 7 | 26 | academic, notices |
 | [Mentoring](#mentoring) | 0.56.1 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.26.1 | 4 | 14 | academic |
-| [Parent Portal](#parents) | 0.58.0 | 4 | 13 | academic |
+| [Parent Portal](#parents) | 0.59.0 | 4 | 13 | academic |
 | [Placement](#placement) | 0.23.1 | 8 | 15 | academic, notices |
 | [Restaurant POS](#pos) | 0.3.0 | 10 | 72 | finance |
 | [Projects and timesheets](#projects) | 0.11.0 | 6 | 27 | finance |
@@ -1437,6 +1437,7 @@ Source: `campusos-platform/packages/modules/learning/`.
 | `/m/learning` | Homework | institution_admin, super_admin, hod, faculty |
 | `/m/learning/item` | Homework or diary entry | institution_admin, super_admin, hod, faculty, student, parent |
 | `/m/learning/me` | My homework | student |
+| `/m/learning/work` | Handed-in work | institution_admin, super_admin, hod, faculty |
 
 ### Operations
 
@@ -1444,10 +1445,14 @@ Source: `campusos-platform/packages/modules/learning/`.
 |---|---|---|
 | `GET /api/v1/modules/learning/classes` | Classes this person may post to | See runtime OpenAPI schema |
 | `GET /api/v1/modules/learning/posts` | A class's homework and diary, with tick counts | `target` (query) |
-| `POST /api/v1/modules/learning/posts` | Post homework or a diary entry | `target`, `kind`, `title`, `body`, `link`, `forDate`, `dueAt`, `timeZone` |
-| `POST /api/v1/modules/learning/posts/update` | Correct a post | `postId`, `revision`, `title`, `body`, `link`, `dueAt` |
+| `POST /api/v1/modules/learning/posts` | Post homework or a diary entry | `target`, `kind`, `title`, `body`, `link`, `forDate`, `dueAt`, `timeZone`, `accepts`, `cutoffAt` |
+| `POST /api/v1/modules/learning/posts/update` | Correct a post | `postId`, `revision`, `title`, `body`, `link`, `dueAt`, `accepts`, `cutoffAt` |
 | `POST /api/v1/modules/learning/posts/withdraw` | Withdraw a post, with a reason | `postId`, `reason` |
 | `POST /api/v1/modules/learning/ticks` | Save who did the homework | `postId`, `rows` |
+| `POST /api/v1/modules/learning/submissions` | Hand in written work, or replace it until it is returned | `postId`, `body` |
+| `POST /api/v1/modules/learning/submissions/return` | Return work, with or without feedback | `submissionId`, `handedInAt`, `feedback`, `again` |
+| `POST /api/v1/modules/learning/extensions` | Give one student more time | `postId`, `studentId`, `dueAt`, `reason` |
+| `GET /api/v1/modules/learning/submission` | One hand-in: the class staff, the student, or their guardian | `submissionId` (query) |
 | `GET /api/v1/modules/learning/me` | The signed-in student's homework and diary | See runtime OpenAPI schema |
 | `GET /api/v1/modules/learning/post` | One post, as this reader may see it | `postId` (query), `studentId` (query) |
 | `GET /api/v1/modules/learning/link` | Open the post's link (binary response) | `postId` (query) |

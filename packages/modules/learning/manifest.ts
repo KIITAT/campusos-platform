@@ -5,7 +5,7 @@ export const manifest: ModuleManifest = {
   name: 'Learning',
   description:
     'Homework and the class diary: a teacher posts, the class and its guardians see it, and the teacher ticks who did it. Marks stay in Examinations.',
-  version: '0.2.0',
+  version: '0.3.0',
   alwaysEnabled: false,
   dependsOn: ['academic', 'notices'],
   softDependsOn: [],

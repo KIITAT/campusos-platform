@@ -196,7 +196,8 @@ test('the whole product still answers the same number of endpoints', () => {
   // P2-28b: +6 (chat: attachment download, retention settings read and write, safeguarded review list, messages and CSV export; the send route gains files, no new route)
   // P3-01, P3-02 (cuts e to h): +22 (examinations: outcomes, mapping and attainment 14; regulator: four returns, read and CSV, 8)
   // P2-39 a: +9 (learning: classes, posts, correct, withdraw, ticks, my homework, one post, its link)
-  assert.equal(total, 1122, `expected 1122 endpoints across all modules, found ${total}`)
+  // P2-39 c: +4 (learning: hand in, return, more time, one hand-in)
+  assert.equal(total, 1126, `expected 1126 endpoints across all modules, found ${total}`)
 })
 
 test('a longer path is never swallowed by a shorter one', () => {

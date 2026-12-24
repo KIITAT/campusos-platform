@@ -1,6 +1,6 @@
 import * as z from 'zod'
 import { manifest } from '../manifest'
-import { postSchema, ticksSchema, updatePostSchema, withdrawSchema } from './schemas'
+import { extensionSchema, handInSchema, postSchema, returnSchema, ticksSchema, updatePostSchema, withdrawSchema } from './schemas'
 
 const base = manifest.apiBasePath
 const err = z.object({ error: z.string(), message: z.string() })
@@ -35,6 +35,10 @@ export const paths = {
   [`${base}/posts/update`]: post('Correct a post', updatePostSchema, 'The whole post is sent. The due time can only move later, and the class is told of each such change.'),
   [`${base}/posts/withdraw`]: post('Withdraw a post, with a reason', withdrawSchema),
   [`${base}/ticks`]: post('Save who did the homework', ticksSchema, 'A tick changed by somebody else since the page was loaded refuses the whole save.'),
+  [`${base}/submissions`]: post('Hand in written work, or replace it until it is returned', handInSchema, 'Students only. Late is marked by the server from the due time, or the student\u2019s own extension.'),
+  [`${base}/submissions/return`]: post('Return work, with or without feedback', returnSchema, 'Sends the hand-in time the page showed, so a replaced text is not returned unread.'),
+  [`${base}/extensions`]: post('Give one student more time', extensionSchema),
+  [`${base}/submission`]: get('One hand-in: the class staff, the student, or their guardian', ['submissionId']),
   [`${base}/me`]: get("The signed-in student's homework and diary"),
   [`${base}/post`]: get('One post, as this reader may see it', ['postId'], ['studentId']),
   [`${base}/link`]: {
