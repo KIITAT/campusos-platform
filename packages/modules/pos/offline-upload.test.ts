@@ -438,3 +438,21 @@ test('a sold-out item, a discount over the limit and printed copies are recorded
   const bad = entry(d, [{ itemId: m.cola }], { channel: 'dine_in', tableId: randomUUID() })
   await assert.rejects(upload(d, [bad]), is('bad_state'))
 })
+
+test('a set-aside number a late bill has filled is not taken again', async () => {
+  const { o, m, d } = await ready()
+  await release(d, 1)
+  // An older copy of the journal would give another bill the same number.
+  const older = { ...d }
+  await upload(d, [entry(d, [{ itemId: m.tea }])])
+  await assert.rejects(upload(older, [entry(older, [{ itemId: m.cola }])]), is('bad_state'))
+  assert.equal(await count('pos_bills', o.id), 1)
+})
+
+test('every tax component finance knows is accepted in an entry', async () => {
+  const { m, d } = await ready()
+  const e = entry(d, [{ itemId: m.tea }])
+  for (const component of ['cgst', 'sgst', 'utgst', 'igst', 'cess', 'other'] as const) {
+    assert.ok(api.entrySchema.safeParse({ ...e, taxes: [{ ...e.taxes[0]!, component }] }).success, component)
+  }
+})

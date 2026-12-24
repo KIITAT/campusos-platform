@@ -53,3 +53,7 @@ test('a card number is recognised', () => {
   assert.equal(looksLikeCard('4111 1111 1111 1111'), true)
   assert.equal(looksLikeCard('UTR-123456'), false)
 })
+
+test('a time the server would not read is refused before printing', () => {
+  for (const issuedAt of ['2026-12-24T12:00:00+05:30', '2026-12-24 06:30:00', '2026-13-01T00:00:00.000Z', 'yesterday']) assert.equal(entryProblem({ ...golden(), issuedAt }), 'bad_state', issuedAt)
+})
