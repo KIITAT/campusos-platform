@@ -242,16 +242,19 @@ export async function fiscalYearOf(tx: Tx, institutionId: string, isoDate: strin
   return made
 }
 
-/** The institution's financial year covering `today` and the one before it, by their dates (a hand-made long year included); a year it cannot find is left out. */
+/** The institution's financial year covering `today` and the one before it, by their dates (a hand-made long year included); a year it does not have is left out. Reads only: looking makes no year (NEW-1885). */
 export async function fiscalYearsAround(actor: Actor, today: string) {
   const tenant = requireRead(actor)
   return withTenant(tenant, async (tx) => {
     const span = (y: FiscalYear) => ({ startsOn: y.startsOn, endsOn: y.endsOn })
-    const current = await fiscalYearOf(tx, tenant, today).catch(() => undefined)
-    if (!current) return {}
-    const before = new Date(Date.parse(`${current.startsOn}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10)
-    const last = await fiscalYearOf(tx, tenant, before).catch(() => undefined)
-    return { current: span(current), last: last && span(last) }
+    const covering = async (day: string) => {
+      const [row] = await tx.select().from(fiscalYears).where(and(lte(fiscalYears.startsOn, day), gte(fiscalYears.endsOn, day)))
+      return row
+    }
+    const current = await covering(today)
+    const start = current?.startsOn ?? fiscalBounds((await settingsWithin(tx, tenant)).fiscalYearStartMonth, today).startsOn
+    const last = await covering(new Date(Date.parse(`${start}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10))
+    return { current: current && span(current), last: last && span(last) }
   })
 }
 
