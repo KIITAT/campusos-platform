@@ -444,7 +444,7 @@ async function byHand(b: Books, run: string, pairs: { lineId: string; glLineId: 
 }
 async function aRun(b: Books) {
   await runNow(b.clerk)
-  return (await authDb.execute(sql`select id::text as id from ai_runs where institution_id = ${b.id}::uuid`)).rows[0]!.id as string
+  return (await authDb.execute(sql`select id::text as id from ai_runs where institution_id = ${b.id}::uuid and status = 'running'`)).rows[0]!.id as string
 }
 const statusOf = async (b: Books, reason: string) =>
   (await authDb.execute(sql`select status from ai_proposals where institution_id = ${b.id}::uuid and reason = ${reason}`)).rows.map((r) => r.status)
@@ -520,7 +520,10 @@ test('a bank account kept in a foreign currency is left out, and the page says s
 
   // Sent by hand with the assistant's login, it is not taken in either.
   const run = await aRun(b)
-  await byHand(usd, run, [{ lineId: lineId!, glLineId: await postingOf(usd, entry.id) }], undefined, 'dollars as rupees')
+  const pair = { lineId: lineId!, glLineId: await postingOf(usd, entry.id) }
+  // With the figures as they stand in the records, everything else about the pair being right.
+  const figures = { ...pair, day: '2025-05-11', depositPaise: 10_100, withdrawalPaise: 0, status: 'unmatched', postingDay: '2025-05-01', debitPaise: 10_100, creditPaise: 0, claimed: false, reversed: false, others: 0 }
+  await byHand(usd, run, [pair], () => figures, 'dollars as rupees')
   await work(b)
   assert.deepEqual(await statusOf(b, 'dollars as rupees'), ['invalid'])
 })
