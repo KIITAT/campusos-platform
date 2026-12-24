@@ -489,7 +489,16 @@ export async function ticketPhoto(actor: Actor, id: string) {
     }[]
     if (!p) throw new HostelError(404, 'no_such_record', 'no such photo')
     await loadTicket(tx, ctx, p.ticket_id)
-    return { name: p.name, type: p.type, size: Number(p.size), content: p.content }
+    // Cleaned again as it is sent (NEW-2151): a stored row may hold more than the picture.
+    let content: Buffer
+    try {
+      content = cleanPhoto(p.content, p.type as 'image/png' | 'image/jpeg')
+    } catch (e) {
+      if (!(e instanceof BadImage)) throw e
+      console.warn(JSON.stringify({ event: 'hostel.photo_unreadable', photoId: id }))
+      throw new HostelError(409, 'photo_unreadable', 'this photo cannot be shown')
+    }
+    return { name: p.name, type: p.type, size: content.length, content }
   })
 }
 
