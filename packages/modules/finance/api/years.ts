@@ -242,6 +242,23 @@ export async function fiscalYearOf(tx: Tx, institutionId: string, isoDate: strin
   return made
 }
 
+/**
+ * NEW-2149: entries posted straight into a year no document ever numbered leave it without a row, and only a
+ * year with a row can be closed. Made for the year-end form and command, never for a report. A date in a gap
+ * between hand-made years stays without one.
+ */
+async function makeYearsOfEntries(tx: Tx, institutionId: string) {
+  const res = await tx.execute(sql`
+    select min(b.posting_date)::text as day from finance_daily_balances b
+     where not exists (select 1 from finance_fiscal_years y where b.posting_date between y.starts_on and y.ends_on)
+     group by date_trunc('month', b.posting_date) order by 1`)
+  for (const { day } of res.rows as { day: string }[]) {
+    await fiscalYearOf(tx, institutionId, day).catch((e: unknown) => {
+      if (!(e instanceof FinanceError && e.code === 'no_fiscal_year')) throw e
+    })
+  }
+}
+
 /** The institution's financial year covering `today` and the one before it, by their dates (a hand-made long year included); a year it does not have is left out. Reads only: looking makes no year (NEW-1885). */
 export async function fiscalYearsAround(actor: Actor, today: string) {
   const tenant = requireRead(actor)
@@ -280,6 +297,7 @@ export async function listFiscalYears(actor: Actor) {
   const tenant = requireRead(actor)
   return withTenant(tenant, async (tx) => {
     await fiscalYearOf(tx, tenant, await localToday(tx, tenant))
+    await makeYearsOfEntries(tx, tenant)
     return tx.select().from(fiscalYears).orderBy(asc(fiscalYears.startsOn))
   })
 }
@@ -328,6 +346,7 @@ export async function closeFiscalYear(actor: Actor, input: unknown) {
 
   return withTenant(tenant, (tx) =>
     named(async () => {
+      await makeYearsOfEntries(tx, tenant)
       const [fy] = await tx.select().from(fiscalYears).where(eq(fiscalYears.label, label)).for('update')
       if (!fy) throw new FinanceError(404, 'no_such_year', 'no such fiscal year')
       if (fy.status === 'closed') throw new FinanceError(409, 'already_closed', 'that year is already closed')
