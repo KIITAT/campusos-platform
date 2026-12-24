@@ -60,20 +60,15 @@ function meetingSections(m: MeetingView, admin: boolean, families: Offered): Plu
   if (m.safeguarded) sections.push(note(childNotice(m.provider), 'warn'))
   // The invitations are there for whoever may change the meeting.
   if (!m.invites) return sections
-  if (m.status === 'scheduled' && !m.ended && m.cancelOnly) {
+  if (m.status === 'scheduled' && !m.ended) {
     const id: PluginField = { name: 'meetingId', label: 'Meeting', kind: 'hidden', value: m.id }
-    sections.push(
-      note(MESSAGES.cancel_only[1], 'warn'),
-      { kind: 'form', title: 'Change the meeting', submit: 'Save changes', path: '/meetings/update', placement: 'inline', note: 'Leave a field empty to keep it.', fields: [
-        id,
-        { name: 'title', label: 'Title', value: m.title, optional: true },
-        { name: 'note', label: 'Note', kind: 'textarea', value: m.note ?? '', optional: true },
-      ] },
-      cancelForm(id),
-    )
-  } else if (m.status === 'scheduled' && !m.ended) {
-    const id: PluginField = { name: 'meetingId', label: 'Meeting', kind: 'hidden', value: m.id }
-    sections.push(
+    const remove: PluginSection[] = m.invites.length > 0
+      ? [{ kind: 'form', title: 'Remove an invitation', submit: 'Remove', path: '/uninvite', placement: 'inline', fields: [
+          { name: 'inviteId', label: 'Invited', kind: 'select', options: 'inviteOptions' },
+        ] }]
+      : []
+    if (m.cancelOnly) sections.push(note(MESSAGES.cancel_only[1], 'warn'), ...remove, cancelForm(id))
+    else sections.push(
       { kind: 'form', title: 'Change the meeting', submit: 'Save changes', path: '/meetings/update', placement: 'inline', note: 'Leave a field empty to keep it.', fields: [
         id,
         { name: 'title', label: 'Title', value: m.title, optional: true },
@@ -83,13 +78,9 @@ function meetingSections(m: MeetingView, admin: boolean, families: Offered): Plu
       ] },
       { kind: 'form', title: 'Replace the link', submit: 'Replace the link', path: '/meetings/update', placement: 'inline', note: `${m.provider} link set.`, fields: [id, { name: 'link', label: 'New link', hint: LINK_HINT }] },
       { kind: 'form', title: 'Invite more', submit: 'Invite', path: '/invite', placement: 'inline', note: creatorNotice(m.safeguarded || families.classes || families.parents), fields: [id, EMAILS, ...(admin ? [ALL_STAFF] : []), ...familyFields(families)] },
+      ...remove,
+      cancelForm(id),
     )
-    if (m.invites.length > 0) {
-      sections.push({ kind: 'form', title: 'Remove an invitation', submit: 'Remove', path: '/uninvite', placement: 'inline', fields: [
-        { name: 'inviteId', label: 'Invited', kind: 'select', options: 'inviteOptions' },
-      ] })
-    }
-    sections.push(cancelForm(id))
   }
   sections.push(
     { kind: 'table', title: 'Invited', rows: 'invites', empty: 'Nobody is invited.', columns: [{ key: 'who', label: 'Who' }] },
@@ -104,7 +95,7 @@ export const pages: PluginPage[] = [
     path: '/', title: 'Meetings', menu: 'Meetings', roles: [...MEMBERS],
     load: async (actor: PluginActor, request: Request) => {
       const params = new URL(request.url).searchParams
-      const asked = (past: boolean) => ({ past, from: params.get(past ? 'pastFrom' : 'from'), after: params.get(past ? 'pastAfter' : 'after') })
+      const asked = (past: boolean) => ({ past, from: params.get(past ? 'pastFrom' : 'from'), after: params.get(past ? 'pastAfter' : 'after'), afterStart: params.get(past ? 'pastAfterStart' : 'afterStart') })
       return orRefusal(async () => {
         const state = await formState(actor)
         const shown = (rows: MeetingRow[]) => rows.map((m) => ({ ...m, status: m.status === 'cancelled' ? 'Cancelled' : 'Scheduled' }))
@@ -127,8 +118,9 @@ export const pages: PluginPage[] = [
       ]
       // A full list may have more behind it.
       const more = (rows: unknown, limit: number, param: string, label: string) => {
-        const list = rows as { id: string }[]
-        return list.length === limit ? [{ label, href: `/m/meetings?${param}=${list.at(-1)!.id}` }] : []
+        const list = rows as { id: string; start: string }[]
+        const last = list.at(-1)
+        return list.length === limit ? [{ label, href: `/m/meetings?${param}=${last!.id}&${param}Start=${encodeURIComponent(last!.start)}` }] : []
       }
       const links = [...more(data.meetings, COMING_LIMIT, 'after', 'Later meetings'), ...more(data.past, PAST_LIMIT, 'pastAfter', 'Earlier meetings')]
       if (links.length > 0) sections.push({ kind: 'links', links })

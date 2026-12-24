@@ -225,7 +225,7 @@ async function stillMayInvite(tx: Tx, actor: Actor, role: Role, zone: string, me
   return true
 }
 
-/** For a change of time, link or invitations. An administrator is not held to it. */
+/** For any change but removing an invitation or cancelling. An administrator is not held to it. */
 async function assertStillTheirs(tx: Tx, actor: Actor, role: Role, zone: string, meetingId: string) {
   if (!isAdmin(role) && !(await stillMayInvite(tx, actor, role, zone, meetingId))) throw refusal('cancel_only')
 }
@@ -271,7 +271,7 @@ export async function updateMeeting(actor: Actor, input: unknown): Promise<{ not
       : null
     const fields = [title !== null && 'title', note !== null && 'note', newStart && 'startsAt', newEnd && 'endsAt'].filter((f): f is string => Boolean(f))
     if (fields.length === 0 && url === null) return { notice: 'Nothing changed.' }
-    if (t || url !== null) await assertStillTheirs(tx, actor, role, zone, data.meetingId)
+    await assertStillTheirs(tx, actor, role, zone, data.meetingId)
     const sets = [sql`updated_at = now()`]
     if (title !== null) sets.push(sql`title = ${title}`)
     if (note !== null) sets.push(sql`note = ${note || null}`)
@@ -327,9 +327,9 @@ export async function uninvite(actor: Actor, input: unknown): Promise<{ notice: 
   return withTenant(actor.institutionId!, async (tx) => {
     const found = (await tx.execute(sql`select meeting_id from meetings_invites where id = ${inviteId}`)).rows[0] as { meeting_id: string } | undefined
     if (!found) throw refusal('not_found')
-    const { inst, role, zone, meeting, hostId } = await locked(tx, actor, found.meeting_id)
+    const { inst, zone, meeting, hostId } = await locked(tx, actor, found.meeting_id)
+    // Always allowed, also to a host who may only cancel: it is how an invitation that is out of date is taken back.
     assertOpen(meeting)
-    await assertStillTheirs(tx, actor, role, zone, found.meeting_id)
     const gone = (await tx.execute(sql`delete from meetings_invites where id = ${inviteId} returning id`)).rows
     if (gone.length === 0) throw refusal('not_found')
     await logMeeting(tx, actor, 'meeting.uninvited', found.meeting_id, { invites: 1 })
@@ -343,6 +343,8 @@ export async function uninvite(actor: Actor, input: unknown): Promise<{ notice: 
 export type MeetingRow = {
   id: string; title: string; when: string; until: string; zone: string; host: string; provider: string
   status: 'scheduled' | 'cancelled'; canJoin: boolean
+  /** The start as an instant in UTC: with the id it says where a list ended. */
+  start: string
 }
 export type Reason = 'host' | 'invited' | 'admin'
 export type MeetingView = MeetingRow & {
@@ -365,6 +367,7 @@ async function visible(tx: Tx, actor: Actor, role: Role, zone: string, where: SQ
         case when now() <= m.ends_at + make_interval(mins => ${OPEN_AFTER_MIN}) and not ${staffAccount(sql`h`)} then 'cancelled' else m.status end as status, m.provider, m.url is not null as "hasLink",
         ${wallSql(sql`m.starts_at`, zone)} as "when", ${wallSql(sql`m.ends_at`, zone)} as until, ${zone}::text as zone,
         coalesce(nullif(btrim(h.name), ''), 'Someone') as host, m.starts_at,
+        to_char(m.starts_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as start,
         now() >= m.starts_at - make_interval(mins => ${OPEN_BEFORE_MIN}) as begun,
         now() <= m.ends_at + make_interval(mins => ${OPEN_AFTER_MIN}) as "notOver", m.ends_at <= now() as ended,
         ${reasonSql(actor.id, role, children, zone)} as reason
@@ -373,15 +376,20 @@ async function visible(tx: Tx, actor: Actor, role: Role, zone: string, where: SQ
       ${past ? sql`and (reason in ('host', 'admin') or (safeguarded and ${isAdmin(role)}::boolean)) order by starts_at desc, id limit ${PAST_LIMIT}` : sql`order by starts_at, id limit ${COMING_LIMIT}`}`)).rows as (Omit<Found, 'canJoin'> & { begun: boolean; notOver: boolean })[]
   return rows.map((r) => ({
     id: r.id, title: r.title, note: r.note, when: r.when, until: r.until, zone: r.zone, host: r.host,
-    windowOver: !r.notOver, provider: PROVIDER_LABEL[r.provider as Provider], status: r.status, reason: r.reason, hasLink: r.hasLink, safeguarded: r.safeguarded, ended: r.ended,
+    windowOver: !r.notOver, provider: PROVIDER_LABEL[r.provider as Provider], status: r.status, start: r.start, reason: r.reason, hasLink: r.hasLink, safeguarded: r.safeguarded, ended: r.ended,
     canJoin: r.status === 'scheduled' && r.hasLink && r.notOver && (r.reason === 'host' || r.begun),
   }))
 }
 
 export const PAST_LIMIT = 100
 export const COMING_LIMIT = 200
-/** `from`: the date to look from; `after`: the last meeting of the list before, to go on from there. */
-export type ListOptions = { past?: boolean; from?: string | null; after?: string | null }
+/**
+ * `from`: the date to look from. `after` and `afterStart`: the last meeting of the list before and its start as
+ * that list had it, to go on from there; without a start, the meeting's start of now.
+ */
+export type ListOptions = { past?: boolean; from?: string | null; after?: string | null; afterStart?: string | null }
+
+const isInstant = (s: string) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:[0-5]\d\.\d{6}Z$/.test(s) && isDate(s.slice(0, 16))
 
 /**
  * `past`: meetings that are over, for the host and, when children were invited, the administrators, newest
@@ -394,7 +402,7 @@ export async function listMeetings(actor: Actor, options: ListOptions = {}): Pro
     const role = await currentRole(tx, actor)
     const zone = await findZone(tx, inst)
     if (!zone) return [] // Nothing can have been created yet.
-    const { past = false, from, after } = options
+    const { past = false, from, after, afterStart } = options
     const over = sql`m.ends_at <= now() - make_interval(mins => ${OPEN_AFTER_MIN})`
     // For the past only those who can have any are looked for: without this every account's page reads them all.
     const where = [past ? sql`${over} and (m.host_id = ${actor.id} or (m.safeguarded and ${isAdmin(role)}::boolean))` : sql`not (${over})`]
@@ -402,13 +410,13 @@ export async function listMeetings(actor: Actor, options: ListOptions = {}): Pro
       where.push(past ? sql`m.starts_at < (${from}::date + 1)::timestamp at time zone ${zone}` : sql`m.starts_at >= ${from}::date::timestamp at time zone ${zone}`)
     }
     if (isUuid(after)) {
-      const start = sql`(select a.starts_at from meetings a where a.id = ${after})`
+      const start = afterStart && isInstant(afterStart) ? sql`${afterStart}::timestamptz` : sql`(select a.starts_at from meetings a where a.id = ${after})`
       where.push(past
         ? sql`(m.starts_at < ${start} or (m.starts_at = ${start} and m.id > ${after}))`
         : sql`(m.starts_at, m.id) > (${start}, ${after}::uuid)`)
     }
     const rows = await visible(tx, actor, role, zone, sql.join(where, sql` and `), past)
-    return rows.map((r) => ({ id: r.id, title: r.title, when: r.when, until: r.until, zone: r.zone, host: r.host, provider: r.provider, status: r.status, canJoin: r.canJoin }))
+    return rows.map((r) => ({ id: r.id, title: r.title, when: r.when, until: r.until, zone: r.zone, host: r.host, provider: r.provider, status: r.status, canJoin: r.canJoin, start: r.start }))
   })
 }
 
