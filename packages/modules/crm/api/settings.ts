@@ -147,13 +147,11 @@ export async function removeTeamMember(actor: Actor, input: unknown) {
 export async function settings(actor: Actor) {
   return withTenant(tenant(actor), async tx => {
     await ownersOf(tx, actor)
-    const [stageRows, reasonRows, teamRows, memberRows, scriptRows] = await Promise.all([
-      tx.select({ id: stages.id, name: stages.name, seq: stages.seq, probability: stages.probability, archived: sql<boolean>`${stages.archivedAt} is not null` }).from(stages).orderBy(asc(stages.seq)),
-      tx.select({ id: lostReasons.id, name: lostReasons.name, archived: sql<boolean>`${lostReasons.archivedAt} is not null` }).from(lostReasons).orderBy(asc(lostReasons.name)),
-      tx.select({ id: teams.id, name: teams.name, managerId: teams.managerId, managerName: users.name, autoAssign: teams.autoAssign }).from(teams).innerJoin(users, eq(users.id, teams.managerId)).orderBy(asc(teams.name)),
-      tx.select({ teamId: teamMembers.teamId, userId: teamMembers.userId, name: users.name }).from(teamMembers).innerJoin(users, eq(users.id, teamMembers.userId)).orderBy(asc(users.name)),
-      tx.select({ id: activityScripts.id, afterKind: activityScripts.afterKind, nextKind: activityScripts.nextKind, afterDays: activityScripts.afterDays, summary: activityScripts.summary }).from(activityScripts).orderBy(asc(activityScripts.afterKind)),
-    ])
+    const stageRows = await tx.select({ id: stages.id, name: stages.name, seq: stages.seq, probability: stages.probability, archived: sql<boolean>`${stages.archivedAt} is not null` }).from(stages).orderBy(asc(stages.seq))
+    const reasonRows = await tx.select({ id: lostReasons.id, name: lostReasons.name, archived: sql<boolean>`${lostReasons.archivedAt} is not null` }).from(lostReasons).orderBy(asc(lostReasons.name))
+    const teamRows = await tx.select({ id: teams.id, name: teams.name, managerId: teams.managerId, managerName: users.name, autoAssign: teams.autoAssign }).from(teams).innerJoin(users, eq(users.id, teams.managerId)).orderBy(asc(teams.name))
+    const memberRows = await tx.select({ teamId: teamMembers.teamId, userId: teamMembers.userId, name: users.name }).from(teamMembers).innerJoin(users, eq(users.id, teamMembers.userId)).orderBy(asc(users.name))
+    const scriptRows = await tx.select({ id: activityScripts.id, afterKind: activityScripts.afterKind, nextKind: activityScripts.nextKind, afterDays: activityScripts.afterDays, summary: activityScripts.summary }).from(activityScripts).orderBy(asc(activityScripts.afterKind))
     return { scripts: scriptRows, stages: stageRows, reasons: reasonRows, teams: teamRows.map(team => ({ ...team, members: memberRows.filter(m => m.teamId === team.id).map(m => ({ userId: m.userId, name: m.name })) })) }
   })
 }
