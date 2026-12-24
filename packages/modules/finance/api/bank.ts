@@ -344,6 +344,8 @@ async function autoMatchWithin(tx: Tx, actor: Actor, bankAccountId: string): Pro
     .from(bankStatementLines)
     .where(and(eq(bankStatementLines.bankAccountId, bankAccountId), eq(bankStatementLines.status, 'unmatched')))
     .orderBy(asc(bankStatementLines.txnDate), asc(bankStatementLines.seq))
+    // Locked before the postings are read, so that a match made meanwhile is seen in both.
+    .for('update')
   if (open.length === 0) return 0
   const postings = await unclaimed(tx, bank.accountId, { auto: true })
   // Payment references (cheque and UTR numbers) live on the payment, not the line.
