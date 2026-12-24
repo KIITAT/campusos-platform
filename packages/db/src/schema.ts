@@ -14,6 +14,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uuid,
 } from 'drizzle-orm/pg-core'
 
@@ -146,6 +147,75 @@ export const dashboardLayouts = pgTable(
     check('dashboard_layout_object', sql`jsonb_typeof(layout) = 'object'`),
     check('dashboard_layout_size', sql`pg_column_size(layout) <= 8192`),
     tenantPolicy('dashboard_layouts'),
+  ],
+)
+
+/** Offline work (P2-34, 0027): the switch, off unless a row says on. */
+export const offlineSettings = pgTable(
+  'offline_settings',
+  {
+    institutionId: uuid('institution_id').primaryKey().references(() => institutions.id, { onDelete: 'cascade' }),
+    enabled: boolean().notNull().default(false),
+    updatedBy: text('updated_by').references(() => users.id, { onDelete: 'set null' }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  () => [tenantPolicy('offline_settings')],
+)
+
+/** Per person and browser, the key that encrypts what that browser keeps. Never deleted by the application. */
+export const offlineDevices = pgTable(
+  'offline_devices',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    institutionId: uuid('institution_id').notNull().references(() => institutions.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    code: text().notNull(),
+    label: text().notNull(),
+    dataKey: text('data_key').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  },
+  (t) => [
+    unique('offline_devices_code').on(t.institutionId, t.code),
+    check('offline_devices_shape', sql`code ~ '^[A-Z2-9]{4}$' AND length(label) BETWEEN 1 AND 60 AND data_key ~ '^[A-Za-z0-9+/]{43}=$'`),
+    index('offline_devices_user').on(t.userId),
+    tenantPolicy('offline_devices'),
+  ],
+)
+
+/** A refused command its author could not resolve: read and settled by a person, never executed. */
+export const offlineHeld = pgTable(
+  'offline_held',
+  {
+    institutionId: uuid('institution_id').notNull().references(() => institutions.id, { onDelete: 'cascade' }),
+    id: uuid().notNull(),
+    deviceId: uuid('device_id').references(() => offlineDevices.id, { onDelete: 'set null' }),
+    authorId: text('author_id').references(() => users.id, { onDelete: 'set null' }),
+    handedBy: text('handed_by').references(() => users.id, { onDelete: 'set null' }),
+    kind: text().notNull(),
+    summary: text().notNull(),
+    slipRef: text('slip_ref'),
+    body: jsonb(),
+    code: text().notNull(),
+    message: text().notNull(),
+    uncertain: boolean().notNull(),
+    capturedAt: timestamp('captured_at', { withTimezone: true }).notNull(),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+    outcome: text().$type<'recorded' | 'not_needed' | 'kept_server'>(),
+    settledBy: text('settled_by').references(() => users.id, { onDelete: 'set null' }),
+    settledAt: timestamp('settled_at', { withTimezone: true }),
+    settledNote: text('settled_note'),
+  },
+  (t) => [
+    primaryKey({ name: 'offline_held_pkey', columns: [t.institutionId, t.id] }),
+    check('offline_held_shape', sql`kind ~ '^[a-z]+\\.[a-z_]+$' AND length(summary) <= 300 AND length(code) <= 80 AND length(message) <= 500 AND (body IS NULL OR pg_column_size(body) <= 131072)`),
+    check(
+      'offline_held_settled',
+      sql`(outcome IS NULL AND settled_at IS NULL AND settled_note IS NULL AND body IS NOT NULL) OR (outcome IN ('recorded', 'not_needed', 'kept_server') AND settled_at IS NOT NULL AND settled_note IS NOT NULL AND length(btrim(settled_note)) >= 5 AND body IS NULL)`,
+    ),
+    index('offline_held_open').on(t.institutionId, t.receivedAt).where(sql`outcome IS NULL`),
+    tenantPolicy('offline_held'),
   ],
 )
 

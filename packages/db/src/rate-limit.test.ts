@@ -133,6 +133,8 @@ test('RATE_LIMITS is the table in the plan', () => {
     'pos.table.status': { limit: 120, windowSeconds: 600 },
     'pos.table.ip': { limit: 120, windowSeconds: 600 },
     'pos.table.token': { limit: 10, windowSeconds: 600 },
+    'offline.read': { limit: 60, windowSeconds: 60 },
+    'offline.write': { limit: 300, windowSeconds: 60 },
   })
 })
 
