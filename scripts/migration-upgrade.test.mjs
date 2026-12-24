@@ -118,6 +118,7 @@ const NEW_FILES = new Set([
   'pos/0003_kitchen_display.sql',
   'pos/0004_table_ordering.sql',
   'pos/0005_inventory.sql',
+  'pos/0006_offline_billing.sql',
   'documents/0001_chat_attachments.sql',
   'chat/0001_attachments.sql',
   'enrollment/0004_credit_limits.sql',

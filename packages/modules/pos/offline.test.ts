@@ -186,7 +186,7 @@ test('arm refuses a setup that cannot bill', async () => {
   await refused('bad_state', (o) => authDb.execute(sql`insert into pos_registers (institution_id, outlet_id, code, name, series_code) values (${o.id}, ${o.outletId}, 'RE', 'Old E', 'E')`))
   await refused('outlet_not_ready', (o) => authDb.execute(sql`update finance_parties set archived_at = now() where id = (select walkin_party_id from pos_outlets where id = ${o.outletId})`))
   await refused('outlet_not_ready', (o) => authDb.execute(sql`update finance_settings set base_currency = 'USD' where institution_id = ${o.id}`))
-  await refused('tax_profile_blocked', (o) => authDb.execute(sql`update finance_settings set gst_scheme = 'composition' where institution_id = ${o.id}`))
+  await refused('tax_profile_blocked', (o) => authDb.execute(sql`update finance_settings set gst_scheme = 'composition', composition_rate_bp = 500, gst_filing = 'quarterly' where institution_id = ${o.id}`))
 })
 
 test('count and close are refused while a lease is active', async () => {

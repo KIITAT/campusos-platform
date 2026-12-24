@@ -38,6 +38,7 @@ export const outletSchema = z.object({
   kdsWarnMinutes: z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().int().min(1).max(120).default(10)),
   kdsLateMinutes: z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().int().min(2).max(240).default(20)),
   qrOrdering: z.preprocess(ticked, z.boolean()).default(false),
+  offlineEnabled: z.preprocess(ticked, z.boolean()).default(false),
   cogsAccountId: optId,
   wastageAccountId: optId,
 }).refine((d) => d.kdsLateMinutes > d.kdsWarnMinutes, 'late must be after warn').meta({ id: 'PosOutlet' })
@@ -84,10 +85,10 @@ export async function saveOutlet(actor: Actor, input: unknown) {
     let id: string
     if (!d.id) {
       const made = await one<{ id: string }>(tx, sql`insert into pos_outlets (institution_id, code, name, address, fssai_no, series_prefix, tax_profile, tax_template_id, warehouse_id, cost_center,
-          cash_account_id, upi_account_id, card_account_id, approval_threshold_paise, max_discount_bp, bill_footer, loyalty_enabled, earn_points_per_100_rupees, redeem_value_paise, min_redeem_points, max_redeem_bp, points_expiry_days, active, prices_include_tax, kds_warn_minutes, kds_late_minutes, qr_ordering, cogs_account_id, wastage_account_id)
+          cash_account_id, upi_account_id, card_account_id, approval_threshold_paise, max_discount_bp, bill_footer, loyalty_enabled, earn_points_per_100_rupees, redeem_value_paise, min_redeem_points, max_redeem_bp, points_expiry_days, active, prices_include_tax, kds_warn_minutes, kds_late_minutes, qr_ordering, offline_enabled, cogs_account_id, wastage_account_id)
         values (${tenant}, ${d.code}, ${d.name}, ${d.address ?? null}, ${d.fsaiNo ?? null}, ${d.seriesPrefix}, ${d.taxProfile}, ${d.taxTemplateId}, ${d.warehouseId ?? null}, ${d.costCenter ?? null},
           ${d.cashAccountId ?? null}, ${d.upiAccountId ?? null}, ${d.cardAccountId ?? null}, ${d.approvalThresholdPaise}, ${d.maxDiscountBp}, ${d.billFooter ?? null}, ${d.loyaltyEnabled}, ${d.earnPointsPer100Rupees},
-          ${d.redeemValuePaise}, ${d.minRedeemPoints}, ${d.maxRedeemBp}, ${d.pointsExpiryDays ?? null}, ${d.active}, ${d.pricesIncludeTax}, ${d.kdsWarnMinutes}, ${d.kdsLateMinutes}, ${d.qrOrdering}, ${d.cogsAccountId ?? null}, ${d.wastageAccountId ?? null}) returning id`)
+          ${d.redeemValuePaise}, ${d.minRedeemPoints}, ${d.maxRedeemBp}, ${d.pointsExpiryDays ?? null}, ${d.active}, ${d.pricesIncludeTax}, ${d.kdsWarnMinutes}, ${d.kdsLateMinutes}, ${d.qrOrdering}, ${d.offlineEnabled}, ${d.cogsAccountId ?? null}, ${d.wastageAccountId ?? null}) returning id`)
       id = made!.id
       await tx.execute(sql`insert into pos_registers (institution_id, outlet_id, code, name, series_code) values (${tenant}, ${id}, 'R1', 'Till 1', 'A')`)
       const settings = await settingsWithin(tx, tenant)
@@ -97,7 +98,8 @@ export async function saveOutlet(actor: Actor, input: unknown) {
     } else {
       id = d.id
       if (!d.active && (await one(tx, sql`select 1 as x from pos_sessions where outlet_id = ${id} and status in ('open','counting') limit 1`))) fail('bad_state')
-      const billed = await one(tx, sql`select 1 as x from pos_bills where outlet_id = ${id} limit 1`)
+      // A lease too: the server does not know of the bills a desktop has not sent yet, and their number is built from these (NEW-2090).
+      const billed = await one(tx, sql`select 1 as x where exists (select 1 from pos_bills where outlet_id = ${id}) or exists (select 1 from pos_offline_leases where outlet_id = ${id})`)
       const prefix = await one<{ series_prefix: string }>(tx, sql`select series_prefix from pos_outlets where id = ${id}`)
       if (billed && prefix!.series_prefix !== d.seriesPrefix) fail('bad_state')
       await tx.execute(sql`update pos_outlets set code = ${d.code}, name = ${d.name}, address = ${d.address ?? null}, fssai_no = ${d.fsaiNo ?? null}, series_prefix = ${d.seriesPrefix},
@@ -105,7 +107,7 @@ export async function saveOutlet(actor: Actor, input: unknown) {
         cash_account_id = ${d.cashAccountId ?? null}, upi_account_id = ${d.upiAccountId ?? null}, card_account_id = ${d.cardAccountId ?? null},
         approval_threshold_paise = ${d.approvalThresholdPaise}, max_discount_bp = ${d.maxDiscountBp}, bill_footer = ${d.billFooter ?? null}, loyalty_enabled = ${d.loyaltyEnabled},
         earn_points_per_100_rupees = ${d.earnPointsPer100Rupees}, redeem_value_paise = ${d.redeemValuePaise}, min_redeem_points = ${d.minRedeemPoints},
-        max_redeem_bp = ${d.maxRedeemBp}, points_expiry_days = ${d.pointsExpiryDays ?? null}, active = ${d.active}, prices_include_tax = ${d.pricesIncludeTax}, kds_warn_minutes = ${d.kdsWarnMinutes}, kds_late_minutes = ${d.kdsLateMinutes}, qr_ordering = ${d.qrOrdering}, cogs_account_id = ${d.cogsAccountId ?? null}, wastage_account_id = ${d.wastageAccountId ?? null} where id = ${id}`)
+        max_redeem_bp = ${d.maxRedeemBp}, points_expiry_days = ${d.pointsExpiryDays ?? null}, active = ${d.active}, prices_include_tax = ${d.pricesIncludeTax}, kds_warn_minutes = ${d.kdsWarnMinutes}, kds_late_minutes = ${d.kdsLateMinutes}, qr_ordering = ${d.qrOrdering}, offline_enabled = ${d.offlineEnabled}, cogs_account_id = ${d.cogsAccountId ?? null}, wastage_account_id = ${d.wastageAccountId ?? null} where id = ${id}`)
     }
     await writeAudit(tx, actor, 'pos.outlet_saved', 'pos_outlets', id, null)
     return { id, notice: 'Outlet saved.' }
@@ -150,7 +152,7 @@ export async function saveRegister(actor: Actor, input: unknown) {
     } else {
       const cur = await one<{ series_code: string }>(tx, sql`select series_code from pos_registers where id = ${id} for update`)
       if (!cur) fail('no_such_record')
-      if (cur!.series_code !== d.seriesCode && (await one(tx, sql`select 1 as x from pos_bills where register_id = ${id} limit 1`))) fail('bad_state')
+      if (cur!.series_code !== d.seriesCode && (await one(tx, sql`select 1 as x where exists (select 1 from pos_bills where register_id = ${id}) or exists (select 1 from pos_offline_leases where register_id = ${id})`))) fail('bad_state')
       if (!d.active && (await one(tx, sql`select 1 as x from pos_sessions where register_id = ${id} and status in ('open','counting')`))) fail('bad_state')
       await tx.execute(sql`update pos_registers set code = ${d.code}, name = ${d.name}, series_code = ${d.seriesCode}, active = ${d.active} where id = ${id}`)
     }

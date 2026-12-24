@@ -166,6 +166,11 @@ async function outlook(tx: Tx, store: string, itemIds: string[], except: string 
 const countNotice = (waiting: number) => waiting === 0 ? 'Count recorded.'
   : `Count recorded. ${waiting} ${waiting === 1 ? 'posting for these items still waits' : 'postings for these items still wait'}; see Posting exceptions.`
 
+/** What an offline till has sold since it last reported is already off the shelf and will leave the books again (NEW-2096). */
+const silentTill = async (tx: Tx, store: string) => (await one(tx, sql`select 1 as x from pos_offline_leases l join pos_outlets o on o.id = l.outlet_id
+  where o.warehouse_id = ${store} and l.status = 'active' and l.renewed_at < now() - interval '10 minutes' limit 1`))
+  ? ' An offline till has not reported for more than 10 minutes. Count again after it has synced.' : ''
+
 /** After the record commits: post it once, as a bill does; a failure leaves it in the queue. */
 async function send<T extends { postingId: string; replayed?: boolean }>(actor: Actor, out: T) {
   // A repeat of the same Idempotency-Key: the first call sent it, and the job takes it from there.
@@ -222,10 +227,10 @@ export async function countStock(actor: Actor, input: unknown) {
       }
       const postingId = await queue(tx, tenant, outlet, 'count', id)
       await writeAudit(tx, actor, 'pos.stock_counted', 'pos_stock_counts', id, null, { lines: d.lines.length })
-      return { id, postingId, notice: countNotice(waiting) }
+      return { id, postingId, notice: countNotice(waiting) + (await silentTill(tx, store)) }
     }, recorded(tx, 'count', async (id) => {
       const items = await rows<{ id: string }>(tx, sql`select finance_item_id as id from pos_stock_count_lines where count_id = ${id}`)
-      return countNotice((await outlook(tx, outlet.warehouseId!, items.map((i) => i.id), `count:${id}`)).waiting)
+      return countNotice((await outlook(tx, outlet.warehouseId!, items.map((i) => i.id), `count:${id}`)).waiting) + (await silentTill(tx, outlet.warehouseId!))
     }))
   })
   return send(actor, await once().catch((e) => {

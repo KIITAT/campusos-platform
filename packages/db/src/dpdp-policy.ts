@@ -273,6 +273,8 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   pos_recipe_lines: 'exclude',
   pos_table_orders: 'exclude',
   pos_stock_counts: { only: ['id', 'business_date', 'created_at'] },
+  pos_offline_leases: { only: ['id', 'status', 'armed_at', 'closed_at'] },
+  pos_offline_lost: 'exclude',
   pos_wastage: { only: ['id', 'qty_milli', 'business_date', 'created_at'] },
 
   // chat (P2-28a): message text is disclosed only through the chat routes and the safeguarding export

@@ -3,14 +3,15 @@ import * as z from 'zod'
 import { withTenant } from '@campusos/db'
 import { fail, isManager, need, needAt, one, outletHint, resolveScope, scopeHint, rejectCardNumber, rows, run, tenantOf, writeAudit, type Actor, type Tx } from './core'
 import { expectedCash } from './sessions'
+import { activeLease } from './offline'
 
 export const countSchema = z.object({ sessionId: z.uuid(), countedCashPaise: z.coerce.number().int().min(0).max(1_000_000_000) }).meta({ id: 'PosSessionCount' })
 export const closeSchema = z.object({ sessionId: z.uuid(), varianceReason: z.preprocess((v) => (v === '' ? undefined : v), z.string().trim().min(5).max(200).optional()) }).meta({ id: 'PosSessionClose' })
 export const matchSchema = z.object({ tenderId: z.uuid(), state: z.enum(['matched', 'exception']), note: z.string().trim().min(3).max(200) }).meta({ id: 'PosTenderMatch' })
 
-type Sess = { id: string; status: string; openedBy: string; countedBy: string | null; variance: number | null }
+type Sess = { id: string; status: string; registerId: string; openedBy: string; countedBy: string | null; variance: number | null }
 const session = async (tx: Tx, id: string) => {
-  const s = await one<Sess>(tx, sql`select id, status, opened_by as "openedBy", counted_by as "countedBy", variance_paise::float8 as variance from pos_sessions where id = ${id} for update`)
+  const s = await one<Sess>(tx, sql`select id, status, register_id as "registerId", opened_by as "openedBy", counted_by as "countedBy", variance_paise::float8 as variance from pos_sessions where id = ${id} for update`)
   if (!s) return fail('no_such_record')
   return s
 }
@@ -35,6 +36,8 @@ export async function countSession(actor: Actor, input: unknown) {
     if (s.openedBy !== actor.id && !isManager(cap)) fail('forbidden')
     if (s.status !== 'open') fail('bad_state')
     if (await pendingCheckout(tx, d.sessionId)) fail('checkout_pending')
+    // Its cash must hold every offline bill (D2394).
+    if (await activeLease(tx, s.registerId)) fail('offline_lease')
     const expected = await expectedCash(tx, d.sessionId)
     const variance = d.countedCashPaise - expected
     await tx.execute(sql`update pos_sessions set status = 'counting', counted_cash_paise = ${d.countedCashPaise}, expected_cash_paise = ${expected}, variance_paise = ${variance}, counted_by = ${actor.id}, counted_at = now() where id = ${d.sessionId}`)
@@ -49,6 +52,7 @@ export async function closeSession(actor: Actor, input: unknown) {
     const s = await session(tx, d.sessionId)
     if (s.status !== 'counting') fail('count_first')
     if (await pendingCheckout(tx, d.sessionId)) fail('checkout_pending')
+    if (await activeLease(tx, s.registerId)) fail('offline_lease')
     const variance = Number(s.variance)
     if (variance === 0) {
       if (s.countedBy !== actor.id && !isManager(cap)) fail('forbidden')
