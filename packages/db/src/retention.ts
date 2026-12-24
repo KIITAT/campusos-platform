@@ -31,6 +31,8 @@ export const RETENTION_SCHEDULE: readonly { table: string; module: string; rule:
   { table: 'chat_messages', module: 'chat', rule: 'older than the institution\'s chat retention days (default 365); a parent or student conversation never under 365' },
   { table: 'hostel_presence_log', module: 'hostel', rule: 'older than the presence retention days (default 90); resolved cases and decided passes likewise' },
   { table: 'learn_ticks', module: 'learning', rule: 'the lesson day is more than 400 days ago' },
+  { table: 'learn_submissions', module: 'learning', rule: 'the lesson day is more than 400 days ago' },
+  { table: 'learn_extensions', module: 'learning', rule: 'the lesson day is more than 400 days ago' },
 ]
 
 export interface PurgeReport {

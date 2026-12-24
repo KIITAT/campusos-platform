@@ -52,5 +52,8 @@ BEGIN
     UPDATE public.learn_posts SET title = 'Removed for staging', body = '', link_url = NULL,
       withdraw_reason = CASE WHEN withdraw_reason IS NOT NULL THEN 'removed for staging' END;
   END IF;
+  IF to_regclass('public.learn_submissions') IS NOT NULL THEN
+    UPDATE public.learn_submissions SET body = 'Removed for staging', feedback = CASE WHEN feedback IS NOT NULL THEN 'Removed for staging' END;
+  END IF;
 END $$;
 SET LOCAL session_replication_role = origin;
