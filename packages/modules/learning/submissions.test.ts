@@ -84,6 +84,13 @@ test('a classmate, a guardian and a teacher of another class cannot read or hand
   await assert.rejects(returnWork(r.actor('stranger'), { submissionId: work, handedInAt: view.handedInAt, again: false }), refused(403, 'not_your_class'))
   assert.equal((await hands(r)).length, 1)
   assert.equal((await submissionView(r.actor('parent'), work)).body, 'My own words')
+  const owner = await ownerClient()
+  try {
+    await owner.query(`update institution_modules set enabled = false where institution_id = $1 and module_id = 'parents'`, [r.id])
+  } finally {
+    await owner.end()
+  }
+  await assert.rejects(submissionView(r.actor('parent'), work), refused(404, 'no_such_post'), 'portal off')
 })
 
 test('the teacher cannot return a text that changed since they opened it', async () => {
