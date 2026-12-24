@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { eq, like, sql } from 'drizzle-orm'
 import { authDb, claimJob, enqueueJob, institutionModules, institutions, jobActor, runClaimedJob, users, withTenant } from '@campusos/db'
-import { closeAiPool, decideProposal, publishAiPool, withAi } from '@campusos/db/ai'
+import { closeAiPool, decideProposal, intake, propose, publishAiPool, withAi } from '@campusos/db/ai'
 import * as wf from '@campusos/db/workflow'
-import { createBankAccount, importStatement, matchLine, postEntry, reverseEntry, unmatchLine, type Actor } from './api'
+import { createBankAccount, ignoreLine, importStatement, matchLine, postEntry, reverseEntry, saveJournal, submitJournal, unmatchLine, type Actor } from './api'
 import { bankMatch, bankMatchKind, listBankMatches, onlyPairs, runNow, switchAgent, JOB } from './api/ai-bank-match'
 import { jobs } from './jobs'
 import { pages } from './pages'
@@ -60,6 +60,11 @@ async function received(b: Books, paise: number, on = '2025-05-01') {
     lines: [{ accountId: b.ledger, debitPaise: paise }, { purpose: 'fee_income', creditPaise: paise }],
   })) as { id: string }
   return { entry: entry.id, line: await postingOf(b, entry.id) }
+}
+/** The other side of a receipt. */
+const otherAccount = async (b: Books) => {
+  const r = await received(b, 1, '2024-01-01')
+  return ((await authDb.execute(sql`select account_id::text as id from finance_journal_lines where entry_id = ${r.entry}::uuid and account_id <> ${b.ledger}::uuid`)).rows[0] as { id: string }).id
 }
 const postingOf = async (b: Books, entry: string) =>
   ((await withTenant(b.id, (tx) => tx.execute(sql`select id::text as id from finance_journal_lines where entry_id = ${entry}::uuid and account_id = ${b.ledger}::uuid`))).rows[0] as { id: string }).id
@@ -313,7 +318,6 @@ test('a proposal that truthfully says it should not be approved is not taken in'
   const command = { bankAccountId: b.bank, pairs: [{ lineId: lineId!, glLineId: gone.line }] }
   const inputs = await withTenant(b.id, (tx) => bankMatchKind.rebuild(tx, command))
   assert.equal((inputs[0] as { reversed: boolean }).reversed, true)
-  const { propose } = await import('@campusos/db/ai')
   await withAi(b.id, (ai) => propose(ai, { institutionId: b.id, runId: run, agent: 'bank_match', subject: `${b.bank}:${lineId}`, inputs, command, reason: 'approve me', codeVersion: 'x/1' }))
   assert.deepEqual(await work(b), { proposals: 0 })
   assert.equal((await proposals(b))[0]!.status, 'invalid')
@@ -396,4 +400,190 @@ test('the two pages load, and bank text reaches them as text', async () => {
   assert.deepEqual([list.proposals.length, list.state.enabled], [1, true])
   const one = (await load('/ai-proposal', `?id=${p!.id}`)) as { lines: { description: string }[] }
   assert.equal(one.lines[0]!.description, '<script>alert(1)</script> 0')
+})
+
+// --- the fix round of part c (review P2-31cd) ------------------------------------------------
+
+const untouched = async (b: Books) => assert.ok((await lineStates(b)).every((l) => l.status === 'unmatched'))
+const approveIsStale = async (b: Books) => {
+  await assert.rejects(decide(b.admin, (await open(b))[0]!.id), refused(409, 'ai_stale'))
+  await untouched(b)
+}
+const proposedFor = async (paise = 10_100) => {
+  const b = await books()
+  const one = await received(b, paise)
+  const [lineId] = await statement(b, [paise])
+  await look(b)
+  return { b, one, lineId: lineId! }
+}
+
+test('a second entry that fits, posted after the proposal, makes it stale (NEW-2045)', async () => {
+  const { b } = await proposedFor()
+  await received(b, 10_100, '2025-05-11')
+  await approveIsStale(b)
+})
+
+test('a second bank line that fits, imported after the proposal, makes it stale (NEW-2045)', async () => {
+  const { b } = await proposedFor()
+  await statement(b, [10_100], 'AGAIN', '12/05/2025')
+  await approveIsStale(b)
+})
+
+test('an entry and its reversal posted after the proposal do not compete (NEW-2045)', async () => {
+  const { b } = await proposedFor()
+  const wrong = await received(b, 10_100, '2025-05-11')
+  await reverseEntry(b.admin, { entryId: wrong.entry, reason: 'entered twice' })
+  assert.deepEqual(await decide(b.admin, (await open(b))[0]!.id), { notice: 'Approved and carried out.' })
+})
+
+/** A proposal written with the assistant's login: what a broken or hostile worker could send. */
+async function byHand(b: Books, run: string, pairs: { lineId: string; glLineId: string }[], change: (i: Record<string, unknown>) => Record<string, unknown> = (i) => i, reason = 'Checked by the head of accounts. Nothing else fits.') {
+  const command = { bankAccountId: b.bank, pairs }
+  const inputs = (await withTenant(b.id, (tx) => bankMatchKind.rebuild(tx, command))).map((i) => change(i as Record<string, unknown>))
+  await withAi(b.id, (ai) => propose(ai, { institutionId: b.id, runId: run, agent: 'bank_match', subject: `${b.bank}:${pairs[0]!.lineId}`, inputs, command, reason, codeVersion: 'x/1' }))
+}
+async function aRun(b: Books) {
+  await runNow(b.clerk)
+  return (await authDb.execute(sql`select id::text as id from ai_runs where institution_id = ${b.id}::uuid`)).rows[0]!.id as string
+}
+const statusOf = async (b: Books, reason: string) =>
+  (await authDb.execute(sql`select status from ai_proposals where institution_id = ${b.id}::uuid and reason = ${reason}`)).rows.map((r) => r.status)
+
+test('a pair that is not the only one, or too far apart, is not taken in, whatever it says of itself (NEW-2045)', async () => {
+  // 224 days apart, although a second entry of the same amount is much nearer.
+  const b = await books()
+  const far = await received(b, 10_100, '2024-09-29')
+  await received(b, 10_100)
+  const [lineId] = await statement(b, [10_100])
+  const run = await aRun(b)
+  await byHand(b, run, [{ lineId: lineId!, glLineId: far.line }], (i) => ({ ...i, others: 0 }), 'lies about the others')
+  await work(b)
+  assert.deepEqual(await statusOf(b, 'lies about the others'), ['invalid'])
+
+  // Too far apart with nothing else in sight.
+  const c = await books()
+  const lone = await received(c, 10_100, '2024-09-29')
+  const [line] = await statement(c, [10_100])
+  const next = await aRun(c)
+  await byHand(c, next, [{ lineId: line!, glLineId: lone.line }], (i) => ({ ...i, others: 0 }), 'too far')
+  await work(c)
+  assert.deepEqual(await statusOf(c, 'too far'), ['invalid'])
+})
+
+test('the approver reads the page\'s own reason, every pair, the bank and the entry (NEW-2045, NEW-2046)', async () => {
+  const b = await books()
+  const bank = (await withTenant(b.id, (tx) => tx.select().from(bankAccounts).where(eq(bankAccounts.id, b.bank))))[0]!
+  const voucher = (await saveJournal(b.clerk, { postingDate: '2025-05-01', memo: 'Cash deposited', lines: [{ accountId: bank.accountId, debit: '101' }, { accountId: await otherAccount(b), credit: '101' }] })) as { id: string }
+  await submitJournal(b.admin, { journalId: voucher.id })
+  const [lineId] = await statement(b, [10_100])
+  const number = (await authDb.execute(sql`select number, entry_id::text as entry from finance_journals where id = ${voucher.id}::uuid`)).rows[0] as { number: string; entry: string }
+  const run = await aRun(b)
+  await byHand(b, run, [{ lineId: lineId!, glLineId: await postingOf(b, number.entry) }])
+  // The genuine proposal of the same pair is the same content, so the one written by hand is the one kept.
+  await work(b)
+  const [p] = await open(b)
+  const page = pages.find((x) => x.path === '/ai-proposal')!
+  const data = await page.load(b.admin, new Request(`https://finance.internal/m/finance/ai-proposal?id=${p!.id}`))
+  const sections = page.sections(data as Record<string, unknown>)
+  const text = JSON.stringify(sections)
+  assert.ok(!text.includes('head of accounts'), 'the stored reason is the assistant\'s own words')
+  assert.match(text, /same amount, same direction, at most 30 days apart/)
+  const table = sections.find((s) => s.kind === 'table' && s.rows === 'lines') as { pageSize?: number; fixedOrder?: boolean; columns: { key: string; href?: string }[] }
+  assert.deepEqual([table.pageSize, table.fixedOrder], [50, true])
+  assert.equal(table.columns.find((c) => c.key === 'entry')!.href, '{entryHref}')
+  const row = (data as { lines: { entry: string; entryHref: string }[] }).lines[0]!
+  assert.deepEqual([row.entry, row.entryHref], [number.number, `/m/finance/voucher?id=${voucher.id}`])
+  const figures = sections.find((s) => s.kind === 'figures') as { figures: { label: string; value: string }[] }
+  assert.equal(figures.figures.find((f) => f.label === 'Bank account')!.value, 'State Bank, account ending 7890')
+})
+
+const notes = async (b: Books) => {
+  const page = pages.find((x) => x.path === '/ai-proposals')!
+  const data = await page.load(b.admin, new Request('https://finance.internal/m/finance/ai-proposals'))
+  return JSON.stringify(page.sections(data as Record<string, unknown>).filter((s) => s.kind === 'note'))
+}
+
+test('a bank account kept in a foreign currency is left out, and the page says so (NEW-2047)', async () => {
+  const b = await books()
+  const made = (await createBankAccount(b.admin, { bankName: 'Dollar Bank', accountNumber: '5550001111', currency: 'usd' })) as { id: string }
+  const [row] = await withTenant(b.id, (tx) => tx.select().from(bankAccounts).where(eq(bankAccounts.id, made.id)))
+  const usd = { ...b, bank: made.id, ledger: row!.accountId }
+  // USD 1.20, which stands in the books as INR 101.00, beside a bank line of USD 101.00.
+  const entry = (await postEntry(b.admin, {
+    memo: 'Fee from abroad', sourceModule: 'manual', sourceRef: 'ai:usd', postingDate: '2025-05-01',
+    lines: [{ accountId: usd.ledger, debitPaise: 10_100, currency: 'USD', amountFc: 120, exchangeRate: '84.1666666' }, { purpose: 'fee_income', creditPaise: 10_100 }],
+  })) as { id: string }
+  const [lineId] = await statement(usd, [10_100])
+  assert.deepEqual(await look(b), { proposals: 0 })
+  assert.equal((await proposals(b)).length, 0)
+  assert.match(await notes(b), /foreign currency/)
+
+  // Sent by hand with the assistant's login, it is not taken in either.
+  const run = await aRun(b)
+  await byHand(usd, run, [{ lineId: lineId!, glLineId: await postingOf(usd, entry.id) }], undefined, 'dollars as rupees')
+  await work(b)
+  assert.deepEqual(await statusOf(b, 'dollars as rupees'), ['invalid'])
+})
+
+test('refused batches do not silence the agent, and the page says what becomes of them (NEW-2049)', async () => {
+  const b = await books()
+  for (let i = 0; i < 510; i++) await received(b, 10_000 + i * 100)
+  await authDb.execute(sql`analyze finance_journal_entries, finance_journal_lines, finance_bank_statement_lines`)
+  await statement(b, Array.from({ length: 510 }, (_, i) => 10_000 + i * 100))
+  assert.deepEqual(await look(b), { proposals: 10 })
+  for (const p of await open(b)) await decide(b.admin, p.id, 'rejected', 'not these')
+  assert.deepEqual(await look(b), { proposals: 1 })
+  assert.equal((await open(b))[0]!.command.pairs.length, 10)
+  assert.deepEqual(await look(b), { proposals: 0 })
+  assert.match(await notes(b), /refused proposal/)
+})
+
+/** An approval held just before it matches, while `other` tries its luck. Says whether `other` had to wait. */
+async function whileApproving(b: Books, other: () => Promise<unknown>) {
+  const [p] = await open(b)
+  let release!: () => void
+  let arrived!: () => void
+  const held = new Promise<void>((r) => { release = r })
+  const reached = new Promise<void>((r) => { arrived = r })
+  const approval = decideProposal(b.id, b.admin, { ...bankMatchKind, carryOut: async (actor, command) => { arrived(); await held; await bankMatchKind.carryOut(actor, command) } }, { proposalId: p!.id, decision: 'approved' })
+  await reached
+  let done = false
+  const theirs = other().then(() => { done = true })
+  try {
+    await someoneWaitsForALock()
+    assert.equal(done, false)
+  } finally {
+    release()
+    await Promise.allSettled([approval, theirs])
+  }
+  await approval
+  await theirs
+}
+
+test('setting a line aside waits for an approval under way (NEW-2051)', async () => {
+  const { b, lineId } = await proposedFor()
+  await whileApproving(b, () => ignoreLine(b.clerk, { lineId, note: 'not ours' }))
+  assert.deepEqual((await lineStates(b)).map((l) => l.status), ['matched'])
+})
+
+test('intake holds the lines of every new proposal before it looks at the first (NEW-2050)', async () => {
+  const b = await books()
+  const early = await received(b, 10_100)
+  const late = await received(b, 10_200)
+  const [first] = await statement(b, [10_100], 'FIRST', '11/05/2025')
+  const [second] = await statement(b, [10_200], 'SECOND', '12/05/2025')
+  const run = await aRun(b)
+  // The later line's proposal is the older one, so it is looked at first.
+  await byHand(b, run, [{ lineId: second!, glLineId: late.line }], undefined, 'later line')
+  await byHand(b, run, [{ lineId: first!, glLineId: early.line }], undefined, 'earlier line')
+  let taking!: Promise<number>
+  // As "Apply bank rules" locks: by date.
+  await authDb.transaction(async (other) => {
+    await other.execute(sql`select 1 from finance_bank_statement_lines where id = ${first!}::uuid for update`)
+    taking = withTenant(b.id, (tx) => intake(tx, b.id, bankMatchKind))
+    taking.catch(() => undefined)
+    await someoneWaitsForALock()
+    await other.execute(sql`select 1 from finance_bank_statement_lines where id = ${second!}::uuid for update nowait`)
+  })
+  assert.equal(await taking, 2)
 })
