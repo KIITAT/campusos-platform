@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import { assertCanAccessStudent } from '@campusos/module-framework'
 import { sectionRosterOn } from '@campusos/module-academic/api'
+import { portalOn } from './alerts'
 import { loadPost, noPost, notYourClass, parseTarget, teachesTarget, tenantOf, withdrawn, type Actor, type PostRow, type Tx } from './core'
 import { wallClock } from './time'
 
@@ -172,9 +173,7 @@ async function reader(tx: Tx, actor: Actor, post: PostRow, studentId?: string): 
     if (post.withdrawnAt) throw withdrawn()
     return { as: 'student', pupil: self }
   }
-  // The parents module owns the function; without its migrations nobody is a guardian.
-  const [known] = (await tx.execute<{ ok: boolean }>(sql`select to_regprocedure('public.campusos_guardians_of(text[])') is not null as ok`)).rows
-  if (known?.ok && roster.length > 0) {
+  if (roster.length > 0 && (await portalOn(tx, tenantOf(actor)))) {
     const ids = sql.join(roster.map((p) => sql`${p.studentId}`), sql`, `)
     const mine = await tx.execute<{ student_id: string }>(sql`select student_id from public.campusos_guardians_of(array[${ids}]::text[]) where guardian_id = ${actor.id}`)
     const children = roster.filter((p) => mine.rows.some((r) => r.student_id === p.studentId))

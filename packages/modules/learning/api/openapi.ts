@@ -32,7 +32,7 @@ export const paths = {
     ...get("A class's homework and diary, with tick counts", ['target']),
     ...post('Post homework or a diary entry', postSchema, 'The class, and the guardians where the parent portal is on, are told of homework at most once in eight hours.'),
   },
-  [`${base}/posts/update`]: post('Correct a post', updatePostSchema, 'The whole post is sent. The due time can only move later, and the class is told of the change.'),
+  [`${base}/posts/update`]: post('Correct a post', updatePostSchema, 'The whole post is sent. The due time can only move later, and the class is told of each such change.'),
   [`${base}/posts/withdraw`]: post('Withdraw a post, with a reason', withdrawSchema),
   [`${base}/ticks`]: post('Save who did the homework', ticksSchema, 'A tick changed by somebody else since the page was loaded refuses the whole save.'),
   [`${base}/me`]: get("The signed-in student's homework and diary"),
