@@ -305,6 +305,22 @@ test('a second picture behind the first is not stored, the turning is, and a cut
   )
 })
 
+test('a photo stored with the camera data in it is sent without it; an unreadable one is not sent (NEW-2151)', async () => {
+  const r = await raiseTicket(s1(), water())
+  const p = await addPhoto(s1(), { ticketId: r.id, file: file(JPEG, 'image/jpeg', 'room.jpg') })
+  // The bytes as released versions stored them: what was uploaded.
+  const put = (bytes: Buffer) => authDb.execute(sql`update hostel_ticket_photos set content = ${bytes}, size = ${bytes.length} where id = ${p.id}`)
+  await put(JPEG)
+  const got = await ticketPhoto(s1(), p.id)
+  assert.ok(!got.content.includes(Buffer.from('GPSLatitude')))
+  assert.deepEqual(got.content, cleanPhoto(JPEG, 'image/jpeg'))
+  assert.equal(got.size, got.content.length)
+
+  await put(JPEG.subarray(0, JPEG.length - 2))
+  await assert.rejects(() => ticketPhoto(s1(), p.id), (e: unknown) => e instanceof HostelError && e.code === 'photo_unreadable' && e.message === 'this photo cannot be shown')
+  await assert.rejects(() => ticketPhoto(s2(), p.id), rejectsWith('no_such_record'))
+})
+
 test('a student with 10 open tickets cannot raise an 11th; after one is cancelled they can', async () => {
   const made: string[] = []
   for (let i = 0; i < 10; i++) made.push((await raiseTicket(s1(), water())).id)
