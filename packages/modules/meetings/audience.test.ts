@@ -444,7 +444,7 @@ test('the sentences about who was told and who joined are true', async () => {
   assert.ok(page.includes('Nobody is recorded. These records are kept 90 days.') && !page.includes('Nobody has pressed Join yet.'))
 })
 
-const CANCEL_ONLY = 'You may no longer invite this class or these parents, so you can cancel this meeting but not change its time, link or invitations.'
+const CANCEL_ONLY = 'You may no longer invite this class or these parents, so you can remove invitations or cancel this meeting, but not change its title, note, time or link, or invite anybody else. A subject teacher counts as teaching only during a term, so in the holidays ask an administrator.'
 type Titled = { title?: string; fields?: { name: string }[] }
 async function meetingForms(s: School, i: number, id: string) {
   const page = pages.find((p) => p.path === '/meeting')!
@@ -468,11 +468,19 @@ test('a host who may no longer invite the class or the parents can only cancel',
     await assert.rejects(updateMeeting(s.c.actor(1), { meetingId: id, startsAt: at(200), endsAt: at(260) }), no)
     await assert.rejects(updateMeeting(s.c.actor(1), { meetingId: id, link: 'https://zoom.us/j/11111111111' }), no)
     await assert.rejects(invite(s.c.actor(1), { meetingId: id, emails: s.c.people[2]!.email }), no)
-    await assert.rejects(uninvite(s.c.actor(1), { inviteId: invited.id }), no)
-    assert.deepEqual((await meetingForms(s, 1, id)).map((f) => f.title), ['Change the meeting', 'Cancel'])
-    assert.deepEqual((await meetingForms(s, 1, id))[0]!.fields!.map((f) => f.name), ['meetingId', 'title', 'note'])
+    await assert.rejects(updateMeeting(s.c.actor(1), { meetingId: id, title: 'Call me on 98' }), no)
+    await assert.rejects(updateMeeting(s.c.actor(1), { meetingId: id, note: 'Call me on 98' }), no)
+    assert.deepEqual((await meetingForms(s, 1, id)).map((f) => f.title), ['Remove an invitation', 'Cancel'])
     assert.ok((await render(s, 1, '/meeting', `?id=${id}`)).includes(CANCEL_ONLY))
+    assert.ok(invited.id)
+  }
+  // The host may always remove an invitation; once the one that is out of date is gone, the rest is theirs again.
+  for (const id of [...made, mine]) {
+    const view = await meetingView(s.c.actor(1), id)
+    const stale = view.invites!.find((i) => !i.who.includes('P B'))!
+    await uninvite(s.c.actor(1), { inviteId: stale.id })
     await updateMeeting(s.c.actor(1), { meetingId: id, title: 'Moved to the new teacher' })
+    assert.equal((await meetingView(s.c.actor(1), id)).cancelOnly, false)
   }
   // An administrator may still change it; the host may still cancel.
   await updateMeeting(s.c.actor(0), { meetingId: mine, startsAt: at(300), endsAt: at(360) })
@@ -509,4 +517,61 @@ test('a company sees neither the parents’ field nor the sentence about recordi
   const form = await formOf({ c } as School, 0)
   assert.equal(form.note, 'Keep the waiting room on. Never use a personal room.')
   assert.ok(!form.fields!.some((f) => ['sectionId', 'students', 'parents', 'studentId'].includes(f.name)))
+})
+
+/** `count` more coming meetings like `id`, one every `step` minutes after it. */
+const copies = (id: string, count: number, step: number) =>
+  owner.query(`insert into meetings (institution_id, title, host_id, provider, starts_at, ends_at, safeguarded)
+    select institution_id, title, host_id, provider, starts_at + make_interval(mins => n * $3), ends_at + make_interval(mins => n * $3), safeguarded
+      from meetings, generate_series(1, $2) n where id = $1`, [id, count, step])
+/** The query of the list page's link to the next list. */
+const linkTo = async (s: School, param: 'after' | 'pastAfter') => {
+  const page = pages.find((p) => p.path === '/')!
+  const data = await page.load(s.c.actor(1), new Request('http://inst.test/m/meetings'))
+  const links = page.sections(data).flatMap((x) => (x.kind === 'links' ? x.links : []))
+  const href = links.map((l) => l.href).find((h) => new URL(h, 'http://inst.test').searchParams.has(param))!
+  return new URL(href, 'http://inst.test').searchParams
+}
+const ownMeetings = async (s: School) => (await owner.query('select id from meetings where institution_id = $1', [s.c.id])).rows.map((r) => String(r.id))
+
+test('"Later meetings" goes on from where the list ended, also when the last one shown was moved since', async () => {
+  const s = await school()
+  const id = await make(s, 1, { sectionId: s.section, students: true })
+  await copies(id, 249, 10)
+  const first = await listMeetings(s.c.actor(1))
+  assert.equal(first.length, 200)
+  const query = await linkTo(s, 'after')
+  await owner.query(`update meetings set starts_at = starts_at + interval '60 days', ends_at = ends_at + interval '60 days' where id = $1`, [first.at(-1)!.id])
+  const page = pages.find((p) => p.path === '/')!
+  const next = await page.load(s.c.actor(1), new Request(`http://inst.test/m/meetings?${query}`)) as { meetings: { id: string }[] }
+  const seen = new Set([...first, ...next.meetings].map((m) => m.id))
+  assert.deepEqual((await ownMeetings(s)).filter((m) => !seen.has(m)), [])
+  // The route takes the same two values; a start that is none is as if not given.
+  const route = routes.find((r) => r.method === 'GET' && r.path === '/meetings')!
+  const get = async (q: string) => (await route.handler(s.c.actor(1), new Request(`http://inst.test/api/v1/modules/meetings/meetings?${q}`)) as { id: string }[]).map((m) => m.id)
+  assert.deepEqual(await get(`after=${query.get('after')}&afterStart=${encodeURIComponent(query.get('afterStart')!)}`), next.meetings.map((m) => m.id))
+  for (const bad of ['x', '2027-13-45T00:00:00.000000Z', '2027-01-01T24:00:00.000000Z', '2027-01-01T10:00:99.000000Z']) {
+    assert.ok((await get(`after=${first[0]!.id}&afterStart=${bad}`)).length > 0, bad)
+  }
+})
+
+test('"Later" and "Earlier" lose nothing when many meetings start at the same moment', async () => {
+  const s = await school()
+  const id = await make(s, 1, { sectionId: s.section, students: true })
+  await copies(id, 249, 0)
+  const all = async (past: boolean, limit: number) => {
+    const first = await listMeetings(s.c.actor(1), { past })
+    assert.equal(first.length, limit)
+    const query = await linkTo(s, past ? 'pastAfter' : 'after')
+    const rest = await listMeetings(s.c.actor(1), { past, after: query.get(past ? 'pastAfter' : 'after'), afterStart: query.get(past ? 'pastAfterStart' : 'afterStart') })
+    return [...first, ...rest].map((m) => m.id)
+  }
+  const coming = await all(false, 200)
+  assert.equal(new Set(coming).size, 250)
+  assert.equal(coming.length, 250)
+  await owner.query(`update meetings set starts_at = now() - interval '2 days', ends_at = now() - interval '2 days' + interval '1 hour', url = null where institution_id = $1`, [s.c.id])
+  await owner.query(`delete from meetings where institution_id = $1 and id in (select id from meetings where institution_id = $1 and id <> $2 order by id limit 100)`, [s.c.id, id])
+  const past = await all(true, 100)
+  assert.equal(new Set(past).size, 150)
+  assert.equal(past.length, 150)
 })
