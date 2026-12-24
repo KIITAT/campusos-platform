@@ -52,19 +52,20 @@ const lineKey = (l: Line) => (l.deposit > 0 ? `in${l.deposit}` : `out${l.withdra
 const postingKey = (g: Posting) => (g.debit > 0 ? `in${g.debit}` : `out${g.credit}`)
 const near = (l: { day: string }, g: { day: string }) => Math.abs(daysBetween(g.day, l.day)) <= WINDOW_DAYS
 
+const moved = <T>(rows: T[], key: (row: T) => string) => rows.reduce((map, row) => {
+  const k = key(row)
+  const group = map.get(k)
+  if (group) group.push(row)
+  else map.set(k, [row])
+  return map
+}, new Map<string, T[]>())
+
 /**
  * Pairs where the line fits one posting only and the posting fits that line only. A reversed entry or a reversal
  * whose partner is matched still competes, as in automatic matching, and is never proposed itself.
  */
 export function onlyPairs(lines: Line[], postings: Posting[]): [Line, Posting][] {
   // By direction and amount first, so that dates are compared only where the money already agrees.
-  const moved = <T>(rows: T[], key: (row: T) => string) => rows.reduce((map, row) => {
-    const k = key(row)
-    const group = map.get(k)
-    if (group) group.push(row)
-    else map.set(k, [row])
-    return map
-  }, new Map<string, T[]>())
   const byPosting = moved(postings, postingKey)
   const byLine = moved(lines, lineKey)
   return lines.flatMap((l) => {
@@ -199,8 +200,7 @@ export const bankMatchKind: ProposalKind = {
     const { lines, postings } = bank ? await openOn(tx, bank, await reversalsNow(tx)) : { lines: [], postings: [] }
     const byId = <T extends { id: string }>(rows: T[]) => new Map(rows.map((r) => [r.id, r]))
     const [lineOf, postingOf] = [byId(lines), byId(postings)]
-    const grouped = <T>(rows: T[], key: (row: T) => string) => rows.reduce((map, row) => map.set(key(row), [...(map.get(key(row)) ?? []), row]), new Map<string, T[]>())
-    const [linesBy, postingsBy] = [grouped(lines, lineKey), grouped(postings, postingKey)]
+    const [linesBy, postingsBy] = [moved(lines, lineKey), moved(postings, postingKey)]
     const others = (lineId: string, glLineId: string) => {
       const l = lineOf.get(lineId)
       const g = postingOf.get(glLineId)
