@@ -9,7 +9,8 @@ import { institutions } from './schema'
 // One organisation profile per institution (P2-30 cut a, D2480 to D2483, D2513). `authDb` is the owner here: the tables of every
 // module exist in this database, finance included, and core writes them with plain SQL because it must not import a module.
 
-type Tx = Parameters<Parameters<typeof authDb.transaction>[0]>[0]
+// The owner handle is typed without the schema, so its transaction is cast to what the helpers take.
+type Tx = Parameters<typeof profileWithin>[0]
 const INDIA = { country: 'IN', timeZone: 'Asia/Kolkata', baseCurrency: 'INR', fiscalYearStartMonth: 4, locale: 'en-IN' }
 
 async function tenant(t: TestContext) {
@@ -27,7 +28,7 @@ async function rolledBack(id: string, fn: (tx: Tx) => Promise<void>) {
   const undo = new Error('undo')
   await assert.rejects(authDb.transaction(async tx => {
     await tx.execute(sql`select set_config('app.institution_id', ${id}, true)`)
-    await fn(tx)
+    await fn(tx as unknown as Tx)
     throw undo
   }), (e: unknown) => e === undo)
 }
