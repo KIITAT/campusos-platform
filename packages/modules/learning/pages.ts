@@ -1,6 +1,6 @@
 import { param, requiredParam, TEACHING, type PluginActor, type PluginField, type PluginPage, type PluginSection } from '@campusos/module-framework'
 import { withTenant } from '@campusos/db'
-import { classList, classPosts, postView, studentPosts, tenantOf, zoneChoices, zoneFor, listRow, tickWord, WORDS, type Choice, type PostView, type StaffPost } from './api'
+import { classList, classPosts, postView, studentPosts, tenantOf, zoneChoices, zoneFor, listRow, tickWord, WORDS, submissionView, type Choice, type PostView, type StaffPost, type SubmissionView } from './api'
 import { localInput } from './api/time'
 
 const PAGE = 200
@@ -9,6 +9,12 @@ const KIND_WORDS = { homework: 'Homework', diary: 'Diary' }
 const today = (timeZone: string) => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 const hidden = (name: string, value: string): PluginField => ({ name, label: '', kind: 'hidden', value })
 
+/** Is work handed in here, and until when at the latest. */
+const handInFields = (accepts = 'none', cutoffAt = ''): PluginField[] => [
+  { name: 'accepts', label: 'Hand in here', kind: 'select', options: [{ value: 'none', label: 'No' }, { value: 'text', label: 'As text' }], value: accepts },
+  { name: 'cutoffAt', label: 'Last time to hand in', kind: 'datetime', optional: true, value: cutoffAt, hint: 'Empty: late work is taken and marked late. Once set it can only move later or be removed.' },
+]
+
 /** What a new post is written with, in the order a teacher fills it. */
 function newFields(kind: 'homework' | 'diary', target: string, zone: string): PluginField[] {
   return [
@@ -16,7 +22,7 @@ function newFields(kind: 'homework' | 'diary', target: string, zone: string): Pl
     hidden('kind', kind),
     { name: 'title', label: 'Title' },
     { name: 'body', label: kind === 'homework' ? 'What to do' : 'What was done', kind: 'textarea', rows: 4, optional: true },
-    ...(kind === 'homework' ? [{ name: 'dueAt', label: 'Due', kind: 'datetime' as const, hint: 'After now, not before the lesson day, within a year.' }] : []),
+    ...(kind === 'homework' ? [{ name: 'dueAt', label: 'Due', kind: 'datetime' as const, hint: 'After now, not before the lesson day, within a year.' }, ...handInFields()] : []),
     { name: 'link', label: 'Link', optional: true, hint: 'Starts with https://' },
     { name: 'forDate', label: 'Lesson day', kind: 'date', value: zone ? today(zone) : '', hint: 'Within a year of today.' },
     { name: 'timeZone', label: 'Time zone', kind: 'select', options: 'zones', value: zone },
@@ -86,13 +92,21 @@ const item: PluginPage = {
       from,
       tickRows: roster.slice(from, from + PAGE).map((p) => ({ studentId: p.studentId, wasState: p.state ?? '', studentName: p.studentName, state: p.state ?? '' })),
       students: roster.length,
+      works: (post.works ?? []).map((w) => ({
+        ...w,
+        studentName: w.leftClass ? `${w.studentName} (left the class)` : w.studentName,
+        workHref: w.submissionId ? `/m/learning/work?submissionId=${w.submissionId}` : '',
+        lateWord: w.late ? 'Late' : '',
+      })),
     }
   },
   sections(data) {
     const post = data.post as PostView
     const staff = post.roster !== undefined
     const sections: PluginSection[] = []
-    if (post.withdrawn) sections.push({ kind: 'note', tone: 'warn', text: 'Withdrawn. Students and guardians no longer see this.' })
+    if (post.withdrawn) {
+      sections.push({ kind: 'note', tone: 'warn', text: staff ? 'Withdrawn. Students and guardians no longer see this.' : 'The teacher withdrew this. The work handed in is kept here.' })
+    }
     sections.push({ kind: 'prose', title: post.title, text: post.body })
     sections.push({
       kind: 'figures',
@@ -101,13 +115,45 @@ const item: PluginPage = {
         { label: 'Lesson day', value: post.forDate },
         ...(post.kind === 'homework' ? [{ label: 'Due', value: post.dueText }] : []),
         ...(post.kind === 'homework' && post.mine !== undefined ? [{ label: 'Checked', value: tickWord(post.mine) }] : []),
+        ...(post.status ? [{ label: 'Hand-in', value: post.status }] : []),
       ],
     })
     if (post.kind === 'homework' && post.chooseChild) sections.push({ kind: 'note', text: 'Open this from your child\u2019s page to see the tick.' })
     if (post.linkHost) {
       sections.push({ kind: 'links', links: [{ label: `Open ${post.linkHost}`, href: `/api/v1/modules/learning/link?postId=${post.postId}` }] })
     }
-    if (!staff || post.withdrawn) return sections
+    if (!staff) return [...sections, ...ownWork(post)]
+    if (post.accepts !== 'none') {
+      sections.push({
+        kind: 'table',
+        title: 'Hand-ins',
+        rows: 'works',
+        empty: 'No pupil is in this class.',
+        columns: [
+          { key: 'studentName', label: 'Student', href: '{workHref}' },
+          { key: 'state', label: 'State' },
+          { key: 'handedText', label: 'Handed in' },
+          { key: 'lateWord', label: 'Late' },
+        ],
+      })
+    }
+    if (post.withdrawn) return sections
+    const inClass = (post.works ?? []).filter((w) => !w.leftClass)
+    if (post.accepts !== 'none' && inClass.length > 0) {
+      sections.push({
+        kind: 'form',
+        title: 'More time',
+        submit: 'Give more time',
+        path: '/extensions',
+        placement: 'action',
+        fields: [
+          hidden('postId', post.postId),
+          { name: 'studentId', label: 'Student', kind: 'select', options: inClass.map((w) => ({ value: w.studentId, label: w.studentName })) },
+          { name: 'dueAt', label: 'New due time for this student', kind: 'datetime', hint: `${post.timeZone}. After the due time of the class.` },
+          { name: 'reason', label: 'Reason', hint: 'At least 5 characters. Only the staff of the class can see it.' },
+        ],
+      })
+    }
 
     const students = data.students as number
     if (post.kind === 'homework' && students > 0) {
@@ -167,6 +213,7 @@ const item: PluginPage = {
         { name: 'body', label: post.kind === 'homework' ? 'What to do' : 'What was done', kind: 'textarea', rows: 4, optional: true, value: post.body },
         ...(post.dueAt ? [{ name: 'dueAt', label: 'Due', kind: 'datetime' as const, value: localInput(post.dueAt, post.timeZone), hint: `${post.timeZone}. Can only move later.` }] : []),
         { name: 'link', label: 'Link', optional: true, value: post.linkUrl ?? undefined, hint: 'Empty removes it.' },
+        ...(post.kind === 'homework' ? handInFields(post.accepts, post.cutoffAt ? localInput(new Date(post.cutoffAt), post.timeZone) : '') : []),
       ],
     })
     sections.push({
@@ -176,6 +223,74 @@ const item: PluginPage = {
       path: '/posts/withdraw',
       placement: 'action',
       fields: [hidden('postId', post.postId), { name: 'reason', label: 'Reason', hint: 'At least 5 characters' }],
+    })
+    return sections
+  },
+}
+
+/** The student's own hand-in: what the teacher said, what was sent, and the box to write in. The guardian only reads. */
+function ownWork(post: PostView): PluginSection[] {
+  const sections: PluginSection[] = []
+  const work = post.work
+  if (work) sections.push({ kind: 'note', text: `${work.state}. Handed in ${work.handedText}.` })
+  if (work?.feedback) sections.push({ kind: 'prose', title: 'Feedback', text: work.feedback })
+  if (post.canHandIn) {
+    sections.push({
+      kind: 'form',
+      title: 'Hand in',
+      submit: 'Hand in',
+      path: '/submissions',
+      placement: 'inline',
+      fields: [
+        hidden('postId', post.postId),
+        { name: 'body', label: 'Your work', kind: 'textarea', rows: 8, value: work?.body ?? '' },
+      ],
+    })
+  } else if (work) {
+    sections.push({ kind: 'prose', title: 'What was handed in', text: work.body })
+  }
+  return sections
+}
+
+const work: PluginPage = {
+  path: '/work',
+  title: 'Handed-in work',
+  roles: [...TEACHING],
+  async load(actor, req) {
+    return { work: await submissionView(actor, requiredParam(req, 'submissionId')) }
+  },
+  sections(data) {
+    const w = data.work as SubmissionView
+    const links = [{ label: 'All hand-ins', href: `/m/learning/item?postId=${w.postId}` }]
+    if (w.nextId) links.push({ label: 'Next hand-in', href: `/m/learning/work?submissionId=${w.nextId}` })
+    const sections: PluginSection[] = [
+      { kind: 'links', links },
+      {
+        kind: 'figures',
+        figures: [
+          { label: 'Homework', value: w.title },
+          { label: 'Student', value: w.leftClass ? `${w.studentName} (left the class)` : w.studentName },
+          { label: 'State', value: w.state },
+          { label: 'Handed in', value: w.handedText },
+        ],
+      },
+      { kind: 'prose', title: 'Work', text: w.body },
+    ]
+    if (w.feedback) sections.push({ kind: 'prose', title: 'Feedback', text: w.feedback })
+    // Only the staff of the class are told who has left it, and only they return work.
+    if (w.leftClass === undefined || w.returned || w.withdrawn) return sections
+    sections.push({
+      kind: 'form',
+      title: 'Return',
+      submit: 'Return',
+      path: '/submissions/return',
+      placement: 'inline',
+      fields: [
+        hidden('submissionId', w.submissionId),
+        hidden('handedInAt', w.handedInAt),
+        { name: 'feedback', label: 'Feedback', kind: 'textarea', rows: 4, optional: true },
+        { name: 'again', label: 'Let the student try again', kind: 'checkbox' },
+      ],
     })
     return sections
   },
@@ -207,4 +322,4 @@ const mine: PluginPage = {
   },
 }
 
-export const pages: PluginPage[] = [home, item, mine]
+export const pages: PluginPage[] = [home, item, mine, work]

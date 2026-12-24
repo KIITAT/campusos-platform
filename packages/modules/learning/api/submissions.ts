@@ -30,6 +30,7 @@ export interface SubmissionView extends Work {
   studentId: string
   studentName: string
   title: string
+  withdrawn: boolean
   /** Staff only: the student has changed class since, and the next hand-in to look at. */
   leftClass?: boolean
   nextId?: string
@@ -189,6 +190,7 @@ export async function submissionView(actor: Actor, submissionId: string): Promis
       studentName: student?.name ?? '',
       // A withdrawn post keeps the teacher's words from everybody but the teacher.
       title: post.withdrawnAt && !staff ? 'Withdrawn homework' : post.title,
+      withdrawn: post.withdrawnAt !== null,
     }
     if (!staff) return view
     // The oldest one not yet returned; from one that waits, the next one after it, so the walk ends.
