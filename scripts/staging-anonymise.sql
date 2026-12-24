@@ -74,8 +74,15 @@ END $$;
 CREATE TEMP TABLE staging_columns (t text, cols text, kind text) ON COMMIT DROP;
 INSERT INTO staging_columns VALUES
   ('users', 'name email emailVerified image date_of_birth name_key', 'handled'),
-  ('audit_log', 'actor_email reason detail', 'handled'),
-  ('platform_audit_log', 'actor_email reason detail', 'handled'),
+  ('audit_log', 'actor_email reason detail salt', 'handled'),
+  ('platform_audit_log', 'actor_email reason detail salt', 'handled'),
+  ('care_requests', '*', 'handled'),
+  ('care_results', '*', 'handled'),
+  ('care_appointments', '*', 'handled'),
+  ('care_notes', '*', 'handled'),
+  ('care_shared_results', '*', 'handled'),
+  ('offline_devices', '*', 'handled'),
+  ('offline_held', '*', 'handled'),
   ('invitations', 'email', 'handled'),
   ('pos_guests', '*', 'handled'),
   ('pos_orders', 'guest_name guest_phone guest_address', 'handled'),
@@ -95,6 +102,7 @@ INSERT INTO staging_columns VALUES
   ('breach_incidents', 'description likely_impact measures', 'text'),
   ('notifications', 'title body', 'text'),
   ('sensitive_reads', 'purpose', 'text'),
+  ('sensitive_reads', 'salt', 'null'),
   ('academic_class_changes', 'reason withdraw_reason', 'text'),
   ('academic_course_completions', 'note', 'text'),
   ('academic_prerequisite_waivers', 'reason', 'text'),
@@ -119,19 +127,9 @@ INSERT INTO staging_columns VALUES
   ('attendance_sessions', 'token_secret', 'hex'),
   ('attendance_devices', 'label public_key', 'text'),
   ('attendance_devices', 'device_hash', 'hex'),
-  ('care_appointments', 'place note_to_student cancel_reason', 'text'),
-  ('care_notes', 'body', 'text'),
-  ('care_requests', 'preferred_times message', 'text'),
-  ('care_requests', 'topic', '''not_said'''),
-  ('care_requests', 'urgency', '''routine'''),
-  ('care_requests', 'outcome', '''supported'''),
   ('attendance_excuses', 'kind', '''other'''),
   ('finance_parties', 'code', 'unique'),
   ('reports_reports', 'spec', 'jsonb_set(spec, ''{filters}'', coalesce((SELECT jsonb_agg(f || ''{"value":""}'') FROM jsonb_array_elements(spec->''filters'') f), ''[]''))'),
-  ('care_results', 'answers', '''{}'''),
-  ('care_results', 'score band_rank', 'zero'),
-  ('care_results', 'band', 'text'),
-  ('care_results', 'safety', 'false'),
   ('care_settings', 'crisis_line contact minor_basis_note', 'text'),
   ('ceremony_certificates', 'serial verification_code', 'unique'),
   ('ceremony_certificates', 'student_name cancel_reason', 'text'),
@@ -175,6 +173,7 @@ INSERT INTO staging_columns VALUES
   ('fee_invoices', 'void_reason', 'text'),
   ('fee_letter_settings', 'signatory_name opening closing', 'text'),
   ('fee_payments', 'reference', 'unique'),
+  ('fee_payments', 'breakup', 'json'),
   ('fee_payments', 'notes void_reason', 'text'),
   ('fee_payments', 'drawer_ifsc', 'ifsc'),
   ('fee_payments', 'drawer_account', 'acct'),
@@ -190,7 +189,7 @@ INSERT INTO staging_columns VALUES
   ('fee_waivers', 'reason', 'text'),
   ('feedback_answers', 'comment', 'text'),
   ('finance_approvals', 'note', 'text'),
-  ('finance_asset_events', 'finding note', 'text'),
+  ('finance_asset_events', 'note', 'text'),
   ('finance_assets', 'note cancel_reason', 'text'),
   ('finance_bank_accounts', 'branch', 'text'),
   ('finance_bank_accounts', 'account_number', 'acct'),
@@ -369,7 +368,21 @@ INSERT INTO staging_columns VALUES
   ('workflow_decisions', 'note', 'text'),
   ('workflow_delegations', 'reason', 'text'),
   ('workflow_requests', 'title', 'text'),
-  ('workflow_requests', 'payload', 'json');
+  ('workflow_requests', 'payload', 'json'),
+  ('finance_accounts', 'name', '''Account '' || code'),
+  ('finance_accounts', 'description', 'text'),
+  ('finance_cost_centers', 'name', '''Cost centre '' || code'),
+  ('finance_funds', 'name', '''Fund '' || code'),
+  ('finance_assets', 'name', '''Asset '' || coalesce(number, left(id::text, 8))'),
+  ('fee_scholarships', 'name', '''Scholarship '' || code'),
+  ('reports_reports', 'name', '''Report '' || left(id::text, 8)'),
+  ('hr_staff', 'designation', 'text'),
+  ('hr_employment_changes', 'from_designation to_designation', 'text'),
+  ('hr_job_offers', 'designation', 'text'),
+  ('hr_job_requisitions', 'designation', 'text'),
+  ('care_counsellors', 'title', 'text'),
+  ('finance_tds_deductor', 'responsible_designation', 'text'),
+  ('fee_letter_settings', 'signatory_title', 'text');
 
 CREATE TEMP SEQUENCE staging_seq;
 
@@ -431,6 +444,21 @@ END $$;
 SET LOCAL session_replication_role = origin;
 
 SET LOCAL session_replication_role = replica;
-UPDATE public.audit_log SET detail = NULL, actor_email = NULL, reason = 'redacted for staging';
-UPDATE public.platform_audit_log SET detail = NULL, actor_email = NULL, reason = 'redacted for staging';
+-- The salt goes with the content it covered.
+UPDATE public.audit_log SET detail = NULL, actor_email = NULL, reason = 'redacted for staging', salt = NULL;
+UPDATE public.platform_audit_log SET detail = NULL, actor_email = NULL, reason = 'redacted for staging', salt = NULL;
+-- Who asked for counselling or took a questionnaire is not copied, nor the trace of it (NEW-2158). Children first:
+-- foreign keys do not cascade here. The counselling team, the questionnaires and the settings stay.
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['care_shared_results', 'care_appointments', 'care_notes', 'care_results', 'care_requests'] LOOP
+    IF to_regclass('public.' || t) IS NOT NULL THEN
+      EXECUTE format('DELETE FROM public.%I', t);
+    END IF;
+  END LOOP;
+END $$;
+DELETE FROM public.notifications WHERE module_id = 'care';
+DELETE FROM public.sensitive_reads WHERE module_id = 'care';
+DELETE FROM public.audit_log WHERE module_id = 'care';
 SET LOCAL session_replication_role = origin;
