@@ -28,7 +28,7 @@ export const MESSAGES = {
   nobody_invited: [400, 'Choose who to invite.'],
   too_many_people: [400, 'Invite at most 200 people by address.'],
   forbidden: [403, 'Your role cannot do this.'],
-  cancel_only: [403, 'You may no longer invite this class or these parents, so you can cancel this meeting but not change its time, link or invitations.'],
+  cancel_only: [403, 'You may no longer invite this class or these parents, so you can remove invitations or cancel this meeting, but not change its title, note, time or link, or invite anybody else. A subject teacher counts as teaching only during a term, so in the holidays ask an administrator.'],
   not_host: [403, 'Only the person who made this meeting can change it.'],
   not_found: [404, 'There is no such meeting.'],
   time_zone_missing: [409, 'An administrator must first choose the time zone under Meetings, Settings.'],
