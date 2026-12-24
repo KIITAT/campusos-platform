@@ -104,6 +104,7 @@ test('a returned hand-in is final; a second attempt needs "again"', async () => 
       await assert.rejects(insert(s.r, s.postId, 2), constraint('learn_submission_attempt'), 'not returned yet')
       await giveBack(s.r, s.postId, again)
       await assert.rejects(asApp(s.r.id, `update learn_submissions set body = 'changed' where post_id = '${s.postId}'`), constraint('learn_submission_returned'))
+      await assert.rejects(asApp(s.r.id, `update learn_submissions set feedback = 'Other words' where post_id = '${s.postId}'`), constraint('learn_submission_returned'))
       await assert.rejects(asApp(s.r.id, `delete from learn_submissions where post_id = '${s.postId}'`), constraint('learn_submission_kept'))
     }
     await assert.rejects(insert(closed.r, closed.postId, 2), constraint('learn_submission_attempt'))
