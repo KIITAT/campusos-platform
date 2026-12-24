@@ -83,6 +83,7 @@ const NEW_FILES = new Set([
   'reports/0000_reports.sql',
   'finance/0018_reporting.sql',
   'finance/0021_pos_credit_settlement.sql',
+  'finance/0022_reversal_index.sql',
   'fees/0008_reporting.sql',
   'fees/0009_void_bounce_receipts.sql',
   'fees/0010_upi_cheques_statement.sql',
