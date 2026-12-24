@@ -109,7 +109,7 @@ DECLARE o jsonb := to_jsonb(OLD); n jsonb := to_jsonb(NEW);
 BEGIN
   IF o - '{last_seen_at,revoked_at,label}'::text[] = n - '{last_seen_at,revoked_at,label}'::text[]
      AND (OLD.revoked_at IS NULL OR NEW.revoked_at IS NOT DISTINCT FROM OLD.revoked_at)
-     AND (NEW.label = OLD.label OR public.campusos_erasure_allows(OLD.user_id, o, n, '{label,revoked_at}'))
+     AND (NEW.label = OLD.label OR (NEW.label = 'erased' AND public.campusos_erasure_allows(OLD.user_id, o, n, '{label,revoked_at}')))
   THEN RETURN NEW;
   END IF;
   RAISE EXCEPTION 'a device keeps its owner, code, key and label' USING ERRCODE = 'check_violation', CONSTRAINT = 'offline_devices_fixed';
@@ -138,7 +138,7 @@ BEGIN
       IF o - '{outcome,settled_by,settled_at,settled_note,body,summary,message}'::text[]
          = n - '{outcome,settled_by,settled_at,settled_note,body,summary,message}'::text[] THEN RETURN NEW; END IF;
     -- The erasure of a person the entry names: the words and the free text go, the entry stays to be settled.
-    ELSIF (NEW.body = OLD.body OR NEW.body = OLD.body - 'notes') AND EXISTS (
+    ELSIF NEW.summary = 'erased' AND NEW.message = '' AND (NEW.body = OLD.body OR NEW.body = OLD.body - 'notes') AND EXISTS (
       SELECT 1 FROM public.users u WHERE pg_catalog.strpos(OLD.body::text, to_jsonb(u.id)::text) > 0
          AND public.campusos_erasure_allows(u.id, o, n, '{summary,message,body}')) THEN
       RETURN NEW;
