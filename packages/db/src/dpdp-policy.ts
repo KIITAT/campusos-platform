@@ -93,6 +93,7 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   assistant_events: { only: ['turn_id', 'ordinal', 'occurred_at', 'kind', 'status', 'tool', 'source', 'row_count'] },
   // The person's saved dashboard: block refs and sizes (P2-26).
   dashboard_layouts: 'export',
+  institution_profile: 'exclude',
   // A person's saved chart recipes: presentation choices and declared filters, never result rows (P2-27).
   charts_definitions: 'export',
   // The subject's own recorded choices (P1-08b).

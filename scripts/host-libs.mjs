@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 
 export const HOST_API = 1
 export const SHARED = [
-  '@campusos/db', '@campusos/db/jobs', '@campusos/db/sensitive-reads', '@campusos/db/workflow',
+  '@campusos/db', '@campusos/db/jobs', '@campusos/db/profile', '@campusos/db/sensitive-reads', '@campusos/db/workflow',
   '@campusos/module-framework', '@campusos/money',
   'drizzle-orm', 'drizzle-orm/pg-core', 'zod',
 ]
