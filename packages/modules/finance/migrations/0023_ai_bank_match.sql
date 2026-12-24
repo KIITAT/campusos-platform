@@ -8,7 +8,7 @@
 --   SELECT public.campusos_ai_apply();
 --   DELETE FROM public.workflow_doc_types WHERE doc_type = 'ai_bank_match';
 --   DO $r$ BEGIN IF to_regclass('public.plugin_migrations') IS NOT NULL THEN
---     DELETE FROM public.plugin_migrations WHERE module_id = 'finance' AND filename = '0022_ai_bank_match.sql';
+--     DELETE FROM public.plugin_migrations WHERE module_id = 'finance' AND filename = '0023_ai_bank_match.sql';
 --   END IF; END $r$;
 SET LOCAL lock_timeout = '5s';
 --> statement-breakpoint
