@@ -7,7 +7,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 
 | Module | Version | Pages | API routes | Dependencies |
 |---|---|---:|---:|---|
-| [Academic Core](#academic) | 0.25.0 | 8 | 51 | None |
+| [Academic Core](#academic) | 0.26.0 | 8 | 51 | None |
 | [Admissions](#admissions) | 0.28.0 | 3 | 9 | academic |
 | [Alumni and events](#alumni) | 0.7.0 | 4 | 12 | None |
 | [Approvals](#approvals) | 0.2.0 | 4 | 8 | notices |
@@ -16,27 +16,27 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Ceremonies](#ceremonies) | 0.27.0 | 6 | 23 | academic |
 | [Charts](#charts) | 0.2.0 | 2 | 0 | None |
 | [Chat](#chat) | 0.3.0 | 3 | 22 | notices |
-| [Sales CRM](#crm) | 0.23.0 | 4 | 32 | finance, notices |
-| [Documents](#documents) | 0.2.0 | 1 | 8 | None |
+| [Sales CRM](#crm) | 0.24.0 | 4 | 32 | finance, notices |
+| [Documents](#documents) | 0.3.0 | 1 | 8 | None |
 | [Enrollment](#enrollment) | 0.19.0 | 4 | 12 | academic |
 | [Examinations & Grading](#examinations) | 0.53.0 | 12 | 58 | academic, notices |
 | [Feedback](#feedback) | 0.20.0 | 8 | 19 | academic |
 | [Fees & Finance](#fees) | 0.48.0 | 14 | 56 | academic, finance, notices |
-| [Finance & Books](#finance) | 0.32.0 | 92 | 209 | None |
+| [Finance & Books](#finance) | 0.33.0 | 92 | 209 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.6.0 | 2 | 7 | None |
-| [Hostel](#hostel) | 0.38.0 | 16 | 81 | academic, notices |
+| [Hostel](#hostel) | 0.39.0 | 16 | 81 | academic, notices |
 | [HR & Payroll](#hr) | 0.42.0 | 18 | 134 | finance, notices |
-| [Library](#library) | 0.38.0 | 7 | 26 | academic, notices |
-| [Mentoring](#mentoring) | 0.57.0 | 6 | 19 | academic, notices |
+| [Library](#library) | 0.39.0 | 7 | 26 | academic, notices |
+| [Mentoring](#mentoring) | 0.58.0 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.26.0 | 4 | 14 | academic |
-| [Parent Portal](#parents) | 0.57.0 | 4 | 13 | academic |
+| [Parent Portal](#parents) | 0.58.0 | 4 | 13 | academic |
 | [Placement](#placement) | 0.23.0 | 8 | 15 | academic, notices |
 | [Restaurant POS](#pos) | 0.8.0 | 12 | 91 | finance |
 | [Projects and timesheets](#projects) | 0.11.0 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.20.0 | 7 | 22 | academic |
-| [Government returns](#regulator) | 0.1.0 | 10 | 32 | academic |
+| [Government returns](#regulator) | 0.2.0 | 10 | 32 | academic |
 | [Reports](#reports) | 0.14.0 | 5 | 10 | notices |
-| [Skills](#skills) | 0.7.0 | 5 | 12 | None |
+| [Skills](#skills) | 0.8.0 | 5 | 12 | None |
 | [Timetable](#timetable) | 0.23.0 | 12 | 42 | academic |
 | [Transport](#transport) | 0.23.0 | 4 | 14 | None |
 
