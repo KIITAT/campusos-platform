@@ -325,7 +325,7 @@ test('two arms for one register at once make one lease', async () => {
   const { o, holder, session } = await ready()
   const h = await held(session, sql`for no key update`)
   const a = arm(holder, o.regA, desktop()).then(() => 'armed', code)
-  let b: Promise<unknown> = Promise.resolve()
+  let b: Promise<unknown> | undefined
   try {
     await waitingOn('%pos_sessions%')
     b = arm(holder, o.regA, desktop()).then(() => 'armed', code)

@@ -16,8 +16,10 @@ const is = (want: string) => (e: unknown) => (e as { code?: string }).code === w
 const q = async <T = Record<string, unknown>>(query: ReturnType<typeof sql>) => (await authDb.execute(query)).rows as T[]
 const idOf = async (p: Promise<unknown>) => ((await p) as { id: string }).id
 
-const billRow = async (id: string) => (await q<Record<string, any>>(sql`select * from pos_bills where id = ${id}`))[0]!
-const flagsOf = async (id: string) => (await billRow(id)).offline_flags as string[]
+// Raw database rows: each test reads the columns it names.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Row = Record<string, any>
+const billRow = async (id: string) => (await q<Row>(sql`select * from pos_bills where id = ${id}`))[0]!
 const postingsOf = async (billId: string) => q<{ kind: string; status: string; code: string | null; id: string }>(
   sql`select id, source_kind as kind, status, exception_code as code from pos_postings where source_id = ${billId} order by source_kind`)
 const counter = async (registerId: string) => Number((await q<{ v: number }>(sql`select coalesce(max(last_value), 0) as v from pos_series_counters where series = 'bill' and counter_key = ${registerId} and scope like 'E%'`))[0]!.v)
@@ -56,8 +58,8 @@ async function shape(billId: string, defaultTemplate: string) {
 /** The stored snapshot hash, computed again from the stored rows. */
 async function recompute(billId: string) {
   const b = await billRow(billId)
-  const lines = await q<Record<string, any>>(sql`select seq, name, hsn_sac, qty_milli, rate_paise, discount_bp, taxable_paise, tax_template_id, order_line_id, menu_amount_paise, discount_paise from pos_bill_lines where bill_id = ${billId} order by seq`)
-  const taxes = await q<Record<string, any>>(sql`select t.template_id, t.component, t.rate_bp, t.taxable_paise, t.tax_paise from pos_bill_taxes t where t.bill_id = ${billId}`)
+  const lines = await q<Row>(sql`select seq, name, hsn_sac, qty_milli, rate_paise, discount_bp, taxable_paise, tax_template_id, order_line_id, menu_amount_paise, discount_paise from pos_bill_lines where bill_id = ${billId} order by seq`)
+  const taxes = await q<Row>(sql`select t.template_id, t.component, t.rate_bp, t.taxable_paise, t.tax_paise from pos_bill_taxes t where t.bill_id = ${billId}`)
   return (order: string[]) => api.snapshotHash({ number: b.number, businessDate: (b.business_date instanceof Date ? b.business_date.toISOString().slice(0, 10) : String(b.business_date)), draft: {
     lines: lines.map((l) => ({ seq: l.seq, name: l.name, hsnSac: l.hsn_sac, qtyMilli: Number(l.qty_milli), ratePaise: Number(l.rate_paise), discountBp: l.discount_bp, taxablePaise: Number(l.taxable_paise), taxTemplateId: l.tax_template_id, orderLineId: l.order_line_id, menuAmountPaise: Number(l.menu_amount_paise), discountPaise: Number(l.discount_paise) })),
     taxes: order.map((key) => taxes.find((t) => t.template_id + t.component === key)!).map((t) => ({ templateId: t.template_id, component: t.component, rateBp: t.rate_bp, taxablePaise: Number(t.taxable_paise), taxPaise: Number(t.tax_paise) })),

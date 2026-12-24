@@ -433,7 +433,9 @@ export async function uploadOffline(actor: Actor, input: unknown) {
     for (const p of toPost) {
       try {
         if ((await postNow(actor, p.postingId)) === 'posted' && p.consumptionPostingId) await postNow(actor, p.consumptionPostingId)
-      } catch {}
+      } catch {
+        // The bill is stored; the job posts it.
+      }
     }
   }
   return out
