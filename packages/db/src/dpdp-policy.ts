@@ -392,9 +392,12 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
 
   // learning (P2-39)
   learn_alerts: 'exclude',
+  // The reason is the teacher's note and may name others.
+  learn_extensions: { only: ['post_id', 'due_at', 'created_at'] },
   learn_idempotency_keys: 'exclude',
   learn_posts: { only: ['id', 'kind', 'title', 'for_date', 'created_at'] },
   learn_spaces: 'exclude',
+  learn_submissions: 'export',
   learn_ticks: 'export',
 
   // quiz

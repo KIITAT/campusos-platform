@@ -102,7 +102,8 @@ test('anonymises inside the transaction', async () => {
     assert.equal((await client.query('select count(*)::int as n from assistant_events')).rows[0].n, 0)
     const work = (await client.query('select body, feedback from learn_submissions where institution_id = $1', [inst])).rows
     assert.deepEqual(work, [{ body: 'Removed for staging', feedback: 'Removed for staging' }])
-    assert.deepEqual((await client.query('select reason from learn_extensions where institution_id = $1', [inst])).rows, [{ reason: 'removed for staging' }])
+    // The erasure of the person removes the extension, and the teacher's reason with it.
+    assert.deepEqual((await client.query('select reason from learn_extensions where institution_id = $1', [inst])).rows, [])
     const posts = (await client.query('select title, body, link_url, withdraw_reason from learn_posts where institution_id = $1 and kind = \'diary\' order by withdrawn_at nulls first', [inst])).rows
     const blank = { title: 'Removed for staging', body: '', link_url: null }
     assert.deepEqual(posts, [{ ...blank, withdraw_reason: null }, { ...blank, withdraw_reason: 'removed for staging' }])

@@ -1,11 +1,11 @@
 import { sql } from 'drizzle-orm'
-import { check, date, index, integer, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { boolean, check, date, index, integer, pgTable, primaryKey, smallint, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import { idempotencyKeysTable, institutions, tenantPolicy, users } from '@campusos/db'
 import { offerings, sections } from '@campusos/module-academic/schema'
 
 /**
  * Learning: what a teacher set for a class or a section, and who did it. The guards, the erasure function and the
- * purge live in migrations/0000_learning.sql, which is what creates these tables.
+ * purge live in migrations/, which is what creates these tables.
  */
 
 const tenantId = () => uuid('institution_id').notNull().references(() => institutions.id, { onDelete: 'cascade' })
@@ -51,6 +51,9 @@ export const posts = pgTable(
     withdrawnAt: at('withdrawn_at'),
     withdrawnBy: text('withdrawn_by').references(() => users.id, { onDelete: 'set null' }),
     withdrawReason: text('withdraw_reason'),
+    /** What a pupil hands in here; `file` and `text_or_file` come with files (cut d). */
+    accepts: text().$type<'none' | 'text' | 'file' | 'text_or_file'>().notNull().default('none'),
+    cutoffAt: at('cutoff_at'),
   },
   (t) => [
     unique('learn_posts_tenant_id').on(t.institutionId, t.id),
@@ -85,6 +88,44 @@ export const alerts = pgTable(
     alertedAt: at('alerted_at').notNull(),
   },
   () => [tenantPolicy('learn_alerts')],
+)
+
+export const extensions = pgTable(
+  'learn_extensions',
+  {
+    institutionId: tenantId(),
+    postId: uuid('post_id').notNull(),
+    studentId: text('student_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    dueAt: at('due_at').notNull(),
+    reason: text().notNull(),
+    grantedBy: text('granted_by'),
+    createdAt: at('created_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.postId, t.studentId] }), tenantPolicy('learn_extensions')],
+)
+
+export const submissions = pgTable(
+  'learn_submissions',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    institutionId: tenantId(),
+    postId: uuid('post_id').notNull(),
+    studentId: text('student_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    attempt: smallint().notNull(),
+    body: text().notNull().default(''),
+    handedInAt: at('handed_in_at').notNull().defaultNow(),
+    late: boolean().notNull().default(false),
+    feedback: text(),
+    again: boolean().notNull().default(false),
+    returnedAt: at('returned_at'),
+    returnedBy: text('returned_by'),
+  },
+  (t) => [
+    unique('learn_submissions_tenant_id').on(t.institutionId, t.id),
+    unique('learn_submissions_attempt').on(t.postId, t.studentId, t.attempt),
+    index('learn_submissions_student').on(t.studentId),
+    tenantPolicy('learn_submissions'),
+  ],
 )
 
 export const learnKeys = idempotencyKeysTable('learn_idempotency_keys')
