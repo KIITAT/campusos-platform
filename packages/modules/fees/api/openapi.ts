@@ -503,7 +503,8 @@ export const paths = {
     post: {
       summary: 'Record a payment and issue a receipt number',
       description:
-        'A bank transfer or UPI reference is receipted once per institution, ignoring case and padding.',
+        'A bank transfer or UPI reference is receipted once per institution, ignoring case and padding. ' +
+        'A provisional slip number (`offlineRef`) has one live receipt: 409 slip_already_receipted.',
       tags: ['fees'],
       ...idempotent('payment'),
       requestBody: { content: json(recordPaymentSchema) },
@@ -613,6 +614,12 @@ function transfersAndLetters() {
       ...get('Reported payments, pending first, a page at a time', ['status?', 'q?', 'n?', 'after?']),
       ...post('Report a payment by RTGS, NEFT, IMPS, UPI or a deposited cheque', claimTransferSchema, 'A UTR already claimed is refused.'),
     },
+    [`${base}/offline-payers`]: get(
+      'Students with something due this term, for offline use',
+      ['programs?'],
+      'Up to 10 programme ids, comma separated; at most 5,000 students, no email address. Each download is audited. 400 bad_programmes; 403 forbidden.',
+    ),
+    [`${base}/payments/by-slip`]: get('What became of a provisional slip: its receipt, payer, amount and status', ['ref'], '403 forbidden. `payment` is null for a slip nobody entered.'),
     [`${base}/transfers/mine`]: get("The signed-in student's reported transfers"),
     [`${base}/transfers/verify`]: post(
       'Verify a transfer against the bank statement',

@@ -9,7 +9,7 @@ const message = (e: unknown) => (e as Error).message
 test('a register code or series already in use says which, and names no order', async () => {
   const o = await pos()
   // Till 1 (R1, series A) was made with the outlet: a first "Save register" often repeats one of the two.
-  await assert.rejects(api.saveRegister(o.admin, { code: 'R1', name: 'Front', seriesCode: 'C' }), (e) => code(e) === 'register_code_taken' && /code/.test(message(e)) && !/order/.test(message(e)))
+  await assert.rejects(api.saveRegister(o.admin, { code: 'R1', name: 'Front', seriesCode: 'D' }), (e) => code(e) === 'register_code_taken' && /code/.test(message(e)) && !/order/.test(message(e)))
   await assert.rejects(api.saveRegister(o.admin, { code: 'C1', name: 'Front', seriesCode: 'A' }), (e) => code(e) === 'register_series_taken' && /series/.test(message(e)) && !/order/.test(message(e)))
 })
 

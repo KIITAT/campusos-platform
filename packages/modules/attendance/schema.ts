@@ -6,6 +6,7 @@ import {
   doublePrecision,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   primaryKey,
@@ -15,7 +16,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core'
-import { institutions, tenantPolicy, users } from '@campusos/db'
+import { idempotencyKeysTable, institutions, tenantPolicy, users } from '@campusos/db'
 import { offerings, rooms, sections, slots } from '@campusos/module-academic/schema'
 
 /**
@@ -250,14 +251,36 @@ export const dailyMarks = pgTable(
     onDate: date('on_date').notNull(),
     studentId: text('student_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     present: boolean().notNull(),
+    /** present | absent | late | leave; null on a mark that predates it, read by `present`. Late counts as present; leave is an absence, excused only by an office excuse. */
+    status: text(),
     markedBy: text('marked_by').references(() => users.id, { onDelete: 'set null' }),
     markedAt: timestamp('marked_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    check('attendance_daily_marks_status', sql`status is null or (status in ('present', 'late') and present) or (status in ('absent', 'leave') and not present)`),
     primaryKey({ name: 'attendance_daily_marks_pk', columns: [t.sectionId, t.onDate, t.studentId] }),
     index('attendance_daily_marks_student').on(t.studentId, t.onDate),
     tenantPolicy('attendance_daily_marks'),
   ],
+)
+
+/** One claim per register sent with an id (P2-34). */
+export const attendanceIdempotencyKeys = idempotencyKeysTable('attendance_idempotency_keys')
+
+/** A register save that carried an id: when it was made, when it arrived, and the answer given. Insert-only. */
+export const dailySubmissions = pgTable(
+  'attendance_daily_submissions',
+  {
+    id: pk(),
+    institutionId: tenantId(),
+    sectionId: uuid('section_id').notNull().references(() => sections.id, { onDelete: 'cascade' }),
+    onDate: date('on_date').notNull(),
+    markedBy: text('marked_by').references(() => users.id, { onDelete: 'set null' }),
+    capturedAt: timestamp('captured_at', { withTimezone: true }),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+    result: jsonb().$type<Record<string, unknown>>().notNull(),
+  },
+  (t) => [index('attendance_daily_submissions_day').on(t.sectionId, t.onDate), tenantPolicy('attendance_daily_submissions')],
 )
 
 export const offlineCredentials = pgTable(

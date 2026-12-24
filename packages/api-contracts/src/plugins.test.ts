@@ -194,10 +194,12 @@ test('the whole product still answers the same number of endpoints', () => {
   // P3-01d: +7 (regulator: NAD batches built, discarded, marked uploaded, closed, listed, downloaded, and their blocked lists)
   // P3-01c: +17 (regulator: settings, student and staff facts, programmes, intakes, posts, progressions, account heads; the module's three import routes)
   // P2-28b: +6 (chat: attachment download, retention settings read and write, safeguarded review list, messages and CSV export; the send route gains files, no new route)
+  // P2-24c: +19 (pos: menu copy and rollup, kitchen screen and availability, guest table orders, recipes, stock and its reports)
   // P3-01, P3-02 (cuts e to h): +22 (examinations: outcomes, mapping and attainment 14; regulator: four returns, read and CSV, 8)
+  // P2-34: +2 (fees: offline payer list, slip lookup)
   // P2-40a: +11 (meetings)
   // P2-40b: +1 (meetings: the picker for one student's parents)
-  assert.equal(total, 1125, `expected 1125 endpoints across all modules, found ${total}`)
+  assert.equal(total, 1146, `expected 1146 endpoints across all modules, found ${total}`)
 })
 
 test('a longer path is never swallowed by a shorter one', () => {

@@ -93,6 +93,11 @@ export const revokeWaiverSchema = z
   })
   .meta({ id: 'FeeWaiverRevoke' })
 
+/** The number printed on a provisional slip: the device's code and its counter (P2-34). */
+export const slipRef = z.string().trim().toUpperCase().regex(/^[A-Z0-9]{4}-[0-9]{1,6}$/, 'a slip number looks like A7K2-0007')
+  // One printed form: A7K2-7, typed by hand, is the slip A7K2-0007 (NEW-1781).
+  .overwrite((ref) => ref.replace(/-0*(\d+)$/, (_, n: string) => '-' + n.padStart(4, '0')))
+
 export const recordPaymentSchema = z
   .object({
     studentId: z.string().min(1),
@@ -106,7 +111,14 @@ export const recordPaymentSchema = z
     drawerAccount,
     /** Confirms an amount above what is due for the term (LOW-03). */
     allowAdvance: z.preprocess(ticked, z.boolean()).default(false),
+    /** Taken offline (P2-34): the slip handed to the payer, and when the device saved it. */
+    offlineRef: z.preprocess(blank, slipRef.nullish()),
+    capturedAt: z.iso.datetime().nullish(),
+    /** The day on a slip, typed by hand. */
+    receivedOn: z.preprocess(blank, z.iso.date().nullish()),
   })
+  .refine((d) => !d.capturedAt || d.offlineRef, { path: ['offlineRef'], message: 'a slip number is needed with the time it was made' })
+  .refine((d) => !d.receivedOn || !d.receivedAt, { path: ['receivedOn'], message: 'give the day or the moment, not both' })
   .meta({ id: 'FeePaymentRecord' })
 
 /**

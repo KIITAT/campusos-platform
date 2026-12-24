@@ -7,6 +7,9 @@ import { authDb } from './client'
  * The counters live in Postgres, so every web process shares them.
  */
 export const RATE_LIMITS = {
+  // Offline work (P2-34): an administrator may hand over 200 entries at once.
+  'offline.read': { limit: 60, windowSeconds: 60 },
+  'offline.write': { limit: 300, windowSeconds: 60 },
   'signin.ip': { limit: 120, windowSeconds: 600 },
   'magiclink.ip': { limit: 20, windowSeconds: 3600 },
   'magiclink.email': { limit: 5, windowSeconds: 3600 },
@@ -41,6 +44,12 @@ export const RATE_LIMITS = {
   'meetings.write': { limit: 30, windowSeconds: 60 },
   // Restaurant POS (P2-24): receipt mail attempts for the till that issued the bill.
   'pos.receipt.till': { limit: 120, windowSeconds: 3600 },
+  // QR table ordering (P2-24c, decision 2355): a whole dining room can share one address.
+  'pos.table.read': { limit: 3000, windowSeconds: 600 },
+  'pos.table.status.ip': { limit: 6000, windowSeconds: 600 },
+  'pos.table.status': { limit: 120, windowSeconds: 600 },
+  'pos.table.ip': { limit: 120, windowSeconds: 600 },
+  'pos.table.token': { limit: 10, windowSeconds: 600 },
 } as const
 
 export type RateBucket = keyof typeof RATE_LIMITS

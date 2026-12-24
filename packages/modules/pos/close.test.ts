@@ -89,7 +89,7 @@ test('a pending digital refund is recorded at close and does not block it', asyn
   const lines = [{ billLineId: line!.id, qtyMilli: 1000 }]
   const approval = await api.requestApproval(o.cashierA, { kind: 'credit', targetId: bill.billId, reason: 'guest complaint', lines }) as { approvalId: string }
   await api.decideApproval(o.managerA, { approvalId: approval.approvalId, decision: 'approve' })
-  await api.createCredit(o.cashierA, { billId: bill.billId, lines, reason: 'guest returned the tea', approvalId: approval.approvalId, refundMethod: 'upi' })
+  await api.createCredit(o.cashierA, { billId: bill.billId, lines, reason: 'guest returned the tea', approvalId: approval.approvalId, refundMethod: 'upi', restock: false })
 
   await api.countSession(o.cashierA, { sessionId: sA.id, countedCashPaise: 100000 })
   const closed = await api.closeSession(o.cashierA, { sessionId: sA.id })

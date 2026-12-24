@@ -8,6 +8,10 @@ BEGIN
   END IF;
 END $$;
 
+-- Offline work (P2-34): device keys, and waiting entries with names and amounts. None is copied.
+DELETE FROM public.offline_held;
+DELETE FROM public.offline_devices;
+
 CREATE TEMP TABLE staging_people ON COMMIT DROP AS
   SELECT id FROM public.users WHERE erased_at IS NULL;
 
@@ -41,6 +45,26 @@ DELETE FROM public.device_tokens;
 DELETE FROM public."verificationToken";
 -- An invitation nobody accepted is linked to no user, so the erasure never reached it.
 UPDATE public.invitations SET email = 'person+' || id || '@staging.invalid';
+
+-- POS guests (P2-24c). The module may not be installed, and a statement is only planned when it runs.
+DO $$
+BEGIN
+  IF to_regclass('public.pos_guests') IS NOT NULL THEN
+    -- The points ledger goes with the profile and the orders forget the guest, as an erasure does.
+    DELETE FROM public.pos_guests;
+    -- An open delivery order must keep a name, phone and address.
+    UPDATE public.pos_orders
+       SET guest_name = CASE WHEN guest_name IS NOT NULL THEN 'Guest' END,
+           guest_phone = CASE WHEN guest_phone IS NOT NULL THEN '9000000000' END,
+           guest_address = CASE WHEN guest_address IS NOT NULL THEN 'Staging address' END
+     WHERE guest_name IS NOT NULL OR guest_phone IS NOT NULL OR guest_address IS NOT NULL;
+    UPDATE public.pos_receipt_emails SET address = NULL, status = CASE WHEN status = 'pending' THEN 'failed' ELSE status END
+     WHERE address IS NOT NULL;
+  END IF;
+  IF to_regclass('public.pos_table_orders') IS NOT NULL THEN
+    UPDATE public.pos_table_orders SET guest_name = NULL WHERE guest_name IS NOT NULL;
+  END IF;
+END $$;
 
 SET LOCAL session_replication_role = replica;
 UPDATE public.audit_log SET detail = NULL, actor_email = NULL, reason = 'redacted for staging';

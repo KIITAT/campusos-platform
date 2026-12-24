@@ -62,5 +62,7 @@ export const routeRoles: Record<string, readonly Role[]> = {
   'POST /refunds': ADMIN,
   'GET /ledger': [...OFFICE, 'hod', 'student'],
   'GET /dues': OFFICE,
+  'GET /offline-payers': OFFICE,
+  'GET /payments/by-slip': OFFICE,
   'GET /receipt.pdf': [...OFFICE, 'student'],
 }

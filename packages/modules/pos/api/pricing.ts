@@ -1,31 +1,11 @@
-import { fail } from './core'
+import { expandCombo as expand, priceLine as price } from '@campusos/money/bill'
+import { fail, type PosCode } from './core'
 
-export interface MenuItem { pricePaise: number; hasVariants: boolean }
-export interface MenuVariant { id: string; pricePaise: number }
-export interface GroupRule { id: string; minSelect: number; maxSelect: number; modifierIds: string[] }
-export interface Picked { groupId: string; modifierId: string; name: string; deltaPaise: number }
-export interface ComboComponent { itemId: string; variantId: string | null; qty: number; sharePaise: number; name: string }
+export type { ComboComponent, GroupRule, MenuItem, MenuVariant, Picked } from '@campusos/money/bill'
 
-/** The unit rate of one line: the variant's price (or the item's) plus the chosen modifiers, after the item's rules. */
-export function priceLine(item: MenuItem, variant: MenuVariant | null, groups: GroupRule[], picked: Picked[], qty: number) {
-  if (!(qty >= 1)) fail('bad_state')
-  if (item.hasVariants && !variant) fail('need_variant')
-  const seen = new Set<string>()
-  for (const p of picked) {
-    const g = groups.find((x) => x.id === p.groupId)
-    if (!g || !g.modifierIds.includes(p.modifierId) || seen.has(p.modifierId)) fail('modifier_rules')
-    seen.add(p.modifierId)
-  }
-  for (const g of groups) {
-    const n = picked.filter((p) => p.groupId === g.id).length
-    if (n < g.minSelect || n > g.maxSelect) fail('modifier_rules')
-  }
-  const base = variant ? variant.pricePaise : item.pricePaise
-  return { unitRatePaise: base + picked.reduce((n, p) => n + p.deltaPaise, 0), modifiers: picked.map((p) => ({ groupId: p.groupId, modifierId: p.modifierId, name: p.name, deltaPaise: p.deltaPaise })) }
+/** The shared arithmetic throws a code; the module answers with its own refusal. */
+const refusing = <A extends unknown[], R>(fn: (...args: A) => R) => (...args: A): R => {
+  try { return fn(...args) } catch (e) { return fail((e as Error).message as PosCode) }
 }
-
-/** One entry per component with the admin-entered share as its rate; the shares must add up to the combo price (D1507). */
-export function expandCombo(combo: { pricePaise: number }, components: ComboComponent[], qty: number) {
-  if (components.reduce((n, c) => n + c.sharePaise, 0) !== combo.pricePaise || components.some((c) => c.sharePaise % c.qty !== 0)) fail('combo_allocation')
-  return components.map((c) => ({ itemId: c.itemId, variantId: c.variantId, qty: qty * c.qty, unitRatePaise: c.sharePaise / c.qty, name: c.name }))
-}
+export const priceLine = refusing(price)
+export const expandCombo = refusing(expand)
