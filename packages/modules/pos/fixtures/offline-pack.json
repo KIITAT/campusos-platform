@@ -1,0 +1,167 @@
+{
+  "outlet": {
+    "id": "00000000-0000-4000-8000-000000000010",
+    "name": "Test Cafe",
+    "address": "1 Test Road",
+    "seriesPrefix": "PS",
+    "billFooter": "Thank you",
+    "approvalThresholdPaise": 100000,
+    "maxDiscountBp": 5000,
+    "pricesIncludeTax": false,
+    "issuer": {
+      "name": "Test Cafe Pvt Ltd",
+      "gstin": "29AABCU9603R1ZM",
+      "address": "1 Test Road",
+      "stateCode": "29",
+      "fssai": "12345678901234"
+    }
+  },
+  "register": {
+    "id": "00000000-0000-4000-8000-000000000011",
+    "code": "R1",
+    "seriesCode": "A"
+  },
+  "session": {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "businessDate": "2026-12-24"
+  },
+  "fyShort": "2627",
+  "seriesScope": "E2627",
+  "timeZone": "Asia/Kolkata",
+  "roundInvoices": true,
+  "taxTemplates": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "treatment": "taxable",
+      "components": [
+        {
+          "component": "cgst",
+          "applies": "intra",
+          "rateBp": 250
+        },
+        {
+          "component": "igst",
+          "applies": "inter",
+          "rateBp": 500
+        },
+        {
+          "component": "sgst",
+          "applies": "intra",
+          "rateBp": 250
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "treatment": "taxable",
+      "components": [
+        {
+          "component": "cgst",
+          "applies": "intra",
+          "rateBp": 900
+        },
+        {
+          "component": "igst",
+          "applies": "inter",
+          "rateBp": 1800
+        },
+        {
+          "component": "sgst",
+          "applies": "intra",
+          "rateBp": 900
+        }
+      ]
+    }
+  ],
+  "menu": {
+    "items": [
+      {
+        "id": "00000000-0000-4000-8000-000000000004",
+        "code": "TEA",
+        "name": "Tea",
+        "category": "Drinks",
+        "pricePaise": 10000,
+        "stationId": "00000000-0000-4000-8000-000000000003",
+        "taxTemplateId": "00000000-0000-4000-8000-000000000001",
+        "hsnSac": "9963",
+        "financeItemId": null,
+        "rev": 1,
+        "variants": [],
+        "groups": []
+      },
+      {
+        "id": "00000000-0000-4000-8000-000000000005",
+        "code": "BRG",
+        "name": "Burger",
+        "category": "Mains",
+        "pricePaise": 15000,
+        "stationId": "00000000-0000-4000-8000-000000000003",
+        "taxTemplateId": "00000000-0000-4000-8000-000000000002",
+        "hsnSac": "9963",
+        "financeItemId": null,
+        "rev": 1,
+        "variants": [
+          {
+            "id": "00000000-0000-4000-8000-000000000006",
+            "name": "Large",
+            "pricePaise": 18000,
+            "financeItemId": null
+          }
+        ],
+        "groups": [
+          {
+            "id": "00000000-0000-4000-8000-000000000007",
+            "name": "Extras",
+            "minSelect": 0,
+            "maxSelect": 2,
+            "modifiers": [
+              {
+                "id": "00000000-0000-4000-8000-000000000008",
+                "name": "Cheese",
+                "deltaPaise": 2000
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "combos": [
+      {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "code": "MEAL",
+        "name": "Burger meal",
+        "pricePaise": 26000,
+        "components": [
+          {
+            "itemId": "00000000-0000-4000-8000-000000000005",
+            "variantId": "00000000-0000-4000-8000-000000000006",
+            "qty": 1,
+            "sharePaise": 16000,
+            "name": "Burger"
+          },
+          {
+            "itemId": "00000000-0000-4000-8000-000000000004",
+            "variantId": null,
+            "qty": 1,
+            "sharePaise": 10000,
+            "name": "Tea"
+          }
+        ]
+      }
+    ]
+  },
+  "stations": [
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "code": "KIT",
+      "name": "Kitchen"
+    }
+  ],
+  "tables": [
+    {
+      "id": "00000000-0000-4000-8000-000000000013",
+      "code": "T1",
+      "floor": "Main"
+    }
+  ]
+}
