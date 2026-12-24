@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ticked } from '@campusos/module-framework'
 
 /** A datetime-local value, or an instant with an offset. */
 const when = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})?$/, 'a date and a time')
@@ -19,6 +20,8 @@ export const postSchema = z.object({
   forDate: z.iso.date(),
   dueAt: when.optional(),
   timeZone: z.string().min(1).max(64),
+  accepts: z.enum(['none', 'text']).optional(),
+  cutoffAt: when.optional(),
 })
 
 export const updatePostSchema = z.object({
@@ -28,6 +31,8 @@ export const updatePostSchema = z.object({
   body,
   link,
   dueAt: when.optional(),
+  accepts: z.enum(['none', 'text']).optional(),
+  cutoffAt: when.optional(),
 })
 
 export const withdrawSchema = z.object({ postId: z.uuid(), reason: z.string().trim().min(5).max(300).refine(lines) })
@@ -40,3 +45,19 @@ export const ticksSchema = z.object({
 })
 
 export const postQuerySchema = z.object({ postId: z.uuid(), studentId: z.string().min(1).max(200).optional() })
+
+const reason = z.string().trim().min(5).max(300).refine(lines)
+
+export const handInSchema = z.object({ postId: z.uuid(), body: z.string().max(10_000).refine(lines).refine((s) => s.trim().length > 0, 'Write something first.') })
+
+export const returnSchema = z.object({
+  submissionId: z.uuid(),
+  /** The hand-in time the page showed, so a text nobody has read is never returned. */
+  handedInAt: z.iso.datetime(),
+  feedback: z.string().trim().max(4000).refine(lines).optional(),
+  again: z.preprocess(ticked, z.boolean()).default(false),
+})
+
+export const extensionSchema = z.object({ postId: z.uuid(), studentId: z.string().min(1).max(200), dueAt: when, reason })
+
+export const submissionQuerySchema = z.object({ submissionId: z.uuid() })

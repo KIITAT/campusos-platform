@@ -54,7 +54,8 @@ test('reading follows the hand-in, not the class', async () => {
     }
     const list = await studentPosts(r.actor('student'), r.people.student.id)
     assert.deepEqual(list.items.map((i) => [i.postId, i.status]), [[id, again ? 'Returned, try again' : 'Returned']])
-    await assert.rejects(postView(r.actor('classmate'), id, r.people.student.id).then((v) => { assert.ok(!JSON.stringify(v).includes('My own words')); throw Object.assign(new Error(), { status: 404, code: 'x' }) }), refused(404, 'x'))
+    const other = JSON.stringify(await postView(r.actor('classmate'), id, r.people.student.id))
+    assert.ok(!other.includes('My own words') && !other.includes('Good start'), other)
   }
 })
 
@@ -108,15 +109,14 @@ test('homework set before the pupil joined is neither late nor missing', async (
     createPost(r.actor(who), { target, kind: 'homework', title: 'Old', forDate: day(-3), dueAt: `${day(1)}T17:00`, timeZone: 'UTC', accepts: 'text', ...over })
   const { id } = await post(`section:${next}`, 'stranger')
   const { id: plain } = await post(`section:${next}`, 'stranger', { accepts: 'none' })
-  await rows(`update learn_posts set created_at = now() - interval '2 days' where id = any($1)`, [[id, plain]]).catch(async () => {
-    const owner = await ownerClient()
-    try {
-      await owner.query('set session_replication_role = replica')
-      await owner.query(`update learn_posts set created_at = now() - interval '2 days' where id = any($1)`, [[id, plain]])
-    } finally {
-      await owner.end()
-    }
-  })
+  const owner = await ownerClient()
+  try {
+    // A post's writing time is fixed by its guard; off for these rows only, as the owner.
+    await owner.query('set session_replication_role = replica')
+    await owner.query(`update learn_posts set created_at = now() - interval '2 days' where id = any($1)`, [[id, plain]])
+  } finally {
+    await owner.end()
+  }
   await move(r, next)
   const words = 'Set before you were added to this class'
   const list = await studentPosts(r.actor('student'), r.people.student.id)
