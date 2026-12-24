@@ -21,8 +21,8 @@ export async function books(tag: string, n: number, o: { day?: string; module?: 
     .values({ email: `adm@${tag}.test`, institutionId: id, role: 'institution_admin', name: 'Adm' })
     .returning({ id: users.id })
   const one = async (q: ReturnType<typeof sql>) => (await authDb.execute<{ id: string }>(q)).rows[0]!.id
-  const cash = await one(sql`insert into finance_accounts (institution_id, code, name, type, subtype, purpose) values (${id}, '1', 'Cash', 'asset', 'cash', ${o.cashPurpose ?? null}) returning id`)
-  const income = await one(sql`insert into finance_accounts (institution_id, code, name, type) values (${id}, '2', 'Fees', 'income') returning id`)
+  const cash = await one(sql`insert into finance_accounts (institution_id, code, name, type, subtype, purpose) values (${id}, '9001', 'Cash', 'asset', 'cash', ${o.cashPurpose ?? null}) returning id`)
+  const income = await one(sql`insert into finance_accounts (institution_id, code, name, type) values (${id}, '9002', 'Fees', 'income') returning id`)
   const fund = await one(sql`insert into finance_funds (institution_id, code, name, kind) values (${id}, 'F', 'Fund', 'restricted') returning id`)
   await authDb.execute(sql`
     with e as (

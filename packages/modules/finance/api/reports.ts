@@ -43,6 +43,10 @@ const filterSql = (f: Filters) =>
  * transaction. Without nested loops a lines filter must be a value the index on
  * it can take (a list, or `= any(array(...))`), never a join to a subquery, or
  * every institution's lines are read.
+ *
+ * Inside `withTenantBatch` or `withAssistantRead` the transaction is the whole
+ * batch: a report that becomes an assistant tool or part of an import has to
+ * switch it on again, as `withoutNestedLoops` does.
  */
 const linearJoins = (tx: Tx) => tx.execute(sql`set local enable_nestloop = off`)
 
