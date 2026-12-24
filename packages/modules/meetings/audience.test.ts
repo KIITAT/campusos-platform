@@ -1,8 +1,10 @@
 import { after, before, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { exportSubject } from '@campusos/db'
+import { sql } from 'drizzle-orm'
+import { exportSubject, withTenant } from '@campusos/db'
 import { academy, at, cleanup, college, ownerClient, refused } from './fixtures.test'
-import { createMeeting, invite, joinMeeting, listMeetings, meetingView, sectionChoices, setSettings, studentChoices, uninvite } from './api'
+import { cancelMeeting, createMeeting, invite, joinMeeting, listMeetings, meetingView, sectionChoices, setSettings, studentChoices, uninvite, updateMeeting } from './api'
+import { childrenIds, reasonSql, recipients } from './api/core'
 import { pages } from './pages'
 import { routes } from './routes'
 
@@ -24,6 +26,8 @@ async function school() {
   const c = await college(['institution_admin', 'faculty', 'faculty', 'student', 'parent', 'student', 'parent', 'student', 'parent', 'student'])
   await setSettings(c.actor(0), { timeZone: 'UTC' })
   const id = (i: number) => c.people[i]!.id
+  // The parents module is switched on for the institution, not only installed.
+  await owner.query(`insert into institution_modules (institution_id, module_id, enabled, enabled_at) values ($1, 'parents', true, now())`, [c.id])
   const a = await academy(owner, c, { faculty: id(1), student: id(3), parent: parents ? id(4) : undefined })
   const one = async (text: string, values: unknown[]) => (await owner.query(text, values)).rows[0]!.id as string
   const other = await one(`insert into academic_sections (institution_id, program_id, label, admission_year) values ($1, $2, 'B', 2026) returning id`, [c.id, a.program])
@@ -300,4 +304,209 @@ test('the form that invites more says the notice for the organiser too', async (
   const page = pages.find((p) => p.path === '/meeting')!
   const data = await page.load(s.c.actor(1), new Request(`http://inst.test/m/meetings/meeting?id=${id}`))
   assert.equal((page.sections(data) as Form[]).find((x) => x.kind === 'form' && x.path === '/invite')!.note, CREATOR)
+})
+
+// ---- the fix round of cut b ---------------------------------------------------
+
+/** The people the job and the notices would tell, and the people whose reason to see the meeting is the invitation. */
+async function toldAndInvited(s: School, meetingId: string) {
+  return withTenant(s.c.id, async (tx) => {
+    const told = (await recipients(tx, meetingId, 'UTC')).sort()
+    const invited: string[] = []
+    for (const person of s.c.people) {
+      const role = (await owner.query('select role from users where id = $1', [person.id])).rows[0]!.role as 'student'
+      const children = role === ('parent' as string) ? await childrenIds(tx, s.c.id, person.id) : []
+      const [row] = (await tx.execute(sql`select ${reasonSql(person.id, role, children, 'UTC')} as reason from meetings m where m.id = ${meetingId}`)).rows as { reason: string | null }[]
+      if (row!.reason === 'invited') invited.push(person.id)
+    }
+    return { told, invited: invited.sort() }
+  })
+}
+
+test('the people told are exactly those whose reason is the invitation, for all five kinds and a promoted class', async () => {
+  const s = await school()
+  const expected: [string, Record<string, unknown>, number, number[]][] = [
+    ['user', { emails: s.c.people[2]!.email }, 1, [2]],
+    ['all_staff', { allStaff: true }, 0, [1, 2]],
+    ['section', { sectionId: s.section, students: true }, 1, [3, 7]],
+    ...(parents ? [
+      ['section_parents', { sectionId: s.section, parents: true }, 1, [4, 8]],
+      ['student_parents', { studentId: s.id(3) }, 1, [4]],
+    ] as [string, Record<string, unknown>, number, number[]][] : []),
+  ]
+  for (const [kind, audience, host, people] of expected) {
+    const got = await toldAndInvited(s, await make(s, host, audience))
+    const want = people.map(s.id).sort()
+    assert.deepEqual(got.told, want, `told, ${kind}`)
+    assert.deepEqual(got.invited, want, `invited, ${kind}`)
+  }
+  const id = await make(s, 1, { sectionId: s.section, students: true, parents: parents || undefined })
+  await owner.query(`update academic_sections set school_promoted_at = now() - interval '2 days' where id = $1`, [s.section])
+  assert.deepEqual(await toldAndInvited(s, id), { told: [], invited: [] })
+})
+
+const adminJoined = async (s: School) =>
+  (await owner.query(`select actor_id from audit_log where institution_id = $1 and action = 'meeting.admin-joined'`, [s.c.id])).rows.map((r) => r.actor_id)
+
+test('an administrator who is also invited is in the audit log when joining a meeting with children', async () => {
+  const s = await school()
+  const id = await make(s, 1, { sectionId: s.section, students: true, emails: s.c.people[0]!.email })
+  await gets(s, 0, id)
+  assert.deepEqual(await adminJoined(s), [s.id(0)])
+  // Not for the host, and not where no child is invited.
+  await gets(s, 0, await make(s, 0, { sectionId: s.section, students: true }))
+  await gets(s, 0, await make(s, 1, { emails: s.c.people[0]!.email }))
+  assert.deepEqual(await adminJoined(s), [s.id(0)])
+})
+
+test('the teacher is told what an administrator does to the meeting', async () => {
+  const s = await school()
+  const id = await make(s, 1, { sectionId: s.section, students: true })
+  const titles = async () => (await owner.query(`select title, body from notifications where institution_id = $1 and user_id = $2 order by created_at, id`, [s.c.id, s.id(1)])).rows
+  const expect = async (n: number, title: RegExp) => {
+    const rows = await titles()
+    assert.equal(rows.length, n)
+    assert.match(String(rows.at(-1)!.title), title)
+    assert.ok(!JSON.stringify(rows).includes('MARKER7f3a'))
+  }
+  await updateMeeting(s.c.actor(0), { meetingId: id, startsAt: at(100), endsAt: at(160) })
+  await expect(1, /changed/)
+  await updateMeeting(s.c.actor(0), { meetingId: id, link: 'https://zoom.us/j/11111111111' })
+  await expect(2, /changed/)
+  await invite(s.c.actor(0), { meetingId: id, sectionId: s.other, students: true })
+  await expect(3, /invited/i)
+  const row = (await meetingView(s.c.actor(0), id)).invites!.find((i) => i.who.includes('P B'))!
+  await uninvite(s.c.actor(0), { inviteId: row.id })
+  await expect(4, /invit/i)
+  await cancelMeeting(s.c.actor(0), { meetingId: id })
+  await expect(5, /cancelled/)
+  // The host's own changes are not sent to the host.
+  const own = await make(s, 1, { sectionId: s.section, students: true })
+  await updateMeeting(s.c.actor(1), { meetingId: own, startsAt: at(100), endsAt: at(160) })
+  await cancelMeeting(s.c.actor(1), { meetingId: own })
+  assert.equal((await titles()).length, 5)
+})
+
+async function inPast(id: string, days: number) {
+  await owner.query(`update meetings set starts_at = date_trunc('day', now()) - make_interval(days => $2) + interval '9 hours', ends_at = date_trunc('day', now()) - make_interval(days => $2) + interval '10 hours', url = null where id = $1`, [id, days])
+}
+const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
+
+test('past and coming meetings can be looked for from a date, and continued after the last one', async () => {
+  const s = await school()
+  const old = await make(s, 1, { sectionId: s.section, students: true })
+  const recent = await make(s, 1, { sectionId: s.section, students: true })
+  await inPast(old, 10)
+  await inPast(recent, 2)
+  const soon = await make(s, 1, { sectionId: s.section, students: true })
+  const later = await createMeeting(s.c.actor(1), { title: 'Class', link: LINK, startsAt: at(20 * 1440), endsAt: at(20 * 1440 + 60), sectionId: s.section, students: true }).then((m) => m.id)
+  const list = async (options: Record<string, unknown>) => (await listMeetings(s.c.actor(0), options)).map((m) => m.id)
+  assert.deepEqual(await list({ past: true }), [recent, old])
+  assert.deepEqual(await list({ past: true, from: day(-5) }), [old])
+  assert.deepEqual(await list({ past: true, from: day(-10) }), [old])
+  assert.deepEqual(await list({ past: true, after: recent }), [old])
+  assert.deepEqual(await list({}), [soon, later])
+  assert.deepEqual(await list({ from: day(10) }), [later])
+  assert.deepEqual(await list({ after: soon }), [later])
+  // A date that is none is as if not given.
+  for (const from of ['2027-13-45', 'x', '0000-01-01']) assert.deepEqual(await list({ past: true, from }), [recent, old])
+  assert.deepEqual(await list({ after: 'x' }), [soon, later])
+  const route = routes.find((r) => r.method === 'GET' && r.path === '/meetings')!
+  const got = await route.handler(s.c.actor(0), new Request(`http://inst.test/api/v1/modules/meetings/meetings?past=1&from=${day(-5)}`)) as { id: string }[]
+  assert.deepEqual(got.map((m) => m.id), [old])
+  const page = await render(s, 0, '/', `?pastFrom=${day(-5)}`)
+  assert.ok(page.includes(old) && !page.includes(recent))
+  assert.ok((await render(s, 0, '/', `?from=${day(10)}`)).includes(later))
+})
+
+test('a full list offers the next one', async () => {
+  const s = await school()
+  const id = await make(s, 1, { sectionId: s.section, students: true })
+  await inPast(id, 2)
+  await owner.query(`insert into meetings (institution_id, title, host_id, provider, starts_at, ends_at, safeguarded)
+    select institution_id, title, host_id, provider, starts_at, ends_at, safeguarded from meetings, generate_series(1, 100) where id = $1`, [id])
+  const first = await listMeetings(s.c.actor(0), { past: true })
+  assert.equal(first.length, 100)
+  assert.ok((await render(s, 0, '/')).includes(`?pastAfter=${first.at(-1)!.id}`))
+  const rest = await listMeetings(s.c.actor(0), { past: true, after: first.at(-1)!.id } as { past: boolean })
+  assert.equal(rest.length, 1)
+  assert.ok(!first.some((m) => m.id === rest[0]!.id))
+})
+
+test('the sentences about who was told and who joined are true', async () => {
+  const s = await school()
+  const made = await createMeeting(s.c.actor(1), { title: 'Class', link: LINK, startsAt: at(5), endsAt: at(65), sectionId: s.section, students: true })
+  assert.equal(made.notice, 'Saved. Everybody who can join has been told.')
+  assert.equal((await invite(s.c.actor(1), { meetingId: made.id, emails: s.c.people[2]!.email })).notice, 'Saved. Everybody who can join has been told.')
+  assert.ok((await render(s, 1, '/meeting', `?id=${made.id}`)).includes('Nobody has pressed Join yet.'))
+  await inPast(made.id, 100)
+  const page = await render(s, 1, '/meeting', `?id=${made.id}`)
+  assert.ok(page.includes('Nobody is recorded. These records are kept 90 days.') && !page.includes('Nobody has pressed Join yet.'))
+})
+
+const CANCEL_ONLY = 'You may no longer invite this class or these parents, so you can cancel this meeting but not change its time, link or invitations.'
+type Titled = { title?: string; fields?: { name: string }[] }
+async function meetingForms(s: School, i: number, id: string) {
+  const page = pages.find((p) => p.path === '/meeting')!
+  const data = await page.load(s.c.actor(i), new Request(`http://inst.test/m/meetings/meeting?id=${id}`))
+  return (page.sections(data) as (Titled & { kind: string })[]).filter((x) => x.kind === 'form')
+}
+
+test('a host who may no longer invite the class or the parents can only cancel', async () => {
+  const s = await school()
+  const audiences = [{ sectionId: s.section, students: true }, ...(parents ? [{ studentId: s.id(3) }] : [])]
+  const made: string[] = []
+  for (const audience of audiences) made.push(await make(s, 1, audience))
+  // The administrator adds another class: that does not take the meeting away from its host.
+  const mine = await make(s, 1, { sectionId: s.section, students: true })
+  await invite(s.c.actor(0), { meetingId: made[0]!, sectionId: s.other, students: true })
+  await updateMeeting(s.c.actor(1), { meetingId: made[0]!, startsAt: at(100), endsAt: at(160) })
+  await owner.query('update academic_offerings set faculty_user_id = $1 where section_id = $2', [s.id(2), s.section])
+  const no = (e: Error) => e.message === CANCEL_ONLY && refused(403, 'cancel_only')(e)
+  for (const id of [...made, mine]) {
+    const invited = (await meetingView(s.c.actor(1), id)).invites![0]!
+    await assert.rejects(updateMeeting(s.c.actor(1), { meetingId: id, startsAt: at(200), endsAt: at(260) }), no)
+    await assert.rejects(updateMeeting(s.c.actor(1), { meetingId: id, link: 'https://zoom.us/j/11111111111' }), no)
+    await assert.rejects(invite(s.c.actor(1), { meetingId: id, emails: s.c.people[2]!.email }), no)
+    await assert.rejects(uninvite(s.c.actor(1), { inviteId: invited.id }), no)
+    assert.deepEqual((await meetingForms(s, 1, id)).map((f) => f.title), ['Change the meeting', 'Cancel'])
+    assert.deepEqual((await meetingForms(s, 1, id))[0]!.fields!.map((f) => f.name), ['meetingId', 'title', 'note'])
+    assert.ok((await render(s, 1, '/meeting', `?id=${id}`)).includes(CANCEL_ONLY))
+    await updateMeeting(s.c.actor(1), { meetingId: id, title: 'Moved to the new teacher' })
+  }
+  // An administrator may still change it; the host may still cancel.
+  await updateMeeting(s.c.actor(0), { meetingId: mine, startsAt: at(300), endsAt: at(360) })
+  for (const id of made) await cancelMeeting(s.c.actor(1), { meetingId: id })
+})
+
+test('a class without a box ticked says which boxes', async () => {
+  const s = await school()
+  await assert.rejects(make(s, 1, { sectionId: s.section }), (e: Error) => e.message === 'Tick Students or Parents for this class.')
+  await assert.rejects(make(s, 1, { students: true }), (e: Error) => e.message === 'Choose who to invite.')
+})
+
+test('with the parents module switched off, parents are not offered, told or let in', async (t) => {
+  if (needsParents(t)) return
+  const s = await school()
+  const id = await make(s, 1, { sectionId: s.section, students: true, parents: true })
+  await invite(s.c.actor(1), { meetingId: id, studentId: s.id(3) })
+  await gets(s, 4, id)
+  await owner.query(`update institution_modules set enabled = false where institution_id = $1 and module_id = 'parents'`, [s.c.id])
+  await gone(s, 4, id)
+  assert.deepEqual(await listMeetings(s.c.actor(4)), [])
+  assert.deepEqual((await toldAndInvited(s, id)).told, [s.id(3), s.id(7)].sort())
+  assert.deepEqual((await formOf(s, 1)).fields!.map((f) => f.name).filter((n) => n === 'parents' || n === 'studentId'), [])
+  assert.deepEqual(await search(s, 1, 'User'), [])
+  await assert.rejects(make(s, 1, { sectionId: s.section, parents: true }), refused(400, 'nobody_invited'))
+  await assert.rejects(make(s, 0, { studentId: s.id(3) }), refused(400, 'nobody_invited'))
+  // A school still has classes, so the organiser is still told about recording children.
+  assert.equal((await formOf(s, 1)).note, CREATOR)
+})
+
+test('a company sees neither the parents’ field nor the sentence about recording children', async () => {
+  const c = await college(['institution_admin', 'faculty'])
+  await setSettings(c.actor(0), { timeZone: 'UTC' })
+  const form = await formOf({ c } as School, 0)
+  assert.equal(form.note, 'Keep the waiting room on. Never use a personal room.')
+  assert.ok(!form.fields!.some((f) => ['sectionId', 'students', 'parents', 'studentId'].includes(f.name)))
 })

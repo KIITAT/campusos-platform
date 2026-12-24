@@ -2,7 +2,7 @@ import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { withTenant } from '@campusos/db'
 import { at, cleanup, college, ownerClient } from './fixtures.test'
-import { cancelMeeting, createMeeting, setSettings, tick } from './api'
+import { cancelMeeting, createMeeting, joinMeeting, setSettings, tick } from './api'
 import { jobs } from './jobs'
 
 const LINK = 'https://zoom.us/j/98765432123?pwd=MARKER7f3a'
@@ -107,4 +107,19 @@ test('nobody is reminded once the organiser is not staff', async () => {
   await owner.query(`update users set role = 'parent' where id = $1`, [c.people[1]!.id])
   assert.deepEqual(await run(c), { reminded: 0, cleared: 0 })
   assert.deepEqual(await reminders(c), [])
+})
+
+test('a person can press Join while the job is announcing the meeting', async () => {
+  const c = await ready()
+  const id = await create(c)
+  await move(id, 10)
+  await withTenant(c.id, async (tx) => {
+    assert.equal((await tick(tx, c.id)).reminded, 1)
+    // The job's transaction is still open here. A join that has to wait for it never ends.
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([
+      joinMeeting(c.actor(2), { meetingId: id }),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Join waited for the reminder job')), 3000) }),
+    ]).finally(() => clearTimeout(timer))
+  })
 })
