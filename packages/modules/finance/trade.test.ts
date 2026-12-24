@@ -1,7 +1,7 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { deflateRawSync } from 'node:zlib'
-import { eq, like } from 'drizzle-orm'
+import { eq, like, sql } from 'drizzle-orm'
 import { authDb, institutions, users, withTenant } from '@campusos/db'
 import type { Role } from '@campusos/module-framework'
 import {
@@ -57,6 +57,8 @@ import {
   submitOrder,
   submitReceipt,
   cancelReceipt,
+  cancelInvoice,
+  makeReturn,
   trialBalance,
   trialBalanceReport,
   updateSettings,
@@ -205,6 +207,32 @@ test('a quotation becomes a sales order, goes out on a delivery note, and is bil
   assert.equal(r3['3.1'].outward.cgstPaise, 54_000)
   assert.equal(r3.payable.sgstPaise, 54_000)
   await balanced(b)
+})
+
+test('GSTR-1 lists each number series on its own, with its first, last, total and cancelled numbers', async () => {
+  const b = await books()
+  await updateSettings(b.admin, { stateCode: '21' })
+  const customer = await party(b, 'isCustomer', { stateCode: '21' })
+  const sell = async () =>
+    (await saveInvoice(b.staff, { kind: 'sales', partyId: customer, postingDate: DAY, lines: [{ description: 'Hall hire', qty: '1', rate: '100' }], submit: true })) as { id: string }
+  const credit = (invoiceId: string) => makeReturn(b.staff, { invoiceId, postingDate: DAY, submit: true })
+  const one = await sell()
+  const two = await sell()
+  await sell()
+  await credit(one.id)
+  // The prefix changes within the month; the counter runs on.
+  await withTenant(b.id, (tx) => tx.execute(sql`insert into finance_series (institution_id, doc_type, prefix, padding) values (${b.id}, 'sales_invoice', 'HH/{FYS}/', 4)`))
+  await sell()
+  const last = await sell()
+  await cancelInvoice(b.staff, { invoiceId: last.id, reason: 'raised twice' })
+  await cancelInvoice(b.staff, { invoiceId: two.id, reason: 'raised twice' })
+
+  const r = await gstr1(b.admin, { from: '2026-10-01', to: '2026-10-31' })
+  assert.deepEqual(r.documents, [
+    { nature: 'Credit note', first: 'SCN/2627/0001', last: 'SCN/2627/0001', total: 1, cancelled: 0 },
+    { nature: 'Invoice for outward supply', first: 'HH/2627/0004', last: 'HH/2627/0005', total: 2, cancelled: 1 },
+    { nature: 'Invoice for outward supply', first: 'SI/2627/0001', last: 'SI/2627/0003', total: 3, cancelled: 1 },
+  ])
 })
 
 test('a lecturer asks the stores, a storekeeper issues it, and nobody else may', async () => {
