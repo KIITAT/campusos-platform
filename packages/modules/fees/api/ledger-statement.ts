@@ -98,10 +98,11 @@ export function statementSql(tz: string, studentId: string, termId: string) {
     -- or a plain join starts from the accounts and reads the whole journal (NEW-1884).
     wref as materialized (
       select wv.id as waiver_id, 'waiver:' || wv.id || ':p' || n as ref from wv cross join generate_series(1, wv.postings) n),
-    -- A void takes back every waiver posted before it (NEW-1883).
+    -- A void takes back every waiver posted before it (NEW-1883). By when each entry was written:
+    -- a void is dated noon of its day and a waiver by the clock, so those cannot be compared (NEW-2145).
     cut as (
-      select max(e.occurred_at) as at from voided cross join lateral (
-        select occurred_at from finance_journal_entries where source_module = 'fees' and source_ref = voided.ref offset 0) e),
+      select max(e.created_at) as at from voided cross join lateral (
+        select created_at from finance_journal_entries where source_module = 'fees' and source_ref = voided.ref offset 0) e),
     iref as materialized (
       select i.id, i.charged_paise, v.at, v.n, 'invoice:' || i.id || ':v' || v.n as ref
         from fee_invoices i cross join lateral unnest(i.versions_issued_at) with ordinality as v(at, n)
@@ -117,10 +118,10 @@ export function statementSql(tz: string, studentId: string, termId: string) {
       select wref.waiver_id, e.id as entry_id, e.occurred_at,
              sum(l.debit_paise - l.credit_paise)::bigint as delta
         from wref
-       cross join lateral (select id, occurred_at from finance_journal_entries where source_module = 'fees' and source_ref = wref.ref offset 0) e
+       cross join lateral (select id, occurred_at, created_at from finance_journal_entries where source_module = 'fees' and source_ref = wref.ref offset 0) e
        cross join lateral (select account_id, debit_paise, credit_paise from finance_journal_lines where entry_id = e.id offset 0) l
         join finance_accounts a on a.id = l.account_id and a.purpose = 'fee_waiver'
-       where e.occurred_at > coalesce((select at from cut), '-infinity')
+       where e.created_at > coalesce((select at from cut), '-infinity')
        group by wref.waiver_id, e.id, e.occurred_at),
     ev as (
       select (at at time zone ${tz})::date::text as day, at::text as at, 0 as rank, id::text || ':v' || n as id,
