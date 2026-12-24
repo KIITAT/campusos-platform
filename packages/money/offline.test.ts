@@ -1,0 +1,55 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { chainHash, entryProblem, GENESIS, looksLikeCard, MAX_UNSYNCED, type ChainEntry } from './offline.ts'
+
+const golden = () => JSON.parse(readFileSync(new URL('../modules/pos/fixtures/offline-entry.json', import.meta.url), 'utf8')) as ChainEntry & { prevHash: string; hash: string }
+
+test('MAX_UNSYNCED is 500', () => assert.equal(MAX_UNSYNCED, 500))
+
+test('chainHash is stable and sensitive', () => {
+  const e = golden()
+  assert.equal(e.prevHash, GENESIS)
+  assert.equal(chainHash(e.prevHash, e), e.hash)
+  const changed = (spoil: (x: ReturnType<typeof golden>) => void) => { const x = golden(); spoil(x); return chainHash(x.prevHash, x) }
+  assert.notEqual(changed((x) => { x.tenders[0]!.amountPaise++ }), e.hash)
+  assert.notEqual(changed((x) => { x.lines[0]!.billLines[0]!.taxablePaise++ }), e.hash)
+  assert.notEqual(changed((x) => { x.lines.find((l) => l.modifiers.length)!.modifiers[0]!.deltaPaise++ }), e.hash)
+  assert.notEqual(changed((x) => { x.pricesIncludeTax = !x.pricesIncludeTax }), e.hash)
+  assert.notEqual(chainHash('1'.repeat(64), e), e.hash)
+  assert.equal(changed((x) => { x.copies = 3 }), e.hash)
+})
+
+test('entryProblem passes the golden entry and names each broken rule', () => {
+  assert.equal(entryProblem(golden()), null)
+  type E = ReturnType<typeof golden>
+  const problem = (spoil: (x: E) => void) => { const x = golden(); spoil(x); return entryProblem(x) }
+  const state: Record<string, (x: E) => void> = {
+    seq: (x) => { x.seq = 0 }, seqHigh: (x) => { x.seq = 1_000_000 }, token: (x) => { x.localToken = 10_000 }, discount: (x) => { x.discountBp = 10_001 }, copies: (x) => { x.copies = 6 },
+    table: (x) => { x.tableId = x.id }, noTable: (x) => { x.channel = 'dine_in' }, noLines: (x) => { x.lines = [] }, manyLines: (x) => { x.lines = Array.from({ length: 101 }, () => x.lines[0]!) },
+    name: (x) => { x.lines[0]!.name = '  ' }, longName: (x) => { x.lines[0]!.name = 'x'.repeat(141) }, nul: (x) => { x.lines[0]!.name = 'a\u0000b' },
+    detail: (x) => { x.lines[0]!.detail = 'x'.repeat(701) }, hsn: (x) => { x.lines[0]!.hsnSac = '99' }, qty: (x) => { x.lines[0]!.qty = 100 }, rate: (x) => { x.lines[0]!.ratePaise = 100_000_001 },
+    modifiers: (x) => { x.lines[0]!.modifiers = Array.from({ length: 21 }, () => ({ groupId: x.id, modifierId: x.id, name: 'm', deltaPaise: 0 })) },
+    fraction: (x) => { x.lines[0]!.itemRev = 1.5 }, unsafe: (x) => { x.lines[0]!.itemRev = 2 ** 60 },
+    parts: (x) => { x.lines[0]!.billLines = [] }, partQty: (x) => { x.lines[0]!.billLines[0]!.qty++ }, partTaxable: (x) => { x.lines[0]!.billLines[0]!.ratePaise++ },
+    negativeDiscount: (x) => { x.lines[0]!.billLines[0]!.discountPaise = -1 },
+    net: (x) => { x.totals.netPaise++ }, tax: (x) => { x.totals.taxPaise++ }, lineDiscounts: (x) => { x.totals.discountPaise++ }, rounding: (x) => { x.totals.roundingPaise++ }, total: (x) => { x.totals.totalPaise = 0 },
+  }
+  for (const [name, spoil] of Object.entries(state)) assert.equal(problem(spoil), 'bad_state', name)
+  const cash = (x: E) => x.tenders[0]!
+  const tender: Record<string, (x: E) => void> = {
+    none: (x) => { x.tenders = [] }, five: (x) => { x.tenders = Array.from({ length: 5 }, () => cash(x)) }, zero: (x) => { cash(x).amountPaise = 0 },
+    changeAll: (x) => { cash(x).changePaise = cash(x).amountPaise }, cashReference: (x) => { cash(x).reference = 'ABCD' },
+    upiNoReference: (x) => { cash(x).method = 'upi'; cash(x).changePaise = 0 }, badReference: (x) => { cash(x).method = 'upi'; cash(x).changePaise = 0; cash(x).reference = 'a b' },
+    upiChange: (x) => { cash(x).method = 'upi'; cash(x).reference = 'UTR-1' },
+    changeNotLast: (x) => { x.tenders.push({ method: 'cash', amountPaise: 100, changePaise: 0, reference: null }) },
+    twice: (x) => { x.tenders = [{ method: 'upi', amountPaise: 1, changePaise: 0, reference: 'UTR-1' }, { method: 'upi', amountPaise: 2, changePaise: 0, reference: 'UTR-1' }] },
+  }
+  for (const [name, spoil] of Object.entries(tender)) assert.equal(problem(spoil), 'bad_tender', name)
+  assert.equal(problem((x) => { cash(x).amountPaise++ }), 'tender_mismatch')
+})
+
+test('a card number is recognised', () => {
+  assert.equal(looksLikeCard('4111 1111 1111 1111'), true)
+  assert.equal(looksLikeCard('UTR-123456'), false)
+})
