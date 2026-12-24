@@ -90,31 +90,35 @@ export function statementSql(tz: string, studentId: string, termId: string) {
       select w.id, w.postings, w.posted_paise, w.created_at, w.student_id, f.term_id, f.label
         from fee_waivers w join fee_items f on f.id = w.fee_item_id
        where w.student_id = ${studentId} and f.term_id = ${termId}::uuid),
-    voided as (
+    voided as materialized (
       select 'invoice-void:' || i.id as ref from fee_invoices i
        where i.voided_at is not null and i.student_id = ${studentId} and i.term_id = ${termId}::uuid),
-    -- The references are built first and each entry is looked up by its own: a LIKE, or
-    -- a reference put together in the join, reads every institution's journal (NEW-1884).
+    -- The references are built first, and each entry and then its lines are looked up by
+    -- their own, in lateral subqueries the planner cannot turn round (\`offset 0\`): a LIKE
+    -- or a plain join starts from the accounts and reads the whole journal (NEW-1884).
     wref as materialized (
       select wv.id as waiver_id, 'waiver:' || wv.id || ':p' || n as ref from wv cross join generate_series(1, wv.postings) n),
     -- A void takes back every waiver posted before it (NEW-1883).
     cut as (
-      select max(e.occurred_at) as at from voided
-        join finance_journal_entries e on e.source_module = 'fees' and e.source_ref = voided.ref),
-    inv as (
-      select i.id, i.charged_paise, v.at, v.n,
-             coalesce((select sum(l.credit_paise) from finance_journal_entries e
-                         join finance_journal_lines l on l.entry_id = e.id
-                         join finance_accounts a on a.id = l.account_id and a.purpose = 'fee_income'
-                        where e.source_module = 'fees' and e.source_ref = 'invoice:' || i.id || ':v' || v.n), 0)::bigint as delta
+      select max(e.occurred_at) as at from voided cross join lateral (
+        select occurred_at from finance_journal_entries where source_module = 'fees' and source_ref = voided.ref offset 0) e),
+    iref as materialized (
+      select i.id, i.charged_paise, v.at, v.n, 'invoice:' || i.id || ':v' || v.n as ref
         from fee_invoices i cross join lateral unnest(i.versions_issued_at) with ordinality as v(at, n)
        where i.voided_at is null and i.student_id = ${studentId} and i.term_id = ${termId}::uuid),
+    inv as (
+      select iref.id, iref.charged_paise, iref.at, iref.n,
+             coalesce((select sum(l.credit_paise)
+                         from (select id from finance_journal_entries where source_module = 'fees' and source_ref = iref.ref offset 0) e
+                        cross join lateral (select account_id, credit_paise from finance_journal_lines where entry_id = e.id offset 0) l
+                         join finance_accounts a on a.id = l.account_id and a.purpose = 'fee_income'), 0)::bigint as delta
+        from iref),
     rev as (
       select wref.waiver_id, e.id as entry_id, e.occurred_at,
              sum(l.debit_paise - l.credit_paise)::bigint as delta
         from wref
-        join finance_journal_entries e on e.source_module = 'fees' and e.source_ref = wref.ref
-        join finance_journal_lines l on l.entry_id = e.id
+       cross join lateral (select id, occurred_at from finance_journal_entries where source_module = 'fees' and source_ref = wref.ref offset 0) e
+       cross join lateral (select account_id, debit_paise, credit_paise from finance_journal_lines where entry_id = e.id offset 0) l
         join finance_accounts a on a.id = l.account_id and a.purpose = 'fee_waiver'
        where e.occurred_at > coalesce((select at from cut), '-infinity')
        group by wref.waiver_id, e.id, e.occurred_at),
