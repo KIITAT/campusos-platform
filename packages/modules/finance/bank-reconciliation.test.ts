@@ -160,3 +160,37 @@ test('automatic matching leaves a line that was matched while it ran, and counts
   const after = await lineNow()
   assert.deepEqual([after.status, after.source_ref, after.matched_by], ['matched', 'far', b.admin.id])
 })
+
+test('a line or a posting taken by hand while automatic matching runs does not fail the run (NEW-2159)', async () => {
+  for (const taken of [0, 1]) {
+    const b = await books()
+    const ba = (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: '9876543210', ifsc: 'SBIN0001234' })) as { id: string }
+    const csv = 'Txn Date,Narration,Chq/Ref No,Withdrawal Amt,Deposit Amt,Closing Balance\n01/05/2025,FIRST,,,500.00,0.00\n02/05/2025,SECOND,,,500.00,0.00\n'
+    await importStatement(b.staff, { bankAccountId: ba.id, file: { name: 'two.csv', type: 'text/csv', size: csv.length, base64: Buffer.from(csv).toString('base64') } })
+    const [bankRow] = await withTenant(b.id, (tx) => tx.select().from(bankAccounts).where(eq(bankAccounts.id, ba.id)))
+    // The import matches nothing yet: the posting comes after it.
+    await postEntry(b.admin, { memo: 'one', sourceModule: 'manual', sourceRef: 'one', postingDate: '2025-05-01', lines: [{ accountId: bankRow!.accountId, debitPaise: 50_000 }, { purpose: 'fee_income', creditPaise: 50_000 }] })
+    const lines = async () => (await withTenant(b.id, (tx) => tx.execute(sql`select id, status from finance_bank_statement_lines where bank_account_id = ${ba.id} order by txn_date`))).rows as { id: string; status: string }[]
+    const line = (await lines())[taken]!
+
+    let running!: ReturnType<typeof autoMatch>
+    await withTenant(b.id, async (tx) => {
+      await tx.execute(sql`
+        update finance_bank_statement_lines set status = 'matched', matched_by = ${b.admin.id}, matched_at = now(),
+               matched_line_id = (select l.id from finance_journal_lines l join finance_journal_entries e on e.id = l.entry_id
+                                   where e.source_ref = 'one' and l.account_id = ${bankRow!.accountId})
+         where id = ${line.id}`)
+      running = autoMatch(b.staff, { bankAccountId: ba.id })
+      running.catch(() => {})
+      for (let waited = 0; ; waited++) {
+        await tx.execute(sql`select pg_stat_clear_snapshot()`)
+        const blocked = await tx.execute(sql`select 1 from pg_stat_activity where wait_event_type = 'Lock' and query ilike '%finance_bank_statement_lines%' and datname = current_database()`)
+        if (blocked.rows.length > 0) break
+        assert.ok(waited < 500, 'the automatic run did not reach the line')
+        await new Promise((r) => setTimeout(r, 20))
+      }
+    })
+    assert.equal((await running).matched, 0)
+    assert.deepEqual((await lines()).map((l) => l.status), taken === 0 ? ['matched', 'unmatched'] : ['unmatched', 'matched'])
+  }
+})
