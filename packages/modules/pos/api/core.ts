@@ -4,11 +4,12 @@ import * as z from 'zod'
 import { audit, withIdempotencyKey, withTenant } from '@campusos/db'
 import { ADMIN, STAFF, hasRole, type PluginActor } from '@campusos/module-framework'
 import { localToday } from '@campusos/module-finance/api'
+import { looksLikeCard } from '@campusos/money/offline'
 import { posIdempotencyKeys } from '../schema'
 
 export type Actor = PluginActor
 export type Tx = Parameters<Parameters<typeof withTenant>[1]>[0]
-export { ADMIN, STAFF }
+export { ADMIN, STAFF, looksLikeCard }
 
 type Code = 400 | 403 | 404 | 409
 
@@ -92,20 +93,6 @@ export class PosError extends Error {
 export const fail = (code: PosCode): never => {
   const [status, message] = MESSAGES[code]
   throw new PosError(status, code, message)
-}
-
-/** Check for Luhn-valid card numbers, including numbers written in groups (D1513). */
-export function looksLikeCard(text: string): boolean {
-  for (const run of text.replace(/[-/_ ]/g, '').match(/\d{13,19}/g) ?? []) {
-    let sum = 0
-    for (let i = 0; i < run.length; i++) {
-      let d = Number(run[run.length - 1 - i])
-      if (i % 2 === 1) { d *= 2; if (d > 9) d -= 9 }
-      sum += d
-    }
-    if (sum % 10 === 0) return true
-  }
-  return false
 }
 
 export function rejectCardNumber(text: string | undefined) {

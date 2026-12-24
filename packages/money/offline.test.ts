@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { chainHash, entryProblem, GENESIS, looksLikeCard, MAX_UNSYNCED, type ChainEntry } from './offline.ts'
+import { chainHash, entryProblem, GENESIS, looksLikeCard, MAX_UNSYNCED, type ChainEntry } from './offline'
 
 const golden = () => JSON.parse(readFileSync(new URL('../modules/pos/fixtures/offline-entry.json', import.meta.url), 'utf8')) as ChainEntry & { prevHash: string; hash: string }
 

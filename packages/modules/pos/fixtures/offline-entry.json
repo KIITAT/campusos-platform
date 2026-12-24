@@ -1,0 +1,175 @@
+{
+  "id": "00000000-0000-4000-8000-000000000100",
+  "seq": 1,
+  "issuedAt": "2026-12-24T06:30:00.000Z",
+  "packHash": "d50e11f498b7b6416534d2f242c5b4367c975080de38ed28541e863b1e9ef306",
+  "channel": "takeaway",
+  "tableId": null,
+  "localToken": 1,
+  "discountBp": 1000,
+  "lines": [
+    {
+      "menuItemId": "00000000-0000-4000-8000-000000000004",
+      "variantId": null,
+      "comboId": null,
+      "name": "Tea",
+      "detail": null,
+      "qty": 7,
+      "ratePaise": 3333,
+      "hsnSac": "9963",
+      "taxTemplateId": "00000000-0000-4000-8000-000000000001",
+      "financeItemId": null,
+      "stationId": "00000000-0000-4000-8000-000000000003",
+      "modifiers": [],
+      "comboGroup": null,
+      "billLines": [
+        {
+          "qty": 6,
+          "ratePaise": 2999,
+          "taxablePaise": 17994,
+          "menuAmountPaise": 20998,
+          "discountPaise": 2333
+        },
+        {
+          "qty": 1,
+          "ratePaise": 3004,
+          "taxablePaise": 3004,
+          "menuAmountPaise": 0,
+          "discountPaise": 0
+        }
+      ],
+      "itemRev": 1
+    },
+    {
+      "menuItemId": "00000000-0000-4000-8000-000000000005",
+      "variantId": "00000000-0000-4000-8000-000000000006",
+      "comboId": null,
+      "name": "Burger Large",
+      "detail": "Cheese",
+      "qty": 1,
+      "ratePaise": 20000,
+      "hsnSac": "9963",
+      "taxTemplateId": "00000000-0000-4000-8000-000000000002",
+      "financeItemId": null,
+      "stationId": "00000000-0000-4000-8000-000000000003",
+      "modifiers": [
+        {
+          "groupId": "00000000-0000-4000-8000-000000000007",
+          "modifierId": "00000000-0000-4000-8000-000000000008",
+          "name": "Cheese",
+          "deltaPaise": 2000
+        }
+      ],
+      "comboGroup": null,
+      "billLines": [
+        {
+          "qty": 1,
+          "ratePaise": 18000,
+          "taxablePaise": 18000,
+          "menuAmountPaise": 18000,
+          "discountPaise": 2000
+        }
+      ],
+      "itemRev": 1
+    },
+    {
+      "menuItemId": "00000000-0000-4000-8000-000000000005",
+      "variantId": "00000000-0000-4000-8000-000000000006",
+      "comboId": "00000000-0000-4000-8000-000000000009",
+      "name": "Burger meal: Burger",
+      "detail": null,
+      "qty": 1,
+      "ratePaise": 16000,
+      "hsnSac": "9963",
+      "taxTemplateId": "00000000-0000-4000-8000-000000000002",
+      "financeItemId": null,
+      "stationId": "00000000-0000-4000-8000-000000000003",
+      "modifiers": [],
+      "comboGroup": "00000000-0000-4000-8000-000000000101",
+      "billLines": [
+        {
+          "qty": 1,
+          "ratePaise": 14400,
+          "taxablePaise": 14400,
+          "menuAmountPaise": 14400,
+          "discountPaise": 1600
+        }
+      ],
+      "itemRev": 1
+    },
+    {
+      "menuItemId": "00000000-0000-4000-8000-000000000004",
+      "variantId": null,
+      "comboId": "00000000-0000-4000-8000-000000000009",
+      "name": "Burger meal: Tea",
+      "detail": null,
+      "qty": 1,
+      "ratePaise": 10000,
+      "hsnSac": "9963",
+      "taxTemplateId": "00000000-0000-4000-8000-000000000001",
+      "financeItemId": null,
+      "stationId": "00000000-0000-4000-8000-000000000003",
+      "modifiers": [],
+      "comboGroup": "00000000-0000-4000-8000-000000000101",
+      "billLines": [
+        {
+          "qty": 1,
+          "ratePaise": 9000,
+          "taxablePaise": 9000,
+          "menuAmountPaise": 9000,
+          "discountPaise": 1000
+        }
+      ],
+      "itemRev": 1
+    }
+  ],
+  "tenders": [
+    {
+      "method": "cash",
+      "amountPaise": 80000,
+      "changePaise": 10300,
+      "reference": null
+    }
+  ],
+  "totals": {
+    "netPaise": 62398,
+    "taxPaise": 7332,
+    "roundingPaise": -30,
+    "totalPaise": 69700,
+    "discountPaise": 6933
+  },
+  "taxes": [
+    {
+      "templateId": "00000000-0000-4000-8000-000000000001",
+      "component": "cgst",
+      "rateBp": 250,
+      "taxablePaise": 29998,
+      "taxPaise": 750
+    },
+    {
+      "templateId": "00000000-0000-4000-8000-000000000001",
+      "component": "sgst",
+      "rateBp": 250,
+      "taxablePaise": 29998,
+      "taxPaise": 750
+    },
+    {
+      "templateId": "00000000-0000-4000-8000-000000000002",
+      "component": "cgst",
+      "rateBp": 900,
+      "taxablePaise": 32400,
+      "taxPaise": 2916
+    },
+    {
+      "templateId": "00000000-0000-4000-8000-000000000002",
+      "component": "sgst",
+      "rateBp": 900,
+      "taxablePaise": 32400,
+      "taxPaise": 2916
+    }
+  ],
+  "pricesIncludeTax": false,
+  "copies": 0,
+  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "hash": "a0be53c5cbb1cf38bdcc7b5bd4e2da85352e9f826d70ef6f2f26d65305cbcaf1"
+}

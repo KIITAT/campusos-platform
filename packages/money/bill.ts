@@ -105,3 +105,66 @@ export function allocate(input: AllocationInput): Allocation {
   const lineTotal = d.reduce((n, x) => n + x, 0)
   return { lines, discountPaise: lineTotal + D, manualDiscountPaise: lineTotal + (kind === 'manual' || kind === 'fixed' ? D : 0) }
 }
+
+// What the offline till needs to total a bill on its own (P2-24b D2388). `divRound`, `bpOf` and `computeTaxes` below
+// are finance's sales-side arithmetic, the only code repeated here; a platform parity test holds the two equal.
+
+export interface Template {
+  id: string
+  treatment: 'taxable' | 'exempt' | 'nil_rated' | 'non_gst'
+  components: { component: string; applies: 'intra' | 'inter' | 'always'; rateBp: number }[]
+}
+export interface TotalsInput {
+  lines: { qty: number; ratePaise: number; taxTemplateId: string }[]
+  discountBp: number
+  pricesIncludeTax: boolean
+  roundInvoices: boolean
+  templates: Template[]
+}
+export interface BillLinePart { qty: number; ratePaise: number; taxablePaise: number; menuAmountPaise: number; discountPaise: number }
+export interface Totals { netPaise: number; taxPaise: number; roundingPaise: number; totalPaise: number; discountPaise: number }
+export interface TaxLine { templateId: string; component: string; rateBp: number; taxablePaise: number; taxPaise: number }
+
+/** a / b to the nearest integer, halves away from zero. */
+function divRound(a: bigint, b: bigint): bigint {
+  const neg = a < 0n !== b < 0n
+  const x = a < 0n ? -a : a
+  const y = b < 0n ? -b : b
+  const q = (x * 2n + y) / (y * 2n)
+  return neg ? -q : q
+}
+const bpOf = (amount: number, bp: number) => Number(divRound(BigInt(amount) * BigInt(bp), 10_000n))
+
+/** The components that apply inside the state: a till sells across its own counter. */
+const applying = (t: Template) => (t.treatment === 'taxable' ? t.components.filter((c) => c.applies !== 'inter') : [])
+
+/** Tax once per component on the sum of each template's lines, as finance computes it; rows of 0 are dropped. */
+function computeTaxes(lines: { amount: number; templateId: string }[], templates: Map<string, Template>): TaxLine[] {
+  const sums = new Map<string, number>()
+  for (const l of lines) sums.set(l.templateId, (sums.get(l.templateId) ?? 0) + l.amount)
+  return [...sums].flatMap(([templateId, taxablePaise]) => applying(templates.get(templateId)!)
+    .map((c) => ({ templateId, component: c.component, rateBp: c.rateBp, taxablePaise, taxPaise: bpOf(taxablePaise, c.rateBp) }))
+    .filter((row) => row.taxPaise !== 0))
+}
+
+/** The bill of a counter sale with one percentage discount, as the server's `buildBill` makes it. */
+export function billTotals(input: TotalsInput): { lines: { billLines: BillLinePart[] }[]; taxes: TaxLine[]; totals: Totals } {
+  const templates = new Map(input.templates.map((t) => [t.id, t]))
+  if (input.lines.some((l) => !templates.has(l.taxTemplateId))) throw new Error('no_such_tax')
+  if (input.pricesIncludeTax && !input.roundInvoices) throw new Error('inclusive_needs_rounding')
+  const rates = (id: string) => applying(templates.get(id)!)
+  const a = allocate({
+    lines: input.lines.map((l, i) => ({ orderLineId: String(i), seq: i + 1, qty: l.qty, unitRatePaise: l.ratePaise, lineBp: 0, templateId: l.taxTemplateId })),
+    order: { kind: input.discountBp > 0 ? 'manual' : null, bp: input.discountBp, amountPaise: 0 },
+    inclusive: input.pricesIncludeTax,
+    rateBpOf: (id) => rates(id).reduce((n, c) => n + c.rateBp, 0),
+    taxOf: (id, taxable) => rates(id).reduce((n, c) => n + bpOf(taxable, c.rateBp), 0),
+  })
+  const lines = a.lines.map((l) => ({ billLines: l.billLines.map((b, k) => ({ qty: b.qty, ratePaise: b.ratePaise, taxablePaise: b.qty * b.ratePaise, menuAmountPaise: k === 0 ? l.menuAmount : 0, discountPaise: k === 0 ? l.d + l.e : 0 })) }))
+  const flat = lines.flatMap((l, i) => l.billLines.map((b) => ({ amount: b.taxablePaise, templateId: input.lines[i]!.taxTemplateId })))
+  const taxes = computeTaxes(flat, templates)
+  const netPaise = flat.reduce((n, l) => n + l.amount, 0)
+  const taxPaise = taxes.reduce((n, t) => n + t.taxPaise, 0)
+  const roundingPaise = input.roundInvoices ? Number(divRound(BigInt(netPaise + taxPaise), 100n)) * 100 - (netPaise + taxPaise) : 0
+  return { lines, taxes, totals: { netPaise, taxPaise, roundingPaise, totalPaise: netPaise + taxPaise + roundingPaise, discountPaise: a.discountPaise } }
+}

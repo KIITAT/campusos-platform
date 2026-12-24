@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { billTotals, type Template, type TotalsInput } from './bill.ts'
+import { billTotals, type Template, type TotalsInput } from './bill'
 
 const gst = (id: string, half: number, treatment: Template['treatment'] = 'taxable'): Template => ({ id, treatment, components: [
   { component: 'cgst', applies: 'intra', rateBp: half }, { component: 'igst', applies: 'inter', rateBp: half * 2 }, { component: 'sgst', applies: 'intra', rateBp: half }] })
