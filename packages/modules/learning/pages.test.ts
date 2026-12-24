@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, test } from 'node:test'
 import type { PluginActor, PluginForm, PluginSection } from '@campusos/module-framework'
-import { classroom, cleanup, ownerClient } from './fixtures.test'
+import { classroom, cleanup, ownerClient, portalOn } from './fixtures.test'
 
 after(cleanup)
 
@@ -21,6 +21,7 @@ const changing = (sections: PluginSection[]) => forms(sections).filter((f) => f.
 async function posted() {
   const { createPost } = await import('./api')
   const r = await classroom()
+  await portalOn(r.id)
   const { id } = await createPost(r.actor('teacher'), { target: `offering:${r.offering}`, kind: 'homework', title: 'Sums', body: 'Page 4', link: 'https://a.example/x', forDate: day(0), dueAt: `${day(1)}T17:00`, timeZone: 'Europe/Paris' })
   return { r, id }
 }
@@ -65,6 +66,7 @@ test('a teacher with one class sees the form at once', async () => {
   assert.deepEqual(changing(sections), ['New homework', 'New diary entry'])
   const homework = forms(sections).find((f) => f.title === 'New homework')!
   assert.deepEqual(homework.fields.filter((f) => f.kind !== 'hidden').map((f) => f.name), ['title', 'body', 'dueAt', 'link', 'forDate', 'timeZone'])
+  assert.equal(homework.fields.find((f) => f.name === 'dueAt')!.hint, 'After now, not before the lesson day, within a year.')
   assert.equal(homework.fields.find((f) => f.name === 'target')!.value, `offering:${r.offering}`)
   // No post yet in this institution: the zone and the day are left to the teacher.
   assert.equal(homework.fields.find((f) => f.name === 'timeZone')!.value, '')

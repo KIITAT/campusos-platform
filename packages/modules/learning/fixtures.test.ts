@@ -40,6 +40,12 @@ export async function college() {
   return { id, slug, actor, people }
 }
 
+/** Switches the parent portal on, without which a guardian is nobody here. */
+export async function portalOn(institutionId: string) {
+  const { authDb, institutionModules } = await import('@campusos/db')
+  await authDb.insert(institutionModules).values({ institutionId, moduleId: 'parents', enabled: true }).onConflictDoNothing()
+}
+
 /**
  * One department with a head, a programme, a section with a class teacher, a current term, a course, an offering
  * with a teacher and two students in the section; a second department with its own head; `parent` is a verified

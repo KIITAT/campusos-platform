@@ -89,6 +89,35 @@ test("a guardian of two children sees each child's own class only", async () => 
   assert.deepEqual((data.homework as { title: string }[]).map((i) => i.title), ['For section B'])
 })
 
+const GONE = "You no longer have access to that child's page."
+const gone = (sections: PluginSection[]) => sections.findIndex((s) => s.kind === 'note' && s.text === GONE)
+
+test("an old link to a child who is no longer linked says so, above the choice of children", async () => {
+  const r = await room()
+  const { sections } = await open(r, `?studentId=${r.people.classmate.id}`)
+  assert.equal(gone(sections), 0)
+  assert.equal(sections[1]!.kind, 'links')
+  for (const query of ['', `?studentId=${r.people.student.id}`]) assert.equal(gone((await open(r, query)).sections), -1, query)
+  const owner = await ownerClient()
+  try {
+    await owner.query('delete from parent_links where institution_id = $1', [r.id])
+  } finally {
+    await owner.end()
+  }
+  assert.equal(gone((await open(r, `?studentId=${r.people.student.id}`)).sections), 0, 'no child left')
+})
+
+test('a claim that still waits is not called lost access', async () => {
+  const r = await room()
+  const owner = await ownerClient()
+  try {
+    await owner.query('update parent_links set verified_at = null where institution_id = $1', [r.id])
+  } finally {
+    await owner.end()
+  }
+  assert.equal(gone((await open(r, `?studentId=${r.people.student.id}`)).sections), -1)
+})
+
 test('an unlinked parent gets not_your_child', async () => {
   const r = await room()
   await assert.rejects(childOverview(r.actor('unverified') as Actor, r.people.student.id), (e: { status?: number; code?: string }) => e.status === 403 && e.code === 'not_your_child')
