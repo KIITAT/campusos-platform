@@ -4,7 +4,7 @@ export const manifest: ModuleManifest = {
   id: 'meetings',
   name: 'Meetings',
   description: 'Online classes and meetings through your own Zoom, Google Meet or Teams.',
-  version: '0.2.0',
+  version: '0.2.1',
   alwaysEnabled: false,
   dependsOn: ['academic', 'notices'],
   softDependsOn: ['parents'],
