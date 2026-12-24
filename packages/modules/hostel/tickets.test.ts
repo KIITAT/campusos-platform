@@ -289,6 +289,22 @@ test('photo metadata is stripped: no Exif in a stored JPEG, no tEXt or eXIf in a
   assert.deepEqual(stripImageMetadata(PNG, 'image/png').length < PNG.length, true)
 })
 
+test('a second picture behind the first is not stored, the turning is, and a cut-off photo is refused', async () => {
+  const t = await raiseTicket(s1(), water())
+  const turned = [...Buffer.from('Exif\0\0'), 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0]
+  const first = Buffer.from([...JPEG.subarray(0, 2), ...seg(0xe1, turned), ...JPEG.subarray(2)])
+  const added = await addPhoto(s1(), { ticketId: t.id, file: file(Buffer.concat([first, JPEG]), 'image/jpeg', 'two.jpg') })
+  const stored = (await withTenant(inst, (tx) => tx.execute(sql`select content from hostel_ticket_photos where id = ${added.id}`))).rows[0] as { content: Buffer }
+  for (const hidden of ['GPSLatitude', 'a comment']) assert.ok(!stored.content.includes(Buffer.from(hidden)), hidden)
+  assert.deepEqual([...stored.content.subarray(-2)], [0xff, 0xd9])
+  assert.equal(stored.content.indexOf(Buffer.from([0xff, 0xd9])), stored.content.length - 2, 'one picture')
+  assert.ok(stored.content.includes(Buffer.from([1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6])), 'the turning stays')
+  await assert.rejects(
+    () => addPhoto(s1(), { ticketId: t.id, file: file(first.subarray(0, first.length - 2), 'image/jpeg', 'cut.jpg') }),
+    (e: unknown) => e instanceof HostelError && e.code === 'wrong_type' && e.message === 'the photo is not a readable image/jpeg',
+  )
+})
+
 test('a student with 10 open tickets cannot raise an 11th; after one is cancelled they can', async () => {
   const made: string[] = []
   for (let i = 0; i < 10; i++) made.push((await raiseTicket(s1(), water())).id)
