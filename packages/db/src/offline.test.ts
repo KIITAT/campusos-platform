@@ -153,14 +153,21 @@ test('erasing a person reaches the waiting entries that name them, and their dev
   for (const hidden of ['body', 'summary', 'message']) assert.ok(!(hidden in found!), hidden)
 
   const by = { actorId: admin, reason: 'test erasure' }
-  assert.equal((await eraseSubject(a.institutionId, pupil, by)).redacted.offline_held, 1)
+  const receipt = await eraseSubject(a.institutionId, pupil, by)
+  assert.equal(receipt.redacted.offline_held, 1)
+  // The receipt says what stayed: the ids, the figures and the payment details of the open entry (NEW-1790).
+  assert.ok(receipt.retained['about.offline_about.offline_held'], 'the open entry is reported as kept')
+  assert.match(receipt.retainedBecause.offline_held!, /cheque number, IFSC and account number/)
   const row = await one(sql`select summary, message, body from offline_held where id = ${theirs}`)
   assert.deepEqual(row, { summary: 'erased', message: '', body: { studentId: pupil, amount: '100' } })
   assert.equal((await one(sql`select summary from offline_held where id = ${unrelated}`)).summary, 'Slip A7K2-0001')
   await inside(a, settle(theirs, admin))
 
   await device(a)
-  assert.equal((await eraseSubject(a.institutionId, a.id, by)).redacted.offline_devices, 1)
+  const own = await eraseSubject(a.institutionId, a.id, by)
+  assert.equal(own.redacted.offline_devices, 1)
+  assert.equal(own.retained.offline_devices, 1)
+  assert.match(own.retainedBecause.offline_devices!, /code and encryption key/)
   const d = await one(sql`select label, data_key, revoked_at from offline_devices where user_id = ${a.id}`)
   assert.equal(d.label, 'erased')
   assert.ok(d.revoked_at)
