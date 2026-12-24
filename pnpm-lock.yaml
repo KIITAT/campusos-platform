@@ -1041,6 +1041,9 @@ importers:
       '@campusos/module-framework':
         specifier: workspace:*
         version: link:../../module-framework
+      '@campusos/money':
+        specifier: workspace:*
+        version: link:../../money
       drizzle-orm:
         specifier: ^0.45.2
         version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)

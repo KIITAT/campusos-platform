@@ -38,6 +38,11 @@ before(async () => {
     [inst, userId, JSON.stringify({ after: { name: 'Asha Verma' } })],
   )
   await client.query(`insert into assistant_events (institution_id, actor_id, turn_id, ordinal, kind, status, commitment) values ($1, $2, gen_random_uuid(), 0, 'question', 'received', repeat('a', 64))`, [inst, userId])
+  await client.query(`insert into offline_devices (institution_id, user_id, code, label, data_key) values ($1, $2, 'A7K2', 'Asha phone', repeat('A', 43) || '=')`, [inst, userId])
+  await client.query(
+    `insert into offline_held (institution_id, id, author_id, kind, summary, body, code, message, uncertain, captured_at) values ($1, gen_random_uuid(), $2, 'fees.payment', 'Slip A7K2-0001: Asha Verma', '{}', 'period_closed', 'closed', false, now())`,
+    [inst, userId],
+  )
   // An invitation nobody accepted keeps only the invitee's address (review finding 5).
   await client.query(
     `insert into invitations (institution_id, email, role, token_hash, expires_at) values ($1, 'kavya@p111.test', 'student', md5(random()::text), now() + interval '1 day')`,
@@ -96,6 +101,7 @@ test('anonymises inside the transaction', async () => {
       assert.equal(r.actor_email, null)
     }
     assert.equal((await client.query('select count(*)::int as n from device_tokens')).rows[0].n, 0)
+    for (const t of ['offline_held', 'offline_devices']) assert.equal((await client.query(`select count(*)::int as n from ${t}`)).rows[0].n, 0, t)
     const staff = (await client.query('select name, email from users where id = $1', [staffId])).rows[0]
     assert.equal(staff.name, `Person ${staffId.slice(0, 8)}`)
     assert.match(staff.email, /@staging.invalid$/)
@@ -105,5 +111,41 @@ test('anonymises inside the transaction', async () => {
     assert.match(invited[0].email, /@staging.invalid$/)
   } finally {
     await client.query('ROLLBACK')
+  }
+})
+
+// POS rows are seeded without their parents (replica role) and committed first: a foreign key is rechecked when the
+// transaction that inserted a row updates it. The anonymiser rolls back; the seed is deleted afterwards.
+test('anonymises the people the POS tables hold (NEW-1803)', async () => {
+  const seeded = ['pos_guests', 'pos_orders', 'pos_table_orders', 'pos_receipt_emails']
+  await client.query('BEGIN')
+  try {
+    await client.query('SET LOCAL session_replication_role = replica')
+    await client.query(`insert into pos_guests (institution_id, phone_norm, name, email) values ($1, '9876543210', 'Meera Iyer', 'meera@p111.test')`, [inst])
+    await client.query(
+      `insert into pos_orders (institution_id, outlet_id, channel, business_date, order_no, guest_name, guest_phone, guest_address, promised_at, created_by)
+       values ($1, gen_random_uuid(), 'delivery', current_date, 1, 'Meera Iyer', '98765 43210', '12 Lake Road', now(), $2)`,
+      [inst, userId],
+    )
+    await client.query(
+      `insert into pos_table_orders (institution_id, outlet_id, table_id, lines, guest_name, ref_hash) values ($1, gen_random_uuid(), gen_random_uuid(), '[{}]', 'Meera', repeat('a', 64))`,
+      [inst],
+    )
+    await client.query(`insert into pos_receipt_emails (institution_id, bill_id, address, requested_by) values ($1, gen_random_uuid(), 'meera@p111.test', $2)`, [inst, userId])
+    await client.query('COMMIT')
+    await client.query('BEGIN')
+    await client.query(`SET LOCAL campusos.anonymise = 'staging'`)
+    await client.query(sql)
+    const one = async (table: string, cols: string) => (await client.query(`select ${cols} from ${table} where institution_id = $1`, [inst])).rows
+    assert.deepEqual(await one('pos_guests', 'phone_norm'), [])
+    assert.deepEqual(await one('pos_orders', 'guest_name, guest_phone, guest_address'), [{ guest_name: 'Guest', guest_phone: '9000000000', guest_address: 'Staging address' }])
+    assert.deepEqual(await one('pos_table_orders', 'guest_name'), [{ guest_name: null }])
+    assert.deepEqual(await one('pos_receipt_emails', 'address, status'), [{ address: null, status: 'failed' }])
+  } finally {
+    await client.query('ROLLBACK')
+    await client.query('BEGIN')
+    await client.query('SET LOCAL session_replication_role = replica')
+    for (const t of seeded) await client.query(`delete from ${t} where institution_id = $1`, [inst])
+    await client.query('COMMIT')
   }
 })

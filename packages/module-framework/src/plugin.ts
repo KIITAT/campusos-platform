@@ -89,6 +89,11 @@ export interface PluginRoute {
    * older host ignores it and the field stays a plain text box.
    */
   lookup?: 'global' | 'picker'
+  /**
+   * This POST may be sent later from an offline queue (P2-34, D2577): it claims the idempotency key before anything
+   * else and compares a base or is naturally single. The host refuses a queued command on any route without it.
+   */
+  offline?: true
 }
 
 /** The whole of a plugin's public surface. */

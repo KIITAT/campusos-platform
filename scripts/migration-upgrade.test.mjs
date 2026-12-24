@@ -113,6 +113,11 @@ const NEW_FILES = new Set([
   'hr/0020_workflow.sql',
   'chat/0000_chat.sql',
   'pos/0000_restaurant_pos.sql',
+  'pos/0001_outlets_and_grants.sql',
+  'pos/0002_pricing_customers.sql',
+  'pos/0003_kitchen_display.sql',
+  'pos/0004_table_ordering.sql',
+  'pos/0005_inventory.sql',
   'documents/0001_chat_attachments.sql',
   'chat/0001_attachments.sql',
   'enrollment/0004_credit_limits.sql',
@@ -121,6 +126,9 @@ const NEW_FILES = new Set([
   'regulator/0001_nad_batches.sql',
   'examinations/0009_outcomes.sql',
   'meetings/0000_meeting_links.sql',
+  'attendance/0006_daily_status.sql',
+  'attendance/0007_register_submissions.sql',
+  'fees/0017_offline_slip.sql',
 ])
 const NEW_CORE_FROM = 5
 
@@ -444,6 +452,15 @@ test('academic 0011 and attendance 0005 apply as an upgrade: the school level, t
         (select relrowsecurity from pg_class where oid = to_regclass('public.attendance_daily_marks')) as rls,
         (select count(*)::int from pg_policy where polrelid = to_regclass('public.attendance_daily_marks')) as policies`)
     assert.deepEqual(rows[0], { school: 1, house: 1, rls: true, policies: 1 })
+  })
+})
+
+test('attendance 0006 adds the register status beside present, and refuses a state that contradicts it (KAN-22)', { skip: !url && 'MIGRATION_DATABASE_URL is not set' }, async () => {
+  await withClient(at(DB), async (c) => {
+    const col = await c.query("select is_nullable from information_schema.columns where table_name = 'attendance_daily_marks' and column_name = 'status'")
+    assert.deepEqual(col.rows, [{ is_nullable: 'YES' }])
+    const ok = await c.query("select count(*)::int as n from pg_constraint where conname = 'attendance_daily_marks_status'")
+    assert.equal(ok.rows[0].n, 1)
   })
 })
 

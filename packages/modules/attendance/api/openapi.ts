@@ -195,7 +195,12 @@ function excusesAndRules() {
     ),
     [`${base}/daily`]: {
       ...get('A section’s daily register for a day: its students and who is marked absent', ['sectionId?', 'onDate?']),
-      ...post('Mark a section’s attendance for a day; everyone not listed absent is present', markDaySchema),
+      post: {
+        ...post('Mark a section’s attendance for a day; everyone not listed absent is present', markDaySchema).post,
+        description:
+          'Send `Idempotency-Key` to make a repeated delivery answer the first result. ' +
+          '409 `stale_register`: a mark changed since the base in `wasStatus`.',
+      },
     },
     [`${base}/summary`]: get(
       'A student’s attendance class by class: held, present, excused, absent, percentage, and classes needed to reach the minimum',

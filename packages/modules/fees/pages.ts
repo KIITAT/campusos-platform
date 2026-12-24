@@ -544,6 +544,8 @@ export const pages: PluginPage[] = [
           { name: 'drawerIfsc', label: "Drawer's IFSC", optional: true, hint: 'Cheques: printed on the cheque' },
           { name: 'drawerAccount', label: "Drawer's account number", optional: true },
           { name: 'notes', label: 'Notes', optional: true },
+          { name: 'offlineRef', label: 'Provisional slip number', optional: true, hint: 'Only when the payer holds a provisional slip' },
+          { name: 'receivedOn', label: 'Received on', kind: 'date', optional: true, hint: 'The day on the slip. Empty means today.' },
           { name: 'allowAdvance', label: 'Record the excess as an advance', kind: 'checkbox', optional: true },
         ],
       },
