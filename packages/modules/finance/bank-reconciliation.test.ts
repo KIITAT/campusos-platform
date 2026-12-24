@@ -1,8 +1,8 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { eq, like } from 'drizzle-orm'
+import { eq, like, sql } from 'drizzle-orm'
 import { authDb, institutions, users, withTenant } from '@campusos/db'
-import { createBankAccount, importStatement, postEntry, reconciliation, reconciliationPage, type Actor } from './api'
+import { autoMatch, createBankAccount, importStatement, postEntry, reconciliation, reconciliationPage, type Actor } from './api'
 import { bankAccounts } from './schema'
 
 /**
@@ -114,4 +114,49 @@ test('the reconciliation\'s totals cover every line while its lists are paged (R
   const early = await reconciliation(b.staff, { bankAccountId: ba.id, on: '2025-05-01' })
   const postedByThe1st = Array.from({ length: PAYMENTS }, (_, i) => i).filter((i) => day(i) === 1).length
   assert.equal(early.notPresentedPage.total, postedByThe1st)
+})
+
+test('automatic matching leaves a line that was matched while it ran, and counts only what it changed (NEW-2048)', async () => {
+  const b = await books()
+  const ba = (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: '9876543210', ifsc: 'SBIN0001234' })) as { id: string }
+  const csv = 'Txn Date,Narration,Chq/Ref No,Withdrawal Amt,Deposit Amt,Closing Balance\n01/05/2025,CASH DEPOSIT,,,500.00,0.00\n'
+  await importStatement(b.staff, { bankAccountId: ba.id, file: { name: 'one.csv', type: 'text/csv', size: csv.length, base64: Buffer.from(csv).toString('base64') } })
+  const [bankRow] = await withTenant(b.id, (tx) => tx.select().from(bankAccounts).where(eq(bankAccounts.id, ba.id)))
+  for (const [ref, postingDate] of [['near', '2025-05-01'], ['far', '2025-05-05']] as const) {
+    await postEntry(b.admin, {
+      memo: ref,
+      sourceModule: 'manual',
+      sourceRef: ref,
+      postingDate,
+      lines: [{ accountId: bankRow!.accountId, debitPaise: 50_000 }, { purpose: 'fee_income', creditPaise: 50_000 }],
+    })
+  }
+  const lineNow = async () =>
+    (await withTenant(b.id, (tx) => tx.execute(sql`
+      select s.id, s.status, s.matched_by, e.source_ref from finance_bank_statement_lines s
+        left join finance_journal_lines l on l.id = s.matched_line_id left join finance_journal_entries e on e.id = l.entry_id
+       where s.bank_account_id = ${ba.id}`))).rows[0] as { id: string; status: string; matched_by: string | null; source_ref: string | null }
+  const line = await lineNow()
+
+  // One connection matches the line by hand and holds its lock; the automatic run reads and then waits on another.
+  let running!: ReturnType<typeof autoMatch>
+  await withTenant(b.id, async (tx) => {
+    await tx.execute(sql`
+      update finance_bank_statement_lines set status = 'matched', matched_by = ${b.admin.id}, matched_at = now(),
+             matched_line_id = (select l.id from finance_journal_lines l join finance_journal_entries e on e.id = l.entry_id
+                                 where e.source_ref = 'far' and l.account_id = ${bankRow!.accountId})
+       where id = ${line.id}`)
+    running = autoMatch(b.staff, { bankAccountId: ba.id })
+    for (let waited = 0; ; waited++) {
+      await tx.execute(sql`select pg_stat_clear_snapshot()`)
+      const blocked = await tx.execute(sql`select 1 from pg_stat_activity where wait_event_type = 'Lock' and query ilike '%finance_bank_statement_lines%' and datname = current_database()`)
+      if (blocked.rows.length > 0) break
+      assert.ok(waited < 500, 'the automatic run did not reach the line')
+      await new Promise((r) => setTimeout(r, 20))
+    }
+  })
+
+  assert.equal((await running).matched, 0)
+  const after = await lineNow()
+  assert.deepEqual([after.status, after.source_ref, after.matched_by], ['matched', 'far', b.admin.id])
 })
