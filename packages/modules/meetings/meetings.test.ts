@@ -111,7 +111,7 @@ test('only an administrator invites all staff', async () => {
   assert.equal((await listMeetings(c.actor(3))).length, 0)
   const told = (await owner.query('select user_id from notifications where institution_id = $1', [c.id])).rows.map((r) => r.user_id).sort()
   assert.deepEqual(told, [c.people[1]!.id, c.people[2]!.id].sort())
-  assert.equal(made.notice, 'Saved. The people you invited have been told.')
+  assert.equal(made.notice, 'Saved. Everybody who can join has been told.')
   assert.equal(made.next, `/m/meetings/meeting?id=${made.id}`)
 })
 

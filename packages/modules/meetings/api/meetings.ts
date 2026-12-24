@@ -4,8 +4,8 @@ import type { Role } from '@campusos/module-framework'
 import { notify } from '@campusos/module-notices/api'
 import { holdsAddress, parseMeetingLink, type Provider } from './links'
 import {
-  ADMIN, OPEN_AFTER_MIN, OPEN_BEFORE_MIN, PROVIDER_LABEL, STAFF, childrenIds, currentRole, displayName, findZone, guardiansInstalled, ids, isAdmin, isUuid,
-  logMeeting, reasonSql, recipients, refusal, staffAccount, tenant, unknownPeople, withoutLink, zoneOf, type Actor, type Tx,
+  ADMIN, OPEN_AFTER_MIN, OPEN_BEFORE_MIN, PROVIDER_LABEL, STAFF, childrenIds, currentRole, displayName, findZone, ids, isAdmin, isUuid,
+  MeetingError, logMeeting, parentsOn, reasonSql, recipients, refusal, staffAccount, tenant, unknownPeople, withoutLink, zoneOf, type Actor, type Tx,
 } from './core'
 import { mayInviteParentsOf, mayInviteSection } from './audience'
 import { createSchema, inviteSchema, meetingIdSchema, settingsSchema, uninviteSchema, updateSchema } from './schemas'
@@ -46,7 +46,7 @@ export async function formState(actor: Actor): Promise<{ staff: boolean; admin: 
     const role = await currentRole(tx, actor)
     return {
       staff: STAFF.includes(role), admin: isAdmin(role), hasZone: (await findZone(tx, inst)) !== null,
-      parents: await guardiansInstalled(tx), picker: isAdmin(role) || role === 'hod' || role === 'faculty',
+      parents: await parentsOn(tx, inst), picker: isAdmin(role) || role === 'hod' || role === 'faculty',
     }
   })
 }
@@ -123,9 +123,10 @@ async function addInvites(tx: Tx, actor: Actor, role: Role, zone: string, meetin
   const wanted = [...new Set(typed)]
   const classKinds = [...(input.students ? ['section' as const] : []), ...(input.parents ? ['section_parents' as const] : [])]
   // A class without a tick, or a tick without a class, is nobody.
+  if (input.sectionId && classKinds.length === 0) throw new MeetingError(400, 'nobody_invited', 'Tick Students or Parents for this class.')
   if (Boolean(input.sectionId) !== classKinds.length > 0) throw refusal('nobody_invited')
   if (wanted.length === 0 && !input.allStaff && !input.sectionId && !input.studentId) throw refusal('nobody_invited')
-  if ((input.parents || input.studentId) && !(await guardiansInstalled(tx))) throw refusal('nobody_invited')
+  if ((input.parents || input.studentId) && !(await parentsOn(tx, inst))) throw refusal('nobody_invited')
   if (wanted.length > 50) throw refusal('too_many_people')
   if (input.sectionId) await mayInviteSection(tx, actor, role, input.sectionId, zone)
   if (input.studentId) await mayInviteParentsOf(tx, actor, role, input.studentId, zone)
@@ -150,6 +151,8 @@ async function addInvites(tx: Tx, actor: Actor, role: Role, zone: string, meetin
   return added
 }
 
+const TOLD = 'Saved. Everybody who can join has been told.'
+
 // ---- create -----------------------------------------------------------------
 
 export async function createMeeting(actor: Actor, input: unknown): Promise<{ id: string; notice: string; next: string }> {
@@ -172,8 +175,8 @@ export async function createMeeting(actor: Actor, input: unknown): Promise<{ id:
     if (count === 0) throw refusal('nobody_invited')
     await logMeeting(tx, actor, 'meeting.created', id, { provider: link.provider, invites: count })
     // A class may have nobody in it today.
-    await tell(tx, inst, id, await recipients(tx, id, zone), `Online meeting on ${await whenOf(tx, id, zone)}`, `${await displayName(tx, actor.id)} invites you. Open it in Pixan to join.`)
-    return { id, notice: 'Saved. The people you invited have been told.', next: meetingLink(id) }
+    await tell(tx, inst, id, await recipients(tx, inst, id, zone), `Online meeting on ${await whenOf(tx, id, zone)}`, `${await displayName(tx, actor.id)} invites you. Open it in Pixan to join.`)
+    return { id, notice: TOLD, next: meetingLink(id) }
   })
 }
 
@@ -191,7 +194,7 @@ async function locked(tx: Tx, actor: Actor, meetingId: string) {
   const zone = await findZone(tx, inst)
   if (!zone || !isUuid(meetingId)) throw refusal('not_found')
   await tx.execute(sql`select 1 from meetings where id = ${meetingId} for update`)
-  const children = role === 'parent' ? await childrenIds(tx, actor.id) : []
+  const children = role === 'parent' ? await childrenIds(tx, inst, actor.id) : []
   const wall = (column: SQL) => sql`to_char(${column} at time zone ${zone}, 'YYYY-MM-DD"T"HH24:MI')`
   const row = (await tx.execute(sql`select m.title, m.note, m.url, m.status, m.safeguarded, m.host_id, m.ends_at <= now() as over,
       not exists (select 1 from users h where h.id = m.host_id and ${staffAccount(sql`h`)}) as "hostLeft",
@@ -202,6 +205,33 @@ async function locked(tx: Tx, actor: Actor, meetingId: string) {
   if (row.reason !== 'host' && !(row.safeguarded && isAdmin(role))) throw refusal('not_host')
   return { inst, role, zone, meeting: row, hostId: row.host_id }
 }
+
+/**
+ * Whether the host may still invite every class and every student's parents that the host invited (NEW-2061).
+ * What an administrator added does not count, so an addition cannot take the meeting away from its host.
+ */
+async function stillMayInvite(tx: Tx, actor: Actor, role: Role, zone: string, meetingId: string): Promise<boolean> {
+  const rows = (await tx.execute(sql`select distinct section_id, student_id from meetings_invites
+     where meeting_id = ${meetingId} and added_by = ${actor.id} and kind in ('section', 'section_parents', 'student_parents')`)).rows as { section_id: string | null; student_id: string | null }[]
+  try {
+    for (const r of rows) {
+      if (r.section_id) await mayInviteSection(tx, actor, role, r.section_id, zone)
+      else await mayInviteParentsOf(tx, actor, role, r.student_id!, zone)
+    }
+  } catch (e) {
+    if (e instanceof MeetingError) return false
+    throw e
+  }
+  return true
+}
+
+/** For a change of time, link or invitations. An administrator is not held to it. */
+async function assertStillTheirs(tx: Tx, actor: Actor, role: Role, zone: string, meetingId: string) {
+  if (!isAdmin(role) && !(await stillMayInvite(tx, actor, role, zone, meetingId))) throw refusal('cancel_only')
+}
+
+/** The host, to be told what somebody else did to their meeting; recipients leaves the host out. */
+const hostToo = (actor: Actor, hostId: string, meeting: Locked) => (actor.id !== hostId && !meeting.hostLeft ? [hostId] : [])
 
 /** A cancelled or ended meeting is not changed. */
 function assertOpen(meeting: Locked, cancelling = false) {
@@ -214,12 +244,16 @@ async function tell(tx: Tx, inst: string, meetingId: string, userIds: string[], 
   if (userIds.length > 0) await notify(tx, inst, { userIds, moduleId: 'meetings', link: meetingLink(meetingId), title, body })
 }
 
+async function tellHost(tx: Tx, inst: string, meetingId: string, zone: string, host: string[], who: string) {
+  if (host.length > 0) await tell(tx, inst, meetingId, host, `Online meeting on ${await whenOf(tx, meetingId, zone)}: invitations changed`, `${who} changed who is invited.`)
+}
+
 export async function updateMeeting(actor: Actor, input: unknown): Promise<{ notice: string }> {
   tenant(actor, STAFF)
   const data = updateSchema.parse(input)
   assertNoAddress(data.title, data.note)
   return withTenant(actor.institutionId!, async (tx) => {
-    const { inst, zone, meeting } = await locked(tx, actor, data.meetingId)
+    const { inst, role, zone, meeting, hostId } = await locked(tx, actor, data.meetingId)
     assertOpen(meeting)
     let url: string | null = null
     let provider: Provider | null = null
@@ -237,6 +271,7 @@ export async function updateMeeting(actor: Actor, input: unknown): Promise<{ not
       : null
     const fields = [title !== null && 'title', note !== null && 'note', newStart && 'startsAt', newEnd && 'endsAt'].filter((f): f is string => Boolean(f))
     if (fields.length === 0 && url === null) return { notice: 'Nothing changed.' }
+    if (t || url !== null) await assertStillTheirs(tx, actor, role, zone, data.meetingId)
     const sets = [sql`updated_at = now()`]
     if (title !== null) sets.push(sql`title = ${title}`)
     if (note !== null) sets.push(sql`note = ${note || null}`)
@@ -246,7 +281,7 @@ export async function updateMeeting(actor: Actor, input: unknown): Promise<{ not
     await withoutLink(tx.execute(sql`update meetings set ${sql.join(sets, sql`, `)} where id = ${data.meetingId}`))
     await logMeeting(tx, actor, 'meeting.changed', data.meetingId, { fields, ...(url !== null ? { linkReplaced: true } : {}) })
     if (t || url !== null) {
-      await tell(tx, inst, data.meetingId, await recipients(tx, data.meetingId, zone), `Online meeting changed: ${await whenOf(tx, data.meetingId, zone)}`, 'Open it in Pixan to join. An older link no longer counts.')
+      await tell(tx, inst, data.meetingId, [...await recipients(tx, inst, data.meetingId, zone), ...hostToo(actor, hostId, meeting)], `Online meeting changed: ${await whenOf(tx, data.meetingId, zone)}`, 'Open it in Pixan to join. An older link no longer counts.')
     }
     return { notice: 'Saved.' }
   })
@@ -256,11 +291,11 @@ export async function cancelMeeting(actor: Actor, input: unknown): Promise<{ not
   tenant(actor, STAFF)
   const { meetingId } = meetingIdSchema.parse(input)
   return withTenant(actor.institutionId!, async (tx) => {
-    const { inst, zone, meeting } = await locked(tx, actor, meetingId)
+    const { inst, zone, meeting, hostId } = await locked(tx, actor, meetingId)
     const answer = { notice: 'Cancelled. The link was removed.' }
     if (meeting.status === 'cancelled') return answer
     assertOpen(meeting, true)
-    const told = await recipients(tx, meetingId, zone)
+    const told = [...await recipients(tx, inst, meetingId, zone), ...hostToo(actor, hostId, meeting)]
     await tx.execute(sql`update meetings set status = 'cancelled', url = null, updated_at = now() where id = ${meetingId}`)
     await logMeeting(tx, actor, 'meeting.cancelled', meetingId)
     await tell(tx, inst, meetingId, told, `Online meeting cancelled: ${await whenOf(tx, meetingId, zone)}`, `${await displayName(tx, actor.id)} cancelled it.`)
@@ -274,12 +309,14 @@ export async function invite(actor: Actor, input: unknown): Promise<{ notice: st
   return withTenant(actor.institutionId!, async (tx) => {
     const { inst, role, zone, meeting, hostId } = await locked(tx, actor, data.meetingId)
     assertOpen(meeting)
-    const before = new Set(await recipients(tx, data.meetingId, zone))
+    await assertStillTheirs(tx, actor, role, zone, data.meetingId)
+    const before = new Set(await recipients(tx, inst, data.meetingId, zone))
     const added = await addInvites(tx, actor, role, zone, data.meetingId, hostId, data)
     if (added > 0) await logMeeting(tx, actor, 'meeting.invited', data.meetingId, { invites: added })
-    const fresh = (await recipients(tx, data.meetingId, zone)).filter((id) => !before.has(id))
+    const fresh = (await recipients(tx, inst, data.meetingId, zone)).filter((id) => !before.has(id))
     await tell(tx, inst, data.meetingId, fresh, `Online meeting on ${await whenOf(tx, data.meetingId, zone)}`, `${await displayName(tx, hostId)} invites you. Open it in Pixan to join.`)
-    return { notice: 'Saved. The people you added have been told.' }
+    if (added > 0) await tellHost(tx, inst, data.meetingId, zone, hostToo(actor, hostId, meeting), await displayName(tx, actor.id))
+    return { notice: TOLD }
   })
 }
 
@@ -290,11 +327,13 @@ export async function uninvite(actor: Actor, input: unknown): Promise<{ notice: 
   return withTenant(actor.institutionId!, async (tx) => {
     const found = (await tx.execute(sql`select meeting_id from meetings_invites where id = ${inviteId}`)).rows[0] as { meeting_id: string } | undefined
     if (!found) throw refusal('not_found')
-    const { meeting } = await locked(tx, actor, found.meeting_id)
+    const { inst, role, zone, meeting, hostId } = await locked(tx, actor, found.meeting_id)
     assertOpen(meeting)
+    await assertStillTheirs(tx, actor, role, zone, found.meeting_id)
     const gone = (await tx.execute(sql`delete from meetings_invites where id = ${inviteId} returning id`)).rows
     if (gone.length === 0) throw refusal('not_found')
     await logMeeting(tx, actor, 'meeting.uninvited', found.meeting_id, { invites: 1 })
+    await tellHost(tx, inst, found.meeting_id, zone, hostToo(actor, hostId, meeting), await displayName(tx, actor.id))
     return { notice: 'Removed. If this person already opened the link, change the link as well.' }
   })
 }
@@ -308,14 +347,18 @@ export type MeetingRow = {
 export type Reason = 'host' | 'invited' | 'admin'
 export type MeetingView = MeetingRow & {
   note: string | null; reason: Reason; hasLink: boolean; safeguarded: boolean; ended: boolean
+  /** The join window is over, so the records of who opened may be gone. */
+  windowOver?: boolean
+  /** The host may no longer invite those invited: cancel, but no change of time, link or invitations. */
+  cancelOnly?: boolean
   invites?: { id: string; who: string }[]
   opens?: { name: string; first: string; times: number }[]
 }
 type Found = MeetingRow & { note: string | null; reason: Reason; hasLink: boolean; safeguarded: boolean; ended: boolean }
 
 /** Meetings this person may see, with why. Never selects the link, only whether there is one. */
-async function visible(tx: Tx, actor: Actor, role: Role, zone: string, where: SQL, past = false): Promise<Found[]> {
-  const children = role === 'parent' ? await childrenIds(tx, actor.id) : []
+async function visible(tx: Tx, actor: Actor, role: Role, zone: string, where: SQL, past = false): Promise<(Found & { windowOver: boolean })[]> {
+  const children = role === 'parent' ? await childrenIds(tx, actor.institutionId!, actor.id) : []
   const rows = (await tx.execute(sql`select * from (
       select m.id, m.title, m.note, m.safeguarded,
         -- A meeting whose window is over keeps what it was.
@@ -327,23 +370,44 @@ async function visible(tx: Tx, actor: Actor, role: Role, zone: string, where: SQ
         ${reasonSql(actor.id, role, children, zone)} as reason
       from meetings m join users h on h.id = m.host_id where ${where}
     ) v where reason is not null
-      ${past ? sql`and (reason in ('host', 'admin') or (safeguarded and ${isAdmin(role)}::boolean)) order by starts_at desc, id limit 100` : sql`order by starts_at, id limit 200`}`)).rows as (Omit<Found, 'canJoin'> & { begun: boolean; notOver: boolean })[]
+      ${past ? sql`and (reason in ('host', 'admin') or (safeguarded and ${isAdmin(role)}::boolean)) order by starts_at desc, id limit ${PAST_LIMIT}` : sql`order by starts_at, id limit ${COMING_LIMIT}`}`)).rows as (Omit<Found, 'canJoin'> & { begun: boolean; notOver: boolean })[]
   return rows.map((r) => ({
     id: r.id, title: r.title, note: r.note, when: r.when, until: r.until, zone: r.zone, host: r.host,
-    provider: PROVIDER_LABEL[r.provider as Provider], status: r.status, reason: r.reason, hasLink: r.hasLink, safeguarded: r.safeguarded, ended: r.ended,
+    windowOver: !r.notOver, provider: PROVIDER_LABEL[r.provider as Provider], status: r.status, reason: r.reason, hasLink: r.hasLink, safeguarded: r.safeguarded, ended: r.ended,
     canJoin: r.status === 'scheduled' && r.hasLink && r.notOver && (r.reason === 'host' || r.begun),
   }))
 }
 
-/** `past`: meetings that are over, for the host and, when children were invited, the administrators. */
-export async function listMeetings(actor: Actor, options: { past?: boolean } = {}): Promise<MeetingRow[]> {
+export const PAST_LIMIT = 100
+export const COMING_LIMIT = 200
+/** `from`: the date to look from; `after`: the last meeting of the list before, to go on from there. */
+export type ListOptions = { past?: boolean; from?: string | null; after?: string | null }
+
+/**
+ * `past`: meetings that are over, for the host and, when children were invited, the administrators, newest
+ * first. A date looks back from the end of that day, or forward from its start for coming meetings. A date or
+ * an id that is none is as if not given.
+ */
+export async function listMeetings(actor: Actor, options: ListOptions = {}): Promise<MeetingRow[]> {
   const inst = tenant(actor)
   return withTenant(inst, async (tx) => {
     const role = await currentRole(tx, actor)
     const zone = await findZone(tx, inst)
     if (!zone) return [] // Nothing can have been created yet.
+    const { past = false, from, after } = options
     const over = sql`m.ends_at <= now() - make_interval(mins => ${OPEN_AFTER_MIN})`
-    const rows = await visible(tx, actor, role, zone, options.past ? over : sql`not (${over})`, options.past)
+    // For the past only those who can have any are looked for: without this every account's page reads them all.
+    const where = [past ? sql`${over} and (m.host_id = ${actor.id} or (m.safeguarded and ${isAdmin(role)}::boolean))` : sql`not (${over})`]
+    if (from && /^\d{4}-\d{2}-\d{2}$/.test(from) && isDate(`${from}T00:00`)) {
+      where.push(past ? sql`m.starts_at < (${from}::date + 1)::timestamp at time zone ${zone}` : sql`m.starts_at >= ${from}::date::timestamp at time zone ${zone}`)
+    }
+    if (isUuid(after)) {
+      const start = sql`(select a.starts_at from meetings a where a.id = ${after})`
+      where.push(past
+        ? sql`(m.starts_at < ${start} or (m.starts_at = ${start} and m.id > ${after}))`
+        : sql`(m.starts_at, m.id) > (${start}, ${after}::uuid)`)
+    }
+    const rows = await visible(tx, actor, role, zone, sql.join(where, sql` and `), past)
     return rows.map((r) => ({ id: r.id, title: r.title, when: r.when, until: r.until, zone: r.zone, host: r.host, provider: r.provider, status: r.status, canJoin: r.canJoin }))
   })
 }
@@ -368,6 +432,7 @@ export async function meetingView(actor: Actor, meetingId: string): Promise<Meet
         where i.meeting_id = ${meetingId} order by i.added_at, who`)).rows as { id: string; who: string }[]
     const opens = (await tx.execute(sql`select coalesce(nullif(btrim(u.name), ''), 'Someone') as name, ${wallSql(sql`o.first_at`, zone!)} as first, o.times
         from meetings_opens o join users u on u.id = o.user_id where o.meeting_id = ${meetingId} order by o.first_at, name`)).rows as { name: string; first: string; times: number }[]
-    return { ...found, invites, opens }
+    const cancelOnly = found.reason === 'host' && !isAdmin(role) && !(await stillMayInvite(tx, actor, role, zone!, meetingId))
+    return { ...found, cancelOnly, invites, opens }
   })
 }
