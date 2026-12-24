@@ -293,3 +293,23 @@ test('runs where modules are not installed', async () => {
     await anonymise()
   })
 })
+
+// A replaced column under a unique index must get values that differ from row to row, or a second row stops the script.
+test('a unique index keeps its rows apart', async () => {
+  await rolledBack(async () => {
+    const listed = await anonymise()
+    const differs = (kind: string) => ['unique', 'email', 'acct', 'hex', 'handled', 'null'].includes(kind) || kind.includes('nextval')
+    const indexes: { name: string; t: string; cols: string[] }[] = (await client.query(`
+      select i.indexrelid::regclass::text as name, k.relname as t,
+             array(select a.attname::text from pg_attribute a where a.attrelid = i.indrelid and a.attnum = any(i.indkey)
+                   union select a.attname::text from pg_depend d join pg_attribute a on a.attrelid = d.refobjid and a.attnum = d.refobjsubid
+                    where d.classid = 'pg_class'::regclass and d.objid = i.indexrelid and d.refobjid = i.indrelid) as cols
+        from pg_index i join pg_class k on k.oid = i.indrelid
+       where i.indisunique and k.relnamespace = 'public'::regnamespace`)).rows
+    const clash = indexes.filter((i) => {
+      const replaced = listed.filter((l) => l.t === i.t && i.cols.includes(l.col))
+      return replaced.length > 0 && !replaced.some((l) => differs(l.kind))
+    })
+    assert.deepEqual(clash.map((i) => i.name), [])
+  })
+})
