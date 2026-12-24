@@ -365,6 +365,44 @@ test('a void takes the earlier waiver revisions with it, before and after the te
   assert.equal(again.reconciled, true)
 })
 
+/**
+ * NEW-2145: a void is dated 12:00 UTC of the institution's day and a waiver posting carries the clock's time, so
+ * the two must not be compared. The process clock is set to each instant of one day in India (the database keeps
+ * its own, which gives the true order of the two entries).
+ */
+for (const [name, utc, dayBefore] of [
+  ['midnight in India', '18:30:00', true],
+  ['18:31 UTC', '18:31:00', true],
+  ['12:00 UTC', '12:00:00', false],
+  ['18:29 UTC', '18:29:00', false],
+] as const) {
+  test(`a void takes back the waivers raised before it and none raised after it, at ${name} (NEW-2145)`, async (t) => {
+    const c = await campus()
+    const item = await charge(c, 'Tuition', '45000')
+    const [{ day }] = (await authDb.execute<{ day: string }>(sql`select (now() at time zone 'Asia/Kolkata')::date::text as day`)).rows as [{ day: string }]
+    const at = new Date(`${day}T${utc}Z`).getTime() - (dayBefore ? 86_400_000 : 0)
+    t.mock.timers.enable({ apis: ['Date'], now: at })
+    const waive = (amount: string) => grantWaiver(c.admin, { studentId: c.s1, feeItemId: item.id, amount, reason: 'merit concession' })
+    const money = async () => {
+      const s = await statement(c)
+      assert.equal(s.reconciled, true)
+      return s.rows.map((r: { drPaise: number | null; crPaise: number | null }) => r.drPaise ?? -r.crPaise!)
+    }
+
+    await issueInvoices(c.admin, { termId: c.termId })
+    t.mock.timers.tick(1000)
+    await waive('3000')
+    await api.voidInvoice(c.admin, { studentId: c.s1, termId: c.termId, reason: 'issued against the wrong term' })
+    assert.deepEqual(await money(), [])
+
+    t.mock.timers.tick(1000)
+    await issueInvoices(c.admin, { termId: c.termId })
+    t.mock.timers.tick(1000)
+    await waive('8000')
+    assert.deepEqual(await money(), [4_500_000, -300_000, -500_000])
+  })
+}
+
 test('a returned cheque is left out and the fees are owed again', async () => {
   const c = await campus()
   await charge(c, 'Tuition', '45000')
