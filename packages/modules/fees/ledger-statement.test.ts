@@ -386,7 +386,8 @@ for (const [name, utc, dayBefore] of [
     const money = async () => {
       const s = await statement(c)
       assert.equal(s.reconciled, true)
-      return s.rows.map((r: { drPaise: number | null; crPaise: number | null }) => r.drPaise ?? -r.crPaise!)
+      // Sorted: the order of two rows of one day is by times from the two clocks here.
+      return s.rows.map((r: { drPaise: number | null; crPaise: number | null }) => r.drPaise ?? -r.crPaise!).sort((a: number, b: number) => a - b)
     }
 
     await issueInvoices(c.admin, { termId: c.termId })
@@ -399,7 +400,7 @@ for (const [name, utc, dayBefore] of [
     await issueInvoices(c.admin, { termId: c.termId })
     t.mock.timers.tick(1000)
     await waive('8000')
-    assert.deepEqual(await money(), [4_500_000, -300_000, -500_000])
+    assert.deepEqual(await money(), [-500_000, -300_000, 4_500_000])
   })
 }
 
