@@ -57,3 +57,53 @@ test('a card number is recognised', () => {
 test('a time the server would not read is refused before printing', () => {
   for (const issuedAt of ['2026-12-24T12:00:00+05:30', '2026-12-24 06:30:00', '2026-13-01T00:00:00.000Z', 'yesterday']) assert.equal(entryProblem({ ...golden(), issuedAt }), 'bad_state', issuedAt)
 })
+
+type Golden = ReturnType<typeof golden>
+const verdict = (spoil: (x: Golden) => void) => { const x = golden(); spoil(x); return entryProblem(x) }
+/** For values the types do not allow. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Loose = any
+
+test('the tax rows must add up to the tax of the bill (NEW-2183)', () => {
+  assert.equal(verdict((x) => { x.taxes[0]!.taxPaise++ }), 'bad_state')
+})
+
+test('entryProblem holds every limit the server and the database hold (NEW-2177)', () => {
+  const state: Record<string, (x: Loose) => void> = {
+    itemRevTooLarge: (x) => { x.lines[0].itemRev = 2 ** 31 },
+    yearZero: (x) => { x.issuedAt = '0000-01-01T00:00:00.000Z' },
+    thirtiethOfFebruary: (x) => { x.issuedAt = '2026-02-30T00:00:00.000Z' },
+    hour24: (x) => { x.issuedAt = '2026-12-24T24:00:00.000Z' },
+    notAsToIsoStringWrites: (x) => { x.issuedAt = '2026-12-24T06:30:00Z' },
+    manyTaxRows: (x) => { x.taxes = [x.taxes[0], ...Array.from({ length: 400 }, () => ({ ...x.taxes[0], taxPaise: 0 }))] },
+    unknownComponent: (x) => { x.taxes[0].component = 'tax' },
+    notAUuid: (x) => { x.id = 'bill-1' },
+    notARealUuid: (x) => { x.lines[0].menuItemId = '11111111-1111-1111-1111-111111111111' },
+    comboGroupNotAUuid: (x) => { x.lines[0].comboGroup = 'group' },
+    packHashInCapitals: (x) => { x.packHash = x.packHash.toUpperCase() },
+    longModifierName: (x) => { x.lines.find((l: Loose) => l.modifiers.length).modifiers[0].name = 'x'.repeat(1001) },
+    channel: (x) => { x.channel = 'delivery' },
+    priceModeNotBoolean: (x) => { x.pricesIncludeTax = 'true' },
+    extraKey: (x) => { x.note = 'no onion' },
+    extraKeyInLine: (x) => { x.lines[0].note = 'no onion' },
+    extraKeyInTotals: (x) => { x.totals.tip = 0 },
+    extraKeyInTaxRow: (x) => { x.taxes[0].name = 'CGST' },
+    missingKey: (x) => { delete x.copies },
+    missingKeyInLine: (x) => { delete x.lines[0].detail },
+    linesNotAList: (x) => { x.lines = 'none' },
+    nullLine: (x) => { x.lines = [null] },
+    numberAsName: (x) => { x.lines[0].name = 7 },
+    badPrevHash: (x) => { x.prevHash = 'x' },
+  }
+  for (const [name, spoil] of Object.entries(state)) assert.equal(verdict(spoil), 'bad_state', name)
+  const tender: Record<string, (x: Loose) => void> = {
+    method: (x) => { x.tenders[0].method = 'cheque' }, extraKey: (x) => { x.tenders[0].tip = 0 }, notAList: (x) => { x.tenders = null }, nullTender: (x) => { x.tenders = [null] },
+  }
+  for (const [name, spoil] of Object.entries(tender)) assert.equal(verdict(spoil), 'bad_tender', name)
+  // The till checks before it has chained the entry, and the server after.
+  const bare: Loose = golden()
+  delete bare.prevHash
+  delete bare.hash
+  assert.equal(entryProblem(bare), null)
+  for (const nothing of [null, undefined, 1, 'x', [], {}] as Loose[]) assert.equal(entryProblem(nothing), 'bad_state', String(nothing))
+})
