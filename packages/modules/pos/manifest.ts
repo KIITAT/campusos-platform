@@ -4,7 +4,7 @@ export const manifest: ModuleManifest = {
   id: 'pos',
   name: 'Restaurant POS',
   description: 'A restaurant till: menu with variants, modifiers and fixed combos, dine-in, takeaway and manual delivery orders, kitchen tickets, several registers with their own bill series, two-person approvals, cash count and close, guest loyalty, and tax invoices posted once to the books.',
-  version: '0.8.0',
+  version: '0.9.0',
   alwaysEnabled: false,
   dependsOn: ['finance'],
   pricing: { model: 'not_priced_yet', priceINR: null },

@@ -93,6 +93,9 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   assistant_events: { only: ['turn_id', 'ordinal', 'occurred_at', 'kind', 'status', 'tool', 'source', 'row_count'] },
   // The person's saved dashboard: block refs and sizes (P2-26).
   dashboard_layouts: 'export',
+  offline_settings: 'exclude',
+  offline_devices: { omit: ['data_key'] },
+  offline_held: { omit: ['body', 'message', 'summary'] },
   // A person's saved chart recipes: presentation choices and declared filters, never result rows (P2-27).
   charts_definitions: 'export',
   // The subject's own recorded choices (P1-08b).
@@ -124,6 +127,8 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   // attendance. The QR signing secrets are the teacher's credential for the
   // class: anybody holding one can mint scans for it (NEW-01).
   attendance_daily_marks: 'export',
+  attendance_idempotency_keys: 'exclude',
+  attendance_daily_submissions: { omit: ['result'] },
   attendance_devices: { omit: ['device_hash'] },
   attendance_excuses: 'export',
   attendance_offline_credentials: 'exclude',
@@ -432,11 +437,13 @@ export function exportableRow(table: string, row: Record<string, unknown>): Reco
  * texts, so a receipt can say what was kept and on what footing.
  */
 /** Tables erasure only partly clears: their found counts stay on the receipt (NEW-996). */
-export const PARTLY_RETAINED: readonly string[] = ['chat_messages']
+export const PARTLY_RETAINED: readonly string[] = ['chat_messages', 'offline_held', 'offline_devices']
 
 export function retentionBasis(table: string): string {
   if (table.startsWith('chat_')) return 'a parent or student conversation, kept for child safeguarding until its retention ends (at least 365 days)'
   if (table === 'sensitive_reads') return 'the record of who opened sensitive records, kept as evidence of access'
+  if (table === 'offline_held') return 'a record of offline work the server refused, which may be the only record of money taken: while open it keeps the identifiers, amounts and payment details sent (such as a cheque number, IFSC and account number), with the summary and notes cleared where it names the person; once settled it keeps who settled it, when and the note'
+  if (table === 'offline_devices') return 'a device used for offline work: its code and encryption key are kept so that entries still waiting on it can be handed to the office; its label is erased'
   if (table === 'audit_log') return 'the audit trail, kept under the law that requires it (decision 181)'
   if (table === 'guardian_consents') return 'consent records are evidence the institution must produce (DPDP Act s.6(10))'
   if (table === 'workflow_requests' || table === 'workflow_decisions' || table === 'workflow_delegations' || table === 'workflow_rules') {

@@ -8,6 +8,10 @@ BEGIN
   END IF;
 END $$;
 
+-- Offline work (P2-34): device keys, and waiting entries with names and amounts. None is copied.
+DELETE FROM public.offline_held;
+DELETE FROM public.offline_devices;
+
 CREATE TEMP TABLE staging_people ON COMMIT DROP AS
   SELECT id FROM public.users WHERE erased_at IS NULL;
 

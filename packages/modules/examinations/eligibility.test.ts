@@ -305,6 +305,19 @@ test('a school section is judged by its daily register, not its periods', async 
   await assert.rejects(enrolWith(c), (e) => code(e) === 'exam_attendance_short')
 })
 
+test('a class teacher marking a short pupil on leave does not clear them to sit (KAN-22)', async () => {
+  const c = await campus({ attendance: true, school: true })
+  await academic.setClassTeacher(c.a, { sectionId: c.sectionId, email: `t@${c.tag}.test` })
+  await attendance.setAttendanceRules(c.admin as unknown as attendance.Actor, { minimumPercent: 40, excusedCounts: true, timeZone: 'Asia/Kolkata' })
+  const m = (d: number, absent: string[]) => attendance.markDay(c.admin as unknown as attendance.Actor, { sectionId: c.sectionId, onDate: day(d), absent })
+  await m(0, [c.ashaId])
+  await m(-1, [c.ashaId])
+  await register(c, c.offDs, c.slot, [true, true, true, true])
+  await assert.rejects(enrolWith(c), (e) => code(e) === 'exam_attendance_short')
+  await attendance.markDay(c.teacher as unknown as attendance.Actor, { sectionId: c.sectionId, onDate: day(0), marks: [{ studentId: c.ashaId, status: 'leave', wasStatus: 'absent' }] })
+  await assert.rejects(enrolWith(c), (e) => code(e) === 'exam_attendance_short')
+})
+
 test('a mixed or two-section roster has no single attendance and is unavailable', async () => {
   const c = await campus({ attendance: true, school: true })
   await register(c, c.offDs, c.slot, [true, true, true, true])

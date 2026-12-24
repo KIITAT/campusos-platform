@@ -8,37 +8,37 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | Module | Version | Pages | API routes | Dependencies |
 |---|---|---:|---:|---|
 | [Academic Core](#academic) | 0.26.0 | 8 | 51 | None |
-| [Admissions](#admissions) | 0.28.0 | 3 | 9 | academic |
-| [Alumni and events](#alumni) | 0.7.0 | 4 | 12 | None |
-| [Approvals](#approvals) | 0.2.0 | 4 | 8 | notices |
-| [Attendance & QR](#attendance) | 0.32.0 | 8 | 30 | academic, notices |
-| [Student Care](#care) | 0.23.0 | 7 | 24 | academic, notices |
-| [Ceremonies](#ceremonies) | 0.27.0 | 6 | 23 | academic |
+| [Admissions](#admissions) | 0.29.0 | 3 | 9 | academic |
+| [Alumni and events](#alumni) | 0.8.0 | 4 | 12 | None |
+| [Approvals](#approvals) | 0.3.0 | 4 | 8 | notices |
+| [Attendance & QR](#attendance) | 0.33.0 | 8 | 30 | academic, notices |
+| [Student Care](#care) | 0.24.0 | 7 | 24 | academic, notices |
+| [Ceremonies](#ceremonies) | 0.28.0 | 6 | 23 | academic |
 | [Charts](#charts) | 0.2.0 | 2 | 0 | None |
-| [Chat](#chat) | 0.3.0 | 3 | 22 | notices |
+| [Chat](#chat) | 0.4.0 | 3 | 22 | notices |
 | [Sales CRM](#crm) | 0.24.0 | 4 | 32 | finance, notices |
 | [Documents](#documents) | 0.3.0 | 1 | 8 | None |
-| [Enrollment](#enrollment) | 0.19.0 | 4 | 12 | academic |
-| [Examinations & Grading](#examinations) | 0.53.0 | 12 | 58 | academic, notices |
-| [Feedback](#feedback) | 0.20.0 | 8 | 19 | academic |
-| [Fees & Finance](#fees) | 0.48.0 | 14 | 56 | academic, finance, notices |
+| [Enrollment](#enrollment) | 0.20.0 | 4 | 12 | academic |
+| [Examinations & Grading](#examinations) | 0.54.0 | 12 | 58 | academic, notices |
+| [Feedback](#feedback) | 0.21.0 | 8 | 19 | academic |
+| [Fees & Finance](#fees) | 0.49.0 | 14 | 58 | academic, finance, notices |
 | [Finance & Books](#finance) | 0.33.0 | 92 | 209 | None |
-| [Helpdesk and grievance](#helpdesk) | 0.6.0 | 2 | 7 | None |
+| [Helpdesk and grievance](#helpdesk) | 0.7.0 | 2 | 7 | None |
 | [Hostel](#hostel) | 0.39.0 | 16 | 81 | academic, notices |
-| [HR & Payroll](#hr) | 0.42.0 | 18 | 134 | finance, notices |
+| [HR & Payroll](#hr) | 0.43.0 | 18 | 134 | finance, notices |
 | [Library](#library) | 0.39.0 | 7 | 26 | academic, notices |
 | [Mentoring](#mentoring) | 0.58.0 | 6 | 19 | academic, notices |
-| [Communication & Notices](#notices) | 0.26.0 | 4 | 14 | academic |
+| [Communication & Notices](#notices) | 0.27.0 | 4 | 14 | academic |
 | [Parent Portal](#parents) | 0.58.0 | 4 | 13 | academic |
-| [Placement](#placement) | 0.23.0 | 8 | 15 | academic, notices |
-| [Restaurant POS](#pos) | 0.8.0 | 12 | 91 | finance |
-| [Projects and timesheets](#projects) | 0.11.0 | 6 | 27 | finance |
-| [Quizzes](#quizzes) | 0.20.0 | 7 | 22 | academic |
+| [Placement](#placement) | 0.24.0 | 8 | 15 | academic, notices |
+| [Restaurant POS](#pos) | 0.9.0 | 12 | 91 | finance |
+| [Projects and timesheets](#projects) | 0.12.0 | 6 | 27 | finance |
+| [Quizzes](#quizzes) | 0.21.0 | 7 | 22 | academic |
 | [Government returns](#regulator) | 0.2.0 | 10 | 32 | academic |
-| [Reports](#reports) | 0.14.0 | 5 | 10 | notices |
+| [Reports](#reports) | 0.15.0 | 5 | 10 | notices |
 | [Skills](#skills) | 0.8.0 | 5 | 12 | None |
-| [Timetable](#timetable) | 0.23.0 | 12 | 42 | academic |
-| [Transport](#transport) | 0.23.0 | 4 | 14 | None |
+| [Timetable](#timetable) | 0.24.0 | 12 | 42 | academic |
+| [Transport](#transport) | 0.24.0 | 4 | 14 | None |
 
 <a id="academic"></a>
 ## Academic Core
@@ -255,7 +255,7 @@ Source: `campusos-platform/packages/modules/attendance/`.
 | `POST /api/v1/modules/attendance/excuses` | Excuse absence over days, for one class or all of a student’s classes | `studentId`, `offeringId`, `fromOn`, `toOn`, `kind`, `reason` |
 | `POST /api/v1/modules/attendance/excuses/revoke` | Revoke an excuse, with a reason | `excuseId`, `reason` |
 | `GET /api/v1/modules/attendance/daily` | A section’s daily register for a day: its students and who is marked absent | `sectionId` (query), `onDate` (query) |
-| `POST /api/v1/modules/attendance/daily` | Mark a section’s attendance for a day; everyone not listed absent is present | `sectionId`, `onDate`, `absent` |
+| `POST /api/v1/modules/attendance/daily` | Mark a section’s attendance for a day; everyone not listed absent is present | `sectionId`, `onDate`, `absent`, `marks`, `capturedAt` |
 | `GET /api/v1/modules/attendance/absentees` | Everybody in a class with their attendance, those short of the minimum first, and who missed the last session | `offeringId` (query) |
 | `GET /api/v1/modules/attendance/summary` | A student’s attendance class by class: held, present, excused, absent, percentage, and classes needed to reach the minimum | `studentId` (query), `termId` (query) |
 | `GET /api/v1/modules/attendance/sessions` | Open sessions the caller may act on | See runtime OpenAPI schema |
@@ -724,6 +724,8 @@ Source: `campusos-platform/packages/modules/fees/`.
 | `POST /api/v1/modules/fees/statement/match` | Match the bank statement to reported payments and payment references | See runtime OpenAPI schema |
 | `POST /api/v1/modules/fees/statement/receipt` | Receipt a statement line | `lineId`, `studentId`, `termId`, `method`, `reference`, `drawerIfsc`, `drawerAccount` |
 | `POST /api/v1/modules/fees/bank-accounts/retire` | Retire an account | `accountId` |
+| `GET /api/v1/modules/fees/offline-payers` | Students with something due this term, for offline use | `programs` (query) |
+| `GET /api/v1/modules/fees/payments/by-slip` | What became of a provisional slip: its receipt, payer, amount and status | `ref` (query) |
 | `POST /api/v1/modules/fees/transfers` | Report a payment by RTGS, NEFT, IMPS, UPI or a deposited cheque | `termId`, `accountId`, `mode`, `remitterBank`, `remitterBranch`, `remitterIfsc`, `drawerAccount`, `accountHolder`, `contactPhone`, `transferredOn`, `amount`, `studentId`, `utr`, `bankReference` |
 | `GET /api/v1/modules/fees/transfers/mine` | The signed-in student's reported transfers | See runtime OpenAPI schema |
 | `GET /api/v1/modules/fees/transfers` | Reported payments, pending first, a page at a time | `status` (query), `q` (query), `n` (query), `after` (query) |
@@ -759,7 +761,7 @@ Source: `campusos-platform/packages/modules/fees/`.
 | `POST /api/v1/modules/fees/late-fees/remove` | Remove a late-fee rule; late fees already raised stay | `lateFeeId`, `reason` |
 | `POST /api/v1/modules/fees/waivers` | Grant or revise a scholarship or waiver. Reason mandatory and audited. | `studentId`, `feeItemId`, `amount`, `reason` |
 | `POST /api/v1/modules/fees/waivers/revoke` | Withdraw a waiver. Reason mandatory and audited. | `waiverId`, `reason` |
-| `POST /api/v1/modules/fees/payments` | Record a payment and issue a receipt number | `studentId`, `termId`, `amount`, `method`, `reference`, `receivedAt`, `notes`, `drawerIfsc`, `drawerAccount`, `allowAdvance`, `Idempotency-Key` (header) |
+| `POST /api/v1/modules/fees/payments` | Record a payment and issue a receipt number | `studentId`, `termId`, `amount`, `method`, `reference`, `receivedAt`, `notes`, `drawerIfsc`, `drawerAccount`, `allowAdvance`, `offlineRef`, `capturedAt`, `receivedOn`, `Idempotency-Key` (header) |
 | `POST /api/v1/modules/fees/payments/reconcile` | Confirm a payment against the bank. Reason mandatory and audited. | `paymentId`, `reason` |
 | `GET /api/v1/modules/fees/invoices` | What has been issued for a term, and for how much, a page at a time | See runtime OpenAPI schema |
 | `POST /api/v1/modules/fees/invoices` | Issue a term's charges and post them to the books | `termId`, `studentId` |

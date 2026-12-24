@@ -38,6 +38,11 @@ before(async () => {
     [inst, userId, JSON.stringify({ after: { name: 'Asha Verma' } })],
   )
   await client.query(`insert into assistant_events (institution_id, actor_id, turn_id, ordinal, kind, status, commitment) values ($1, $2, gen_random_uuid(), 0, 'question', 'received', repeat('a', 64))`, [inst, userId])
+  await client.query(`insert into offline_devices (institution_id, user_id, code, label, data_key) values ($1, $2, 'A7K2', 'Asha phone', repeat('A', 43) || '=')`, [inst, userId])
+  await client.query(
+    `insert into offline_held (institution_id, id, author_id, kind, summary, body, code, message, uncertain, captured_at) values ($1, gen_random_uuid(), $2, 'fees.payment', 'Slip A7K2-0001: Asha Verma', '{}', 'period_closed', 'closed', false, now())`,
+    [inst, userId],
+  )
   // An invitation nobody accepted keeps only the invitee's address (review finding 5).
   await client.query(
     `insert into invitations (institution_id, email, role, token_hash, expires_at) values ($1, 'kavya@p111.test', 'student', md5(random()::text), now() + interval '1 day')`,
@@ -77,6 +82,7 @@ test('anonymises inside the transaction', async () => {
       assert.equal(r.actor_email, null)
     }
     assert.equal((await client.query('select count(*)::int as n from device_tokens')).rows[0].n, 0)
+    for (const t of ['offline_held', 'offline_devices']) assert.equal((await client.query(`select count(*)::int as n from ${t}`)).rows[0].n, 0, t)
     const staff = (await client.query('select name, email from users where id = $1', [staffId])).rows[0]
     assert.equal(staff.name, `Person ${staffId.slice(0, 8)}`)
     assert.match(staff.email, /@staging.invalid$/)

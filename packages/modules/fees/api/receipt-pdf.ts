@@ -29,6 +29,9 @@ export interface ReceiptData {
   voidReason?: string | null
   /** The fee heads as they stood when the money was received (D20). */
   breakup?: { heads: { label: string; chargedPaise: number; waivedPaise: number }[] } | null
+  /** The provisional slip this receipt replaces, and the day on it (P2-34). */
+  offlineRef?: string | null
+  slipDay?: string | null
 }
 
 /**
@@ -108,6 +111,7 @@ export async function receiptPdf(d: ReceiptData): Promise<Uint8Array> {
   row('Term', `${d.termCode} — ${d.termName}`)
   row('Method', d.method.replace(/_/g, ' '))
   if (d.reference) row('Reference', d.reference)
+  if (d.offlineRef) row('Replaces slip', d.slipDay ? `${d.offlineRef} of ${d.slipDay}` : d.offlineRef)
   row('Received on', d.receivedOn ?? d.receivedAt.toISOString().slice(0, 10))
 
   y -= 10

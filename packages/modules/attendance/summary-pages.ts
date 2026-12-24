@@ -10,6 +10,15 @@ const KINDS = [
   { value: 'other', label: 'Other' },
 ]
 
+const STATE_LABELS = { present: 'present', absent: 'absent', late: 'late', leave: 'on leave' } as const
+// Short code first, so typing P, A, L or O in the list picks a state.
+const STATE_OPTIONS = [
+  { value: 'present', label: 'P - Present' },
+  { value: 'absent', label: 'A - Absent' },
+  { value: 'late', label: 'L - Late' },
+  { value: 'leave', label: 'OL - On leave' },
+]
+
 const pct = (p: number | null) => (p === null ? '' : `${p}%`)
 
 /** The student's own page, as KIIT's "Student Attendance Details" lays it out. */
@@ -165,6 +174,7 @@ export const summaryPages: PluginPage[] = [
       return {
         v,
         students: v.students,
+        registerRows: v.students.map((st) => ({ studentId: st.value, studentName: st.label, status: v.statuses[st.value] ?? '', wasStatus: v.statuses[st.value] || 'none' })),
         links: v.sections.map((s) => ({ label: s.label, href: `/m/attendance/daily?sectionId=${s.value}&onDate=${v.onDate}`, active: s.value === v.sectionId })),
       }
     },
@@ -189,12 +199,12 @@ export const summaryPages: PluginPage[] = [
           kind: 'note',
           text: v.marked
             ? 'Marked. Saving again corrects it; only students newly marked absent are told.'
-            : 'Not marked yet. Tick the students who are absent; everyone else is present.',
+            : 'Not marked yet. Choose a state for each student; one left blank stays not marked.',
         },
         ...(v.kept.length
           ? [{
               kind: 'note' as const,
-              text: `Marks saved here for pupils no longer on this register stay as they are and cannot be changed here: ${v.kept.map((k) => `${k.label} (${k.present ? 'present' : 'absent'})`).join(', ')}.`,
+              text: `Marks saved here for pupils no longer on this register stay as they are and cannot be changed here: ${v.kept.map((k) => `${k.label} (${STATE_LABELS[k.status]})`).join(', ')}.`,
             }]
           : []),
         {
@@ -206,7 +216,20 @@ export const summaryPages: PluginPage[] = [
           fields: [
             { name: 'sectionId', label: 'Section', kind: 'hidden', value: v.sectionId },
             { name: 'onDate', label: 'Day', kind: 'hidden', value: v.onDate },
-            { name: 'absent', label: 'Absent', kind: 'checkboxes', options: 'students', optional: true, value: v.absent.join(',') },
+            {
+              name: 'marks',
+              label: 'Register',
+              kind: 'lines',
+              fixed: true,
+              value: 'registerRows',
+              columns: [
+                { name: 'studentId', label: 'Student id', kind: 'hidden' },
+                // The loaded state, posted back so a save can tell what this tab changed.
+                { name: 'wasStatus', label: 'Loaded state', kind: 'hidden' },
+                { name: 'studentName', label: 'Student', readonly: true },
+                { name: 'status', label: 'State', kind: 'select', optional: true, options: STATE_OPTIONS },
+              ],
+            },
           ],
         },
       ]
