@@ -13,4 +13,5 @@ The till (`/m/pos/till`) and the print page (`/m/pos/print`) are host pages in t
 - `/approvals` Approvals: requests waiting for a manager
 - `/postings` Posting queue: exceptions, retry, retry on a date
 - `/stock` Recipes and stock: low stock, recipes, wastage, stock count
+- `/offline` Offline billing: the desktops' leases, offline bills with flags, and releasing a lost desktop
 - `/reports` POS reports: sales, items, tenders, tax, number series, food cost, stock, wastage, loyalty

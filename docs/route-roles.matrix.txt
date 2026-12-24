@@ -932,7 +932,7 @@ GET /api/v1/modules/placement/imports                                    SIHF...
 GET /api/v1/modules/placement/imports/template                           SIHF...... gate
 POST /api/v1/modules/placement/imports/run                               SIHF...... gate
 
-## pos 0.8.0
+## pos 0.9.0
 GET /api/v1/modules/pos/outlets                                          SIHFALO... op
 GET /api/v1/modules/pos/outlet                                           SIHFALO... op
 GET /api/v1/modules/pos/layout                                           SIHFALO... op
@@ -959,6 +959,13 @@ GET /api/v1/modules/pos/reports/discounts                                SIHFALO
 GET /api/v1/modules/pos/reports/pending-posting                          SIHFALO... op
 GET /api/v1/modules/pos/reports/series                                   SIHFALO... op
 GET /api/v1/modules/pos/reports/loyalty                                  SIHFALO... op
+GET /api/v1/modules/pos/offline/pack                                     SIHFALO... op
+GET /api/v1/modules/pos/offline/leases                                   SIHFALO... op
+GET /api/v1/modules/pos/offline/flagged                                  SIHFALO... op
+POST /api/v1/modules/pos/offline/arm                                     SIHFALO... op
+POST /api/v1/modules/pos/offline/upload                                  SIHFALO... op
+POST /api/v1/modules/pos/offline/end                                     SIHFALO... op
+POST /api/v1/modules/pos/offline/release                                 SIHFALO... op
 GET /api/v1/modules/pos/print/kot                                        SIHFALO... op
 GET /api/v1/modules/pos/print/receipt                                    SIHFALO... op
 GET /api/v1/modules/pos/print/estimate                                   SIHFALO... op

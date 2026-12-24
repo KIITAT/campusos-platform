@@ -31,7 +31,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Communication & Notices](#notices) | 0.26.0 | 4 | 14 | academic |
 | [Parent Portal](#parents) | 0.56.0 | 4 | 13 | academic |
 | [Placement](#placement) | 0.23.0 | 8 | 15 | academic, notices |
-| [Restaurant POS](#pos) | 0.8.0 | 12 | 91 | finance |
+| [Restaurant POS](#pos) | 0.9.0 | 13 | 98 | finance |
 | [Projects and timesheets](#projects) | 0.11.0 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.20.0 | 7 | 22 | academic |
 | [Government returns](#regulator) | 0.1.0 | 10 | 32 | academic |
@@ -1657,6 +1657,7 @@ Source: `campusos-platform/packages/modules/pos/`.
 | `/m/pos/session` | Register | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
 | `/m/pos/approvals` | Approvals | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
 | `/m/pos/postings` | Posting queue | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
+| `/m/pos/offline` | Offline billing | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
 | `/m/pos/stock` | Recipes and stock | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
 | `/m/pos/reports` | POS reports | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
 
@@ -1690,6 +1691,13 @@ Source: `campusos-platform/packages/modules/pos/`.
 | `GET /api/v1/modules/pos/reports/pending-posting` | Postings not yet in the books | `outletId` (query) |
 | `GET /api/v1/modules/pos/reports/series` | Number series and any gaps | `registerId` (query), `outletId` (query) |
 | `GET /api/v1/modules/pos/reports/loyalty` | Points earned, redeemed, expired and outstanding | `from` (query), `to` (query) |
+| `GET /api/v1/modules/pos/offline/pack` | The menu, taxes and series for offline billing | `leaseId` (query) |
+| `GET /api/v1/modules/pos/offline/leases` | Offline leases | `outletId` (query) |
+| `GET /api/v1/modules/pos/offline/flagged` | Offline bills with flags | `from` (query), `to` (query), `outletId` (query) |
+| `POST /api/v1/modules/pos/offline/arm` | Take or renew offline billing for a register | `registerId`, `installId`, `leaseId`, `lastSeq` |
+| `POST /api/v1/modules/pos/offline/upload` | Upload offline bills in number order | `leaseId`, `installId`, `bills` |
+| `POST /api/v1/modules/pos/offline/end` | End offline billing after a full sync | `leaseId`, `installId`, `lastSeq` |
+| `POST /api/v1/modules/pos/offline/release` | Release a lost desktop's offline series | `leaseId`, `lastPrintedSeq`, `reason` |
 | `GET /api/v1/modules/pos/print/kot` | Print data for a kitchen ticket | `kotId` (query) |
 | `GET /api/v1/modules/pos/print/receipt` | Print data for a receipt, marked DUPLICATE after the first | `billId` (query) |
 | `GET /api/v1/modules/pos/print/estimate` | Print data for an order estimate (not a tax invoice) | `orderId` (query) |
@@ -1697,7 +1705,7 @@ Source: `campusos-platform/packages/modules/pos/`.
 | `GET /api/v1/modules/pos/guest/export` | Export one guest's data | `id` (query), `outletId` (query) |
 | `POST /api/v1/modules/pos/order/line/discount` | Discount one line of an order | `orderId`, `expectedVersion`, `lineId`, `discountBp`, `approvalId` |
 | `POST /api/v1/modules/pos/order/customer` | Name the business the bill is for | `orderId`, `expectedVersion`, `partyId`, `gstin`, `name`, `address`, `clear` |
-| `POST /api/v1/modules/pos/outlet/save` | Create or update an outlet | `id`, `name`, `code`, `address`, `fsaiNo`, `seriesPrefix`, `taxTemplateId`, `warehouseId`, `costCenter`, `cashAccountId`, `upiAccountId`, `cardAccountId`, `approvalThresholdPaise`, `maxDiscountBp`, `billFooter`, `taxProfile`, `loyaltyEnabled`, `earnPointsPer100Rupees`, `redeemValuePaise`, `minRedeemPoints`, `maxRedeemBp`, `pointsExpiryDays`, `active`, `pricesIncludeTax`, `kdsWarnMinutes`, `kdsLateMinutes`, `qrOrdering`, `cogsAccountId`, `wastageAccountId` |
+| `POST /api/v1/modules/pos/outlet/save` | Create or update an outlet | `id`, `name`, `code`, `address`, `fsaiNo`, `seriesPrefix`, `taxTemplateId`, `warehouseId`, `costCenter`, `cashAccountId`, `upiAccountId`, `cardAccountId`, `approvalThresholdPaise`, `maxDiscountBp`, `billFooter`, `taxProfile`, `loyaltyEnabled`, `earnPointsPer100Rupees`, `redeemValuePaise`, `minRedeemPoints`, `maxRedeemBp`, `pointsExpiryDays`, `active`, `pricesIncludeTax`, `kdsWarnMinutes`, `kdsLateMinutes`, `qrOrdering`, `offlineEnabled`, `cogsAccountId`, `wastageAccountId` |
 | `POST /api/v1/modules/pos/menu/copy` | Copy one outlet's menu into another that has none | `fromOutletId`, `toOutletId` |
 | `POST /api/v1/modules/pos/register/save` | Create or update a register | `registerId`, `code`, `name`, `seriesCode`, `active`, `outletId` |
 | `POST /api/v1/modules/pos/staff/appoint` | Appoint a cashier or manager | `userId`, `capability`, `outletId` |

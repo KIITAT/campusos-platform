@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { fiscalShort, settingsWithin, templatesWithin } from '@campusos/module-finance/api'
 import { chainHash, entryProblem, GENESIS, looksLikeCard, MAX_UNSYNCED } from '@campusos/money/offline'
-import { fail, isManager, needAt, one, outletById, rejectCardNumber, rows, run, sha256, writeAudit, type Actor, type Outlet, type Tx } from './core'
+import { businessDate, fail, isManager, need, needAt, one, outletById, outletHint, rejectCardNumber, rows, run, sha256, writeAudit, type Actor, type Outlet, type Tx } from './core'
 import { sessionAt } from './sessions'
 import { billOrder, buildBill, frozenLines, snapshotHash, type BillDraft } from './snapshot'
 import { consumeWithin } from './inventory'
@@ -437,4 +437,34 @@ export async function uploadOffline(actor: Actor, input: unknown) {
     }
   }
   return out
+}
+
+// The two lists of the Offline billing page (Step a4). One outlet each.
+export const leasesSchema = z.object(outletHint)
+
+export async function listLeases(actor: Actor, input: unknown = {}) {
+  return run(actor, leasesSchema, input ?? {}, async (tx, d) => {
+    const { outlet } = await need(tx, actor, 'read', d.outletId)
+    return rows(tx, sql`select l.id, r.code as register, u.name as holder, l.status, l.armed_at as "armedAt", l.renewed_at as "renewedAt",
+        (select count(*) from pos_bills b where b.lease_id = l.id)::int as bills, (select max(seq) from pos_bills b where b.lease_id = l.id) as "lastSeq"
+      from pos_offline_leases l join pos_registers r on r.id = l.register_id join users u on u.id = l.holder_id
+      where l.outlet_id = ${outlet.id} order by l.armed_at desc, l.id limit 100`)
+  })
+}
+
+const day = z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional())
+export const flaggedSchema = z.object({ from: day, to: day, ...outletHint })
+const daysBefore = (date: string, n: number) => new Date(Date.parse(date) - n * 86_400_000).toISOString().slice(0, 10)
+
+export async function listFlagged(actor: Actor, input: unknown = {}) {
+  return run(actor, flaggedSchema, input ?? {}, async (tx, d, tenant) => {
+    const { outlet } = await need(tx, actor, 'read', d.outletId)
+    const to = d.to ?? (await businessDate(tx, tenant))
+    const from = d.from ?? daysBefore(to, 29)
+    const days = (Date.parse(to) - Date.parse(from)) / 86_400_000
+    if (!(days >= 0) || days > 365) fail('bad_state')
+    return rows(tx, sql`select id, number, business_date::text as "businessDate", total_paise::float8 as "totalPaise", array_to_string(offline_flags, ', ') as flags,
+        concat_ws(', ', case when 'after_count' = any(offline_flags) then 'not in the cash count' end, case when 'stock_counted' = any(offline_flags) then 'count the stock again' end) as note
+      from pos_bills where outlet_id = ${outlet.id} and cardinality(offline_flags) > 0 and business_date between ${from}::date and ${to}::date order by issued_at desc, id limit 500`)
+  })
 }
