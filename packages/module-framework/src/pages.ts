@@ -446,6 +446,12 @@ export interface PluginPage {
 
 /** Substitute `{key}` placeholders in a template from a row. */
 export function fillTemplate(template: string, row: Record<string, unknown>): string {
+  // The whole address comes from the row: only a path on this host is one.
+  const whole = /^\{(\w+)\}$/.exec(template)
+  if (whole) {
+    const value = String(row[whole[1]!] ?? '')
+    return /^\/(?!\/)/.test(value) && !/[\\\s]/.test(value) ? value : ''
+  }
   return template.replace(/\{(\w+)\}/g, (_, key: string) =>
     encodeURIComponent(String(row[key] ?? '')),
   )

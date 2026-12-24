@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { audit, users, withTenant } from '@campusos/db'
+import { localToday } from '@campusos/module-finance/api'
 import { notify } from '@campusos/module-notices/api'
 import {
   assertCanAccessStudent,
@@ -685,7 +686,7 @@ export async function issueDemandLetter(actor: Actor, input: unknown) {
           : null,
       }
       if (content.lines.length === 0) throw new FeeError(409, 'nothing_charged', 'there are no fees for that term to state')
-      const number = await nextLetterNumber(tx, tenant, new Date().getFullYear())
+      const number = await nextLetterNumber(tx, tenant, Number((await localToday(tx, tenant)).slice(0, 4)))
       const [l] = await tx
         .insert(demandLetters)
         .values({

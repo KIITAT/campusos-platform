@@ -122,7 +122,7 @@ export const journalLineSchema = z
       .regex(/^[A-Z]{3}$/)
       .nullish(),
     amountFc: z.int().min(0).nullish(),
-    exchangeRate: z.string().regex(/^\d+(\.\d{1,10})?$/).nullish(),
+    exchangeRate: z.string().regex(/^\d{1,10}(\.\d{1,10})?$/).nullish(),
   })
   .refine((l) => [l.accountCode, l.purpose, l.accountId].filter(Boolean).length === 1, {
     message: 'name the account by code, by purpose or by id -- exactly one',

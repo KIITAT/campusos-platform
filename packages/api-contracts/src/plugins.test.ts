@@ -18,6 +18,7 @@ import notices from '@campusos/module-notices/plugin'
 import parents from '@campusos/module-parents/plugin'
 import quizzes from '@campusos/module-quizzes/plugin'
 import skills from '@campusos/module-skills/plugin'
+import regulator from '@campusos/module-regulator/plugin'
 import feedback from '@campusos/module-feedback/plugin'
 import mentoring from '@campusos/module-mentoring/plugin'
 import care from '@campusos/module-care/plugin'
@@ -58,6 +59,7 @@ const PLUGINS: Plugin[] = [
   parents,
   quizzes,
   skills,
+  regulator,
   feedback,
   mentoring,
   care,
@@ -185,9 +187,15 @@ test('the whole product still answers the same number of endpoints', () => {
   // P2-01: +8 (approvals: inbox, decisions, rules and delegations)
   // P2-28a: +16 (chat: conversations, channels, members, contacts, student choices, messages, edits, deletes, read marks, search)
   // P2-24: +72 (pos: outlet, menu, orders, kitchen, billing, credits, registers, reports, print, guests, posting)
+  // P3-01a: +3 (enrollment: credit limits set, deleted and listed)
+  // P3-01b: +4 (academic: programme exit award, exit options, exit, re-entry)
+  // P3-01d: +7 (regulator: NAD batches built, discarded, marked uploaded, closed, listed, downloaded, and their blocked lists)
+  // P3-01c: +17 (regulator: settings, student and staff facts, programmes, intakes, posts, progressions, account heads; the module's three import routes)
   // P2-28b: +6 (chat: attachment download, retention settings read and write, safeguarded review list, messages and CSV export; the send route gains files, no new route)
+  // P2-24c: +19 (pos: menu copy and rollup, kitchen screen and availability, guest table orders, recipes, stock and its reports)
+  // P3-01, P3-02 (cuts e to h): +22 (examinations: outcomes, mapping and attainment 14; regulator: four returns, read and CSV, 8)
   // P2-34: +2 (fees: offline payer list, slip lookup)
-  assert.equal(total, 1062, `expected 1062 endpoints across all modules, found ${total}`)
+  assert.equal(total, 1134, `expected 1134 endpoints across all modules, found ${total}`)
 })
 
 test('a longer path is never swallowed by a shorter one', () => {
@@ -220,6 +228,7 @@ test('only the document routes return bytes instead of JSON', () => {
     'examinations/admit-card.pdf',
     'examinations/grade-report.pdf',
     'examinations/imports/template',
+    'examinations/outcomes/attainment.csv', 'examinations/outcomes/programme-attainment.csv',
     'examinations/paper.pdf',
     'examinations/report-card.pdf',
     'examinations/transcript.pdf',
@@ -247,6 +256,12 @@ test('only the document routes return bytes instead of JSON', () => {
     'mentoring/leave/document.pdf',
     'notices/board/attachment',
     'placement/imports/template',
+    'regulator/imports/template',
+    'regulator/nad/batches/file',
+    'regulator/returns/aishe/csv',
+    'regulator/returns/naac/csv',
+    'regulator/returns/nirf/csv',
+    'regulator/returns/udise/csv',
     'reports/reports/parquet',
     'reports/runs/csv',
     'timetable/live/pdf',

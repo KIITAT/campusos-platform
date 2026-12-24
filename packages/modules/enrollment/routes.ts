@@ -1,12 +1,15 @@
 import { jsonBody, param, requiredParam, type PluginRoute } from '@campusos/module-framework'
 import {
   creditLoad,
+  deleteCreditLimit,
   drop,
+  listCreditLimits,
   listRegistrationEvents,
   listRegistrations,
   listRoster,
   listSeats,
   register,
+  setCreditLimit,
   setOfferingLimit,
   setSectionFeed,
   type Actor,
@@ -27,6 +30,9 @@ export const routes: PluginRoute[] = [
   post('/drop', drop),
   post('/seats', setOfferingLimit),
   post('/sections/feed', setSectionFeed),
+  post('/credit-limits', setCreditLimit),
+  post('/credit-limits/delete', deleteCreditLimit),
+  { method: 'GET', path: '/credit-limits', handler: (actor) => listCreditLimits(actor as Actor) },
 
   { method: 'GET', path: '/seats', handler: (actor) => listSeats(actor as Actor) },
   {

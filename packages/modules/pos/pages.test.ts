@@ -1,5 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { sql } from 'drizzle-orm'
+import { authDb } from '@campusos/db'
+import { createItem, updateSettings } from '@campusos/module-finance/api'
+import * as api from './api'
 import { pages } from './pages'
 import { menu, order, pos, sell, till } from './test-support.test'
 
@@ -42,4 +46,52 @@ test('a cashier opening the posting queue gets a refusal from the function not a
   const page = pages.find((p) => p.path === '/postings')!
   await assert.rejects(page.load(o.cashierA, req('/postings')), (e) => code(e) === 'not_manager' || code(e) === 'forbidden')
   await assert.rejects(page.load(o.outsider, req('/postings')), (e) => code(e) === 'not_appointed')
+})
+
+test('inclusive prices are offered only to an outlet that already has them (NEW-1457)', async () => {
+  const o = await pos()
+  const page = pages.find((p) => p.path === '/setup')!
+  const offered = async () => {
+    const form = page.sections(await page.load(o.admin, req('/setup'))).find((s) => s.kind === 'form' && s.title === 'Save outlet') as { fields: { name: string }[] }
+    return form.fields.some((f) => f.name === 'pricesIncludeTax')
+  }
+  assert.equal(await offered(), false)
+  await authDb.execute(sql`update pos_outlets set prices_include_tax = true where id = ${o.outletId}`)
+  assert.equal(await offered(), true)
+})
+
+test('saving the prefilled outlet form unchanged changes nothing', async () => {
+  const o = await pos()
+  await updateSettings(o.admin, { roundInvoices: true })
+  await api.saveOutlet(o.admin, { id: o.outletId, name: 'Test Cafe', code: 'CAFE', address: '1 Test Road', fsaiNo: '12345678901234', taxTemplateId: o.templateId, taxProfile: 'regular_18_specified',
+    loyaltyEnabled: true, pricesIncludeTax: true, billFooter: 'Bye', kdsWarnMinutes: 7, kdsLateMinutes: 15, pointsExpiryDays: 90, approvalThresholdPaise: 500, maxDiscountBp: 0 })
+  const row = async () => (await authDb.execute(sql`select * from pos_outlets where id = ${o.outletId}`)).rows[0]
+  const before = await row()
+  const page = pages.find((p) => p.path === '/setup')!
+  const sections = page.sections(await page.load(o.admin, req('/setup')))
+  const form = sections.find((s) => s.kind === 'form' && s.title === 'Save outlet') as { fields: { name: string; kind?: string; value?: string }[] }
+  const body = Object.fromEntries(form.fields.flatMap((f) => (f.value === undefined || (f.kind === 'checkbox' && f.value !== 'true') ? [] : [[f.name, f.value]])))
+  await api.saveOutlet(o.admin, body)
+  assert.deepEqual(await row(), before)
+})
+
+test('a saved recipe comes back in its grid, and clearing it has its own button', async () => {
+  const o = await pos()
+  const m = await menu(o)
+  await authDb.execute(sql`insert into finance_warehouses (institution_id, code, name) select ${o.id}, 'KS', 'Kitchen store' where not exists (select 1 from finance_warehouses where institution_id = ${o.id})`)
+  await authDb.execute(sql`update pos_outlets set warehouse_id = (select id from finance_warehouses where institution_id = ${o.id} limit 1) where id = ${o.outletId}`)
+  const leaf = (await createItem(o.admin, { code: 'LEAF', name: 'Tea leaf', uom: 'Kg', isStock: true })) as { id: string }
+  const page = pages.find((p) => p.path === '/stock')!
+  const open = async () => {
+    const data = await page.load(o.admin, req(`/stock?targetKind=item&targetId=${m.tea}`))
+    return { data, form: (title: string) => page.sections(data).find((s) => s.kind === 'form' && s.title === title) as unknown as { fields: { name: string; value?: string }[] } }
+  }
+  const target = { targetKind: 'item', targetId: m.tea }
+  await api.saveRecipe(o.admin, { ...target, lines: [{ financeItemId: leaf.id, qty: '0.005', uom: 'Kg' }] })
+  const saved = (await open()).data.recipeRows as unknown[]
+  assert.deepEqual(saved, [{ financeItemId: leaf.id, qty: '0.005', uom: 'Kg' }])
+  await api.saveRecipe(o.admin, { ...target, lines: saved })
+  const clear = (await open()).form('Clear this recipe')
+  await api.saveRecipe(o.admin, Object.fromEntries(clear.fields.map((f) => [f.name, f.value])))
+  assert.deepEqual((await open()).data.recipeRows, [])
 })
