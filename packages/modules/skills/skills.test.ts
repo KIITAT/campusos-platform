@@ -263,7 +263,10 @@ test('an institution with kept assessments is deleted whichever of its cascades 
   await owner.connect()
   try {
     await owner.query('begin')
-    // Cascades run in the order of their constraints' trigger names: here the people go after the assessments.
+    // Cascades run in the order of their constraints' trigger names, compared as text. Both constraints are made anew,
+    // one after the other, so that the assessments go before the people whatever object ids the server has reached.
+    await owner.query(`alter table skill_assessments drop constraint skill_assessments_institution_id_institutions_id_fk,
+      add constraint skill_assessments_institution_id_institutions_id_fk foreign key (institution_id) references institutions(id) on delete cascade`)
     await owner.query(`alter table users drop constraint users_institution_id_institutions_id_fk,
       add constraint users_institution_id_institutions_id_fk foreign key (institution_id) references institutions(id) on delete cascade`)
     // While the institution stands, an assessment is still kept.
