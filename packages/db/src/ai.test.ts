@@ -212,3 +212,16 @@ test('trouble in the database is not taken for a bad proposal', async () => {
   await assert.rejects(withTenant(f.id, (tx) => intake(tx, f.id, kind)), (e) => e === busy)
   assert.equal((await x.proposals(f))[0]!.status, 'new')
 })
+
+test('a lost idle connection of the assistant does not end the process (NEW-2053)', async () => {
+  const f = await fixture()
+  await withAi(f.id, (ai) => ai.execute(sql`select 1`))
+  const lost = new Promise<unknown>((done) => {
+    const watch = (e: unknown) => done(e)
+    process.once('uncaughtException', watch)
+    setTimeout(() => { process.removeListener('uncaughtException', watch); done(null) }, 500)
+  })
+  await authDb.execute(sql`select pg_terminate_backend(pid) from pg_stat_activity where application_name = 'campusos-ai' and datname = current_database()`)
+  assert.equal(await lost, null)
+  await withAi(f.id, (ai) => ai.execute(sql`select 1`))
+})
