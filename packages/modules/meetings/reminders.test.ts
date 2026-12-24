@@ -123,3 +123,17 @@ test('a person can press Join while the job is announcing the meeting', async ()
     ]).finally(() => clearTimeout(timer))
   })
 })
+
+test('a meeting for 10,000 people is created, announced and cancelled, each of them told', async () => {
+  const c = await ready()
+  await owner.query(`insert into users (id, institution_id, role, email, name) select gen_random_uuid()::text, $1, 'faculty', 'many' || n || '@' || $2 || '.test', 'Many ' || n from generate_series(1, 10000) n`, [c.id, c.slug])
+  const { id } = await createMeeting(c.actor(0), { title: 'Everybody', link: LINK, startsAt: at(400), endsAt: at(460), allStaff: true })
+  const told = async (title: string) => (await owner.query('select count(distinct user_id)::int as n, count(*)::int as rows from notifications where institution_id = $1 and title like $2', [c.id, title])).rows[0]
+  // The two other members of staff of the college, and the host where the job reminds.
+  assert.deepEqual(await told('Online meeting on %'), { n: 10002, rows: 10002 })
+  await move(id, 10)
+  assert.equal((await run(c)).reminded, 1)
+  assert.deepEqual(await told('Online meeting at %'), { n: 10003, rows: 10003 })
+  await cancelMeeting(c.actor(0), { meetingId: id })
+  assert.deepEqual(await told('Online meeting cancelled%'), { n: 10002, rows: 10002 })
+})
