@@ -6,6 +6,7 @@ import { sql } from 'drizzle-orm'
 import { authDb, withTenant } from '@campusos/db'
 import { createItem, createWarehouse } from '@campusos/module-finance/api'
 import * as api from './api'
+import { entry, ready as offlineDesk, release, upload } from './offline-support.test'
 import { actions, menu, pos, since, till, waitingOn, type Actor, type Menu, type Pos } from './test-support.test'
 
 // P2-24b step a1: the lease, the pack, end and release (D2382 to D2396, D2380a to D2380k).
@@ -420,4 +421,29 @@ test('a stock count warns while a till is silent', async () => {
   assert.doesNotMatch(await counted(), /offline till/)
   await authDb.execute(sql`update pos_offline_leases set renewed_at = now() - interval '11 minutes' where id = ${d.leaseId}`)
   assert.match(await counted(), /An offline till has not reported for more than 10 minutes\. Count again after it has synced\./)
+})
+
+test('leases and flagged bills show one outlet only', async () => {
+  const { o, m, d } = await offlineDesk()
+  const e = entry(d, [{ itemId: m.tea }])
+  await upload(d, [{ ...e, localToken: e.localToken + 1 }])
+  const other = (await api.saveOutlet(o.admin, { name: 'Other', code: 'OTHR', seriesPrefix: 'QQ', fsaiNo: '12345678901234', taxTemplateId: o.templateId })) as { id: string }
+  const leases = (await api.listLeases(o.admin, { outletId: o.outletId })) as Record<string, unknown>[]
+  assert.equal(leases.length, 1)
+  assert.deepEqual([leases[0]!.id, leases[0]!.register, leases[0]!.holder, leases[0]!.status, leases[0]!.bills, leases[0]!.lastSeq], [d.leaseId, 'R1', 'CashierA', 'active', 1, 1])
+  const flagged = (await api.listFlagged(o.managerA, {})) as Record<string, unknown>[]
+  assert.deepEqual(flagged.map((b) => [b.id, b.totalPaise, b.flags, b.note]), [[e.id, e.totals.totalPaise, 'chain_broken', '']])
+  assert.deepEqual(await api.listLeases(o.admin, { outletId: other.id }), [])
+  assert.deepEqual(await api.listFlagged(o.admin, { outletId: other.id }), [])
+  await assert.rejects(api.listFlagged(o.cashierA, {}), (x) => ['not_manager', 'forbidden'].includes(String(code(x))))
+  await assert.rejects(api.listFlagged(o.managerA, { from: '2024-01-01', to: '2025-06-01' }), is('bad_state'))
+  assert.deepEqual(await api.listFlagged(o.managerA, { from: '2024-01-01', to: '2024-02-01' }), [])
+})
+
+test('a released lease notes what is outside the cash count and what to count again', async () => {
+  const { o, m, d, session } = await offlineDesk()
+  await release(d, 0)
+  await api.countSession(o.cashierA, { sessionId: session, countedCashPaise: 0 })
+  await upload(d, [entry(d, [{ itemId: m.tea }])])
+  assert.deepEqual(((await api.listFlagged(o.managerA, {})) as Record<string, unknown>[]).map((b) => b.note), ['not in the cash count'])
 })
