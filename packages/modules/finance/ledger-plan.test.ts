@@ -1,7 +1,7 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { like, sql } from 'drizzle-orm'
-import { authDb, corePool, institutions, users, withTenant } from '@campusos/db'
+import { authDb, corePool, institutions, users } from '@campusos/db'
 import { cashMovements, costCenterReport, dayBook, dayBookPage, fundBalances, fundStatement, generalLedger, glPage, type Actor } from './api'
 
 /**
