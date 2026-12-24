@@ -1,6 +1,6 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { eq, like } from 'drizzle-orm'
+import { eq, like, sql } from 'drizzle-orm'
 import { authDb, institutions, users, withTenant } from '@campusos/db'
 import { createBankAccount, importStatement, postEntry, reconciliation, reconciliationPage, type Actor } from './api'
 import { bankAccounts } from './schema'
@@ -114,4 +114,9 @@ test('the reconciliation\'s totals cover every line while its lists are paged (R
   const early = await reconciliation(b.staff, { bankAccountId: ba.id, on: '2025-05-01' })
   const postedByThe1st = Array.from({ length: PAYMENTS }, (_, i) => i).filter((i) => day(i) === 1).length
   assert.equal(early.notPresentedPage.total, postedByThe1st)
+})
+
+test('a reversal is found by index, not by reading the ledger once for every posting (NEW-2035)', async () => {
+  const [row] = (await authDb.execute(sql`select indexdef from pg_indexes where indexname = 'finance_entries_reversal'`)).rows
+  assert.match(String(row?.indexdef), /ON public\.finance_journal_entries USING btree \(reversal_of\) WHERE \(reversal_of IS NOT NULL\)/)
 })
