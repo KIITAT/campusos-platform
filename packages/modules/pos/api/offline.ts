@@ -1,10 +1,12 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { fiscalShort, settingsWithin, templatesWithin } from '@campusos/module-finance/api'
-import { GENESIS, MAX_UNSYNCED } from '@campusos/money/offline'
+import { chainHash, entryProblem, GENESIS, looksLikeCard, MAX_UNSYNCED } from '@campusos/money/offline'
 import { fail, isManager, needAt, one, outletById, rejectCardNumber, rows, run, sha256, writeAudit, type Actor, type Outlet, type Tx } from './core'
-import { nextCounter } from './counters'
 import { sessionAt } from './sessions'
+import { billOrder, buildBill, frozenLines, snapshotHash, type BillDraft } from './snapshot'
+import { consumeWithin } from './inventory'
+import { nextCounter, seriesNumber } from './counters'
 
 /**
  * Offline billing (P2-24b): one desktop at a time holds a register's lease and numbers bills from the register's
@@ -217,4 +219,222 @@ export async function releaseOffline(actor: Actor, input: unknown) {
     await writeAudit(tx, actor, 'pos.offline_released', 'pos_offline_leases', lease.id, d.reason, { from: from + 1, to, lastPrintedSeq: d.lastPrintedSeq, ...(self ? { self: true } : {}) })
     return { id: lease.id, notice: 'Offline billing released.' }
   })
+}
+
+// Upload (Step a3). The entry's shape and types only, never coerced and never trimmed: a changed value would change its
+// hash. `entryProblem` holds the rules of the database and the books (D2380b).
+const hex = z.string().regex(/^[0-9a-f]{64}$/)
+const n = z.number().int()
+const text = z.string().max(1000)
+export const entrySchema = z.strictObject({
+  id: z.uuid(), seq: n, issuedAt: z.iso.datetime(), packHash: hex, channel: z.enum(['dine_in', 'takeaway']), tableId: z.uuid().nullable(), localToken: n, discountBp: n,
+  lines: z.array(z.strictObject({
+    menuItemId: z.uuid(), variantId: z.uuid().nullable(), comboId: z.uuid().nullable(), name: text, detail: text.nullable(), qty: n, ratePaise: n, hsnSac: text,
+    taxTemplateId: z.uuid(), financeItemId: z.uuid().nullable(), stationId: z.uuid(),
+    modifiers: z.array(z.strictObject({ groupId: z.uuid(), modifierId: z.uuid(), name: text, deltaPaise: n })).max(20),
+    comboGroup: z.uuid().nullable(), billLines: z.array(z.strictObject({ qty: n, ratePaise: n, taxablePaise: n, menuAmountPaise: n, discountPaise: n })).max(2), itemRev: n,
+  })).max(100),
+  tenders: z.array(z.strictObject({ method: z.enum(['cash', 'upi', 'card']), amountPaise: n, changePaise: n, reference: text.nullable() })).max(4),
+  totals: z.strictObject({ netPaise: n, taxPaise: n, roundingPaise: n, totalPaise: n, discountPaise: n }),
+  taxes: z.array(z.strictObject({ templateId: z.uuid(), component: z.enum(['cgst', 'sgst', 'igst', 'cess', 'tax']), rateBp: n, taxablePaise: n, taxPaise: n })).max(400),
+  pricesIncludeTax: z.boolean(), copies: n,
+  prevHash: hex, hash: hex,
+})
+type Sent = z.infer<typeof entrySchema>
+export const uploadSchema = z.object({ leaseId: z.uuid(), installId: z.uuid(), bills: z.array(entrySchema).min(1).max(25) }).meta({ id: 'PosOfflineUpload' })
+
+/** How long before the lease and after the server's clock a printed time is still believed (D2399). */
+const SKEW_MS = 10 * 60_000
+
+type Accepted = { id: string; number: string; flags: string[]; replayed?: boolean }
+type ToPost = { postingId: string; consumptionPostingId: string | null }
+type Upload = { tx: Tx; tenant: string; actor: Actor; outlet: Outlet; lease: Lease; armedAt: number; nowHash: string; issuer: Awaited<ReturnType<typeof issuerOf>> }
+
+const pgError = (e: unknown) => {
+  for (let x = e as { code?: unknown; constraint?: string; cause?: unknown } | undefined; x; x = x.cause as never) {
+    if (typeof x.code === 'string' && /^[0-9A-Z]{5}$/.test(x.code)) return x as { code: string; constraint?: string }
+  }
+  return undefined
+}
+
+/**
+ * Whether the server, given the same order now, would charge something else (D2386). A refusal says so too; a database
+ * error is not an answer and is thrown.
+ */
+async function taxDiffers(tx: Tx, tenant: string, outlet: Outlet, orderId: string, businessDate: string, e: Sent) {
+  try {
+    const draft = await tx.transaction(async (sp) => buildBill(sp, tenant, outlet, await billOrder(sp, orderId), await frozenLines(sp, orderId), businessDate))
+    const printed = e.lines.flatMap((l) => l.billLines)
+    return draft.netPaise !== e.totals.netPaise || draft.taxPaise !== e.totals.taxPaise || draft.roundingPaise !== e.totals.roundingPaise || draft.totalPaise !== e.totals.totalPaise
+      || draft.lines.length !== printed.length || draft.lines.some((l, i) => l.qtyMilli !== printed[i]!.qty * 1000 || l.ratePaise !== printed[i]!.ratePaise)
+  } catch (err) {
+    if (pgError(err)) throw err
+    return true
+  }
+}
+
+/** Store one bill the till has already printed, as `issueWithin` would have stored it (D2398). */
+async function storeBill(u: Upload, e: Sent): Promise<{ accepted: Accepted; post: ToPost }> {
+  const { tx, tenant, outlet, lease } = u
+  const flags: string[] = []
+  // What the lock below lets through: the next number of a live lease, or a set-aside number of a released one (D2396).
+  if (lease.status === 'active') {
+    if (e.seq !== (await lastNumber(tx, lease.registerId, lease.seriesScope)) + 1) fail('offline_out_of_order')
+    await nextCounter(tx, tenant, 'bill', lease.registerId, lease.seriesScope)
+  } else {
+    if (lease.status !== 'released' || !(await one(tx, sql`select 1 as x from pos_offline_lost where lease_id = ${lease.id} and seq = ${e.seq}`))) fail('lease_closed')
+    flags.push('late')
+  }
+  // `for key share` waits for a count that is running.
+  const session = (await one<{ status: string; businessDate: string }>(tx, sql`select status, business_date::text as "businessDate" from pos_sessions where id = ${lease.sessionId} for key share`))!
+  if (flags.includes('late') && session.status !== 'open') flags.push('after_count')
+
+  if (chainHash(e.prevHash, e) !== e.hash || (lease.status === 'active' && e.prevHash !== lease.lastHash)) flags.push('chain_broken')
+  if (e.packHash !== u.nowHash) flags.push('menu_changed')
+  const items = [...new Set(e.lines.map((l) => l.menuItemId))]
+  const variants = [...new Set(e.lines.flatMap((l) => (l.variantId ? [l.variantId] : [])))]
+  const uuids = (ids: string[]) => sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)
+  const live = async (ids: string[], q: (list: ReturnType<typeof uuids>) => ReturnType<typeof sql>) =>
+    ids.length === 0 || Number((await one<{ n: number }>(tx, q(uuids(ids))))!.n) === ids.length
+  if (!(await live(items, (list) => sql`select count(*)::int as n from pos_menu_items where outlet_id = ${outlet.id} and active and id in (${list})`))
+    || !(await live(variants, (list) => sql`select count(*)::int as n from pos_variants v join pos_menu_items i on i.id = v.item_id where i.outlet_id = ${outlet.id} and v.active and v.id in (${list})`))) flags.push('item_inactive')
+  if (e.discountBp > outlet.maxDiscountBp || e.totals.discountPaise > outlet.approvalThresholdPaise) flags.push('discount_over_limit')
+
+  // The paper and a reprint keep the till's time; the reports take it only when it can be true (D2399, NEW-2097).
+  const now = new Date((await one<{ t: string }>(tx, sql`select now() as t`))!.t).getTime()
+  const printedAt = Date.parse(e.issuedAt)
+  const believed = printedAt >= u.armedAt - SKEW_MS && printedAt <= now + SKEW_MS
+  if (!believed) flags.push('clock_skew')
+  // The shelf already lacked this sale when it was counted, and posting takes it out again (D2380j).
+  if (outlet.warehouseId && (await one(tx, sql`select 1 as x from pos_stock_counts c join pos_outlets o on o.id = c.outlet_id
+      where o.warehouse_id = ${outlet.warehouseId} and c.created_at > ${e.issuedAt}::timestamptz limit 1`))) flags.push('stock_counted')
+
+  const tableCode = e.tableId
+    ? (await one<{ code: string }>(tx, sql`select code from pos_tables where id = ${e.tableId} and outlet_id = ${outlet.id}`))?.code ?? fail('bad_state')
+    : null
+  const orderNo = await nextCounter(tx, tenant, 'token', outlet.id, session.businessDate)
+  const orderId = (await one<{ id: string }>(tx, sql`insert into pos_orders (institution_id, outlet_id, channel, table_id, status, business_date, order_no, prices_include_tax, discount_bp, discount_kind, created_by, opened_session_id)
+    values (${tenant}, ${outlet.id}, ${e.channel}, ${e.tableId}, 'billed', ${session.businessDate}, ${orderNo}, ${e.pricesIncludeTax}, ${e.discountBp}, ${e.discountBp > 0 ? 'manual' : null}, ${lease.holderId}, ${lease.sessionId}) returning id`))!.id
+  const lineIds: string[] = []
+  for (const [i, l] of e.lines.entries()) {
+    lineIds.push((await one<{ id: string }>(tx, sql`insert into pos_order_lines (institution_id, order_id, seq, menu_item_id, variant_id, combo_id, combo_group, name, qty, unit_rate_paise, modifiers,
+        station_id, tax_template_id, hsn_sac, finance_item_id, item_rev, kot_sent, created_by)
+      values (${tenant}, ${orderId}, ${i + 1}, ${l.menuItemId}, ${l.variantId}, ${l.comboId}, ${l.comboGroup}, ${l.name}, ${l.qty}, ${l.ratePaise}, ${JSON.stringify(l.modifiers)}::jsonb,
+        ${l.stationId}, ${l.taxTemplateId}, ${l.hsnSac}, ${l.financeItemId}, ${l.itemRev}, true, ${lease.holderId}) returning id`))!.id)
+  }
+  const checkoutId = (await one<{ id: string }>(tx, sql`insert into pos_checkouts (institution_id, outlet_id, order_id, order_version, session_id, register_id, total_paise, status, created_by, closed_at)
+    values (${tenant}, ${outlet.id}, ${orderId}, 1, ${lease.sessionId}, ${lease.registerId}, ${e.totals.totalPaise}, 'completed', ${lease.holderId}, now()) returning id`))!.id
+  if (await taxDiffers(tx, tenant, outlet, orderId, session.businessDate, e)) flags.push('tax_differs')
+
+  // The bill cannot change once inserted, so a reference the outlet already has is found now (D2400).
+  const register = (await one<{ seriesCode: string }>(tx, sql`select series_code as "seriesCode" from pos_registers where id = ${lease.registerId}`))!
+  const references: (string | null)[] = []
+  for (const [i, t] of e.tenders.entries()) {
+    let reference = t.reference
+    if (reference !== null) {
+      const suffix = `/${register.seriesCode}${lease.seriesScope}-${e.seq}-${i + 1}`
+      if (looksLikeCard(reference)) {
+        reference = 'MASKED' + suffix
+        flags.push('reference_masked')
+      } else if (await one(tx, sql`select 1 as x from pos_tenders where outlet_id = ${outlet.id} and method = ${t.method} and reference = ${reference}`)) {
+        reference = reference.slice(0, 40 - suffix.length) + suffix
+        flags.push('duplicate_reference')
+      }
+    }
+    references.push(reference)
+  }
+
+  const { issuer } = u.issuer
+  const number = seriesNumber(outlet.seriesPrefix, register.seriesCode + 'E', false, lease.seriesScope.slice(1), e.seq)
+  let ordered = 0
+  const billLines = e.lines.flatMap((l, i) => l.billLines.map((b) => ({ seq: ++ordered, name: l.name, detail: l.detail, hsnSac: l.hsnSac, qtyMilli: b.qty * 1000, ratePaise: b.ratePaise, discountBp: 0,
+    taxTemplateId: l.taxTemplateId, financeItemId: l.financeItemId, orderLineId: lineIds[i]!, taxablePaise: b.taxablePaise, menuAmountPaise: b.menuAmountPaise, discountPaise: b.discountPaise })))
+  const draft: BillDraft = { lines: billLines, taxes: e.taxes, ...e.totals, manualDiscountPaise: e.totals.discountPaise, pricesIncludeTax: e.pricesIncludeTax, buyer: null,
+    issuer: { name: issuer.name, gstin: issuer.gstin!, address: issuer.address, stateCode: issuer.stateCode!, fssai: issuer.fssai! } }
+  const unique = [...new Set(flags)]
+  await tx.execute(sql`insert into pos_bills (id, institution_id, outlet_id, register_id, session_id, order_id, checkout_id, number, series_scope, seq, business_date, issued_at, issued_by,
+      channel, order_no, table_code, issuer_name, issuer_gstin, issuer_address, issuer_state_code, fssai_no, place_of_supply, discount_bp, discount_paise, net_paise, tax_paise, rounding_paise,
+      total_paise, bill_footer, snapshot_hash, hash_version, prices_include_tax, lease_id, offline_hash, offline_issued_at, offline_flags)
+    values (${e.id}, ${tenant}, ${outlet.id}, ${lease.registerId}, ${lease.sessionId}, ${orderId}, ${checkoutId}, ${number}, ${lease.seriesScope}, ${e.seq}, ${session.businessDate},
+      ${believed ? sql`${e.issuedAt}::timestamptz` : sql`now()`}, ${lease.holderId}, ${e.channel}, ${orderNo}, ${tableCode}, ${issuer.name}, ${issuer.gstin}, ${issuer.address}, ${issuer.stateCode}, ${issuer.fssai}, ${issuer.stateCode},
+      ${e.discountBp}, ${e.totals.discountPaise}, ${e.totals.netPaise}, ${e.totals.taxPaise}, ${e.totals.roundingPaise}, ${e.totals.totalPaise}, ${outlet.billFooter},
+      ${snapshotHash({ number, businessDate: session.businessDate, draft })}, 2, ${e.pricesIncludeTax}, ${lease.id}, ${e.hash}, ${e.issuedAt}::timestamptz,
+      ${unique.length ? sql`array[${sql.join(unique.map((f) => sql`${f}`), sql`, `)}]::text[]` : sql`'{}'::text[]`})`)
+  for (const l of billLines) {
+    await tx.execute(sql`insert into pos_bill_lines (institution_id, bill_id, seq, name, detail, hsn_sac, qty_milli, rate_paise, discount_bp, taxable_paise, tax_template_id, finance_item_id, order_line_id, menu_amount_paise, discount_paise)
+      values (${tenant}, ${e.id}, ${l.seq}, ${l.name}, ${l.detail}, ${l.hsnSac}, ${l.qtyMilli}, ${l.ratePaise}, 0, ${l.taxablePaise}, ${l.taxTemplateId}, ${l.financeItemId}, ${l.orderLineId}, ${l.menuAmountPaise}, ${l.discountPaise})`)
+  }
+  for (const t of e.taxes) {
+    await tx.execute(sql`insert into pos_bill_taxes (institution_id, bill_id, template_id, component, rate_bp, taxable_paise, tax_paise) values (${tenant}, ${e.id}, ${t.templateId}, ${t.component}, ${t.rateBp}, ${t.taxablePaise}, ${t.taxPaise})`)
+  }
+  for (const [i, t] of e.tenders.entries()) {
+    await tx.execute(sql`insert into pos_tenders (institution_id, outlet_id, bill_id, session_id, method, amount_paise, change_paise, reference, recorded_by, match_state)
+      values (${tenant}, ${outlet.id}, ${e.id}, ${lease.sessionId}, ${t.method}, ${t.amountPaise}, ${t.changePaise}, ${references[i]}, ${lease.holderId}, ${t.method === 'cash' ? 'na' : 'unmatched'})`)
+  }
+  const postingId = (await one<{ id: string }>(tx, sql`insert into pos_postings (institution_id, outlet_id, source_kind, source_id) values (${tenant}, ${outlet.id}, 'bill', ${e.id}) returning id`))!.id
+  const consumptionPostingId = await consumeWithin(tx, tenant, outlet.id, e.id, orderId)
+  // The till has printed these, so a reprint from the server says DUPLICATE.
+  await tx.execute(sql`insert into pos_prints (institution_id, subject_kind, subject_id, copy_no, printed_by)
+    select ${tenant}, 'receipt', ${e.id}, g, ${lease.holderId} from generate_series(1, ${Math.max(e.copies, 1)}::int) g`)
+  await writeAudit(tx, u.actor, 'pos.offline_bill_received', 'pos_bills', e.id, null, { number, flags: unique })
+  if (lease.status === 'active') await tx.execute(sql`update pos_offline_leases set last_hash = ${e.hash} where id = ${lease.id}`)
+  return { accepted: { id: e.id, number, flags: unique }, post: { postingId, consumptionPostingId } }
+}
+
+/**
+ * The bills a till printed without a connection (D2385). Nothing a desktop could have issued on its lease is refused:
+ * a conflict is flagged on the bill. One transaction for the request, so a refusal stores nothing.
+ */
+export async function uploadOffline(actor: Actor, input: unknown) {
+  const toPost: ToPost[] = []
+  const out = await run(actor, uploadSchema, input, async (tx, d, tenant) => {
+    const { cap, outlet } = await needAt(tx, actor, 'cashier', 'pos_offline_leases', d.leaseId)
+    const lease = await lockLease(tx, d.leaseId)
+    if (lease.installId !== d.installId || (lease.holderId !== actor.id && !isManager(cap))) fail('forbidden')
+    const issuer = await issuerOf(tx, tenant, outlet)
+    if (!issuer.issuer.gstin || !issuer.issuer.stateCode || !issuer.issuer.fssai) fail('outlet_not_ready')
+    const nowHash = hashOf(await packOf(tx, tenant, outlet.id, lease))
+    const armedAt = new Date((await one<{ t: string }>(tx, sql`select armed_at as t from pos_offline_leases where id = ${lease.id}`))!.t).getTime()
+    const u: Upload = { tx, tenant, actor, outlet, lease, armedAt, nowHash, issuer }
+
+    const accepted: Accepted[] = []
+    for (const e of d.bills) {
+      const stored = await one<{ leaseId: string | null; hash: string | null; number: string; flags: string[] }>(tx,
+        sql`select lease_id as "leaseId", offline_hash as hash, number, offline_flags as flags from pos_bills where id = ${e.id}`)
+      if (stored) {
+        if (stored.leaseId !== lease.id || stored.hash !== e.hash) fail('bad_state')
+        accepted.push({ id: e.id, number: stored.number, flags: stored.flags, replayed: true })
+        continue
+      }
+      const problem = entryProblem(e)
+      if (problem) fail(problem)
+      const once = () => tx.transaction((sp) => storeBill({ ...u, tx: sp }, e))
+      let made
+      try {
+        made = await once().catch((err) => {
+          // A till issued the same reference between the look and the insert: look again (D2400).
+          if (pgError(err)?.constraint === 'pos_tenders_reference') return once()
+          throw err
+        })
+      } catch (err) {
+        // The id belongs to a bill this institution cannot see (D2397).
+        if (pgError(err)?.constraint === 'pos_bills_pkey') fail('bad_state')
+        throw err
+      }
+      accepted.push(made!.accepted)
+      toPost.push(made!.post)
+      lease.lastHash = e.hash
+    }
+    return { id: lease.id, leaseStatus: lease.status, accepted, lastSeq: d.bills[d.bills.length - 1]!.seq }
+  })
+  // After the commit, as issueBill does; a failure leaves the posting for the job (D2398, NEW-2095).
+  if (toPost.length) {
+    const { postNow } = await import('./posting')
+    for (const p of toPost) {
+      try {
+        if ((await postNow(actor, p.postingId)) === 'posted' && p.consumptionPostingId) await postNow(actor, p.consumptionPostingId)
+      } catch {}
+    }
+  }
+  return out
 }

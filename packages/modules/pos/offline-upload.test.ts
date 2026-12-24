@@ -134,8 +134,8 @@ test('three bills upload in order, number from the emergency series and post', a
 async function shape(billId: string, defaultTemplate: string) {
   const b = await billRow(billId)
   return {
-    lines: await q(sql`select seq, menu_item_id, variant_id, name, hsn_sac, qty, unit_rate_paise, discount_bp, modifiers, combo_id, station_id, coalesce(tax_template_id, ${defaultTemplate}::uuid) as template, finance_item_id, item_rev, kot_sent from pos_order_lines where order_id = ${b.order_id} order by seq`),
-    bill: await q(sql`select channel, table_code, issuer_name, issuer_gstin, issuer_address, issuer_state_code, fssai_no, place_of_supply, discount_bp, discount_paise, net_paise, tax_paise, rounding_paise, total_paise, bill_footer, hash_version, prices_include_tax, buyer_party_id, series_scope like 'E%' as offline_series from pos_bills where id = ${billId}`),
+    lines: await q(sql`select seq, menu_item_id, variant_id, name, hsn_sac, qty, unit_rate_paise, discount_bp, modifiers, combo_id, station_id, coalesce(tax_template_id, ${defaultTemplate}::uuid) as template, finance_item_id, item_rev from pos_order_lines where order_id = ${b.order_id} order by seq`),
+    bill: await q(sql`select channel, table_code, issuer_name, issuer_gstin, issuer_address, issuer_state_code, fssai_no, place_of_supply, discount_bp, discount_paise, net_paise, tax_paise, rounding_paise, total_paise, bill_footer, hash_version, prices_include_tax, buyer_party_id from pos_bills where id = ${billId}`),
     billLines: await q(sql`select seq, name, detail, hsn_sac, qty_milli, rate_paise, discount_bp, taxable_paise, tax_template_id, finance_item_id, menu_amount_paise, discount_paise from pos_bill_lines where bill_id = ${billId} order by seq`),
     taxes: await q(sql`select template_id, component, rate_bp, taxable_paise, tax_paise from pos_bill_taxes where bill_id = ${billId} order by template_id, component`),
   }
@@ -158,16 +158,21 @@ for (const inclusive of [false, true]) {
   test(`an offline bill is stored as the same bill online, ${inclusive ? 'inclusive' : 'exclusive'} prices`, async () => {
     let toast = ''
     const { o, m, d } = await ready({ pricesIncludeTax: inclusive, approvalThresholdPaise: 1_000_000 }, async (o) => {
-      toast = await idOf(api.saveItem(o.admin, { code: 'TOAST', name: 'Toast', category: 'Mains', pricePaise: 3333, stationId: o.kit }))
+      toast = await idOf(api.saveItem(o.admin, { code: 'TOAST', name: 'Toast', category: 'Mains', pricePaise: inclusive ? 3300 : 3333, stationId: o.kit }))
     })
+    // Prices with tax are whole rupees; 12.5% then leaves a paisa over on seven of one.
+    const bp = inclusive ? 1250 : 1000
     const picks: Pick[] = [{ itemId: toast, qty: 7 }, { itemId: m.burger, variantId: m.large, modifierIds: [m.cheese] }, { comboId: m.combo }]
     const ord = await order(o, o.cashierA, picks)
-    const disc = (await api.applyDiscount(o.cashierA, { orderId: ord.id, expectedVersion: ord.version, discountBp: 1000 })) as { version: number }
+    const disc = (await api.applyDiscount(o.cashierA, { orderId: ord.id, expectedVersion: ord.version, discountBp: bp })) as { version: number }
     const online = await sell(o, o.cashierA, { id: ord.id, version: disc.version })
-    const e = entry(d, picks, { discountBp: 1000 })
+    const e = entry(d, picks, { discountBp: bp })
     assert.ok(e.lines.some((l) => l.billLines.length === 2), 'the discount splits a line')
     const [sent] = (await upload(d, [e])).accepted
     assert.deepEqual(sent!.flags, [])
+    // No ticket reached the server, so the till's lines count as sent (D2398).
+    const kot = await q<{ kot_sent: boolean }>(sql`select kot_sent from pos_order_lines where order_id = ${(await billRow(sent!.id)).order_id}`)
+    assert.ok(kot.every((l) => l.kot_sent))
     assert.deepEqual(await shape(sent!.id, o.templateId), await shape(online.billId, o.templateId))
     const stored = (await billRow(sent!.id)).snapshot_hash as string
     const again = await recompute(sent!.id)
