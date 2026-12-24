@@ -69,7 +69,9 @@ export function entryProblem(e: ChainEntry): null | 'bad_tender' | 'tender_misma
     && within(l.billLines.length, 1, 2) && sum(l.billLines, (b) => b.qty) === l.qty
     && l.billLines.every((b) => within(b.qty, 1, 99) && within(b.ratePaise, 0) && within(b.menuAmountPaise, 0) && within(b.discountPaise, 0) && b.taxablePaise === b.qty * b.ratePaise)
   const taxOk = (x: ChainEntry['taxes'][number]) => within(x.rateBp, 0, 10_000) && within(x.taxablePaise, 0) && within(x.taxPaise, 0)
-  if (!(within(e.seq, 1, 999_999) && within(e.localToken, 1, 9999) && within(e.discountBp, 0, 10_000) && within(e.copies, 0, 5)
+  // The server reads UTC only, as `toISOString` writes it.
+  if (!(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(e.issuedAt) && !Number.isNaN(Date.parse(e.issuedAt))
+    && within(e.seq, 1, 999_999) && within(e.localToken, 1, 9999) && within(e.discountBp, 0, 10_000) && within(e.copies, 0, 5)
     && (e.tableId !== null) === (e.channel === 'dine_in') && within(e.lines.length, 1, 100) && e.lines.every(lineOk) && e.taxes.every(taxOk)
     && within(t.netPaise, 0) && within(t.taxPaise, 0) && within(t.roundingPaise, -100, 100) && within(t.totalPaise, 1, 100_000_000) && within(t.discountPaise, 0)
     && sum(e.lines, (l) => sum(l.billLines, (b) => b.taxablePaise)) === t.netPaise && sum(e.taxes, (x) => x.taxPaise) === t.taxPaise

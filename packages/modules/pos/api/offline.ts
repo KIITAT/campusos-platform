@@ -236,7 +236,7 @@ export const entrySchema = z.strictObject({
   })).max(100),
   tenders: z.array(z.strictObject({ method: z.enum(['cash', 'upi', 'card']), amountPaise: n, changePaise: n, reference: text.nullable() })).max(4),
   totals: z.strictObject({ netPaise: n, taxPaise: n, roundingPaise: n, totalPaise: n, discountPaise: n }),
-  taxes: z.array(z.strictObject({ templateId: z.uuid(), component: z.enum(['cgst', 'sgst', 'igst', 'cess', 'tax']), rateBp: n, taxablePaise: n, taxPaise: n })).max(400),
+  taxes: z.array(z.strictObject({ templateId: z.uuid(), component: z.enum(['cgst', 'sgst', 'utgst', 'igst', 'cess', 'other']), rateBp: n, taxablePaise: n, taxPaise: n })).max(400),
   pricesIncludeTax: z.boolean(), copies: n,
   prevHash: hex, hash: hex,
 })
@@ -283,6 +283,8 @@ async function storeBill(u: Upload, e: Sent): Promise<{ accepted: Accepted; post
     await nextCounter(tx, tenant, 'bill', lease.registerId, lease.seriesScope)
   } else {
     if (lease.status !== 'released' || !(await one(tx, sql`select 1 as x from pos_offline_lost where lease_id = ${lease.id} and seq = ${e.seq}`))) fail('lease_closed')
+    // Already filled by a late bill: an older copy of the journal is giving its number to another one (NEW-2093).
+    if (await one(tx, sql`select 1 as x from pos_bills where register_id = ${lease.registerId} and series_scope = ${lease.seriesScope} and seq = ${e.seq}`)) fail('bad_state')
     flags.push('late')
   }
   // `for key share` waits for a count that is running.
