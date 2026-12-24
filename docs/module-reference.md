@@ -1497,7 +1497,7 @@ Source: `campusos-platform/packages/modules/meetings/`.
 
 | Method and path | Operation | Body fields / query parameters |
 |---|---|---|
-| `GET /api/v1/modules/meetings/meetings` | Meetings the caller hosts or is invited to | `past` (query) |
+| `GET /api/v1/modules/meetings/meetings` | Meetings the caller hosts or is invited to | `past` (query), `from` (query), `after` (query) |
 | `GET /api/v1/modules/meetings/meeting` | One meeting, without its link | `id` (query) |
 | `POST /api/v1/modules/meetings/meetings` | Create a meeting with a link from Zoom, Google Meet or Teams | `title`, `note`, `link`, `startsAt`, `endsAt`, `emails`, `allStaff`, `sectionId`, `students`, `parents`, `studentId` |
 | `POST /api/v1/modules/meetings/meetings/update` | Change a meeting or replace its link | `meetingId`, `title`, `note`, `link`, `startsAt`, `endsAt` |
