@@ -21,11 +21,12 @@ test('the first outlet save makes register A and a walk-in party', async () => {
   assert.equal(party.is_customer, true)
 })
 
-test('a second outlet is refused', async () => {
+test('a second outlet is its own, and the first is still edited by id', async () => {
   const o = await pos()
-  await assert.rejects(api.saveOutlet(o.admin, { ...outletInput(o.templateId), code: 'OTHR', seriesPrefix: 'QQ' }), (e) => code(e) === 'outlet_exists')
+  await api.saveOutlet(o.admin, { ...outletInput(o.templateId), code: 'OTHR', seriesPrefix: 'QQ' })
+  assert.equal((await api.listOutlets(o.admin)).length, 2)
   await api.saveOutlet(o.admin, { ...outletInput(o.templateId), id: o.outletId, name: 'Renamed' })
-  assert.equal((await api.getOutlet(o.admin)).outlet.name, 'Renamed')
+  assert.equal((await api.getOutlet(o.admin, { outletId: o.outletId })).outlet.name, 'Renamed')
 })
 
 test('a ninth register is refused', async () => {

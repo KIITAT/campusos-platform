@@ -128,6 +128,11 @@ test('RATE_LIMITS is the table in the plan', () => {
     'meetings.guest.poll': { limit: 240, windowSeconds: 600 },
     'meetings.write': { limit: 30, windowSeconds: 60 },
     'pos.receipt.till': { limit: 120, windowSeconds: 3600 },
+    'pos.table.read': { limit: 3000, windowSeconds: 600 },
+    'pos.table.status.ip': { limit: 6000, windowSeconds: 600 },
+    'pos.table.status': { limit: 120, windowSeconds: 600 },
+    'pos.table.ip': { limit: 120, windowSeconds: 600 },
+    'pos.table.token': { limit: 10, windowSeconds: 600 },
   })
 })
 

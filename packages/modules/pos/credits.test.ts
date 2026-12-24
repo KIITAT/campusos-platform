@@ -22,7 +22,7 @@ const approved = async (o: Awaited<ReturnType<typeof pos>>, billId: string, line
   return r.approvalId
 }
 const credit = (o: Awaited<ReturnType<typeof pos>>, who: typeof o.cashierA, billId: string, lines: { billLineId: string; qtyMilli: number }[], approvalId: string, method: 'cash' | 'upi' | 'card' = 'cash', extra: Record<string, unknown> = {}) =>
-  api.createCredit(who, { billId, lines, reason: 'guest complaint about the tea', approvalId, refundMethod: method, ...extra }) as Promise<{ creditId: string; number: string; refundId: string; totalPaise: number }>
+  api.createCredit(who, { billId, lines, reason: 'guest complaint about the tea', approvalId, refundMethod: method, restock: false, ...extra }) as Promise<{ creditId: string; number: string; refundId: string; totalPaise: number }>
 
 test('a full credit returns tax, income and the receipt and the books balance', async () => {
   const { o, m } = await ready()
@@ -71,7 +71,7 @@ test('crediting a stock-linked line keeps the bill SAC on the posted return', as
   assert.equal(await stock(), 8000)
   const [line] = await billLines(o, b.billId)
   const lines = [{ billLineId: line!.id, qtyMilli: 1000 }]
-  const c = await credit(o, o.cashierA, b.billId, lines, await approved(o, b.billId, lines))
+  const c = await credit(o, o.cashierA, b.billId, lines, await approved(o, b.billId, lines), 'cash', { restock: true })
   assert.equal(c.totalPaise, 10500)
   const returns = await q(o.id, sql`select l.hsn_sac as sac, l.warehouse_id as warehouse
     from finance_invoice_lines l join finance_invoices i on i.id = l.invoice_id

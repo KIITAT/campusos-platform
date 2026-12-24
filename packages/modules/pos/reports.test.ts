@@ -21,7 +21,7 @@ async function day() {
   const lines = [{ billLineId: line!.id, qtyMilli: 1000 }]
   const r = (await api.requestApproval(o.cashierA, { kind: 'credit', targetId: first.billId, reason: 'cold tea', lines })) as { approvalId: string }
   await api.decideApproval(o.managerA, { approvalId: r.approvalId, decision: 'approve' })
-  await api.createCredit(o.cashierA, { billId: first.billId, lines, reason: 'cold tea returned', approvalId: r.approvalId, refundMethod: 'cash' })
+  await api.createCredit(o.cashierA, { billId: first.billId, lines, reason: 'cold tea returned', approvalId: r.approvalId, refundMethod: 'cash', restock: false })
   const d = (await q<{ d: string }>(o.id, sql`select business_date::text as d from pos_bills limit 1`))[0]!.d
   return { o, m, d }
 }

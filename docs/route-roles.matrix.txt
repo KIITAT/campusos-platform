@@ -932,14 +932,16 @@ GET /api/v1/modules/placement/imports                                    SIHF...
 GET /api/v1/modules/placement/imports/template                           SIHF...... gate
 POST /api/v1/modules/placement/imports/run                               SIHF...... gate
 
-## pos 0.3.0
+## pos 0.8.0
+GET /api/v1/modules/pos/outlets                                          SIHFALO... op
 GET /api/v1/modules/pos/outlet                                           SIHFALO... op
 GET /api/v1/modules/pos/layout                                           SIHFALO... op
 GET /api/v1/modules/pos/menu                                             SIHFALO... op
-GET /api/v1/modules/pos/menu/history                                     SI........ op
-GET /api/v1/modules/pos/staff                                            SI........ op
+GET /api/v1/modules/pos/menu/history                                     SI........ gate
+GET /api/v1/modules/pos/staff                                            SI........ gate
 GET /api/v1/modules/pos/orders                                           SIHFALO... op
 GET /api/v1/modules/pos/order                                            SIHFALO... gate
+GET /api/v1/modules/pos/kds                                              SIHFALO... op
 GET /api/v1/modules/pos/kots                                             SIHFALO... op
 GET /api/v1/modules/pos/bills                                            SIHFALO... op
 GET /api/v1/modules/pos/bill                                             SIHFALO... gate
@@ -962,7 +964,10 @@ GET /api/v1/modules/pos/print/receipt                                    SIHFALO
 GET /api/v1/modules/pos/print/estimate                                   SIHFALO... op
 GET /api/v1/modules/pos/guest/lookup                                     SIHFALO... op
 GET /api/v1/modules/pos/guest/export                                     SIHFALO... op
+POST /api/v1/modules/pos/order/line/discount                             SIHFALO... op
+POST /api/v1/modules/pos/order/customer                                  SIHFALO... op
 POST /api/v1/modules/pos/outlet/save                                     SI........ gate
+POST /api/v1/modules/pos/menu/copy                                       SI........ gate
 POST /api/v1/modules/pos/register/save                                   SI........ gate
 POST /api/v1/modules/pos/staff/appoint                                   SI........ gate
 POST /api/v1/modules/pos/staff/remove                                    SI........ gate
@@ -990,7 +995,21 @@ POST /api/v1/modules/pos/order/loyalty                                   SIHFALO
 POST /api/v1/modules/pos/guest/consent                                   SIHFALO... op
 POST /api/v1/modules/pos/guest/erase                                     SIHFALO... op
 POST /api/v1/modules/pos/kot/send                                        SIHFALO... op
+POST /api/v1/modules/pos/kot/recall                                      SIHFALO... op
+POST /api/v1/modules/pos/item/availability                               SIHFALO... op
 POST /api/v1/modules/pos/kot/status                                      SIHFALO... op
+POST /api/v1/modules/pos/table/qr-rotate                                 SIHFALO... op
+GET /api/v1/modules/pos/table-orders                                     SIHFALO... op
+POST /api/v1/modules/pos/table-order/accept                              SIHFALO... op
+POST /api/v1/modules/pos/table-order/reject                              SIHFALO... op
+GET /api/v1/modules/pos/recipe                                           SIHFALO... op
+POST /api/v1/modules/pos/recipe/save                                     SIHFALO... op
+POST /api/v1/modules/pos/wastage/record                                  SIHFALO... op
+POST /api/v1/modules/pos/stock/count                                     SIHFALO... op
+GET /api/v1/modules/pos/stock/low                                        SIHFALO... op
+GET /api/v1/modules/pos/reports/stock                                    SIHFALO... op
+GET /api/v1/modules/pos/reports/food-cost                                SIHFALO... op
+GET /api/v1/modules/pos/reports/wastage                                  SIHFALO... op
 POST /api/v1/modules/pos/checkout/begin                                  SIHFALO... op
 POST /api/v1/modules/pos/checkout/abandon                                SIHFALO... op
 POST /api/v1/modules/pos/bill/issue                                      SIHFALO... op
