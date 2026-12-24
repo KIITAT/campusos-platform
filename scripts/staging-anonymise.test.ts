@@ -170,6 +170,9 @@ test('every column is judged', async () => {
   })
 })
 
+// One row per institution, so the seed has one.
+const ONE_ROW = ['care_settings', 'fee_letter_settings', 'finance_tds_deductor']
+
 // Two rows in every listed table carry a marker in every listed column. The checks and not-null rules of the seeded
 // columns are lifted for the transaction; a check over replaced columns alone is asked again of the result.
 test('nothing listed survives', async () => {
@@ -200,6 +203,7 @@ test('nothing listed survives', async () => {
       // A filler is particular to its column, so that no seeded row points at another.
       const text = mark ? `SENTINEL${n}` : `${c.t}.${c.c}.${n}`
       if (c.t === 'care_requests' && c.c === 'topic') return `'health'`
+      if (c.t === 'reports_reports' && c.c === 'spec') return `'{"filters":[{"column":"a","op":"eq","value":"${text}"}]}'`
       // Documents whose check asks for a shape.
       if (c.t === 'pos_table_orders' && c.c === 'lines') return `'[{"note":"${text}"}]'`
       if (c.t === 'exam_report_card_templates' && c.c === 'template') return `'{"version":1,"signatory":"${text}"}'`
@@ -237,6 +241,10 @@ test('nothing listed survives', async () => {
       }
     }
     await client.query('SET LOCAL session_replication_role = origin')
+    // Two rows, so that a replacement which must differ from row to row is seen to.
+    const single: string[] = []
+    for (const t of tables) if ((await client.query(`select count(*)::int as n from "${t}"`)).rows[0].n < 2) single.push(t)
+    assert.deepEqual(single, ONE_ROW, 'tables seeded with fewer than two rows')
     await anonymise()
 
     const left: string[] = []
@@ -249,12 +257,14 @@ test('nothing listed survives', async () => {
       }
       if (!c) continue
       const col = `"${l.col}"`
+      if (c.nullable === 'NO' && (await client.query(`select 1 from "${l.t}" where ${col} is null`)).rowCount) left.push(`${l.t}.${l.col} is emptied but may not be`)
       const still =
         c.type === 'boolean' ? `${col} is true`
         : ['smallint', 'integer', 'bigint', 'numeric', 'double precision'].includes(c.type) ? `${col} = 7`
         : c.type === 'date' ? `${col} between date '1987-06-01' and date '1987-06-02'`
         : c.type === 'bytea' ? `position(convert_to('SENTINEL', 'UTF8') in ${col}) > 0`
         : c.t === 'care_requests' && c.c === 'topic' ? `${col} = 'health'`
+        : c.t === 'attendance_excuses' && c.c === 'kind' ? `${col} = 'medical'`
         : c.type === 'USER-DEFINED' ? 'false'
         : c.udt.startsWith('_int') ? `7 = any(${col})`
         : `lower(${col}::text) like '%sentinel%'`
