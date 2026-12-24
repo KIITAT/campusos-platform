@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
-import { classroom, cleanup, ownerClient } from './fixtures.test'
+import { classroom, cleanup, ownerClient, portalOn } from './fixtures.test'
 
 after(cleanup)
 
@@ -23,6 +23,7 @@ async function rows(text: string, values: unknown[] = []) {
 async function posted(over: Record<string, unknown> = {}) {
   const { createPost } = await api()
   const r = await classroom()
+  await portalOn(r.id)
   const { id } = await createPost(r.actor('teacher'), homework(r, over))
   return { r, id }
 }

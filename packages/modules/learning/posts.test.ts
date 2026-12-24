@@ -14,7 +14,7 @@ const tomorrow = () => `${new Date(Date.now() + 86_400_000).toISOString().slice(
 const homework = (r: Room, over: Record<string, unknown> = {}) => ({ target: `offering:${r.offering}`, kind: 'homework', title: 'Sums', body: 'Page 4', forDate: today(), dueAt: tomorrow(), timeZone: 'UTC', ...over })
 const refused = (status: number, code: string) => (e: { status?: number; code?: string }) => e.status === status && e.code === code
 
-/** A refusal the host can put beside the form field, keeping what was typed. */
+/** A refusal the host can mark on its form field. */
 const invalid = (field: string) => (e: { name?: string; issues?: { path: unknown[] }[] }) => e.name === 'ZodError' && e.issues?.[0]?.path[0] === field
 
 async function rows(text: string, values: unknown[]) {

@@ -187,8 +187,8 @@ export async function loadPost(tx: Tx, id: string, lock = false): Promise<PostRo
 }
 
 /**
- * A refusal that belongs to one field: the host puts it beside that field and keeps the rest of what was typed,
- * which it does only for a validation error.
+ * A refusal that belongs to one field: the host reopens the form and marks that field, which it does only for a
+ * validation error. It does not put back what was typed.
  */
 export const fieldError = (field: string, message: string) => new ZodError([{ code: 'custom', path: [field], message, input: undefined }])
 

@@ -44,6 +44,8 @@ export const pages: PluginPage[] = [
           href: `/m/parents?studentId=${c.studentId}`,
           active: c.studentId === chosen?.studentId,
         })),
+        // A message can outlive the tie it was sent for. A claim that waits or has lapsed has its own words.
+        gone: Boolean(wanted) && !claims.some((c) => c.studentId === wanted),
         studentId: chosen?.studentId ?? null,
         consentRows: consents.map((c) => ({
           purpose: PURPOSE_LABEL[c.purpose] ?? c.purpose,
@@ -70,6 +72,7 @@ export const pages: PluginPage[] = [
       }
     },
     sections: (data) => [
+      ...(data.gone ? [{ kind: 'note' as const, tone: 'warn' as const, text: "You no longer have access to that child's page." }] : []),
       { kind: 'links', title: 'Child', links: data.children as never },
       ...(((data.lapsed as string[]) ?? []).length > 0
         ? [
