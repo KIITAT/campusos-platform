@@ -22,7 +22,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Examinations & Grading](#examinations) | 0.53.0 | 12 | 58 | academic, notices |
 | [Feedback](#feedback) | 0.20.0 | 8 | 19 | academic |
 | [Fees & Finance](#fees) | 0.48.0 | 14 | 56 | academic, finance, notices |
-| [Finance & Books](#finance) | 0.31.0 | 92 | 209 | None |
+| [Finance & Books](#finance) | 0.32.0 | 92 | 209 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.6.0 | 2 | 7 | None |
 | [Hostel](#hostel) | 0.37.0 | 16 | 81 | academic, notices |
 | [HR & Payroll](#hr) | 0.42.0 | 18 | 134 | finance, notices |
