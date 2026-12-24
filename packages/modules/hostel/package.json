@@ -23,6 +23,7 @@
     "@campusos/db": "workspace:*",
     "@campusos/module-academic": "workspace:*",
     "@campusos/module-attendance": "workspace:*",
+    "@campusos/module-documents": "workspace:*",
     "@campusos/module-fees": "workspace:*",
     "@campusos/module-finance": "workspace:*",
     "@campusos/module-framework": "workspace:*",

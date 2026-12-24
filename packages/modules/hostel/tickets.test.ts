@@ -18,7 +18,7 @@ import {
   ticketView,
   type Actor,
 } from './api'
-import { stripImageMetadata } from './api/photo-meta'
+import { cleanPhoto } from '@campusos/module-documents/api/photo'
 
 const SLUG = 'htk-test'
 const SLUG_B = 'htk-test-b'
@@ -286,7 +286,7 @@ test('photo metadata is stripped: no Exif in a stored JPEG, no tEXt or eXIf in a
   for (const bad of ['tEXt', 'eXIf', 'tIME', 'secret place']) assert.ok(!b.content.includes(Buffer.from(bad)), bad)
   for (const good of ['IHDR', 'IDAT', 'IEND']) assert.ok(b.content.includes(Buffer.from(good)), good)
   assert.equal(b.sha256, b.real)
-  assert.deepEqual(stripImageMetadata(PNG, 'image/png').length < PNG.length, true)
+  assert.deepEqual(cleanPhoto(PNG, 'image/png').length < PNG.length, true)
 })
 
 test('a second picture behind the first is not stored, the turning is, and a cut-off photo is refused', async () => {

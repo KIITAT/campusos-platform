@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { sql, type SQL } from 'drizzle-orm'
 import { audit, withTenant } from '@campusos/db'
+import { BadImage, cleanPhoto } from '@campusos/module-documents/api/photo'
 import { notify } from '@campusos/module-notices/api'
 import {
   UploadError,
@@ -17,7 +18,6 @@ import {
 import { HostelError, requireWarden, tenantOf, type Actor, type Tx } from './operations'
 import { assertBlockInScope } from './scope'
 import { recipientsAt } from './wardens'
-import { BadImage, stripImageMetadata } from './photo-meta'
 import {
   abilities,
   at,
@@ -451,14 +451,13 @@ export async function addPhoto(actor: Actor, input: unknown) {
     if (e instanceof UploadError) throw new HostelError(400, e.code, e.message)
     throw e
   }
-  let bytes: Uint8Array
+  let content: Buffer
   try {
-    bytes = stripImageMetadata(file.bytes, file.type as 'image/png' | 'image/jpeg')
+    content = cleanPhoto(Buffer.from(file.bytes), file.type as 'image/png' | 'image/jpeg')
   } catch (e) {
     if (e instanceof BadImage) throw new HostelError(400, 'wrong_type', `the photo is not a readable ${file.type}`)
     throw e
   }
-  const content = Buffer.from(bytes)
   return withTenant(tenant, async (tx) => {
     const ctx = await ticketActor(tx, tenant, actor)
     // The row lock serialises two uploads: the count below is then the true one.
