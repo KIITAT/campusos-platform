@@ -119,6 +119,11 @@ INSERT INTO staging_columns VALUES
   ('care_notes', 'body', 'text'),
   ('care_requests', 'preferred_times message', 'text'),
   ('care_requests', 'topic', '''not_said'''),
+  ('care_requests', 'urgency', '''routine'''),
+  ('care_requests', 'outcome', '''supported'''),
+  ('attendance_excuses', 'kind', '''other'''),
+  ('finance_parties', 'code', 'unique'),
+  ('reports_reports', 'spec', 'jsonb_set(spec, ''{filters}'', coalesce((SELECT jsonb_agg(f || ''{"value":""}'') FROM jsonb_array_elements(spec->''filters'') f), ''[]''))'),
   ('care_results', 'answers', '''{}'''),
   ('care_results', 'score band_rank', 'zero'),
   ('care_results', 'band', 'text'),
@@ -271,7 +276,8 @@ INSERT INTO staging_columns VALUES
   ('hr_payslip_reissues', 'snapshot', 'json'),
   ('hr_payslip_reissues', 'reason', 'text'),
   ('hr_payslips', 'statutory tax', 'json'),
-  ('hr_remittances', 'challan_ref note void_reason', 'text'),
+  ('hr_remittances', 'challan_ref', 'unique'),
+  ('hr_remittances', 'note void_reason', 'text'),
   ('hr_salary_payments', 'reference', 'text'),
   ('hr_salary_withholdings', 'reason', 'text'),
   ('hr_separations', 'reason exit_interview_notes', 'text'),
@@ -392,7 +398,7 @@ BEGIN
     SELECT string_agg(format('%1$I = CASE WHEN %1$I IS NULL THEN %1$I ELSE %2$s END', c.col,
         CASE c.kind
           WHEN 'text' THEN quote_literal('redacted for staging')
-          WHEN 'unique' THEN '''x-'' || nextval(''staging_seq'')'
+          WHEN 'unique' THEN '''x-'' || (1000000 + nextval(''staging_seq''))'
           WHEN 'email' THEN '''row-'' || nextval(''staging_seq'') || ''@staging.invalid'''
           WHEN 'phone' THEN quote_literal('9000000000')
           WHEN 'acct' THEN 'lpad(nextval(''staging_seq'')::text, 12, ''0'')'
