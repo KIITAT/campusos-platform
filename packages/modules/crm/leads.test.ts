@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
 import { and, eq, gt } from 'drizzle-orm'
 import { sql } from 'drizzle-orm'
 import { auditLog, authDb, withTenant } from '@campusos/db'
@@ -122,4 +123,27 @@ test('the audit trail never carries contact data', async () => {
   const text = JSON.stringify(rows)
   assert.ok(!text.includes(name) && !text.includes(email) && !text.includes('9999999999') && !text.includes('Audit lead'))
   assert.ok(authDb)
+})
+
+// NEW-2071: the queries of one transaction are sent one after the other on its connection.
+type PgClient = { _activeQuery?: unknown; _queryQueue: unknown[]; query: (...args: unknown[]) => unknown }
+async function sentWhileBusy(work: () => Promise<unknown>): Promise<number> {
+  const { Client } = createRequire(new URL('../../db/package.json', import.meta.url))('pg') as { Client: { prototype: PgClient } }
+  const real = Client.prototype.query
+  let count = 0
+  Client.prototype.query = function (this: PgClient, ...args: unknown[]) {
+    if (this._activeQuery || this._queryQueue.length) count++
+    return real.apply(this, args)
+  }
+  try {
+    await work()
+  } finally {
+    Client.prototype.query = real
+  }
+  return count
+}
+
+test('the settings are read one query after the other', async () => {
+  const c = await college()
+  assert.equal(await sentWhileBusy(() => settings(c.admin)), 0)
 })

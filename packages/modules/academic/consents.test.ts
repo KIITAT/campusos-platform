@@ -266,3 +266,26 @@ test('the APAAR accessor reads under row security', async () => {
   assert.equal(seenFromA.size, 0)
   assert.equal((await withTenant(b.id, (tx) => acad.apaarIdsWithin(tx, [b.kid.id]))).get(b.kid.id), APAAR)
 })
+
+// NEW-2071: the queries of one transaction are sent one after the other on its connection.
+type PgClient = { _activeQuery?: unknown; _queryQueue: unknown[]; query: (...args: unknown[]) => unknown }
+async function sentWhileBusy(work: () => Promise<unknown>): Promise<number> {
+  const { Client } = createRequire(new URL('../../db/package.json', import.meta.url))('pg') as { Client: { prototype: PgClient } }
+  const real = Client.prototype.query
+  let count = 0
+  Client.prototype.query = function (this: PgClient, ...args: unknown[]) {
+    if (this._activeQuery || this._queryQueue.length) count++
+    return real.apply(this, args)
+  }
+  try {
+    await work()
+  } finally {
+    Client.prototype.query = real
+  }
+  return count
+}
+
+test('the choices per purpose are read one after the other', async () => {
+  const c = await campus()
+  assert.equal(await sentWhileBusy(() => studentConsents(c.admin, c.kid.id)), 0)
+})
