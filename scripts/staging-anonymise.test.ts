@@ -461,6 +461,7 @@ const EXAMPLES: [RegExp, string][] = [
   [/_country$/, `'91'`], [/pincode/, `'560001'`], [/nationality|domicile_state/, `'IN'`], [/uan/, `'123456789012'`], [/^pen$|esi_number/, `'1234567890'`], [/upi_vpa/, `'ab@okbank'`],
   [/hash/, `repeat('a', 64)`], [/employee_code|purpose/, `'a reason long enough'`], [/gstin/, `'27AAPFU0939F1ZV'`], [/ifsc/, `'SBIN0001234'`], [/phone/, `'9876543210'`], [/(^|_)pan$/, `'ABCDE1234F'`],
   [/account|apaar_id/, `'123456789012'`], [/sha256|token_hash/, `repeat('a', 64)`], [/email|^address$/, `'a@b.test'`],
+  [/^url$/, `'https://meet.google.com/abc-defg-hij'`],
   [/^definition$/, `'{"v":1,"title":"x"}'`], [/^snapshot$/, `'{"format":"cbse_annexure_i_v1"}'`], [/^blocked$/, `'[]'`], [/^(size|size_bytes)$/, '9'],
   [/reason|description|body|memo|challan_ref/, `'a reason long enough'`],
 ]
