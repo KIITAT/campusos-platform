@@ -1,6 +1,6 @@
 import { param, requiredParam, TEACHING, type PluginActor, type PluginField, type PluginPage, type PluginSection } from '@campusos/module-framework'
 import { withTenant } from '@campusos/db'
-import { classList, classPosts, postView, studentPosts, tenantOf, zoneChoices, zoneFor, listRow, tickWord, WORDS, submissionView, type Choice, type PostView, type StaffPost, type SubmissionView } from './api'
+import { classList, classPosts, postView, studentPosts, tenantOf, zoneChoices, zoneFor, listRow, tickWord, WORDS, submissionView, type Choice, type PostView, type StaffPost, type SubmissionView, type Work } from './api'
 import { localInput } from './api/time'
 
 const PAGE = 200
@@ -228,6 +228,12 @@ const item: PluginPage = {
   },
 }
 
+/** What was handed in before the newest attempt, with what the teacher said to it. */
+const earlierSections = (earlier: Work[] = []): PluginSection[] => earlier.flatMap((w): PluginSection[] => [
+  { kind: 'prose', title: `Attempt ${w.attempt}. Handed in ${w.handedText}${w.late ? ', late' : ''}.`, text: w.body },
+  ...(w.feedback ? [{ kind: 'prose' as const, title: `Feedback on attempt ${w.attempt}`, text: w.feedback }] : []),
+])
+
 /** The student's own hand-in: what the teacher said, what was sent, and the box to write in. The guardian only reads. */
 function ownWork(post: PostView): PluginSection[] {
   const sections: PluginSection[] = []
@@ -251,6 +257,8 @@ function ownWork(post: PostView): PluginSection[] {
   } else if (work) {
     sections.push({ kind: 'prose', title: 'What was handed in', text: work.body })
   }
+  // After the box: a form's id counts the sections before it.
+  sections.push(...earlierSections(post.earlier))
   return sections
 }
 
@@ -280,7 +288,7 @@ const work: PluginPage = {
     ]
     if (w.feedback) sections.push({ kind: 'prose', title: 'Feedback', text: w.feedback })
     // Only the staff of the class are told who has left it, and only they return work.
-    if (w.leftClass === undefined || w.returned || w.withdrawn) return sections
+    if (w.leftClass === undefined || w.returned || w.withdrawn) return [...sections, ...earlierSections(w.earlier)]
     sections.push({
       kind: 'form',
       title: 'Return',
@@ -294,7 +302,7 @@ const work: PluginPage = {
         { name: 'again', label: 'Let the student try again', kind: 'checkbox' },
       ],
     })
-    return sections
+    return [...sections, ...earlierSections(w.earlier)]
   },
 }
 

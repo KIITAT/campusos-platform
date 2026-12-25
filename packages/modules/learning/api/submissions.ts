@@ -31,6 +31,8 @@ export interface SubmissionView extends Work {
   studentName: string
   title: string
   withdrawn: boolean
+  /** The attempts before this one, the newest first. */
+  earlier: Work[]
   /** Staff only: the student has changed class since, and the next hand-in to look at. */
   leftClass?: boolean
   nextId?: string
@@ -60,10 +62,17 @@ function workOf(r: Row, timeZone: string): Work {
 
 const columns = sql`id, student_id, attempt, body, handed_in_at, late, feedback, again, returned_at`
 
-/** The newest attempt of each student who handed something in. */
+/** The newest attempt of each student, for the teacher's list: no text and no feedback, which it does not show. */
 export async function latestWork(tx: Tx, post: PostRow): Promise<Map<string, Work>> {
-  const found = await tx.execute<Row>(sql`select distinct on (student_id) ${columns} from learn_submissions where post_id = ${post.id} order by student_id, attempt desc`)
+  const found = await tx.execute<Row>(sql`select distinct on (student_id) id, student_id, attempt, '' as body, handed_in_at, late, null as feedback, again, returned_at
+    from learn_submissions where post_id = ${post.id} order by student_id, attempt desc`)
   return new Map(found.rows.map((r) => [r.student_id, workOf(r, post.timeZone)]))
+}
+
+/** Every attempt of one student, the newest first. */
+export async function attemptsOf(tx: Tx, post: PostRow, studentId: string): Promise<Work[]> {
+  const found = await tx.execute<Row>(sql`select ${columns} from learn_submissions where post_id = ${post.id} and student_id = ${studentId} order by attempt desc`)
+  return found.rows.map((r) => workOf(r, post.timeZone))
 }
 
 /** Is the student in the post's class on its lesson day, today? Writing follows the class. */
@@ -197,6 +206,7 @@ export async function submissionView(actor: Actor, submissionId: string): Promis
       // A withdrawn post keeps the teacher's words from everybody but the teacher.
       title: post.withdrawnAt && !staff ? 'Withdrawn homework' : post.title,
       withdrawn: post.withdrawnAt !== null,
+      earlier: (await attemptsOf(tx, post, row.student_id)).filter((w) => w.attempt < row.attempt),
     }
     if (!staff) return view
     // The oldest one not yet returned; from one that waits, the next one after it, so the walk ends.
