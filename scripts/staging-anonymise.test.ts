@@ -538,6 +538,24 @@ test('the script also runs where documents is not installed (P2-39 d, NEW-2132)'
   })
 })
 
+test('a staging copy holds no words of material, also of removed material (P2-39 e)', async () => {
+  await rolledBack(async () => {
+    await client.query('SET LOCAL session_replication_role = replica')
+    const space = (await client.query(`insert into learn_spaces (institution_id, kind, title) values ($1, 'training', 'x') returning id`, [inst])).rows[0]!.id
+    for (const removed of [null, new Date()]) {
+      const unit = (await client.query(`insert into learn_units (institution_id, space_id, title, position, removed_at) values ($1, $2, 'Asha Verma', 1, $3) returning id`, [inst, space, removed])).rows[0]!.id
+      await client.query(`insert into learn_items (institution_id, unit_id, kind, title, body, position, removed_at) values ($1, $2, 'page', 'Asha Verma', 'Ask Asha Verma', 1, $3)`, [inst, unit, removed])
+      await client.query(`insert into learn_items (institution_id, unit_id, kind, title, body, link_url, position, removed_at) values ($1, $2, 'link', 'Asha Verma', 'By Asha', 'https://a.example/asha', 2, $3)`, [inst, unit, removed])
+    }
+    await client.query('SET LOCAL session_replication_role = origin')
+    await anonymise()
+    assert.deepEqual([...new Set((await only('learn_units', 'title')).map((r: { title: string }) => r.title))], ['Unit'])
+    const items = await only('learn_items', 'kind, title, body, link_url')
+    assert.deepEqual([...new Set(items.map((r: Record<string, string | null>) => [r.kind, r.title, r.body, r.link_url].join('|')))].sort(),
+      ['link|Removed for staging||https://example.com/', 'page|Removed for staging|Removed for staging|'])
+  })
+})
+
 test('the staging copy clears the salt with the content (NEW-2156)', async () => {
   await rolledBack(async () => {
     const i = `'${inst}'`
