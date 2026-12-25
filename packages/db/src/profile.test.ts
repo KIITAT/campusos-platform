@@ -119,3 +119,9 @@ test('row-level security is on, with a policy', async () => {
     from pg_class where oid = 'public.institution_profile'::regclass`)).rows
   assert.deepEqual(table, { on: true, policies: 1 })
 })
+
+test('a query that asks the profile may still run in parallel (NEW-2193)', async () => {
+  const marks = (await authDb.execute(sql`select proname as name, proparallel as parallel from pg_proc
+    where pronamespace = 'public'::regnamespace and proname in ('campusos_profile', 'campusos_today', 'campusos_zone') order by 1`)).rows
+  assert.deepEqual(marks, ['campusos_profile', 'campusos_today', 'campusos_zone'].map(name => ({ name, parallel: 's' })))
+})
