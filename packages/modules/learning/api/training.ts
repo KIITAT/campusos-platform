@@ -49,15 +49,16 @@ export async function hrOn(tx: Tx, tenant: string): Promise<boolean> {
 const staffLogin = sql`('institution_admin', 'hod', 'faculty', 'accounts_staff', 'library_staff', 'hostel_staff')`
 
 /**
- * Who is staff today (D2950), as columns staff_id, user_id, name, department, designation, for use as a subquery.
+ * Who is staff today (D2950), as columns staff_id, user_id, name, label, department, designation, for use as a subquery.
+ * `name` is what a training record keeps; `label` may show a nameless login's address, and is for the search only.
  * With `hr` on: every staff record that has begun and not ended, and every staff login without one.
  */
 export async function people(tx: Tx, tenant: string): Promise<SQL> {
   const hr = await hrOn(tx, tenant)
-  const logins = sql`select null::uuid as staff_id, u.id as user_id, left(coalesce(nullif(btrim(u.name), ''), u.email), 200) as name, ''::text as department, ''::text as designation
+  const logins = sql`select null::uuid as staff_id, u.id as user_id, coalesce(left(nullif(btrim(u.name), ''), 200), 'Staff member without a name') as name, left(coalesce(nullif(btrim(u.name), ''), u.email), 200) as label, ''::text as department, ''::text as designation
     from users u where u.institution_id = ${tenant} and u.erased_at is null and u.role in ${staffLogin}`
   if (!hr) return logins
-  return sql`select s.id as staff_id, u.id as user_id, left(btrim(s.name), 200) as name, coalesce(btrim(s.department), '') as department, coalesce(btrim(s.designation), '') as designation
+  return sql`select s.id as staff_id, u.id as user_id, left(btrim(s.name), 200) as name, left(btrim(s.name), 200) as label, coalesce(btrim(s.department), '') as department, coalesce(btrim(s.designation), '') as designation
     from hr_staff s
     left join users u on u.id = s.user_id and u.institution_id = s.institution_id and u.erased_at is null and u.role not in ('student', 'parent', 'pending')
    where s.institution_id = ${tenant} and s.joined_on <= public.campusos_today() and (s.left_on is null or s.left_on >= public.campusos_today()) and btrim(s.name) <> ''
@@ -573,8 +574,8 @@ export async function searchPeople(actor: Actor, q: string): Promise<Found[]> {
     await requireAdmin(tx, actor)
     const all = await people(tx, tenant)
     return (await tx.execute<Found & Record<string, unknown>>(sql`
-      select case when p.staff_id is null then 'user:' || p.user_id else 'staff:' || p.staff_id end as id, p.name, p.department, p.designation
-        from (${all}) p where ${searchAny(q.trim().slice(0, 100) || null, [sql`p.name`]) ?? sql`true`}
-       order by p.name, id limit 100`)).rows
+      select case when p.staff_id is null then 'user:' || p.user_id else 'staff:' || p.staff_id end as id, p.label as name, p.department, p.designation
+        from (${all}) p where ${searchAny(q.trim().slice(0, 100) || null, [sql`p.label`]) ?? sql`true`}
+       order by p.label, id limit 100`)).rows
   })
 }
