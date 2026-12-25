@@ -73,6 +73,15 @@ before(async () => {
   await client.query(`insert into learn_submissions (institution_id, post_id, student_id, attempt, body, feedback, returned_at)
     values ($1, $2, $3, 1, 'I am Asha Verma', 'Well done, Asha', now())`, [inst, homework, staffId])
   await client.query(`insert into learn_extensions (institution_id, post_id, student_id, due_at, reason) values ($1, $2, $3, now(), 'Asha was in hospital')`, [inst, homework, staffId])
+  // Staff training (P2-39 g): a closed training with its title, text, link and group, a finished record with its
+  // note and a cancelled one with its reason. Every one of these the guards would refuse to change.
+  await client.query(`insert into learn_trainings (space_id, institution_id, body, link_url, finish, days, closed_at)
+    values ($1, $2, 'Ask Asha Verma', 'https://a.example/asha', 'self', 14, now())`, [space, inst])
+  await client.query(`insert into learn_training_groups (institution_id, training_id, kind, value) values ($1, $2, 'department', 'asha verma team')`, [inst, space])
+  await client.query(`insert into learn_enrolments (institution_id, training_id, user_id, person_name, due_on, completed_on, source, completed_revision, note, recorded_by)
+    values ($1, $2, $3, 'Asha Verma', current_date, current_date, 'recorded', 1, 'Asha Verma held it', $3)`, [inst, space, userId])
+  await client.query(`insert into learn_enrolments (institution_id, training_id, staff_id, person_name, due_on, cancelled_at, cancel_reason)
+    values ($1, $2, gen_random_uuid(), 'Asha Verma', current_date, now(), 'Asha Verma asked for it')`, [inst, space])
   await client.query('set session_replication_role = origin')
 })
 
@@ -149,6 +158,11 @@ test('anonymises inside the transaction', async () => {
     const posts = (await client.query('select title, body, link_url, withdraw_reason from learn_posts where institution_id = $1 and kind = \'diary\' order by withdrawn_at nulls first', [inst])).rows
     const blank = { title: 'Removed for staging', body: '', link_url: null }
     assert.deepEqual(posts, [{ ...blank, withdraw_reason: null }, { ...blank, withdraw_reason: 'removed for staging' }])
+    assert.deepEqual((await client.query('select title from learn_spaces where institution_id = $1 and kind = \'training\'', [inst])).rows, [{ title: 'Training' }])
+    assert.deepEqual((await client.query('select body, link_url from learn_trainings where institution_id = $1', [inst])).rows, [{ body: '', link_url: null }])
+    assert.equal((await client.query('select count(*)::int as n from learn_training_groups where institution_id = $1', [inst])).rows[0].n, 0)
+    const trained = (await client.query('select person_name, note, cancel_reason from learn_enrolments where institution_id = $1 order by note nulls last', [inst])).rows
+    assert.deepEqual(trained, [{ person_name: 'Person', note: 'removed', cancel_reason: null }, { person_name: 'Person', note: null, cancel_reason: 'removed for staging' }])
     assert.equal(invited.length, 1)
     assert.match(invited[0].email, /@staging.invalid$/)
   } finally {
