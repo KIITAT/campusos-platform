@@ -275,7 +275,7 @@ export const pages: PluginPage[] = [
       const here = await at(actor, request)
       const leases = await api.listLeases(actor, { outletId: here.outletId })
       return { ...here, leases, flagged: await api.listFlagged(actor, { outletId: here.outletId }),
-        leaseOptions: leases.filter((l) => l.status === 'active').map((l) => ({ value: String(l.id), label: `${l.register} · ${l.holder}` })) }
+        leaseOptions: leases.filter((l) => l.releasable).map((l) => ({ value: String(l.id), label: `${l.register} · ${l.holder}${l.status === 'closed' ? ' (ended)' : ''}` })) }
     },
     sections: (data) => [
       ...picker('/offline', data),

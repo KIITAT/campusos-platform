@@ -9,7 +9,7 @@ import { entryProblem, type ChainEntry } from '@campusos/money/offline'
 import * as api from './api'
 import { pages } from './pages'
 import { armDesk, entry, outletInput, ready, release, seal, upload, type Desk, type Sent, type Tender } from './offline-support.test'
-import { pos, sell, till, waitingOn } from './test-support.test'
+import { order, pos, sell, till, waitingOn } from './test-support.test'
 
 // The fix round of P2-24b steps a1 to a4 (review P2-24b-a).
 
@@ -84,8 +84,8 @@ const upi = (amountPaise: number, reference: string): Tender => ({ method: 'upi'
 test('an ending is free in the outlet and among the other payments of the bill (NEW-2176)', async () => {
   const { o, m, d } = await ready()
   const scope = d.pack.seriesScope
-  const session = (await till(o, o.cashierB, o.regB)).id
-  const pay = (reference: string) => sell(o, o.cashierB, session, [{ itemId: m.cola }], { tenders: [{ method: 'upi', amountPaise: 5300, reference }] })
+  await till(o, o.cashierB, o.regB)
+  const pay = async (reference: string) => sell(o, o.cashierB, await order(o, o.cashierB, [{ itemId: m.cola }]), [{ method: 'upi', reference }])
   await pay('PAID1')
   await pay(`PAID1/A${scope}-1-1`)
   await pay(`PAID1/A${scope}-1-1-2`)
@@ -93,9 +93,9 @@ test('an ending is free in the outlet and among the other payments of the bill (
   const first = (await upload(d, [entry(d, [{ itemId: m.tea }], { tenders: [upi(10500, 'PAID1')] })])).accepted[0]!
   assert.deepEqual(first.flags, ['duplicate_reference'])
   assert.deepEqual(await references(first.id), [`PAID1/A${scope}-1-1-3`])
-  // Two payments, the second already the text the first will become.
+  // Two payments, the second already the text the first would become: the first takes the next ending.
   const second = (await upload(d, [entry(d, [{ itemId: m.tea }], { tenders: [upi(5000, 'PAID1'), upi(5500, `PAID1/A${scope}-2-1`)] })])).accepted[0]!
-  assert.deepEqual(await references(second.id), [`PAID1/A${scope}-2-1`, `PAID1/A${scope}-2-1/A${scope}-2-2`])
+  assert.deepEqual(await references(second.id), [`PAID1/A${scope}-2-1-2`, `PAID1/A${scope}-2-1`])
   // A card number is masked beside a payment that already has that text.
   const card = (amountPaise: number, reference: string): Tender => ({ method: 'card', amountPaise, changePaise: 0, reference })
   const third = (await upload(d, [entry(d, [{ itemId: m.tea }], { tenders: [card(5000, `MASKED/A${scope}-3-2`), card(5500, '4111111111111111')] })])).accepted[0]!
@@ -242,6 +242,7 @@ test('what passes entryProblem is stored, for random and hostile input (NEW-2177
   const rounds = Number(process.env.HOSTILE_ROUNDS ?? 4000)
   let stored = 0
   let passed = 0
+  const used = new Set<string>()
   for (let i = 0; i < rounds; i++) {
     const desk = { ...d }
     const two = rnd(3) === 0
@@ -258,8 +259,8 @@ test('what passes entryProblem is stored, for random and hostile input (NEW-2177
       const how = rnd(20)
       if (how === 0) p.drop()
       else if (how === 1) p.add()
-      else if (how === 2) p.set(places(x)[rnd(at.length)]?.get())
-      else p.set(HOSTILE[rnd(HOSTILE.length)])
+      else if (how === 2) p.set(structuredClone(at[rnd(at.length)]!.get()))
+      else p.set(structuredClone(HOSTILE[rnd(HOSTILE.length)]))
     }
     const e = x as unknown as ChainEntry
     if (entryProblem(e) !== null) continue
@@ -269,6 +270,9 @@ test('what passes entryProblem is stored, for random and hostile input (NEW-2177
     // The number is the journal's, not the entry's to choose.
     e.seq = desk.seq - 1
     if (entryProblem(e) !== null) continue
+    // Two bills never share an id (the till draws it at random); a repeated one is another test's refusal.
+    if (used.has(e.id.toLowerCase())) e.id = honest.id
+    used.add(e.id.toLowerCase())
     d.seq = e.seq
     const sent = seal(d, e)
     const what = () => `HOSTILE_SEED=${seed}, round ${i}: ${JSON.stringify(sent)}`
@@ -278,4 +282,33 @@ test('what passes entryProblem is stored, for random and hostile input (NEW-2177
   }
   console.log(`hostile input: HOSTILE_SEED=${seed}, ${passed} passed entryProblem, ${stored} stored, of ${rounds}`)
   assert.ok(stored > 50, `only ${stored} of ${rounds} were stored`)
+})
+
+test('the largest entries that pass entryProblem are stored (NEW-2177)', async () => {
+  const { o, m, d } = await ready({ approvalThresholdPaise: 1_000_000 })
+  const big = Number.MAX_SAFE_INTEGER
+  const extremes: ((x: ChainEntry) => void)[] = [
+    (x) => { x.lines = Array.from({ length: 100 }, () => structuredClone(x.lines[0]!)); x.lines.forEach((l) => { l.name = '😀'.repeat(70); l.detail = 'क'.repeat(700); l.hsnSac = '99999999'; l.itemRev = 2_147_483_647 }) },
+    (x) => { x.lines[0]!.modifiers = Array.from({ length: 20 }, () => ({ groupId: randomUUID(), modifierId: randomUUID(), name: 'm'.repeat(1000), deltaPaise: big })) },
+    (x) => { x.taxes = [...x.taxes, ...Array.from({ length: 398 }, () => ({ templateId: randomUUID(), component: 'other', rateBp: 10_000, taxablePaise: big, taxPaise: 0 }))] },
+    (x) => { x.lines[0]!.billLines[0]!.menuAmountPaise = big; x.lines[0]!.billLines[0]!.discountPaise = big - 1; x.totals.discountPaise = big - 1 },
+    (x) => { x.issuedAt = '0001-01-01T00:00:00.000Z'; x.copies = 5; x.localToken = 9999; x.discountBp = 10_000 },
+    (x) => { x.issuedAt = '9999-12-31T23:59:59.999Z'; x.lines[0]!.menuItemId = 'ffffffff-ffff-ffff-ffff-ffffffffffff'; x.lines[0]!.stationId = '00000000-0000-0000-0000-000000000000' },
+  ]
+  for (const [i, spoil] of extremes.entries()) {
+    const honest = entry(d, [{ itemId: m.tea }])
+    const x = structuredClone(honest) as ChainEntry
+    spoil(x)
+    // A hundred teas: the money has to add up for the check to pass.
+    if (i === 0) {
+      const t = billTotals({ lines: x.lines.map((l) => ({ qty: l.qty, ratePaise: l.ratePaise, taxTemplateId: l.taxTemplateId })), discountBp: 0, pricesIncludeTax: false, roundInvoices: true, templates: d.pack.taxTemplates })
+      x.lines.forEach((l, k) => { l.billLines = t.lines[k]!.billLines })
+      Object.assign(x, { totals: t.totals, taxes: t.taxes, tenders: [{ method: 'cash', amountPaise: t.totals.totalPaise, changePaise: 0, reference: null }] })
+    }
+    assert.equal(entryProblem(x), null, `extreme ${i}`)
+    d.head = honest.prevHash
+    d.seq = honest.seq
+    await upload(d, [seal(d, x)])
+  }
+  assert.equal((await q(sql`select 1 from pos_bills where institution_id = ${o.id}`)).length, extremes.length)
 })

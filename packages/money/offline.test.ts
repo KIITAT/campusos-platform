@@ -91,7 +91,7 @@ test('entryProblem holds every limit the server and the database hold (NEW-2177)
     missingKey: (x) => { delete x.copies },
     missingKeyInLine: (x) => { delete x.lines[0].detail },
     linesNotAList: (x) => { x.lines = 'none' },
-    nullLine: (x) => { x.lines = [null] },
+    nullLine: (x) => { x.lines = [null] }, holeInLines: (x) => { delete x.lines[0] },
     numberAsName: (x) => { x.lines[0].name = 7 },
     badPrevHash: (x) => { x.prevHash = 'x' },
   }

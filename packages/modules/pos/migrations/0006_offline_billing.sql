@@ -1,8 +1,16 @@
 -- P2-24b: offline billing leases, lost numbers and offline bill columns.
--- Rollback (only before any offline bill exists):
---   ALTER TABLE public.pos_bills DROP COLUMN offline_flags, DROP COLUMN offline_issued_at, DROP COLUMN offline_hash, DROP COLUMN lease_id;
---   DROP TABLE public.pos_offline_lost; DROP TABLE public.pos_offline_leases; DROP FUNCTION public.pos_offline_lease_guard();
---   ALTER TABLE public.pos_outlets DROP COLUMN offline_enabled;
+-- Rollback (only before any offline bill exists; it stops otherwise). Run the whole block as the owner:
+--   DO $undo$
+--   BEGIN
+--     IF EXISTS (SELECT 1 FROM public.pos_bills WHERE lease_id IS NOT NULL) OR EXISTS (SELECT 1 FROM public.pos_offline_lost) THEN
+--       RAISE EXCEPTION 'offline bills or set-aside numbers exist: pos 0006 cannot be undone';
+--     END IF;
+--     ALTER TABLE public.pos_bills DROP COLUMN offline_flags, DROP COLUMN offline_issued_at, DROP COLUMN offline_hash, DROP COLUMN lease_id;
+--     DROP TABLE public.pos_offline_lost;
+--     DROP TABLE public.pos_offline_leases;
+--     DROP FUNCTION public.pos_offline_lease_guard();
+--     ALTER TABLE public.pos_outlets DROP COLUMN offline_enabled;
+--   END $undo$;
 DO $$
 BEGIN
   IF to_regclass('public.pos_recipe_lines') IS NULL THEN RAISE EXCEPTION 'pos migration 0005 must be applied first'; END IF;
@@ -47,7 +55,8 @@ BEGIN
     IF pg_trigger_depth() > 1 THEN RETURN OLD; END IF;
     RAISE EXCEPTION 'an offline lease is never deleted' USING ERRCODE = '23514';
   END IF;
-  IF OLD.status <> 'active' OR (to_jsonb(OLD) - moving) IS DISTINCT FROM (to_jsonb(NEW) - moving) THEN
+  -- An ended lease changes once more only when it is released (NEW-2178).
+  IF (OLD.status <> 'active' AND NOT (OLD.status = 'closed' AND NEW.status = 'released')) OR (to_jsonb(OLD) - moving) IS DISTINCT FROM (to_jsonb(NEW) - moving) THEN
     RAISE EXCEPTION 'an ended offline lease does not change' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
@@ -75,7 +84,7 @@ ALTER TABLE public.pos_bills
   ADD COLUMN offline_issued_at timestamptz,
   ADD COLUMN offline_flags text[] NOT NULL DEFAULT '{}',
   ADD CONSTRAINT pos_bills_offline_set CHECK (num_nonnulls(lease_id, offline_hash, offline_issued_at) IN (0, 3)),
-  ADD CONSTRAINT pos_bills_offline_flags CHECK (offline_flags <@ ARRAY['menu_changed','item_inactive','tax_differs','discount_over_limit','duplicate_reference','reference_masked','clock_skew','chain_broken','late','after_count','stock_counted']::text[]),
+  ADD CONSTRAINT pos_bills_offline_flags CHECK (offline_flags <@ ARRAY['menu_changed','item_inactive','tax_differs','discount_over_limit','duplicate_reference','reference_masked','clock_skew','chain_broken','late','after_count','stock_counted','entry_differs','past_limit']::text[]),
   ADD CONSTRAINT pos_bills_lease_fk FOREIGN KEY (institution_id, lease_id) REFERENCES public.pos_offline_leases(institution_id, id);
 --> statement-breakpoint
 CREATE INDEX pos_bills_lease ON public.pos_bills (institution_id, lease_id, seq) WHERE lease_id IS NOT NULL;

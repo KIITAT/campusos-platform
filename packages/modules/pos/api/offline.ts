@@ -1,7 +1,8 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { fiscalShort, settingsWithin, templatesWithin } from '@campusos/module-finance/api'
-import { chainHash, entryProblem, GENESIS, looksLikeCard, MAX_UNSYNCED } from '@campusos/money/offline'
+import { billTotals, expandCombo, priceLine } from '@campusos/money/bill'
+import { chainHash, entryProblem, GENESIS, looksLikeCard, MAX_OFFLINE_MS, MAX_UNSYNCED } from '@campusos/money/offline'
 import { businessDate, fail, isManager, need, needAt, one, outletById, outletHint, rejectCardNumber, rows, run, sha256, writeAudit, type Actor, type Outlet, type Tx } from './core'
 import { sessionAt } from './sessions'
 import { billOrder, buildBill, frozenLines, snapshotHash, type BillDraft } from './snapshot'
@@ -206,7 +207,12 @@ export async function releaseOffline(actor: Actor, input: unknown) {
     // An administrator may release their own, or a one-person shop could never count its register again (NEW-2093).
     const self = lease.holderId === actor.id
     if (self && cap !== 'admin') fail('same_person')
-    if (lease.status !== 'active') fail('lease_closed')
+    if (lease.status !== 'active') {
+      // A desktop that ended with too low a number still holds bills (NEW-2178). Its session is locked as arm locks it, so
+      // no later lease can start beside this release, and with none the series counter is still this lease's.
+      const open = lease.status === 'closed' && (await one<{ status: string }>(tx, sql`select status from pos_sessions where id = ${lease.sessionId} for no key update`))?.status === 'open'
+      if (!open || (await one(tx, sql`select 1 as x from pos_offline_leases a join pos_offline_leases b on b.register_id = a.register_id and b.armed_at > a.armed_at where a.id = ${lease.id} limit 1`))) fail('lease_closed')
+    }
     const from = await lastNumber(tx, lease.registerId, lease.seriesScope)
     const to = from + MAX_UNSYNCED
     if (d.lastPrintedSeq < from || d.lastPrintedSeq > to) fail('bad_state')
@@ -215,7 +221,7 @@ export async function releaseOffline(actor: Actor, input: unknown) {
     }
     await tx.execute(sql`insert into pos_offline_lost (institution_id, lease_id, register_id, series_scope, seq, declared_by, reason)
       select ${tenant}, ${lease.id}, ${lease.registerId}, ${lease.seriesScope}, g, ${actor.id}, ${d.reason} from generate_series(${from + 1}::int, ${to}::int) g`)
-    await tx.execute(sql`update pos_offline_leases set status = 'released', released_by = ${actor.id}, release_reason = ${d.reason}, released_through = ${to}, closed_at = now() where id = ${lease.id}`)
+    await tx.execute(sql`update pos_offline_leases set status = 'released', released_by = ${actor.id}, release_reason = ${d.reason}, released_through = ${to}, closed_at = coalesce(closed_at, now()) where id = ${lease.id}`)
     await writeAudit(tx, actor, 'pos.offline_released', 'pos_offline_leases', lease.id, d.reason, { from: from + 1, to, lastPrintedSeq: d.lastPrintedSeq, ...(self ? { self: true } : {}) })
     return { id: lease.id, notice: 'Offline billing released.' }
   })
@@ -248,7 +254,7 @@ const SKEW_MS = 10 * 60_000
 
 type Accepted = { id: string; number: string; flags: string[]; replayed?: boolean }
 type ToPost = { postingId: string; consumptionPostingId: string | null }
-type Upload = { tx: Tx; tenant: string; actor: Actor; outlet: Outlet; lease: Lease; armedAt: number; nowHash: string; issuer: Awaited<ReturnType<typeof issuerOf>> }
+type Upload = { tx: Tx; tenant: string; actor: Actor; outlet: Outlet; lease: Lease; armedAt: number; renewedAt: number; pack: OfflinePack; nowHash: string; issuer: Awaited<ReturnType<typeof issuerOf>> }
 
 const pgError = (e: unknown) => {
   for (let x = e as { code?: unknown; constraint?: string; cause?: unknown } | undefined; x; x = x.cause as never) {
@@ -273,6 +279,57 @@ async function taxDiffers(tx: Tx, tenant: string, outlet: Outlet, orderId: strin
   }
 }
 
+/** A line as an unchanged pack would give it: what a difference between till and menu would show in. */
+const lineKey = (l: { menuItemId: string; variantId: string | null; comboId: string | null; name: string; detail: string | null; qty: number; ratePaise: number; hsnSac: string; taxTemplateId: string; modifiers: { modifierId: string; name: string; deltaPaise: number }[] }) =>
+  JSON.stringify([l.menuItemId, l.variantId, l.comboId, l.name, l.detail, l.qty, l.ratePaise, l.hsnSac, l.taxTemplateId, l.modifiers.map((m) => [m.modifierId, m.name, m.deltaPaise])])
+
+/**
+ * Whether an entry that names the current pack differs from it in a price, tax class, name, HSN or tax row (NEW-2175). A till
+ * that was not edited can only differ when the menu was changed and changed back while an order was open (D2380e).
+ */
+function entryDiffers(pack: OfflinePack, e: Sent): boolean {
+  try {
+    if (e.pricesIncludeTax !== pack.outlet.pricesIncludeTax) return true
+    const itemOf = (id: string) => pack.menu.items.find((i) => i.id === id)!
+    const got: string[] = []
+    const want: string[] = []
+    const groups = new Map<string, Sent['lines']>()
+    for (const l of e.lines) {
+      if (l.comboId || l.comboGroup) {
+        groups.set(l.comboGroup!, [...(groups.get(l.comboGroup!) ?? []), l])
+        continue
+      }
+      const item = itemOf(l.menuItemId)
+      const variant = l.variantId ? item.variants.find((v) => v.id === l.variantId)! : null
+      const picked = l.modifiers.map((m) => {
+        const mod = item.groups.find((g) => g.id === m.groupId)!.modifiers.find((x) => x.id === m.modifierId)!
+        return { groupId: m.groupId, modifierId: m.modifierId, name: mod.name, deltaPaise: mod.deltaPaise }
+      })
+      const rules = item.groups.map((g) => ({ id: g.id, minSelect: g.minSelect, maxSelect: g.maxSelect, modifierIds: g.modifiers.map((m) => m.id) }))
+      const priced = priceLine({ pricePaise: item.pricePaise, hasVariants: item.variants.length > 0 }, variant, rules, picked, l.qty)
+      got.push(lineKey(l))
+      want.push(lineKey({ ...l, name: item.name + (variant ? ` ${variant.name}` : ''), detail: picked.map((m) => m.name).join(', ') || null, ratePaise: priced.unitRatePaise,
+        hsnSac: item.hsnSac, taxTemplateId: item.taxTemplateId, modifiers: priced.modifiers }))
+    }
+    // A combo is sold whole: its lines are its components, as many times as the first of them says.
+    for (const lines of groups.values()) {
+      const combo = pack.menu.combos.find((c) => c.id === lines[0]!.comboId)!
+      const first = combo.components.find((c) => c.itemId === lines[0]!.menuItemId && c.variantId === lines[0]!.variantId)!
+      got.push(...lines.map(lineKey))
+      want.push(...expandCombo(combo, combo.components, lines[0]!.qty / first.qty).map((p) => lineKey({ menuItemId: p.itemId, variantId: p.variantId, comboId: combo.id,
+        name: `${combo.name}: ${p.name}`, detail: null, qty: p.qty, ratePaise: p.unitRatePaise, hsnSac: itemOf(p.itemId).hsnSac, taxTemplateId: itemOf(p.itemId).taxTemplateId, modifiers: [] })))
+    }
+    if (got.sort().join() !== want.sort().join()) return true
+    const rowsOf = (taxes: Sent['taxes']) => taxes.map((t) => JSON.stringify([t.templateId, t.component, t.rateBp, t.taxablePaise, t.taxPaise])).sort().join()
+    const own = billTotals({ lines: e.lines.map((l) => ({ qty: l.qty, ratePaise: l.ratePaise, taxTemplateId: l.taxTemplateId })), discountBp: e.discountBp,
+      pricesIncludeTax: pack.outlet.pricesIncludeTax, roundInvoices: pack.roundInvoices, templates: pack.taxTemplates })
+    return rowsOf(e.taxes) !== rowsOf(own.taxes)
+  } catch {
+    // Something the pack does not have: an item, a variant, a modifier, a combo or a tax class.
+    return true
+  }
+}
+
 /** Store one bill the till has already printed, as `issueWithin` would have stored it (D2398). */
 async function storeBill(u: Upload, e: Sent): Promise<{ accepted: Accepted; post: ToPost }> {
   const { tx, tenant, outlet, lease } = u
@@ -293,6 +350,7 @@ async function storeBill(u: Upload, e: Sent): Promise<{ accepted: Accepted; post
 
   if (chainHash(e.prevHash, e) !== e.hash || (lease.status === 'active' && e.prevHash !== lease.lastHash)) flags.push('chain_broken')
   if (e.packHash !== u.nowHash) flags.push('menu_changed')
+  else if (entryDiffers(u.pack, e)) flags.push('entry_differs')
   const items = [...new Set(e.lines.map((l) => l.menuItemId))]
   const variants = [...new Set(e.lines.flatMap((l) => (l.variantId ? [l.variantId] : [])))]
   const uuids = (ids: string[]) => sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)
@@ -307,6 +365,8 @@ async function storeBill(u: Upload, e: Sent): Promise<{ accepted: Accepted; post
   const printedAt = Date.parse(e.issuedAt)
   const believed = printedAt >= u.armedAt - SKEW_MS && printedAt <= now + SKEW_MS
   if (!believed) flags.push('clock_skew')
+  // Only the till stops itself after 12 hours, so a bill printed later is one to look at (NEW-2180).
+  else if (printedAt > u.renewedAt + MAX_OFFLINE_MS + SKEW_MS) flags.push('past_limit')
   // The shelf already lacked this sale when it was counted, and posting takes it out again (D2380j).
   if (outlet.warehouseId && (await one(tx, sql`select 1 as x from pos_stock_counts c join pos_outlets o on o.id = c.outlet_id
       where o.warehouse_id = ${outlet.warehouseId} and c.created_at > ${e.issuedAt}::timestamptz limit 1`))) flags.push('stock_counted')
@@ -331,16 +391,25 @@ async function storeBill(u: Upload, e: Sent): Promise<{ accepted: Accepted; post
   // The bill cannot change once inserted, so a reference the outlet already has is found now (D2400).
   const register = (await one<{ seriesCode: string }>(tx, sql`select series_code as "seriesCode" from pos_registers where id = ${lease.registerId}`))!
   const references: (string | null)[] = []
+  // Taken: by a bill of the outlet, or by a payment of this bill, one already renamed or one still to be stored.
+  const taken = async (method: string, reference: string, at: number) =>
+    references.some((r, i) => r === reference && e.tenders[i]!.method === method) || e.tenders.some((t, i) => i > at && t.method === method && t.reference === reference)
+      || !!(await one(tx, sql`select 1 as x from pos_tenders where outlet_id = ${outlet.id} and method = ${method} and reference = ${reference}`))
   for (const [i, t] of e.tenders.entries()) {
     let reference = t.reference
     if (reference !== null) {
-      const suffix = `/${register.seriesCode}${lease.seriesScope}-${e.seq}-${i + 1}`
-      if (looksLikeCard(reference)) {
-        reference = 'MASKED' + suffix
-        flags.push('reference_masked')
-      } else if (await one(tx, sql`select 1 as x from pos_tenders where outlet_id = ${outlet.id} and method = ${t.method} and reference = ${reference}`)) {
-        reference = reference.slice(0, 40 - suffix.length) + suffix
-        flags.push('duplicate_reference')
+      const ending = `/${register.seriesCode}${lease.seriesScope}-${e.seq}-${i + 1}`
+      const card = looksLikeCard(reference)
+      if (card || (await taken(t.method, reference, i))) {
+        flags.push(card ? 'reference_masked' : 'duplicate_reference')
+        // The next ending until one is free: someone may have typed the first one (NEW-2176).
+        let n = 1
+        const renamed = () => {
+          const suffix = n === 1 ? ending : `${ending}-${n}`
+          return card ? 'MASKED' + suffix : t.reference!.slice(0, 40 - suffix.length) + suffix
+        }
+        while (await taken(t.method, renamed(), i)) n++
+        reference = renamed()
       }
     }
     references.push(reference)
@@ -395,9 +464,9 @@ export async function uploadOffline(actor: Actor, input: unknown) {
     if (lease.installId !== d.installId || (lease.holderId !== actor.id && !isManager(cap))) fail('forbidden')
     const issuer = await issuerOf(tx, tenant, outlet)
     if (!issuer.issuer.gstin || !issuer.issuer.stateCode || !issuer.issuer.fssai) fail('outlet_not_ready')
-    const nowHash = hashOf(await packOf(tx, tenant, outlet.id, lease))
-    const armedAt = new Date((await one<{ t: string }>(tx, sql`select armed_at as t from pos_offline_leases where id = ${lease.id}`))!.t).getTime()
-    const u: Upload = { tx, tenant, actor, outlet, lease, armedAt, nowHash, issuer }
+    const pack = await packOf(tx, tenant, outlet.id, lease)
+    const times = (await one<{ armed: string; renewed: string }>(tx, sql`select armed_at as armed, renewed_at as renewed from pos_offline_leases where id = ${lease.id}`))!
+    const u: Upload = { tx, tenant, actor, outlet, lease, armedAt: new Date(times.armed).getTime(), renewedAt: new Date(times.renewed).getTime(), pack, nowHash: hashOf(pack), issuer }
 
     const accepted: Accepted[] = []
     for (const e of d.bills) {
@@ -450,6 +519,8 @@ export async function listLeases(actor: Actor, input: unknown = {}) {
   return run(actor, leasesSchema, input ?? {}, async (tx, d) => {
     const { outlet } = await need(tx, actor, 'read', d.outletId)
     return rows(tx, sql`select l.id, r.code as register, u.name as holder, l.status, l.armed_at as "armedAt", l.renewed_at as "renewedAt",
+        (l.status = 'active' or (l.status = 'closed' and exists (select 1 from pos_sessions s where s.id = l.session_id and s.status = 'open')
+          and not exists (select 1 from pos_offline_leases n where n.register_id = l.register_id and n.armed_at > l.armed_at))) as releasable,
         (select count(*) from pos_bills b where b.lease_id = l.id)::int as bills, (select max(seq) from pos_bills b where b.lease_id = l.id) as "lastSeq"
       from pos_offline_leases l join pos_registers r on r.id = l.register_id join users u on u.id = l.holder_id
       where l.outlet_id = ${outlet.id} order by l.armed_at desc, l.id limit 100`)

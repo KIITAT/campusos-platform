@@ -63,6 +63,14 @@ BEGIN
 END $$;
 
 SET LOCAL session_replication_role = replica;
+-- Offline billing releases (P2-24b): the reason is staff-written text. Its tables refuse updates, hence the role above.
+DO $$
+BEGIN
+  IF to_regclass('public.pos_offline_leases') IS NOT NULL THEN
+    UPDATE public.pos_offline_leases SET release_reason = 'redacted for staging' WHERE release_reason IS NOT NULL;
+    UPDATE public.pos_offline_lost SET reason = 'redacted for staging';
+  END IF;
+END $$;
 UPDATE public.audit_log SET detail = NULL, actor_email = NULL, reason = 'redacted for staging';
 UPDATE public.platform_audit_log SET detail = NULL, actor_email = NULL, reason = 'redacted for staging';
 SET LOCAL session_replication_role = origin;

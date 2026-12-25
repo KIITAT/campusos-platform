@@ -92,7 +92,7 @@ test('anonymises inside the transaction', async () => {
 // POS rows are seeded without their parents (replica role) and committed first: a foreign key is rechecked when the
 // transaction that inserted a row updates it. The anonymiser rolls back; the seed is deleted afterwards.
 test('anonymises the people the POS tables hold (NEW-1803)', async () => {
-  const seeded = ['pos_guests', 'pos_orders', 'pos_table_orders', 'pos_receipt_emails']
+  const seeded = ['pos_guests', 'pos_orders', 'pos_table_orders', 'pos_receipt_emails', 'pos_offline_lost', 'pos_offline_leases']
   await client.query('BEGIN')
   try {
     await client.query('SET LOCAL session_replication_role = replica')
@@ -107,6 +107,13 @@ test('anonymises the people the POS tables hold (NEW-1803)', async () => {
       [inst],
     )
     await client.query(`insert into pos_receipt_emails (institution_id, bill_id, address, requested_by) values ($1, gen_random_uuid(), 'meera@p111.test', $2)`, [inst, userId])
+    // Both release reasons of offline billing (NEW-2182).
+    await client.query(
+      `insert into pos_offline_leases (id, institution_id, outlet_id, register_id, session_id, holder_id, install_id, series_scope, first_seq, status, last_hash, closed_at, released_by, release_reason, released_through)
+       values (gen_random_uuid(), $1, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), $2, gen_random_uuid(), 'E2627', 1, 'released', repeat('0', 64), now(), $2, 'Meera took the till home', 500)`,
+      [inst, userId],
+    )
+    await client.query(`insert into pos_offline_lost (institution_id, lease_id, register_id, series_scope, seq, declared_by, reason) values ($1, gen_random_uuid(), gen_random_uuid(), 'E2627', 1, $2, 'Meera took the till home')`, [inst, userId])
     await client.query('COMMIT')
     await client.query('BEGIN')
     await client.query(`SET LOCAL campusos.anonymise = 'staging'`)
@@ -116,6 +123,8 @@ test('anonymises the people the POS tables hold (NEW-1803)', async () => {
     assert.deepEqual(await one('pos_orders', 'guest_name, guest_phone, guest_address'), [{ guest_name: 'Guest', guest_phone: '9000000000', guest_address: 'Staging address' }])
     assert.deepEqual(await one('pos_table_orders', 'guest_name'), [{ guest_name: null }])
     assert.deepEqual(await one('pos_receipt_emails', 'address, status'), [{ address: null, status: 'failed' }])
+    assert.deepEqual(await one('pos_offline_leases', 'release_reason'), [{ release_reason: 'redacted for staging' }])
+    assert.deepEqual(await one('pos_offline_lost', 'reason'), [{ reason: 'redacted for staging' }])
   } finally {
     await client.query('ROLLBACK')
     await client.query('BEGIN')
