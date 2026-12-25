@@ -25,12 +25,15 @@ export const noPost = () => new LearnError(404, 'no_such_post', 'No such homewor
 export const withdrawn = () => new LearnError(410, 'post_withdrawn', 'The teacher withdrew this.')
 export const notYourClass = () => new LearnError(403, 'not_your_class', 'You do not teach this class.')
 
+export const ERASED = 'This student\u2019s record has been erased. Nothing more can be written about them.'
+
 /** What the database's guards refuse with, and what the person reads. */
 const REFUSALS: Record<string, [code: string, message: string]> = {
   learn_submission_closed: ['closed', 'The last time to hand in has passed.'],
   learn_submission_not_open: ['not_open', 'Nothing is handed in for this homework.'],
   learn_submission_attempt: ['already_returned', 'Your teacher has already returned this.'],
   learn_submission_returned: ['already_returned', 'Your teacher has already returned this.'],
+  learn_submission_erased: ['erased', ERASED],
   // Two hand-ins at the same moment: the second one lost.
   learn_submissions_attempt: ['changed_since', 'Someone changed this since you opened it. Reload the page.'],
 }

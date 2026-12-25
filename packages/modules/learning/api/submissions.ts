@@ -3,7 +3,7 @@ import { audit, withIdempotencyKey, withTenant } from '@campusos/db'
 import { notify } from '@campusos/module-notices/api'
 import { learnKeys } from '../schema'
 import { portalOn, pupils } from './alerts'
-import { LearnError, MODULE, loadPost, noPost, notYourClass, refusing, teachesTarget, tenantOf, who, type Actor, type PostRow, type Tx } from './core'
+import { ERASED, LearnError, MODULE, loadPost, noPost, notYourClass, refusing, teachesTarget, tenantOf, who, type Actor, type PostRow, type Tx } from './core'
 import { dueInstant } from './posts'
 import { extensionSchema, handInSchema, returnSchema } from './schemas'
 import { wallClock } from './time'
@@ -33,8 +33,9 @@ export interface SubmissionView extends Work {
   withdrawn: boolean
   /** The attempts before this one, the newest first. */
   earlier: Work[]
-  /** Staff only: the student has changed class since, and the next hand-in to look at. */
+  /** Staff only: the student has changed class since, was erased, and the next hand-in to look at. */
   leftClass?: boolean
+  erased?: boolean
   nextId?: string
 }
 
@@ -138,6 +139,11 @@ async function loadWork(tx: Tx, submissionId: string, lock = false) {
   return { post, row }
 }
 
+async function erased(tx: Tx, studentId: string): Promise<boolean> {
+  const found = await tx.execute(sql`select 1 from users where id = ${studentId} and erased_at is not null`)
+  return found.rows.length > 0
+}
+
 export async function returnWork(actor: Actor, input: unknown): Promise<Result> {
   const data = returnSchema.parse(input)
   const tenant = tenantOf(actor)
@@ -145,6 +151,7 @@ export async function returnWork(actor: Actor, input: unknown): Promise<Result> 
     const { post, row } = await loadWork(tx, data.submissionId, true)
     if (!(await teachesTarget(tx, actor, post.target))) throw notYourClass()
     if (post.withdrawnAt) throw new LearnError(409, 'withdrawn', 'This was withdrawn and cannot be changed.')
+    if (await erased(tx, row.student_id)) throw new LearnError(409, 'erased', ERASED)
     if (row.returned_at !== null) throw new LearnError(409, 'already_returned', 'This has already been returned.')
     if (new Date(row.handed_in_at).getTime() !== Date.parse(data.handedInAt)) {
       throw new LearnError(409, 'changed_since', 'Someone changed this since you opened it. Reload the page.')
@@ -176,6 +183,9 @@ export async function grantExtension(actor: Actor, input: unknown): Promise<Resu
     await tx.execute(sql`insert into learn_extensions (institution_id, post_id, student_id, due_at, reason, granted_by)
       values (${tenant}, ${post.id}, ${data.studentId}, ${dueAt.toISOString()}, ${data.reason}, ${actor.id})
       on conflict (post_id, student_id) do update set due_at = excluded.due_at, reason = excluded.reason, granted_by = excluded.granted_by, created_at = now()`)
+    // Work that waits and was handed in by the new time is no longer late (NEW-2232). The guard allows only this.
+    await tx.execute(sql`update learn_submissions set late = false where post_id = ${post.id} and student_id = ${data.studentId}
+      and late and returned_at is null and date_trunc('minute', handed_in_at) <= ${dueAt.toISOString()}`)
     // The teacher's own reason stays on the extension only.
     await audit(tx, { ...who(actor, tenant), action: 'learning.extended', entity: 'learn_posts', entityId: post.id, reason: 'more time given', detail: { studentId: data.studentId, dueAt: dueAt.toISOString() } })
     await notify(tx, tenant, { moduleId: MODULE, userIds: [data.studentId], title: 'More time', body: 'You have more time for a piece of homework. Open your homework list to see the new time.', link: '/m/learning/me' })
@@ -211,10 +221,11 @@ export async function submissionView(actor: Actor, submissionId: string): Promis
     if (!staff) return view
     // The oldest one not yet returned; from one that waits, the next one after it, so the walk ends.
     const [next] = (await tx.execute<{ id: string }>(sql`
-      select s.id from learn_submissions s, learn_submissions here
+      select s.id from learn_submissions s
+        join users u on u.id = s.student_id and u.erased_at is null, learn_submissions here
        where here.id = ${row.id} and s.post_id = here.post_id and s.returned_at is null and s.id <> here.id
          and (here.returned_at is not null or (s.handed_in_at, s.id) > (here.handed_in_at, here.id))
        order by s.handed_in_at, s.id limit 1`)).rows
-    return { ...view, leftClass: !(await inClass(tx, post, row.student_id)), ...(next ? { nextId: next.id } : {}) }
+    return { ...view, leftClass: !(await inClass(tx, post, row.student_id)), erased: await erased(tx, row.student_id), ...(next ? { nextId: next.id } : {}) }
   })
 }
