@@ -92,6 +92,8 @@ test('a staging copy holds no meeting link', async () => {
         [inst, userId, starts],
       )
     }
+    // A host who is not a user, so that no erasure reaches the row.
+    await seed('meetings', { institution_id: `'${inst}'`, host_id: `'nobody'`, url: `'https://zoom.us/j/987654321'` })
     await client.query(`SET LOCAL campusos.anonymise = 'staging'`)
     await client.query(sql)
     const left = (await client.query('select count(*)::int as n from meetings where institution_id = $1 and url is not null', [inst])).rows[0]
@@ -576,7 +578,7 @@ test('every check over a replaced column holds after the script', async () => {
   const labels = new Map<string, string[]>((await client.query(`select t.typname, array_agg(e.enumlabel::text order by e.enumsortorder) as l from pg_enum e join pg_type t on t.oid = e.enumtypid group by 1`)).rows.map((r: { typname: string; l: string[] }) => [r.typname, r.l]))
   const candidates = (c: Column, expr: string): string[] => {
     const literals = [...expr.matchAll(/'((?:[^']|'')*)'::(?:text|character varying|bpchar)/g)].map((m) => `'${m[1]}'`)
-    const example = EXAMPLES.find(([name]) => name.test(c.c))?.[1]
+    const example = c.type === 'uuid' ? undefined : EXAMPLES.find(([name]) => name.test(c.c))?.[1]
     const own =
       c.type === 'boolean' ? ['true', 'false']
       : c.type === 'USER-DEFINED' ? labels.get(c.udt)!.map((l) => `'${l}'`)
@@ -788,5 +790,65 @@ test('grievances, self-check consents and leave type names are not copied', asyn
     }
     const [type] = await only('hr_leave_types', 'code, name')
     assert.doesNotMatch(`${type.code} ${type.name}`, /MAT|Maternity/i)
+  })
+})
+
+// NEW-2330: two gateway refunds on one clearing account keep the rules of their table.
+test('two refunds on one clearing account pass the script', async () => {
+  await rolledBack(async () => {
+    const i = `'${inst}'`
+    const account = `'00000000-0000-4000-8000-000000000041'`
+    for (const reference of ['rf_one', 'rf_two']) {
+      await seed('fee_refunds', { institution_id: i, clearing_account_id: account, reference: `'${reference}'`, method: `'upi'` })
+    }
+    await client.query(`alter table fee_refunds add constraint staging_clearing check (clearing_account_id is null or coalesce(reference, '') ~ '^[!-~]+$') not valid`)
+    await anonymise()
+    const rows = await only('fee_refunds', 'reference')
+    assert.equal(new Set(rows.map((r: { reference: string }) => r.reference)).size, 2)
+    for (const r of rows) assert.match(r.reference, /^x-\d+$/)
+  })
+})
+
+test('payment references at the gateway and connection settings are replaced', async () => {
+  await rolledBack(async () => {
+    const i = `'${inst}'`
+    const connection = `'00000000-0000-4000-8000-000000000042'`
+    const own = { institution_id: i, connection_id: connection, mode: `'test'`, gateway: `'stripe'` }
+    await seed('payments_connections', { institution_id: i, id: connection, mode: `'test'`, gateway: `'stripe'`, settings: `'{"keyId":"rzp_one"}'` })
+    await seed('payments_attempts', { institution_id: i, connection_id: connection, mode: `'test'`, gateway_ref: `'order_one'` })
+    await seed('payments_captures', { ...own, attempt_id: 'NULL', gateway_payment_id: `'pay_one'` })
+    await anonymise()
+    for (const [t, c] of [['payments_attempts', 'gateway_ref'], ['payments_captures', 'gateway_payment_id'], ['payments_connections', 'settings::text']]) {
+      const [r] = await only(t!, `${c} as v`)
+      assert.doesNotMatch(r.v, /order_one|pay_one|rzp_one/, `${t}.${c}`)
+    }
+  })
+})
+
+test('more typed names in staff pay, leave and hostel records are replaced', async () => {
+  await rolledBack(async () => {
+    const i = `'${inst}'`
+    await seed('hr_leave_policies', { institution_id: i, code: `'MAT-KAVYA'`, name: `'Maternity policy, Kavya Rao'` })
+    await seed('hr_expense_claim_lines', { institution_id: i, category: `'Surgery of Kavya Rao'` })
+    await seed('hr_salary_structures', { institution_id: i, code: `'ST-1'`, name: `'Salary of Kavya Rao'` })
+    await seed('hostel_condition_checks', { institution_id: i, item: `'Chair of Kavya Rao'` })
+    await anonymise()
+    for (const [t, c] of [['hr_leave_policies', 'code'], ['hr_leave_policies', 'name'], ['hr_expense_claim_lines', 'category'], ['hr_salary_structures', 'name'], ['hostel_condition_checks', 'item']]) {
+      const [r] = await only(t!, `${c} as v`)
+      assert.doesNotMatch(r.v, /kavya|maternity/i, `${t}.${c}`)
+    }
+    assert.equal((await only('hr_salary_structures', 'name'))[0].name, 'Structure ST-1')
+  })
+})
+
+test('stored requests are not copied, and bill snapshot values are new', async () => {
+  await rolledBack(async () => {
+    const i = `'${inst}'`
+    const tables = ['attendance', 'fee', 'learn', 'pos', 'projects'].map((p) => `${p}_idempotency_keys`)
+    for (const t of tables) await seed(t, { institution_id: i })
+    await seed('pos_bills', { institution_id: i, snapshot_hash: `repeat('a', 64)` })
+    await anonymise()
+    for (const t of tables) assert.deepEqual(await only(t, '1'), [], t)
+    assert.notEqual((await only('pos_bills', 'snapshot_hash'))[0].snapshot_hash, 'a'.repeat(64))
   })
 })

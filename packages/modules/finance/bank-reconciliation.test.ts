@@ -2,7 +2,8 @@ import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { eq, like, sql } from 'drizzle-orm'
 import { authDb, institutions, users, withTenant } from '@campusos/db'
-import { autoMatch, createBankAccount, importStatement, postEntry, reconciliation, reconciliationPage, type Actor } from './api'
+import { applyRules, autoMatch, createBankAccount, deleteStatement, importStatement, postEntry, reconciliation, reconciliationPage, type Actor } from './api'
+import { bankMatchKind } from './api/ai-bank-match'
 import { bankAccounts } from './schema'
 
 /**
@@ -233,4 +234,66 @@ test('lines with the same date and number are locked in the order of their ids',
     assert.equal(free.rows.length, 1, 'the line with the larger id was locked first')
   })
   await running
+})
+
+/** Two lines with the same date and number, the one stored first carrying the larger id; one statement each, or one for both. */
+async function tied(shared = false) {
+  for (let tries = 0; ; tries++) {
+    assert.ok(tries < 40)
+    const b = await books()
+    const ba = (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: '1122334455', ifsc: 'SBIN0001234' })) as { id: string }
+    const row = (name: string) => `01/05/2025,${name},,,500.00,0.00\n`
+    for (const names of shared ? [['FIRST', 'SECOND']] : [['FIRST'], ['SECOND']]) {
+      const csv = `Txn Date,Narration,Chq/Ref No,Withdrawal Amt,Deposit Amt,Closing Balance\n${names.map(row).join('')}`
+      await importStatement(b.staff, { bankAccountId: ba.id, file: { name: `${names[0]}.csv`, type: 'text/csv', size: csv.length, base64: Buffer.from(csv).toString('base64') } })
+    }
+    // A statement line is otherwise kept as the bank sent it.
+    await authDb.transaction(async (tx) => {
+      await tx.execute(sql`set local session_replication_role = replica`)
+      await tx.execute(sql`update finance_bank_statement_lines set seq = 1 where bank_account_id = ${ba.id}`)
+    })
+    const rows = (await withTenant(b.id, (tx) => tx.execute(sql`select id, statement_id from finance_bank_statement_lines where bank_account_id = ${ba.id} order by description`))).rows as { id: string; statement_id: string }[]
+    const [first, second] = rows
+    if (first!.id > second!.id) return { b, ba, statementId: first!.statement_id, larger: first!.id, smaller: second!.id }
+  }
+}
+
+/** Holds the line with the smaller id, runs the operation until it waits, and asks that the other line is still free. */
+async function locksSmallerFirst({ b, larger, smaller }: Awaited<ReturnType<typeof tied>>, operation: () => Promise<unknown>) {
+  let running!: Promise<unknown>
+  await withTenant(b.id, async (tx) => {
+    await tx.execute(sql`select id from finance_bank_statement_lines where id = ${smaller} for update`)
+    running = operation().catch(() => {})
+    for (let waited = 0; ; waited++) {
+      await tx.execute(sql`select pg_stat_clear_snapshot()`)
+      const blocked = await tx.execute(sql`select 1 from pg_stat_activity where wait_event_type = 'Lock' and query ilike '%finance_bank_statement_lines%' and datname = current_database()`)
+      if (blocked.rows.length > 0) break
+      assert.ok(waited < 500, 'the operation did not reach the lines')
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    const free = await withTenant(b.id, (other) => other.execute(sql`select id from finance_bank_statement_lines where id = ${larger} for update skip locked`))
+    assert.equal(free.rows.length, 1, 'the line with the larger id was locked first')
+  })
+  await running
+}
+
+test('deleting a statement locks tied lines in the order of their ids', async () => {
+  const t = await tied(true)
+  await locksSmallerFirst(t, () => deleteStatement(t.b.staff, { statementId: t.statementId }))
+})
+
+test('applying bank rules locks tied lines in the order of their ids', async () => {
+  const t = await tied()
+  await locksSmallerFirst(t, () => applyRules(t.b.staff, { bankAccountId: t.ba.id }))
+})
+
+test('the matching agent locks the lines of a proposal in the order of their ids', async () => {
+  const t = await tied()
+  await locksSmallerFirst(t, () => withTenant(t.b.id, (tx) => bankMatchKind.lock!(tx as never, [t.larger, t.smaller])))
+})
+
+test('the matching agent rebuilds a proposal with its lines locked in the order of their ids', async () => {
+  const t = await tied()
+  const pairs = [t.larger, t.smaller].map((lineId) => ({ lineId, glLineId: crypto.randomUUID() }))
+  await locksSmallerFirst(t, () => withTenant(t.b.id, (tx) => bankMatchKind.rebuild(tx, { bankAccountId: t.ba.id, pairs })))
 })
