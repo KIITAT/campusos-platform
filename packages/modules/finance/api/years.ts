@@ -4,7 +4,7 @@ import * as z from 'zod'
 import * as wf from '@campusos/db/workflow'
 import { ticked } from '@campusos/module-framework'
 import { accounts, entries, fiscalYears, lines, settings } from '../schema'
-import { FinanceError, named, requireConfigure, requireRead, type Actor, type Tx } from './core'
+import { FinanceError, named, requireConfigure, requireRead, type Actor, type Tx, withoutNestedLoops } from './core'
 import { parseDecimal } from './numbers'
 import { accountFor, postWithin, reverseWithin } from './operations'
 
@@ -273,7 +273,7 @@ const reopenYearSchema = z.object({ label: z.string().trim().min(4).max(20), rea
 
 /** Income and expenditure for a year, per account and fund, leaving out any closing of it. */
 async function resultForYear(tx: Tx, fy: FiscalYear) {
-  const rows = await tx
+  const rows = await withoutNestedLoops(tx, () => tx
     .select({
       accountId: lines.accountId,
       type: accounts.type,
@@ -289,12 +289,14 @@ async function resultForYear(tx: Tx, fy: FiscalYear) {
         gte(entries.postingDate, fy.startsOn),
         lte(entries.postingDate, fy.endsOn),
         sql`${accounts.type} in ('income', 'expense')`,
+        // A list the index on the lines takes, or every institution's lines are read (NEW-2141).
+        sql`${lines.accountId} = any(array(select id from finance_accounts where type in ('income', 'expense')))`,
         sql`${entries.sourceRef} not like 'year-close:%'`,
         // The outer row by name: inside the subquery, a Drizzle column would mean c's own.
         sql`not exists (select 1 from finance_journal_entries c where c.id = finance_journal_entries.reversal_of and c.source_ref like 'year-close:%')`,
       ),
     )
-    .groupBy(lines.accountId, accounts.type, lines.fundId)
+    .groupBy(lines.accountId, accounts.type, lines.fundId))
   return rows.map((r) => ({ ...r, net: Number(r.debit) - Number(r.credit) }))
 }
 

@@ -43,6 +43,13 @@ before(async () => {
     `insert into offline_held (institution_id, id, author_id, kind, summary, body, code, message, uncertain, captured_at) values ($1, gen_random_uuid(), $2, 'fees.payment', 'Slip A7K2-0001: Asha Verma', '{}', 'period_closed', 'closed', false, now())`,
     [inst, userId],
   )
+  const run = (await client.query(`insert into ai_runs (institution_id, agent, trigger_kind, started_by, code_version) values ($1, 'test_agent', 'person', $2, 'test/1') returning id`, [inst, userId])).rows[0].id
+  await client.query(`insert into ai_settings (institution_id, agent, enabled, updated_by) values ($1, 'test_agent', true, $2)`, [inst, userId])
+  await client.query(
+    `insert into ai_proposals (institution_id, run_id, kind, subject, inputs, inputs_digest, command, reason, code_version)
+     values ($1, $2, 'ai_test_agent', 's', '[{"who":"Asha Verma"}]', repeat('a', 64), '{"who":"Asha Verma"}', 'Asha Verma owes this', 'test/1')`,
+    [inst, run],
+  )
   // An invitation nobody accepted keeps only the invitee's address (review finding 5).
   await client.query(
     `insert into invitations (institution_id, email, role, token_hash, expires_at) values ($1, 'kavya@p111.test', 'student', md5(random()::text), now() + interval '1 day')`,
@@ -68,8 +75,17 @@ test('refuses without the setting', async () => {
 test('anonymises inside the transaction', async () => {
   await client.query('BEGIN')
   try {
+    await client.query(`insert into workflow_doc_types (doc_type, module_id, label, mandatory) values ('ai_staging_case', 'core', 'Test', true)`)
+    await client.query(
+      `insert into workflow_requests (institution_id, doc_type, doc_id, fingerprint, amount_paise, steps, creator_id, title, link)
+       values ($1, 'ai_staging_case', 'x', repeat('a', 64), 0, '[{"kind":"role","approver":"institution_admin"}]', $2, 'Waiting', '/m/core')`,
+      [inst, userId],
+    )
     await client.query(`SET LOCAL campusos.anonymise = 'staging'`)
     await client.query(sql)
+    const left = (await client.query(`select (select count(*)::int from ai_proposals) as proposals, (select count(*)::int from ai_runs) as runs,
+      (select count(*)::int from ai_settings where enabled) as agents_on, (select status from workflow_requests where institution_id = $1 and doc_type = 'ai_staging_case') as request`, [inst])).rows[0]
+    assert.deepEqual(left, { proposals: 0, runs: 0, agents_on: 0, request: 'withdrawn' })
     const u = (await client.query('select name, email, erased_at from users where id = $1', [userId])).rows[0]
     assert.equal(u.name, `Person ${userId.slice(0, 8)}`)
     assert.match(u.email, /@staging\.invalid$/)

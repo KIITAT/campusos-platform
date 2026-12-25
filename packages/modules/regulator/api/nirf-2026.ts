@@ -197,6 +197,8 @@ async function money(tx: Tx, R: number): Promise<ReturnTable[]> {
       out.push({ id, title, dcfRef: title, columns, rows: [['all heads', ...years.map(() => GAP)]] })
       continue
     }
+    // NEW-2141: a hash join whatever the statistics say, so the accounts are a list the index takes.
+    await tx.execute(sql`set local enable_nestloop = off`)
     const rows = (await tx.execute(sql`
       select h.head, extract(year from e.posting_date)::int - (extract(month from e.posting_date)::int < 4)::int as fy, sum(l.debit_paise - l.credit_paise)::float8 as paise
         from regulator_account_heads h
@@ -204,8 +206,10 @@ async function money(tx: Tx, R: number): Promise<ReturnTable[]> {
         join finance_journal_entries e on e.id = l.entry_id
        -- Not the entries that close a year, nor their reversals: finance leaves them out of its statements (NEW-1600).
        where h.head like ${prefix + '%'} and e.source_ref not like 'year-close:%'
+         and l.account_id = any(array(select account_id from regulator_account_heads where head like ${prefix + '%'}))
          and not exists (select 1 from finance_journal_entries c where c.id = e.reversal_of and c.source_ref like 'year-close:%')
        group by 1, 2`)).rows as { head: string; fy: number; paise: number }[]
+    await tx.execute(sql`set local enable_nestloop = on`)
     const heads = [...new Set(rows.map((r) => r.head))].sort()
     out.push({ id, title, dcfRef: title, columns, rows: heads.map((h) => [h, ...years.map((y) => rupees(rows.find((r) => r.head === h && r.fy === y)?.paise ?? 0))]) })
   }

@@ -14,7 +14,7 @@ export const manifest: ModuleManifest = {
   name: 'Government returns',
   description:
     'Statutory facts, NAD marksheet and certificate files with ABC credits, and AISHE, NIRF, UDISE+ and NAAC tables built from the records the institution already keeps. Builds files for the office to upload; sends nothing itself.',
-  version: '0.3.0',
+  version: '0.4.0',
   alwaysEnabled: false,
   dependsOn: ['academic'],
   softDependsOn: ['examinations', 'ceremonies', 'hr', 'placement', 'attendance', 'finance', 'parents', 'notices'],

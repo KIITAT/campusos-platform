@@ -20,6 +20,8 @@
   "academic_terms": "code name starts_on ends_on is_current kind registration_opens_on registration_closes_on add_drop_ends_on withdraw_ends_on",
   "admissions_applications": "status student_id",
   "admissions_roll_counters": "intake_year last_value",
+  "ai_read_allowlist": "table_name module_id columns",
+  "ai_settings": "agent enabled updated_by",
   "alumni_events": "title starts_on registration_deadline capacity venue status",
   "alumni_profiles": "user_id graduation_year publish_profile publish_contact",
   "alumni_registrations": "status",
@@ -391,7 +393,7 @@
   "users": "id role consent_version consented_at erased_at",
   "workflow_decisions": "step decision decided_by on_behalf_of self_ok",
   "workflow_delegations": "delegator_id delegate_id starts_on ends_on created_by revoked_by revoked_at",
-  "workflow_doc_types": "doc_type module_id label mandatory self_check",
+  "workflow_doc_types": "doc_type module_id label mandatory self_check decide_in_module",
   "workflow_requests": "doc_type doc_id fingerprint amount_paise steps creator_id link status step notified_step escalated_step closed_notified step_since closed_at",
   "workflow_rule_steps": "seq approver_kind approver sla_hours escalate_to_role",
   "workflow_rules": "doc_type min_amount_paise created_by"

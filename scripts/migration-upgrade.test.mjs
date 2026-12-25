@@ -30,6 +30,7 @@ const { migrate } = require('drizzle-orm/node-postgres/migrator')
 
 /** The module files P0-01, P0-06, P0-07 and P0-08 added. Everything else is the previous level. */
 const NEW_FILES = new Set([
+  'finance/0023_ai_bank_match.sql',
   'fees/0006_money_outlives_the_person.sql',
   'fees/0007_idempotency_and_references.sql',
   'hr/0010_money_outlives_the_person.sql',
@@ -83,6 +84,7 @@ const NEW_FILES = new Set([
   'reports/0000_reports.sql',
   'finance/0018_reporting.sql',
   'finance/0021_pos_credit_settlement.sql',
+  'finance/0022_reversal_index.sql',
   'fees/0008_reporting.sql',
   'fees/0009_void_bounce_receipts.sql',
   'fees/0010_upi_cheques_statement.sql',
@@ -624,4 +626,68 @@ test('hostel 0006 applies as an upgrade: the mess and request tables are isolate
     assert.deepEqual([exclusion, sourceIndex], [1, 1])
     await c.query('delete from institutions where id in ($1, $2)', [a, b])
   })
+})
+
+// Role names belong to the whole server, so nothing else may use this server while this test runs.
+test('a hub without the assistant\'s login upgrades, and can add the login later (P2-31)', { skip: !url && 'MIGRATION_DATABASE_URL is not set' }, async () => {
+  const hub = `${base}_no_ai`
+  const server = (sql) => withClient(at('postgres'), (c) => c.query(sql))
+  await server(`drop database if exists "${hub}"`)
+  await server(`create database "${hub}"`)
+  await server('alter role campusos_ai rename to campusos_ai_away')
+  let away = true
+  try {
+    await withClient(at(hub), async (c) => {
+      const one = async (sql) => (await c.query(sql)).rows[0]
+      await c.query('grant usage on schema public to campusos_app')
+      await c.query('alter default privileges in schema public grant select, insert, update, delete on tables to campusos_app')
+      await migrateCore(c, Number.MAX_SAFE_INTEGER)
+      await applyModules(c, () => true)
+      const policies = async () => (await one("select count(*)::int as n from pg_policy where polname like 'campusos\\_ai\\_%'")).n
+      assert.equal((await one('select public.campusos_ai_apply() as n')).n, -1)
+      assert.equal(await policies(), 0)
+      await c.query('begin')
+      await c.query('set local role campusos_app')
+      await c.query("select set_config('app.institution_id', gen_random_uuid()::text, true)")
+      assert.equal((await one('select count(*)::int as n from users')).n, 0)
+      await c.query('rollback')
+
+      await server('alter role campusos_ai_away rename to campusos_ai')
+      away = false
+      const listed = (await one("select count(*)::int as n from ai_read_allowlist where to_regclass(format('public.%I', table_name)) is not null")).n
+      assert.equal((await one('select public.campusos_ai_apply() as n')).n, listed)
+      const after = await policies()
+      assert.equal((await one('select public.campusos_ai_apply() as n')).n, listed)
+      assert.equal(await policies(), after)
+    })
+  } finally {
+    if (away) await server('alter role campusos_ai_away rename to campusos_ai')
+    await server(`drop database if exists "${hub}" with (force)`)
+  }
+})
+
+/** The statements in the head of a migration file: the comment lines indented by three spaces. */
+const rollbackOf = (file) => readFileSync(join(ROOT, 'packages', 'db', 'migrations', file), 'utf8')
+  .split(/\r?\n/).filter((l) => l.startsWith('--   ')).map((l) => l.slice(5)).join('\n')
+
+test('the rollback text of the assistant\'s two core migrations runs, and migrate applies them again (P2-31)', { skip: !url && 'MIGRATION_DATABASE_URL is not set' }, async () => {
+  const hub = `${base}_ai_back`
+  const server = (sql) => withClient(at('postgres'), (c) => c.query(sql))
+  await server(`drop database if exists "${hub}"`)
+  await server(`create database "${hub}"`)
+  try {
+    await withClient(at(hub), async (c) => {
+      const there = async () => (await c.query("select to_regclass('public.ai_read_allowlist') is not null as list, to_regclass('public.ai_proposals') is not null as proposals, (select count(*)::int from pg_policy where polname like 'campusos\\_ai\\_%') as policies")).rows[0]
+      await c.query('grant usage on schema public to campusos_app')
+      await migrateCore(c, Number.MAX_SAFE_INTEGER)
+      const before = await there()
+      await c.query(rollbackOf('0029_ai_proposals.sql'))
+      await c.query(rollbackOf('0028_ai_actor.sql'))
+      assert.deepEqual(await there(), { list: false, proposals: false, policies: 0 })
+      await migrateCore(c, Number.MAX_SAFE_INTEGER)
+      assert.deepEqual(await there(), before)
+    })
+  } finally {
+    await server(`drop database if exists "${hub}" with (force)`)
+  }
 })

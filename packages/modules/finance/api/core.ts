@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { DocStatusError, withTenant } from '@campusos/db'
 import type { Role, ViewerScope } from '@campusos/module-framework'
 import { UploadError } from '@campusos/module-framework'
@@ -29,6 +29,19 @@ export class FinanceError extends Error {
 }
 
 export type Tx = Parameters<Parameters<typeof withTenant>[1]>[0]
+
+/**
+ * NEW-2141, NEW-2142: runs one query that joins journal lines to their entries
+ * with nested loops off (see `linearJoins` in reports.ts for why), and on again
+ * before the caller goes on to write. An error aborts the transaction, which
+ * takes the setting with it.
+ */
+export async function withoutNestedLoops<T>(tx: Tx, query: () => PromiseLike<T>): Promise<T> {
+  await tx.execute(sql`set local enable_nestloop = off`)
+  const result = await query()
+  await tx.execute(sql`set local enable_nestloop = on`)
+  return result
+}
 
 export function tenantOf(actor: Actor): string {
   if (!actor.institutionId) {

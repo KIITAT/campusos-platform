@@ -11,6 +11,7 @@ import { stockPages } from './screens/stock'
 import { buyingPages } from './screens/buying'
 import { assetPages } from './screens/assets'
 import { bankPages } from './screens/bank'
+import { aiProposalPages } from './screens/ai-proposals'
 import { extraReportPages } from './screens/extra-reports'
 import {
   budgetReport,
@@ -443,4 +444,4 @@ const refusedAsNote = (page: PluginPage): PluginPage => ({
   sections: (data) => (typeof data.__refused === 'string' ? [{ kind: 'note', tone: 'warn', text: data.__refused }] : page.sections(data)),
 })
 
-export const pages: PluginPage[] = [...homePages, ...accountingPages, ...reportPages, ...setupPages, ...partyPages, ...sellingPages, ...paymentPages, ...stockPages, ...buyingPages, ...assetPages, ...bankPages, ...extraReportPages, ...legacyPages.filter(page => page.path !== '/' && page.path !== '/accounts')].map(refusedAsNote)
+export const pages: PluginPage[] = [...homePages, ...accountingPages, ...reportPages, ...setupPages, ...partyPages, ...sellingPages, ...paymentPages, ...stockPages, ...buyingPages, ...assetPages, ...bankPages, ...aiProposalPages, ...extraReportPages, ...legacyPages.filter(page => page.path !== '/' && page.path !== '/accounts')].map(refusedAsNote)

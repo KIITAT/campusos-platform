@@ -194,3 +194,8 @@ test('a line or a posting taken by hand while automatic matching runs does not f
     assert.deepEqual((await lines()).map((l) => l.status), taken === 0 ? ['matched', 'unmatched'] : ['unmatched', 'matched'])
   }
 })
+
+test('a reversal is found by index, not by reading the ledger once for every posting (NEW-2035)', async () => {
+  const [row] = (await authDb.execute(sql`select indexdef from pg_indexes where indexname = 'finance_entries_reversal'`)).rows
+  assert.match(String(row?.indexdef), /ON public\.finance_journal_entries USING btree \(reversal_of\) WHERE \(reversal_of IS NOT NULL\)/)
+})

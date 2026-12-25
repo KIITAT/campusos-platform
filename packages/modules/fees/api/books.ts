@@ -1,5 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm'
 import type { withTenant } from '@campusos/db'
+import { withoutNestedLoops } from '@campusos/module-finance/api'
 import { priceListSql } from './enrolment'
 
 type Tx = Parameters<Parameters<typeof withTenant>[1]>[0]
@@ -136,6 +137,8 @@ const BOOKS_BY_STUDENT = sql`
     left join fee_scholarship_awards aw on split_part(r.ref, ':', 1) in ('award', 'award-revoked') and aw.id::text = split_part(r.ref, ':', 2)
     left join fee_drop_credits dc on split_part(r.ref, ':', 1) = 'drop' and dc.id::text = split_part(r.ref, ':', 2)
     left join fee_charge_credit_notes cn on split_part(r.ref, ':', 1) = 'charge-credit' and cn.id::text = split_part(r.ref, ':', 2)
+   -- A list the index on the lines takes: without nested loops a join would read every institution's lines (NEW-2141).
+   where l.account_id = any(array(select id from finance_accounts where purpose = 'fees_receivable'))
    group by 1`
 
 /**
@@ -144,9 +147,9 @@ const BOOKS_BY_STUDENT = sql`
  * books alone (P1-03f).
  */
 export async function studentBooksMismatch(tx: Tx, studentId: string): Promise<number> {
-  const [r] = (await tx.execute(sql`
+  const [r] = (await withoutNestedLoops(tx, () => tx.execute(sql`
     select (select coalesce(sum(books_paise), 0) from (${BOOKS_BY_STUDENT}) b where b.student_id = ${studentId})::bigint
-         - (select coalesce(sum(balance_paise), 0) from (${postedSql({ studentId })}) l)::bigint as mismatch`)).rows as { mismatch: string | number }[]
+         - (select coalesce(sum(balance_paise), 0) from (${postedSql({ studentId })}) l)::bigint as mismatch`))).rows as { mismatch: string | number }[]
   return Number(r!.mismatch)
 }
 
@@ -170,17 +173,17 @@ export async function receivableReport(tx: Tx): Promise<ReceivableReport> {
     ledger as (select student_id, sum(balance_paise)::bigint as ledger_paise from (${postedSql()}) x group by student_id),
     j as (select coalesce(b.student_id, g.student_id) as student_id, coalesce(b.books_paise, 0) as books_paise, coalesce(g.ledger_paise, 0) as ledger_paise
             from books b full join ledger g on g.student_id = b.student_id)`
-  const [t] = (await tx.execute(sql`${both}
+  const [t] = (await withoutNestedLoops(tx, () => tx.execute(sql`${both}
     select coalesce(sum(books_paise), 0)::bigint as books, coalesce(sum(ledger_paise), 0)::bigint as ledger,
            coalesce(sum(books_paise) filter (where student_id is null), 0)::bigint as unattributed,
            count(*) filter (where student_id is not null and books_paise <> ledger_paise)::int as mismatches
-      from j`)).rows as Record<string, unknown>[]
-  const rows = (await tx.execute(sql`${both}
+      from j`))).rows as Record<string, unknown>[]
+  const rows = (await withoutNestedLoops(tx, () => tx.execute(sql`${both}
     select j.student_id, u.name, u.email, j.books_paise, j.ledger_paise
       from j left join users u on u.id = j.student_id
      where j.student_id is not null and j.books_paise <> j.ledger_paise
      order by abs(j.books_paise - j.ledger_paise) desc, j.student_id
-     limit 100`)).rows as Record<string, unknown>[]
+     limit 100`))).rows as Record<string, unknown>[]
   const books = Number(t!.books), ledger = Number(t!.ledger)
   return {
     booksPaise: books, ledgerPaise: ledger, differencePaise: books - ledger,

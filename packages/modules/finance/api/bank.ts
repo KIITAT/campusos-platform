@@ -11,7 +11,7 @@ import {
   entries,
   lines as glLines,
 } from '../schema'
-import { FinanceError, named, requireConfigure, requireOperate, requireRead, type Actor, type Tx } from './core'
+import { FinanceError, named, requireConfigure, requireOperate, requireRead, type Actor, type Tx, withoutNestedLoops } from './core'
 import { daysBetween } from './numbers'
 import { isPosted, postWithin } from './operations'
 import { refuseControlAccounts } from './subledgers'
@@ -292,11 +292,12 @@ export async function deleteStatement(actor: Actor, input: unknown) {
 
 /** No reversal, or reversed entry, of which no line is matched. Two of these, so that each is a plain join. */
 const openPartner = (partner: SQL) => sql`not exists (select 1 from finance_journal_entries p where ${partner}
-  and not exists (select 1 from finance_journal_lines pl join finance_bank_statement_lines s on s.matched_line_id = pl.id where pl.entry_id = p.id))`
+  and not exists (select 1 from finance_journal_lines pl join finance_bank_statement_lines s on s.matched_line_id = pl.id where pl.entry_id = p.id
+    and pl.id = any(array(select matched_line_id from finance_bank_statement_lines where matched_line_id is not null))))`
 
 /** Postings on a bank's account that no statement line has claimed yet. */
 async function unclaimed(tx: Tx, accountId: string, opts: { on?: string; auto?: boolean } = {}) {
-  return tx
+  return withoutNestedLoops(tx, () => tx
     .select({
       id: glLines.id,
       debitPaise: glLines.debitPaise,
@@ -319,7 +320,7 @@ async function unclaimed(tx: Tx, accountId: string, opts: { on?: string; auto?: 
           : undefined,
       ),
     )
-    .orderBy(asc(entries.postingDate))
+    .orderBy(asc(entries.postingDate)))
 }
 
 /** Words of a narration that could be a reference: cheque numbers, UTRs, invoice numbers. */
@@ -700,7 +701,7 @@ export async function reconciliation(
         sql`${money} > 0`,
         sql`not exists (select 1 from finance_bank_statement_lines s where s.matched_line_id = finance_journal_lines.id and s.txn_date <= ${input.on}::date)`,
       )
-      const found = await tx
+      const found = await withoutNestedLoops(tx, () => tx
         .select({
           id: glLines.id,
           debitPaise: glLines.debitPaise,
@@ -713,12 +714,12 @@ export async function reconciliation(
         .innerJoin(entries, eq(entries.id, glLines.entryId))
         .where(and(where, keyset(LINE_KEYS, page)))
         .orderBy(...orderKeys(LINE_KEYS, page.dir))
-        .limit(page.limit + 1)
-      const [counted] = await tx
+        .limit(page.limit + 1))
+      const [counted] = await withoutNestedLoops(tx, () => tx
         .select({ n: sql<number>`count(*)::int`, paise: sql<string>`coalesce(sum(${money}), 0)::bigint` })
         .from(glLines)
         .innerJoin(entries, eq(entries.id, glLines.entryId))
-        .where(where)
+        .where(where))
       const done = finishPage(found, page, Number(counted?.n ?? 0))
       return { rows: done.rows, page: { total: done.total, next: done.next }, paise: Number(counted?.paise ?? 0) }
     }

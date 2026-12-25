@@ -42,6 +42,12 @@ UPDATE public.users SET email = 'person+' || id || '@staging.invalid' WHERE id N
 -- Assistant events are a disposable trail of production questions (P2-25a1): none is copied.
 TRUNCATE public.assistant_events;
 DELETE FROM public.device_tokens;
+-- The assistant's proposals carry text from the records (P2-31): none is copied, the agents are off, and a request
+-- that waited for one of them is closed.
+UPDATE public.workflow_requests SET status = 'withdrawn', closed_at = now() WHERE doc_type LIKE 'ai\_%' AND status IN ('pending', 'approved');
+DELETE FROM public.ai_proposals;
+DELETE FROM public.ai_runs;
+UPDATE public.ai_settings SET enabled = false;
 DELETE FROM public."verificationToken";
 -- An invitation nobody accepted is linked to no user, so the erasure never reached it.
 UPDATE public.invitations SET email = 'person+' || id || '@staging.invalid';
@@ -93,6 +99,8 @@ INSERT INTO staging_columns VALUES
   ('verificationToken', '*', 'delete'),
   ('device_tokens', '*', 'delete'),
   ('assistant_events', '*', 'delete'),
+  ('ai_proposals', '*', 'delete'),
+  ('ai_runs', '*', 'delete'),
   ('auth_mfa', '*', 'delete'),
   ('background_jobs', '*', 'delete'),
   ('rate_limit_counters', '*', 'delete'),

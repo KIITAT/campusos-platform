@@ -197,6 +197,20 @@
       "when": 1797945519448,
       "tag": "0027_offline",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1798021401430,
+      "tag": "0028_ai_actor",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798022516267,
+      "tag": "0029_ai_proposals",
+      "breakpoints": true
     }
   ]
 }

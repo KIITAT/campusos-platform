@@ -2,6 +2,7 @@ import { jsonBody, requiredParam, type PluginActor, type PluginRoute } from '@ca
 import { withTenant } from '@campusos/db'
 import type * as z from 'zod'
 import * as api from './api'
+import * as aiBank from './api/ai-bank-match'
 
 /**
  * Every operation of the books, as an HTTP route.
@@ -273,6 +274,9 @@ export const specs: RouteSpec[] = [
   post('bank', '/bank-rules', 'Add a bank rule', api.createBankRule, api.bankRuleSchema),
   post('bank', '/bank-rules/delete', 'Remove a bank rule', api.deleteBankRule),
   post('bank', '/bank-rules/apply', 'Post and match every unmatched line a rule recognises', api.applyRules),
+  post('bank', '/ai-proposals/run', 'Look for bank matches now', (a) => aiBank.runNow(a)),
+  post('bank', '/ai-proposals/switch', 'Switch bank match proposals on or off', aiBank.switchAgent, aiBank.switchSchema),
+  post('bank', '/ai-proposals/decide', 'Approve or refuse a bank match proposal', aiBank.decideBankMatch, aiBank.decideSchema),
   get('bank', '/bank/reconciliation', 'The bank reconciliation statement on a day', async (a, q, req) =>
     api.reconciliation(a, { bankAccountId: q.bankAccountId ?? '', on: q.on ?? (await today(a)) }, {
       notPresented: api.reconciliationPage(req, 'notPresented'),
