@@ -1,6 +1,6 @@
 import { ADMIN, param, requiredParam, STAFF, type PluginColumn, type PluginField, type PluginPage, type PluginSection, type Role } from '@campusos/module-framework'
 import { withTenant } from '@campusos/db'
-import { dayFrom, groupChoices, hrOn, listTrainings, manageView, myTrainings, openEntries, register, registerPage, searchPeople, STATE_WORDS, tenantOf, todayOf, trainingView, type TrainingState, type TrainingView } from './api'
+import { dayFrom, groupChoices, MAX_GROUPS, hrOn, listTrainings, manageView, myTrainings, openEntries, register, registerPage, searchPeople, STATE_WORDS, tenantOf, todayOf, trainingView, type TrainingState, type TrainingView } from './api'
 
 const GRID = 200
 const BASE = '/m/learning/training'
@@ -37,7 +37,7 @@ const myList: PluginPage = {
     const title: PluginColumn = { key: 'title', label: 'Training', href: `${BASE}/item?trainingId={trainingId}` }
     return [
       { kind: 'table', title: 'To do', rows: 'todo', empty: 'You have no training to do.', fixedOrder: true, columns: [title, { key: 'dueOn', label: 'Due', kind: 'date' }, { key: 'stateWord', label: 'State', alertWhen: 'late' }] },
-      { kind: 'table', title: 'Finished', rows: 'finished', empty: 'Nothing finished yet.', fixedOrder: true, columns: [title, { key: 'completedOn', label: 'Day', kind: 'date' }] },
+      { kind: 'table', title: 'Finished', rows: 'finished', empty: 'Nothing finished yet.', fixedOrder: true, columns: [title, { key: 'completedOn', label: 'Day', kind: 'date' }, { key: 'note', label: 'Note' }] },
     ]
   },
 }
@@ -93,7 +93,7 @@ const manage: PluginPage = {
       empty: 'No training yet.',
       columns: [
         { key: 'title', label: 'Training', href: `${BASE}/register?trainingId={id}` },
-        { key: 'people', label: 'People' },
+        { key: 'people', label: 'Entries' },
         { key: 'done', label: 'Done' },
         { key: 'overdue', label: 'Overdue' },
         { key: 'closedWord', label: 'Closed' },
@@ -178,6 +178,7 @@ const registerView: PluginPage = {
         { name: 'later', label: 'Also for people who join later', kind: 'select', options: [...yesNo].reverse(), value: 'yes' },
       ],
     })
+    if ((data.groups as unknown[]).length === MAX_GROUPS) sections.push({ kind: 'note', text: `Only the first ${MAX_GROUPS} choices are listed. Assign others under Choose single people.` })
     const groupNames = data.groupNames as string[]
     if (groupNames.length > 0) {
       sections.push({

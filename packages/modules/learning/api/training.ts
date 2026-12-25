@@ -13,10 +13,13 @@ export type Done = Promise<{ id: string; notice: string }>
 
 /** At most this many in one group (and one call). */
 export const MAX_PEOPLE = 5000
+/** At most this many choices of who to assign. */
+export const MAX_GROUPS = 300
 
 export const noTraining = () => new LearnError(404, 'no_such_training', 'No such training.')
 const closed = () => new LearnError(409, 'training_closed', 'This training is closed.')
 const notOpen = () => new LearnError(409, 'not_open', 'An entry you chose is already finished or cancelled. Reload the page.')
+const noLongerStaff = () => new LearnError(409, 'no_longer_staff', 'Someone you chose is no longer staff. Search again.')
 const changedSince = () => new LearnError(409, 'changed_since', 'Someone changed this since you opened it. Reload the page.')
 const forbidden = () => new LearnError(403, 'forbidden', 'Not permitted.')
 
@@ -154,7 +157,7 @@ export async function groupChoices(actor: Actor): Promise<Choice[]> {
         select 'department', lower(department), mode() within group (order by department), count(*)::int from p where department <> '' and length(department) <= 200 group by 2
         union all
         select 'designation', lower(designation), mode() within group (order by designation), count(*)::int from p where designation <> '' and length(designation) <= 200 group by 2
-      ) g where n > 0 order by kind <> 'all', kind, value limit 300`)
+      ) g where n > 0 order by kind <> 'all', kind, value limit ${MAX_GROUPS}`)
     const WORD: Record<string, string> = { department: 'Department', designation: 'Designation' }
     return found.rows.map((g) => (g.kind === 'all'
       ? { value: 'all', label: `Everybody (${g.n})` }
@@ -291,7 +294,7 @@ export async function assignPeople(actor: Actor, input: unknown): Done {
       const all = await people(tx, tenant)
       const found = (await tx.execute<{ staff_id: string | null; user_id: string | null }>(sql`select p.staff_id, p.user_id from (${all}) p where ${chosen}`)).rows
       const known = new Set(found.flatMap((p) => [p.staff_id && `staff:${p.staff_id}`, p.user_id && `user:${p.user_id}`]))
-      if (data.ids.some((i) => !known.has(i))) throw notOpen()
+      if (data.ids.some((i) => !known.has(i))) throw noLongerStaff()
       await linkLogins(tx, tenant, data.trainingId)
       const made = await enrol(tx, actor, data.trainingId, all, chosen, dayFrom(await todayOf(tx), t.days), 'again')
       return { id: data.trainingId, notice: await finishAssigning(tx, actor, data.trainingId, made, 'single people') }
@@ -358,7 +361,7 @@ async function ownedBy(tx: Tx, userId: string): Promise<SQL> {
     : sql`e.user_id = ${userId}`
 }
 
-export type MyTraining = { enrolmentId: string; trainingId: string; title: string; dueOn: string; completedOn: string | null; state: TrainingState }
+export type MyTraining = { enrolmentId: string; trainingId: string; title: string; dueOn: string; completedOn: string | null; note: string | null; state: TrainingState }
 
 /** The person's own, open ones first by due day, then finished ones, newest first. */
 export async function myTrainings(actor: Actor): Promise<MyTraining[]> {
@@ -366,7 +369,7 @@ export async function myTrainings(actor: Actor): Promise<MyTraining[]> {
   return withTenant(tenant, async (tx) => {
     const found = await tx.execute<MyTraining & Record<string, unknown>>(sql`
       with people as materialized (${await people(tx, tenant)})
-      select e.id as "enrolmentId", e.training_id as "trainingId", s.title, e.due_on::text as "dueOn", e.completed_on::text as "completedOn", ${stateOf(await hrOn(tx, tenant))} as state
+      select e.id as "enrolmentId", e.training_id as "trainingId", s.title, e.due_on::text as "dueOn", e.completed_on::text as "completedOn", e.note, ${stateOf(await hrOn(tx, tenant))} as state
         from ${await entries(tx)} e join learn_spaces s on s.id = e.training_id
        where ${await ownedBy(tx, actor.id)} and e.cancelled_at is null
        order by e.completed_on is not null, case when e.completed_on is null then e.due_on end, e.completed_on desc, s.title, e.id
