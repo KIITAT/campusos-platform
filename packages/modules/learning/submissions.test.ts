@@ -263,9 +263,14 @@ test('the rules of the last time to hand in, and of turning hand-ins off', async
   await change({ cutoffAt: `${day(6)}T10:00` })
   await handIn(r.actor('student'), { postId: id, body: 'x' })
   await assert.rejects(change({ accepts: 'none' }), refused(409, 'has_hand_ins'))
-  // Left out: handing in stays on, and the last time is removed, as every other field of a correction (D2746).
+  // A correction that says nothing of hand-ins changes nothing of them (NEW-2238).
+  const last = async () => (await rows('select accepts, cutoff_at from learn_posts where id = $1', [id]))[0]!
   await change({})
-  assert.deepEqual(await rows('select accepts, cutoff_at from learn_posts where id = $1', [id]), [{ accepts: 'text', cutoff_at: null }])
+  assert.equal((await last()).accepts, 'text')
+  assert.equal(localInput((await last()).cutoff_at as Date, 'UTC'), `${day(6)}T10:00`)
+  // The form says both, and an emptied last time removes it.
+  await change({ accepts: 'text' })
+  assert.deepEqual(await last(), { accepts: 'text', cutoff_at: null })
 })
 
 test('the pupil list says what is to be handed in and what was', async () => {
@@ -364,4 +369,30 @@ test('nothing more is written about an erased pupil (NEW-2231)', async () => {
   assert.ok(!sections.some((x) => x.kind === 'form'), 'no Return form')
   assert.equal((await sent(r)).length, 0)
   assert.equal((await rows('select feedback from learn_submissions where id = $1', [work]))[0]!.feedback, null)
+})
+
+test('no more time for work returned for good (NEW-2238)', async () => {
+  const { grantExtension, handIn, returnWork, submissionView } = await api()
+  const { r, id } = await posted()
+  const { id: work } = await handIn(r.actor('student'), { postId: id, body: 'Done' })
+  const view = await submissionView(r.actor('teacher'), work)
+  await returnWork(r.actor('teacher'), { submissionId: work, handedInAt: view.handedInAt, again: false })
+  await rows('delete from notifications where institution_id = $1', [r.id])
+  await assert.rejects(grantExtension(r.actor('teacher'), { postId: id, studentId: r.people.student.id, dueAt: `${day(5)}T10:00`, reason: 'was in hospital' }), refused(409, 'already_returned'))
+  assert.equal((await sent(r)).length, 0)
+  const { pages } = await import('./pages')
+  const page = pages.find((p) => p.path === '/item')!
+  const sections = page.sections(await page.load(r.actor('teacher'), new Request(`http://x.example/m/learning/item?postId=${id}`)))
+  const more = sections.find((x) => x.kind === 'form' && x.title === 'More time')
+  assert.ok(more?.kind === 'form')
+  assert.deepEqual((more.fields.find((f) => f.name === 'studentId')!.options as { value: string }[]).map((o) => o.value), [r.people.classmate.id])
+})
+
+test('work that waits stays on the pupil list however old it is (NEW-2238)', async () => {
+  const { handIn, studentPosts } = await api()
+  const { r, id } = await posted()
+  await handIn(r.actor('student'), { postId: id, body: 'Done' })
+  await dueWas(id, `now() - interval '20 days', for_date = current_date - 30`)
+  const list = async () => (await studentPosts(r.actor('student'), r.people.student.id)).items.map((i) => i.postId)
+  assert.deepEqual(await list(), [id])
 })
