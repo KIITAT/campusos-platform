@@ -1449,7 +1449,7 @@ Source: `campusos-platform/packages/modules/learning/`.
 | `POST /api/v1/modules/learning/posts/update` | Correct a post | `postId`, `revision`, `title`, `body`, `link`, `dueAt`, `accepts`, `cutoffAt` |
 | `POST /api/v1/modules/learning/posts/withdraw` | Withdraw a post, with a reason | `postId`, `reason` |
 | `POST /api/v1/modules/learning/ticks` | Save who did the homework | `postId`, `rows` |
-| `POST /api/v1/modules/learning/submissions` | Hand in written work, or replace it until it is returned | `postId`, `body` |
+| `POST /api/v1/modules/learning/submissions` | Hand in written work, or replace it until it is returned | `postId`, `handedInAt`, `attempt`, `body` |
 | `POST /api/v1/modules/learning/submissions/return` | Return work, with or without feedback | `submissionId`, `handedInAt`, `feedback`, `again` |
 | `POST /api/v1/modules/learning/extensions` | Give one student more time | `postId`, `studentId`, `dueAt`, `reason` |
 | `GET /api/v1/modules/learning/submission` | One hand-in: the class staff, the student, or their guardian | `submissionId` (query) |
