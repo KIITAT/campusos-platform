@@ -80,7 +80,8 @@ const trainingFields = {
   days: z.coerce.number().int().min(1).max(365),
 }
 export const addTrainingSchema = z.object(trainingFields)
-export const changeTrainingSchema = z.object({ trainingId: z.uuid(), revision: z.coerce.number().int().min(1), ...trainingFields })
+/** `wasFinish` and `wasDays` are what the form showed: the two fields that do not raise the version (NEW-2421). */
+export const changeTrainingSchema = z.object({ trainingId: z.uuid(), revision: z.coerce.number().int().min(1), wasFinish: trainingFields.finish, wasDays: trainingFields.days, ...trainingFields })
 export const closeTrainingSchema = z.object({ trainingId: z.uuid(), reason: reasonText })
 export const trainingIdSchema = z.object({ trainingId: z.uuid() })
 

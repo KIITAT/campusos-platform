@@ -208,7 +208,10 @@ test('adding, changing and closing keep the text each version had', async () => 
   await assert.rejects(api.addTraining(c.actor('admin'), { ...input, link: 'http://a.example/' }), field('link'))
   await assert.rejects(api.addTraining(c.actor('admin'), { ...input, link: 'https://me@a.example/' }), field('link'))
 
-  const change = (revision: number, over: Record<string, unknown>) => api.changeTraining(c.actor('admin'), { trainingId: t, revision, ...input, ...over })
+  const change = async (revision: number, over: Record<string, unknown>) => {
+    const [now] = await rows('select finish, days from learn_trainings where space_id = $1', [t])
+    return api.changeTraining(c.actor('admin'), { trainingId: t, revision, wasFinish: now!.finish, wasDays: now!.days, ...input, ...over })
+  }
   const version = async () => (await rows('select revision from learn_trainings where space_id = $1', [t]))[0]!.revision
   await change(1, { days: 20 })
   assert.equal(await version(), 1)

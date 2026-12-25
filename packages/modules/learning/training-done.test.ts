@@ -112,7 +112,7 @@ test('finishing an old version is refused', async () => {
   const c = await company()
   const t = await fire(c)
   const mine = await entry(t, 'Chef')
-  await api.changeTraining(c.actor('admin'), { trainingId: t, revision: 1, title: 'Fire safety', body: 'New words', finish: 'self', days: 14 })
+  await api.changeTraining(c.actor('admin'), { trainingId: t, revision: 1, title: 'Fire safety', body: 'New words', finish: 'self', days: 14, wasFinish: 'self', wasDays: 14 })
   await assert.rejects(api.finishTraining(c.actor('chef'), { enrolmentId: mine.id, revision: 1 }), code('changed_since'))
   await api.finishTraining(c.actor('chef'), { enrolmentId: mine.id, revision: 2 })
   assert.equal((await entry(t, 'Chef')).completed_revision, 2)

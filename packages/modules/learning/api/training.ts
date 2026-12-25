@@ -113,7 +113,7 @@ export async function changeTraining(actor: Actor, input: unknown): Done {
     await requireAdmin(tx, actor)
     const was = await loadTraining(tx, data.trainingId, true)
     if (was.closed) throw closed()
-    if (was.revision !== data.revision) throw changedSince()
+    if (was.revision !== data.revision || was.finish !== data.wasFinish || was.days !== data.wasDays) throw changedSince()
     const linkUrl = data.link ? safeLink(data.link) : null
     const next = { title: data.title, body: data.body, linkUrl }
     const retitled = data.title !== was.title
@@ -121,7 +121,7 @@ export async function changeTraining(actor: Actor, input: unknown): Done {
     // The database raises the version with the text or the link; the title lives in the space, so it is asked for here.
     const [now] = (await tx.execute<{ revision: number }>(sql`update learn_trainings set body = ${data.body}, link_url = ${linkUrl},
       finish = ${data.finish}, days = ${data.days}, revision = revision + ${retitled ? 1 : 0} where space_id = ${data.trainingId} returning revision`)).rows
-    await audit(tx, { ...who(actor, tenant), action: 'learning.training_changed', entity: 'learn_trainings', entityId: data.trainingId, reason: 'training changed', detail: { before: version(was, was.revision), after: version(next, now!.revision) } })
+    await audit(tx, { ...who(actor, tenant), action: 'learning.training_changed', entity: 'learn_trainings', entityId: data.trainingId, reason: 'training changed', detail: { before: { ...version(was, was.revision), finish: was.finish, days: was.days }, after: { ...version(next, now!.revision), finish: data.finish, days: data.days } } })
     return { id: data.trainingId, notice: 'Saved.' }
   })
 }

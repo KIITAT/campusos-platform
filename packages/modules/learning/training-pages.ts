@@ -190,7 +190,7 @@ const registerView: PluginPage = {
         fields: [hidden('trainingId', trainingId), hidden('group', 'new')],
       })
     }
-    sections.push({ kind: 'form', title: 'Change', submit: 'Save', path: '/training/change', placement: 'action', keepTyped: true, fields: [hidden('trainingId', trainingId), hidden('revision', String(t.revision)), ...trainingFields(t)] })
+    sections.push({ kind: 'form', title: 'Change', submit: 'Save', path: '/training/change', placement: 'action', keepTyped: true, fields: [hidden('trainingId', trainingId), hidden('revision', String(t.revision)), hidden('wasFinish', t.finish), hidden('wasDays', String(t.days)), ...trainingFields(t)] })
     sections.push({ kind: 'form', title: 'Close', note: 'Open entries are cancelled. Finished ones stay.', submit: 'Close', path: '/training/close', placement: 'action', fields: [hidden('trainingId', trainingId), { name: 'reason', label: 'Reason', hint: 'At least 5 characters' }] })
     return sections
   },
