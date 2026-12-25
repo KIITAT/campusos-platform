@@ -10,7 +10,7 @@
   "exam_report_card_entries.grades": "*",
   "finance_bank_accounts.csv_mapping": "*",
   "hostel_mess_rebates.postings": "termId termCode kind amountPaise creditNoteId",
-  "hr_payslips.lines": "code label kind amountPaise appliedPaise wageClass taxable",
+  "hr_payslips.lines": "code label kind amountPaise appliedPaise wageClass taxable advanceId",
   "pos_menu_history.snapshot": "*",
   "pos_order_lines.modifiers": "groupId modifierId name deltaPaise",
   "pos_sessions.close_warnings": "unpostedBills unmatchedDigitalTenders pendingRefundPaise pendingRefunds openOrders heldOrders",
