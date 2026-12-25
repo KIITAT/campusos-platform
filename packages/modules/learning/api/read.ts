@@ -180,7 +180,7 @@ export async function studentPosts(actor: Actor, studentId: string): Promise<{ i
                             where w.post_id = p.id and w.student_id = ${studentId} order by w.attempt desc limit 1) h on true
        where (m.user_id is not null or h.attempt is not null)
          and (p.withdrawn_at is null or h.attempt is not null)
-         and (${due_} >= now() - interval '14 days' or p.for_date >= current_date - 14 or h.returned_at >= now() - interval '14 days'
+         and (${due_} >= now() - interval '14 days' or p.for_date >= current_date - 14 or h.returned_at >= now() - interval '14 days' -- locale-ok: P2-30 cut b, the server day only bounds a 14-day list window
            -- work that waits to be returned stays, however old
            or (h.attempt is not null and h.returned_at is null and p.withdrawn_at is null))
        order by coalesce(${due_} >= now(), false) desc, case when ${due_} >= now() then ${due_} end, p.for_date desc, p.created_at desc, p.id

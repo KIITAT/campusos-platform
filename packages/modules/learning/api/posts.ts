@@ -8,7 +8,7 @@ import { assertZone, instant, localInput } from './time'
 
 type Result = { id: string; notice: string }
 
-/** `UTC` or a named zone: an offset such as +05:30 knows no summer time and is not offered by the form. */
+/** `UTC` or a named zone: an offset such as +05:30 knows no summer time and is not offered by the form. */ // locale-ok: a comment, not a value
 function zone(name: string): string {
   try {
     if (name === 'UTC' || /^[A-Za-z]+\//.test(name)) return assertZone(name)

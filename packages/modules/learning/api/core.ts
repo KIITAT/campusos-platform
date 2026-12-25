@@ -124,7 +124,7 @@ export async function classList(actor: Actor): Promise<{ choices: Choice[]; more
       select value, label from (
         select 'offering:' || o.id as value,
                c.code || ' ' || c.title || ', ' || p.code || ' ' || s.label || ' (' || t.code || ')' as label,
-               case when current_date between t.starts_on and t.ends_on then 0 else 1 end as rank, t.starts_on
+               case when current_date between t.starts_on and t.ends_on then 0 else 1 end as rank, t.starts_on -- locale-ok: P2-30 cut b, the server day only ranks terms
           from academic_offerings o
           join academic_sections s on s.id = o.section_id
           join academic_programs p on p.id = s.program_id

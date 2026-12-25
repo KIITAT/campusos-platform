@@ -10,7 +10,7 @@ export class ZoneError extends Error {}
 
 export function assertZone(zone: string): string {
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: zone })
+    new Intl.DateTimeFormat('en-US', { timeZone: zone }) // locale-ok: only checks that the zone exists, nothing is shown
     return zone
   } catch {
     throw new ZoneError(`${zone} is not a time zone`)
@@ -18,7 +18,7 @@ export function assertZone(zone: string): string {
 }
 
 const parts = (at: Date, zone: string) => {
-  const f = new Intl.DateTimeFormat('en-US', {
+  const f = new Intl.DateTimeFormat('en-US', { // locale-ok: reads the parts back as numbers, nothing is shown
     timeZone: zone,
     hourCycle: 'h23',
     year: 'numeric',
