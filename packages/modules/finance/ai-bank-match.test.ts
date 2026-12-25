@@ -135,6 +135,16 @@ test('only a pair that can mean one thing is proposed', () => {
   assert.deepEqual(ids(onlyPairs([line('a')], [posting('r', '2025-05-01', 100, 0, true)])), [])
 })
 
+test('many equal amounts are given up at the second that fits (NEW-2171)', () => {
+  let looked = 0
+  const dated = <T>(row: T) => Object.defineProperty(row, 'day', { get: () => (looked++, '2025-05-01') }) as T & { day: string }
+  const lines = Array.from({ length: 500 }, (_, i) => dated({ id: `l${i}`, deposit: 100, withdrawal: 0 }))
+  const postings = Array.from({ length: 500 }, (_, i) => dated({ id: `g${i}`, debit: 100, credit: 0 }))
+  assert.deepEqual(onlyPairs(lines, postings), [])
+  // Two postings for each line, not all five hundred: four dates read per line.
+  assert.ok(looked <= 4 * lines.length, `${looked} dates read`)
+})
+
 test('the agent proposes, someone else approves, and only then are the lines matched', async () => {
   const b = await books()
   const [one, two] = [await received(b, 10_100), await received(b, 10_200)]
