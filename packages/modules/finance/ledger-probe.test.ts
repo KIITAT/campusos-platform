@@ -61,9 +61,12 @@ export async function worst(run: () => Promise<unknown>) {
   const proto = Object.getPrototypeOf(probe) as { query: (...a: unknown[]) => unknown }
   probe.release()
   const real = proto.query
-  const sent: { text: string; values: unknown[] }[] = []
+  // One list for each connection: a run of the bank matching agent reads on two, each in its own transaction.
+  const connections = new Map<unknown, { text: string; values: unknown[] }[]>()
   proto.query = function (this: unknown, ...a: unknown[]) {
     const q = a[0] as string | { text: string }
+    const sent = connections.get(this) ?? []
+    connections.set(this, sent)
     sent.push({ text: typeof q === 'string' ? q : q.text, values: (Array.isArray(a[1]) ? a[1] : []) as unknown[] })
     return real.apply(this, a)
   }
@@ -72,23 +75,25 @@ export async function worst(run: () => Promise<unknown>) {
   } finally {
     proto.query = real
   }
-  let off = false
-  for (const { text } of sent) {
-    if (/^\s*set local enable_nestloop = off/i.test(text)) off = true
-    else if (/^\s*(set local enable_nestloop = on|commit|rollback)/i.test(text)) off = false
-    else if (off) assert.doesNotMatch(text, /^\s*(insert|update|delete)/i, 'written with nested loops off')
-  }
   let max = 0
-  const client = await corePool.connect()
-  try {
-    for (const { text, values } of sent) {
-      if (/finance_journal_lines/.test(text) && /^\s*(select|with)\b/i.test(text)) {
-        const { rows } = await client.query(`explain (analyze, format json) ${text}`, values)
-        max = Math.max(max, rowsRead((rows[0] as { 'QUERY PLAN': { Plan: Plan }[] })['QUERY PLAN'][0]!.Plan))
-      } else if (/^\s*(begin|commit|rollback|set |select set_config)/i.test(text)) await client.query(text, values)
+  for (const sent of connections.values()) {
+    let off = false
+    for (const { text } of sent) {
+      if (/^\s*set local enable_nestloop = off/i.test(text)) off = true
+      else if (/^\s*(set local enable_nestloop = on|commit|rollback)/i.test(text)) off = false
+      else if (off) assert.doesNotMatch(text, /^\s*(insert|update|delete)/i, 'written with nested loops off')
     }
-  } finally {
-    client.release()
+    const client = await corePool.connect()
+    try {
+      for (const { text, values } of sent) {
+        if (/finance_journal_lines/.test(text) && /^\s*(select|with)\b/i.test(text)) {
+          const { rows } = await client.query(`explain (analyze, format json) ${text}`, values)
+          max = Math.max(max, rowsRead((rows[0] as { 'QUERY PLAN': { Plan: Plan }[] })['QUERY PLAN'][0]!.Plan))
+        } else if (/^\s*(begin|commit|rollback|set |select set_config)/i.test(text)) await client.query(text, values)
+      }
+    } finally {
+      client.release()
+    }
   }
   assert.ok(max > 0, 'a statement over journal lines was explained')
   return max
