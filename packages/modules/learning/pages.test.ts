@@ -279,3 +279,13 @@ test('the note on withdrawn homework says that handed-in work stays readable (NE
   await withdrawPost(r.actor('teacher'), { postId: id, reason: 'set by mistake' })
   assert.ok(text(await open(r.actor('teacher'), '/item', `?postId=${id}`)).includes('Those who handed in still see their own work.'))
 })
+
+test('only the forms with written text ask the host to keep what was typed (NEW-2228)', async () => {
+  const { r, id, second } = await handedIn()
+  const kept = async (who: 'student' | 'teacher', path: string, query = '') =>
+    forms(await open(r.actor(who), path, query)).filter((f) => f.keepTyped).map((f) => f.title)
+  assert.deepEqual(await kept('student', '/item', `?postId=${id}`), ['Hand in'])
+  assert.deepEqual(await kept('teacher', '/work', `?submissionId=${second}`), ['Return'])
+  assert.deepEqual(await kept('teacher', '/item', `?postId=${id}`), ['Correct'])
+  assert.deepEqual(await kept('teacher', '/', `?target=offering:${r.offering}`), ['New homework', 'New diary entry'])
+})
