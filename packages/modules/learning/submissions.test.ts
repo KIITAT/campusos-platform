@@ -265,11 +265,11 @@ test('the rules of the last time to hand in, and of turning hand-ins off', async
   await assert.rejects(change({ accepts: 'none' }), refused(409, 'has_hand_ins'))
   // A correction that says nothing of hand-ins changes nothing of them (NEW-2238).
   const last = async () => (await rows('select accepts, cutoff_at from learn_posts where id = $1', [id]))[0]!
-  await change({})
+  await change({ title: 'Essay, part 2' })
   assert.equal((await last()).accepts, 'text')
   assert.equal(localInput((await last()).cutoff_at as Date, 'UTC'), `${day(6)}T10:00`)
   // The form says both, and an emptied last time removes it.
-  await change({ accepts: 'text' })
+  await change({ title: 'Essay, part 2', accepts: 'text' })
   assert.deepEqual(await last(), { accepts: 'text', cutoff_at: null })
 })
 

@@ -105,7 +105,8 @@ const item: PluginPage = {
     const staff = post.roster !== undefined
     const sections: PluginSection[] = []
     if (post.withdrawn) {
-      sections.push({ kind: 'note', tone: 'warn', text: staff ? 'Withdrawn. Students and guardians no longer see this.' : 'The teacher withdrew this. The work handed in is kept here.' })
+      const gone = post.accepts === 'none' ? 'Withdrawn. Students and guardians no longer see this.' : 'Withdrawn. Students and guardians no longer see this. Those who handed in still see their own work.'
+      sections.push({ kind: 'note', tone: 'warn', text: staff ? gone : 'The teacher withdrew this. The work handed in is kept here.' })
     }
     sections.push({ kind: 'prose', title: post.title, text: post.body })
     sections.push({
@@ -139,7 +140,8 @@ const item: PluginPage = {
     }
     if (post.withdrawn) return sections
     const inClass = (post.works ?? []).filter((w) => !w.leftClass)
-    if (post.accepts !== 'none' && inClass.length > 0) {
+    const waiting = inClass.filter((w) => !w.closed)
+    if (post.accepts !== 'none' && waiting.length > 0) {
       sections.push({
         kind: 'form',
         title: 'More time',
@@ -148,7 +150,7 @@ const item: PluginPage = {
         placement: 'action',
         fields: [
           hidden('postId', post.postId),
-          { name: 'studentId', label: 'Student', kind: 'select', options: inClass.map((w) => ({ value: w.studentId, label: w.studentName })) },
+          { name: 'studentId', label: 'Student', kind: 'select', options: waiting.map((w) => ({ value: w.studentId, label: w.studentName })) },
           { name: 'dueAt', label: 'New due time for this student', kind: 'datetime', hint: `${post.timeZone}. After the due time of the class.` },
           { name: 'reason', label: 'Reason', hint: 'At least 5 characters. Only the staff of the class can see it.' },
         ],
@@ -327,8 +329,8 @@ const mine: PluginPage = {
       fixedOrder: true,
       columns: [
         { key: 'title', label: 'Title', href: '/m/learning/item?postId={postId}' },
-        { key: 'due', label: 'Due' },
         { key: 'state', label: 'State' },
+        { key: 'due', label: 'Due' },
         { key: 'subject', label: 'Subject' },
       ],
     }]
