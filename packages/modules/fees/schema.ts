@@ -229,6 +229,9 @@ export const feePayments = pgTable(
     drawerAccount: text('drawer_account'),
     /** The fee heads at recording, as printed on the receipt (ACC-30). */
     breakup: jsonb().$type<{ heads: { label: string; chargedPaise: number; waivedPaise: number }[] }>(),
+    /** The provisional slip this payment was taken on offline, and when the device saved it (P2-34, fees 0017). */
+    offlineRef: text('offline_ref'),
+    offlineCapturedAt: timestamp('offline_captured_at', { withTimezone: true }),
   },
   (t) => [
     uniqueIndex('fee_payments_receipt').on(t.institutionId, t.receiptNo),
@@ -250,6 +253,13 @@ export const feePayments = pgTable(
     check(
       'fee_payments_void_shape',
       sql`(status = 'live') = (voided_at IS NULL) AND (status = 'live' OR length(btrim(coalesce(void_reason, ''))) >= 5) AND ((status = 'bounced') = (bounced_on IS NOT NULL))`,
+    ),
+    uniqueIndex('fee_payments_offline_ref')
+      .on(t.institutionId, t.offlineRef)
+      .where(sql`offline_ref IS NOT NULL AND status = 'live'`),
+    check(
+      'fee_payments_offline_shape',
+      sql`(offline_ref IS NULL OR offline_ref ~ '^[A-Z0-9]{4}-([0-9]{4}|[1-9][0-9]{4,5})$') AND (offline_captured_at IS NULL OR offline_ref IS NOT NULL)`,
     ),
     check('fee_payments_bounce_cheque', sql`status <> 'bounced' OR method = 'cheque'`),
     check(

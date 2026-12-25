@@ -527,6 +527,12 @@ export async function recordPayment(actor: Actor, input: unknown) {
       feeIdempotencyKeys,
       { institutionId: tenant, actorId: actor.id, operation: 'payment', key: actor.idempotencyKey, request: fingerprint(data) },
       async () => {
+        // Before the due amount is compared, so that a slip already receipted is what gets named.
+        if (data.offlineRef) {
+          const [prior] = await tx.select({ receiptNo: feePayments.receiptNo }).from(feePayments)
+            .where(and(eq(feePayments.offlineRef, data.offlineRef), eq(feePayments.status, 'live')))
+          if (prior) throw new FeeError(409, 'slip_already_receipted', `slip ${data.offlineRef} is already receipted as ${prior.receiptNo}`)
+        }
         // With a void, an issue run and an award: nothing is paid or credited while one reads.
         await lockTermIssue(tx, data.termId)
         if (!data.allowAdvance) await assertWithinDue(tx, data.studentId, data.termId, data.amount)
@@ -536,7 +542,9 @@ export async function recordPayment(actor: Actor, input: unknown) {
           amountPaise: data.amount,
           method: data.method,
           reference: data.reference ?? null,
-          receivedAt: data.receivedAt ? new Date(data.receivedAt) : new Date(),
+          receivedAt: data.receivedOn ? await momentOn(tx, tenant, data.receivedOn) : data.receivedAt ? new Date(data.receivedAt) : new Date(),
+          offlineRef: data.offlineRef ?? null,
+          offlineCapturedAt: data.capturedAt ? new Date(data.capturedAt) : null,
           notes: data.notes ?? null,
           drawerIfsc: data.drawerIfsc ?? null,
           drawerAccount: data.drawerAccount ?? null,
@@ -550,6 +558,14 @@ export async function recordPayment(actor: Actor, input: unknown) {
   })
 }
 
+/** A day typed by hand, as a moment on that day in the institution's zone: now for today, else noon. */
+async function momentOn(tx: Tx, tenant: string, day: string): Promise<Date> {
+  if (day === (await localToday(tx, tenant))) return new Date()
+  const { timeZone } = await settingsWithin(tx, tenant)
+  const [r] = (await tx.execute(sql`select (${day}::text || ' 12:00')::timestamp at time zone ${timeZone} as at`)).rows as { at: string | Date }[]
+  return new Date(r!.at)
+}
+
 export interface PaymentInput {
   studentId: string
   termId: string
@@ -561,6 +577,9 @@ export interface PaymentInput {
   /** A cheque's drawer, as printed on it (D16). */
   drawerIfsc?: string | null
   drawerAccount?: string | null
+  /** The provisional slip and when the device saved it (P2-34). */
+  offlineRef?: string | null
+  offlineCapturedAt?: Date | null
 }
 
 /**
@@ -580,7 +599,7 @@ export async function recordPaymentWithin(tx: Tx, tenant: string, actor: Actor, 
   }
 
   // No receipt for money that has not arrived yet (LOW-03, D18).
-  if (data.receivedAt.getTime() > Date.now() + FUTURE_SKEW_MS) {
+  if (Math.max(data.receivedAt.getTime(), data.offlineCapturedAt?.getTime() ?? 0) > Date.now() + FUTURE_SKEW_MS) {
     throw new FeeError(400, 'future_receipt', 'a receipt cannot be dated in the future')
   }
 
@@ -668,11 +687,16 @@ export async function recordPaymentWithin(tx: Tx, tenant: string, actor: Actor, 
         drawerIfsc: ifsc,
         drawerAccount: account,
         breakup,
+        offlineRef: data.offlineRef ?? null,
+        offlineCapturedAt: data.offlineCapturedAt ?? null,
       })
       .returning()
   } catch (e) {
     if (constraintOf(e) === 'fee_payments_reference') {
       throw new FeeError(409, 'duplicate_reference', `${reference} has just been receipted by another request`)
+    }
+    if (constraintOf(e) === 'fee_payments_offline_ref') {
+      throw new FeeError(409, 'slip_already_receipted', `slip ${data.offlineRef} has just been receipted by another request`)
     }
     if (constraintOf(e) === 'fee_payments_cheque') {
       throw new FeeError(409, 'duplicate_cheque', `cheque ${reference} has just been receipted by another request`)
@@ -692,6 +716,7 @@ export async function recordPaymentWithin(tx: Tx, tenant: string, actor: Actor, 
     entityId: row!.id,
     reason: `receipt ${receiptNo} for ${data.method}`,
     detail: {
+      ...(data.offlineRef && { offlineRef: data.offlineRef, offlineCapturedAt: data.offlineCapturedAt ?? null }),
       studentId: data.studentId,
       amountPaise: data.amountPaise,
       method: data.method,
@@ -1470,6 +1495,8 @@ export async function paymentForReceipt(actor: Actor, paymentId: string) {
         bouncedOn: feePayments.bouncedOn,
         voidReason: feePayments.voidReason,
         breakup: feePayments.breakup,
+        offlineRef: feePayments.offlineRef,
+        offlineCapturedAt: feePayments.offlineCapturedAt,
         studentId: feePayments.studentId,
         studentName: users.name,
         studentEmail: users.email,
@@ -1495,7 +1522,8 @@ export async function paymentForReceipt(actor: Actor, paymentId: string) {
     }
     // The institution's identity for the receipt's head (ACC-30, D21).
     const s = await settingsWithin(tx, tenant)
-    return { ...row, legalName: s.legalName, address: s.address, pan: s.pan }
+    const slipDay = row.offlineCapturedAt ? await localDayOf(tx, tenant, row.offlineCapturedAt) : null
+    return { ...row, slipDay, legalName: s.legalName, address: s.address, pan: s.pan }
   })
 }
 
