@@ -38,3 +38,92 @@ test('a login without a name is never stored under its address, and can still be
   const found = await api.searchPeople(c.actor('admin'), 'teacher@')
   assert.deepEqual(found.map((p) => p.name), [`teacher@${c.slug}.test`])
 })
+
+const link = (c: Co, name: string, userId: string | null) => rows('update hr_staff set user_id = $1 where id = $2', [userId, c.staff[name]])
+const entryOf = async (c: Co, trainingId: string, name: string) =>
+  (await rows('select id, user_id, note, cancel_reason, source, completed_on::text as day from learn_enrolments where training_id = $1 and staff_id = $2', [trainingId, c.staff[name]]))[0]! as Record<string, string>
+const exportOf = async (c: Co, userId: string) => JSON.stringify(await (await import('@campusos/db')).exportSubject(c.id, userId))
+const erase = async (c: Co, userId: string) => (await import('@campusos/db')).eraseSubject(c.id, userId, { actorId: c.people.admin!.id, reason: 'asked to be erased' })
+
+/** A cleaner without a login: one training recorded with a note, another taken back with a reason. */
+async function sensitive(c: Co) {
+  const done = await fire(c, { finish: 'recorded' })
+  const taken = await fire(c)
+  await api.recordTraining(c.actor('admin'), { trainingId: done, completedOn: await today(c), note: 'had a bad back', rows: [{ enrolmentId: (await entryOf(c, done, 'Cleaner')).id, done: true }] })
+  await api.cancelEnrolments(c.actor('admin'), { ids: [(await entryOf(c, taken, 'Cleaner')).id], reason: 'is ill, cancer' })
+  return { done, taken }
+}
+
+test('a login linked later: the export holds the records and the erasure blanks them (NEW-2417)', async () => {
+  const c = await company()
+  const { done, taken } = await sensitive(c)
+  const login = c.people.teacher!.id
+  await link(c, 'Cleaner', login)
+  const out = await exportOf(c, login)
+  for (const text of ['had a bad back', 'is ill, cancer', (await entryOf(c, done, 'Cleaner')).id!, (await entryOf(c, taken, 'Cleaner')).id!]) assert.ok(out.includes(text), text)
+  assert.equal(out.split('had a bad back').length, 2, 'once, not twice')
+  const erased = await erase(c, login)
+  assert.ok(Number(erased.redacted.learn_enrolments) >= 2)
+  assert.ok(erased.retained['about.learning_about.learn_enrolments'])
+  assert.deepEqual([(await entryOf(c, done, 'Cleaner')).note, (await entryOf(c, taken, 'Cleaner')).cancel_reason], ['[erased]', '[erased]'])
+})
+
+test('a login linked before the record is made is found too (NEW-2417)', async () => {
+  const c = await company()
+  const t = await fire(c, { finish: 'recorded' })
+  const login = c.people.teacher!.id
+  await link(c, 'Cleaner', login)
+  await api.recordTraining(c.actor('admin'), { trainingId: t, completedOn: await today(c), note: 'had a bad back', rows: [{ enrolmentId: (await entryOf(c, t, 'Cleaner')).id, done: true }] })
+  assert.ok((await exportOf(c, login)).includes('had a bad back'))
+  await erase(c, login)
+  assert.equal((await entryOf(c, t, 'Cleaner')).note, '[erased]')
+})
+
+test('a record moved to another login belongs to the new one only (NEW-2418)', async () => {
+  const c = await company()
+  const [a, b] = [c.actor('teacher'), c.actor('head')]
+  await link(c, 'Cleaner', a.id)
+  const t = await fire(c, {}, 'department:kitchen')
+  const mine = await entryOf(c, t, 'Cleaner')
+  assert.equal(mine.user_id, a.id)
+  await link(c, 'Cleaner', null)
+  await link(c, 'Cleaner', b.id)
+  assert.deepEqual(await api.myTrainings(a), [])
+  await assert.rejects(api.finishTraining(a, { enrolmentId: mine.id, revision: 1 }), code('no_such_training'))
+  await assert.rejects(api.trainingView(a, t), code('no_such_training'))
+  assert.deepEqual((await api.myTrainings(b)).map((m) => m.enrolmentId), [mine.id])
+  assert.ok(!(await exportOf(c, a.id)).includes(mine.id!))
+  assert.ok((await exportOf(c, b.id)).includes(mine.id!))
+  // The old login is a person of its own again, and may get an entry of its own.
+  await api.assignPeople(c.actor('admin'), { trainingId: t, ids: [`user:${a.id}`] })
+  assert.equal((await api.myTrainings(a)).length, 1)
+  await api.finishTraining(b, { enrolmentId: mine.id, revision: 1 })
+  assert.equal((await entryOf(c, t, 'Cleaner')).user_id, b.id)
+})
+
+test('"Add new people" gives the old login of a moved record its own entry (NEW-2418)', async () => {
+  const c = await company()
+  const [a, b] = [c.actor('teacher'), c.actor('head')]
+  await link(c, 'Cleaner', a.id)
+  const t = await fire(c)
+  await link(c, 'Cleaner', b.id)
+  await api.addNewPeople(c.actor('admin'), { trainingId: t })
+  assert.equal((await api.myTrainings(a)).length, 1)
+  assert.equal((await api.myTrainings(b)).length, 1)
+})
+
+test('a finished record follows its staff record, in the export and in the erasure (NEW-2418)', async () => {
+  const c = await company()
+  const [a, b] = [c.actor('teacher'), c.actor('head')]
+  await link(c, 'Cleaner', a.id)
+  const t = await fire(c, { finish: 'recorded' })
+  const id = (await entryOf(c, t, 'Cleaner')).id!
+  await api.recordTraining(c.actor('admin'), { trainingId: t, completedOn: await today(c), note: 'had a bad back', rows: [{ enrolmentId: id, done: true }] })
+  await link(c, 'Cleaner', b.id)
+  assert.ok(!(await exportOf(c, a.id)).includes('had a bad back'))
+  assert.ok((await exportOf(c, b.id)).includes('had a bad back'))
+  await erase(c, a.id)
+  assert.equal((await entryOf(c, t, 'Cleaner')).note, 'had a bad back')
+  await erase(c, b.id)
+  assert.equal((await entryOf(c, t, 'Cleaner')).note, '[erased]')
+})
