@@ -7,6 +7,7 @@
  */
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
@@ -197,6 +198,31 @@ test('leaves no working payment link: new tokens, no checkout address, nothing w
       assert.ok(!r.token.startsWith('live-token'))
       assert.deepEqual([r.checkout_url, r.next_check_at], [null, null])
     }
+  } finally {
+    await client.query('ROLLBACK')
+  }
+})
+test('replaces what a person typed about a payment: the closing note and the connection name', async () => {
+  await client.query('BEGIN')
+  try {
+    const [{ id: connection }] = (await client.query(
+      `insert into payments_connections (institution_id, gateway, mode, label) values ($1, 'stripe', 'test', 'Meera desk') returning id`, [inst],
+    )).rows
+    const invoice = randomUUID()
+    const [{ id: attempt }] = (await client.query(
+      `insert into payments_attempts (institution_id, connection_id, mode, kind, invoice_id, amount, currency, token, gateway_ref, state, expires_at)
+       values ($1, $2, 'test', 'invoice', $3, 100, 'INR', $4, 'gw_2', 'paid', now()) returning id`, [inst, connection, invoice, randomUUID()],
+    )).rows
+    await client.query(
+      `insert into payments_captures (institution_id, connection_id, attempt_id, gateway, mode, invoice_id, gateway_payment_id, amount, currency, paid_at, method, resolved_at, resolved_by, resolution)
+       values ($1, $2, $3, 'stripe', 'test', $4, 'pay_note', 100, 'INR', now(), 'card', now(), $5, 'Refunded to Meera Iyer in cash')`,
+      [inst, connection, attempt, invoice, userId],
+    )
+    await client.query(`SET LOCAL campusos.anonymise = 'staging'`)
+    await client.query(sql)
+    const one = async (q: string) => (await client.query(q, [connection])).rows
+    assert.deepEqual(await one('select label from payments_connections where id = $1'), [{ label: 'Staging connection' }])
+    assert.deepEqual(await one('select resolution from payments_captures where connection_id = $1'), [{ resolution: 'redacted for staging' }])
   } finally {
     await client.query('ROLLBACK')
   }
