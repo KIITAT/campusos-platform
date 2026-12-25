@@ -195,6 +195,7 @@ async function values() {
     if (c.t === 'pos_table_orders' && c.c === 'lines') return `'[{"note":"${text}"}]'`
     if (c.t === 'exam_report_card_templates' && c.c === 'template') return `'{"version":1,"signatory":"${text}"}'`
     if (c.t === 'exam_report_card_versions' && c.c === 'payload') return `'{"format":1,"templateRevision":1,"template":{},"report":{"name":"${text}","attendance":{}}}'`
+    if (c.t === 'hr_payslips' && c.c === 'lines') return `'[{"advanceId":"a","label":"${text}"}]'`
     if (c.c === 'institution_id' && !mark) return `'${inst}'`
     switch (c.type) {
       case 'uuid': return 'gen_random_uuid()'
@@ -413,7 +414,7 @@ const EXAMPLES: [RegExp, string][] = [
   [/_country$/, `'91'`], [/pincode/, `'560001'`], [/nationality|domicile_state/, `'IN'`], [/uan/, `'123456789012'`], [/^pen$|esi_number/, `'1234567890'`], [/upi_vpa/, `'ab@okbank'`],
   [/hash/, `repeat('a', 64)`], [/employee_code|purpose/, `'a reason long enough'`], [/gstin/, `'27AAPFU0939F1ZV'`], [/ifsc/, `'SBIN0001234'`], [/phone/, `'9876543210'`], [/(^|_)pan$/, `'ABCDE1234F'`],
   [/account|apaar_id/, `'123456789012'`], [/sha256|token_hash/, `repeat('a', 64)`], [/email|^address$/, `'a@b.test'`],
-  [/^snapshot$/, `'{"format":"cbse_annexure_i_v1"}'`], [/^blocked$/, `'[]'`], [/^(size|size_bytes)$/, '9'],
+  [/^definition$/, `'{"v":1,"title":"x"}'`], [/^snapshot$/, `'{"format":"cbse_annexure_i_v1"}'`], [/^blocked$/, `'[]'`], [/^(size|size_bytes)$/, '9'],
   [/reason|description|body|memo|challan_ref/, `'a reason long enough'`],
 ]
 test('every check over a replaced column holds after the script', async () => {
@@ -513,4 +514,34 @@ test('a kept document column names its known keys (NEW-2161)', async () => {
     unknown.push(...found.filter((r: { k: string }) => !keys.split(' ').includes(r.k)).map((r: { k: string }) => `${name}: ${r.k}`))
   }
   assert.deepEqual(unknown, [])
+})
+
+test('typed words inside payslip lines, job openings and saved charts are replaced', async () => {
+  await rolledBack(async () => {
+    const i = `'${inst}'`
+    await seed('hr_payslips', { institution_id: i, lines: `'[{"code":"basic","label":"Basic pay","kind":"earning","amountPaise":9},{"advanceId":"a","code":"advance_recovery:a","label":"Advance recovery: for R. Sharma","kind":"deduction","amountPaise":1}]'` })
+    await seed('hr_job_openings', { institution_id: i, title: `'Principal'`, description: `'The next Principal'` })
+    await seed('charts_definitions', { institution_id: i, definition: `'{"v":1,"title":"Dues of R. Sharma"}'` })
+    await anonymise()
+    assert.deepEqual((await only('hr_payslips', 'lines'))[0].lines, [
+      { code: 'basic', label: 'Basic pay', kind: 'earning', amountPaise: 9 },
+      { advanceId: 'a', code: 'advance_recovery:a', label: 'Advance recovery', kind: 'deduction', amountPaise: 1 },
+    ])
+    assert.deepEqual(await only('hr_job_openings', 'title, description'), [{ title: 'redacted for staging', description: 'redacted for staging' }])
+    assert.deepEqual(await only('charts_definitions', 'definition'), [{ definition: { v: 1, title: 'redacted' } }])
+  })
+})
+
+test('a removed audit row takes its link in the chain with it', async () => {
+  await rolledBack(async () => {
+    const i = `'${inst}'`
+    await seed('audit_log', { id: `'00000000-0000-4000-8000-000000000001'`, institution_id: i, module_id: `'care'` })
+    await seed('audit_chain', { audit_id: `'00000000-0000-4000-8000-000000000001'`, institution_id: i })
+    await anonymise()
+    assert.deepEqual((await client.query('select 1 from audit_chain c where c.institution_id = $1 and not exists (select 1 from audit_log a where a.id = c.audit_id)', [inst])).rows, [])
+    // The trail still takes new entries.
+    await client.query(`insert into audit_log (institution_id, module_id, action, entity, entity_id, reason) values ($1, 'care', 'test', 'x', '1', 'after')`, [inst])
+    await client.query(`insert into sensitive_reads (institution_id, module_id, kind, entity, entity_id, purpose) select $1, module_id, kind, entity, entity_id, purpose from sensitive_reads limit 1`, [inst])
+    await client.query('set constraints all immediate')
+  })
 })
