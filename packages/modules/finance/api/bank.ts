@@ -261,7 +261,7 @@ export async function deleteStatement(actor: Actor, input: unknown) {
         .select({ id: bankStatementLines.id, status: bankStatementLines.status })
         .from(bankStatementLines)
         .where(eq(bankStatementLines.statementId, statementId))
-        .orderBy(asc(bankStatementLines.txnDate), asc(bankStatementLines.seq))
+        .orderBy(asc(bankStatementLines.txnDate), asc(bankStatementLines.seq), asc(bankStatementLines.id))
         .for('update')
       // An entry posted from a line and then unmatched is still in the books until it is reversed.
       const posted =
@@ -344,7 +344,7 @@ async function autoMatchWithin(tx: Tx, actor: Actor, bankAccountId: string): Pro
     .select()
     .from(bankStatementLines)
     .where(and(eq(bankStatementLines.bankAccountId, bankAccountId), eq(bankStatementLines.status, 'unmatched')))
-    .orderBy(asc(bankStatementLines.txnDate), asc(bankStatementLines.seq))
+    .orderBy(asc(bankStatementLines.txnDate), asc(bankStatementLines.seq), asc(bankStatementLines.id))
     // Locked before the postings are read, so that a match made meanwhile is seen in both.
     .for('update')
   if (open.length === 0) return 0
@@ -595,7 +595,7 @@ export async function applyRules(actor: Actor, input: unknown) {
         .from(bankStatementLines)
         .where(and(eq(bankStatementLines.bankAccountId, bankAccountId), eq(bankStatementLines.status, 'unmatched')))
         // Locked, so that a statement is not deleted between posting a line and matching it.
-        .orderBy(asc(bankStatementLines.txnDate), asc(bankStatementLines.seq))
+        .orderBy(asc(bankStatementLines.txnDate), asc(bankStatementLines.seq), asc(bankStatementLines.id))
         .for('update')
       let posted = 0
       let once = 0
