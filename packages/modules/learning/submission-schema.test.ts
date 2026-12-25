@@ -45,9 +45,12 @@ const giveBack = (r: Room, postId: string, again = false) =>
 const count = async (owner: Owner, table: string, institutionId: string) =>
   Number((await owner.query(`select count(*)::int as n from ${table} where institution_id = $1`, [institutionId])).rows[0]!.n)
 
-test('a hand-in one second after the due time is late, one before is not', async () => {
-  const late = await seed({ due: `now() - interval '1 second'` })
-  const early = await seed({ due: `now() + interval '1 minute'` })
+test('a hand-in is late from the full minute after the due time, not within it (NEW-2232)', async () => {
+  // The due time on a page shows no seconds; wait out the last of a minute so it cannot turn while inserting.
+  const seconds = new Date().getSeconds()
+  if (seconds > 56) await new Promise((resolve) => setTimeout(resolve, (61 - seconds) * 1000))
+  const late = await seed({ due: `date_trunc('minute', now()) - interval '1 minute'` })
+  const early = await seed({ due: `date_trunc('minute', now())` })
   try {
     assert.equal((await insert(late.r, late.postId))[0]!.late, true)
     assert.equal((await insert(early.r, early.postId))[0]!.late, false)
@@ -192,5 +195,53 @@ test('the cut-off never moves earlier and none is added later', async () => {
     await set(s.postId, 'null')
     await assert.rejects(set(s.postId, `now() + interval '5 days'`), constraint('learn_post_cutoff_later'))
     await assert.rejects(asApp(s.r.id, `update learn_posts set for_date = for_date - 1 where id = '${s.postId}'`), constraint('learn_post_fixed'))
+  } finally { await s.owner.end() }
+})
+
+const lateOf = async (owner: Owner, r: Room) => (await owner.query('select late from learn_submissions where institution_id = $1 order by attempt desc limit 1', [r.id])).rows[0]!.late
+const set = (r: Room, postId: string, what: string) => asApp(r.id, `update learn_submissions set ${what} where post_id = '${postId}'`)
+
+test('the late mark goes only from late to on time, and only when more time covers the hand-in (NEW-2232)', async () => {
+  const s = await seed({ due: `now() - interval '1 hour'` })
+  try {
+    await insert(s.r, s.postId)
+    const fixed = constraint('learn_submission_late')
+    await assert.rejects(set(s.r, s.postId, 'late = false'), fixed, 'no extension')
+    await extend(s.owner, s.r, s.postId, `now() - interval '30 minutes'`)
+    await assert.rejects(set(s.r, s.postId, 'late = false'), fixed, 'an extension that ends before the hand-in')
+    // With anything else changed it is a new hand-in, judged by the server, whatever was sent.
+    await set(s.r, s.postId, `late = false, body = 'Other words'`)
+    assert.equal(await lateOf(s.owner, s.r), true)
+    await set(s.r, s.postId, `late = false, handed_in_at = now() - interval '2 days'`)
+    assert.equal(await lateOf(s.owner, s.r), true)
+    await s.owner.query(`update learn_extensions set due_at = now() + interval '1 hour' where post_id = $1`, [s.postId])
+    const [before] = (await s.owner.query('select body, handed_in_at from learn_submissions where post_id = $1', [s.postId])).rows
+    await set(s.r, s.postId, 'late = false')
+    assert.equal(await lateOf(s.owner, s.r), false)
+    assert.deepEqual((await s.owner.query('select body, handed_in_at from learn_submissions where post_id = $1', [s.postId])).rows[0], before, 'nothing else moved')
+    await assert.rejects(set(s.r, s.postId, 'late = true'), fixed, 'never back to late')
+    await assert.rejects(set(s.r, s.postId, `late = true, returned_at = now()`), constraint('learn_submission_returned'))
+  } finally { await s.owner.end() }
+})
+
+test('a returned hand-in stays late also with more time (NEW-2232)', async () => {
+  const s = await seed({ due: `now() - interval '1 hour'` })
+  try {
+    await insert(s.r, s.postId)
+    await assert.rejects(set(s.r, s.postId, 'late = false, returned_at = now()'), constraint('learn_submission_returned'))
+    await giveBack(s.r, s.postId)
+    await extend(s.owner, s.r, s.postId, `now() + interval '1 hour'`)
+    await assert.rejects(set(s.r, s.postId, 'late = false'), constraint('learn_submission_returned'))
+    assert.equal(await lateOf(s.owner, s.r), true)
+  } finally { await s.owner.end() }
+})
+
+test('nothing is returned about a pupil who has been erased (NEW-2231)', async () => {
+  const { eraseSubject } = await import('@campusos/db')
+  const s = await seed()
+  try {
+    await insert(s.r, s.postId)
+    await eraseSubject(s.r.id, s.r.people.student.id, { actorId: s.r.people.admin.id, reason: 'test erasure' })
+    await assert.rejects(giveBack(s.r, s.postId), constraint('learn_submission_erased'))
   } finally { await s.owner.end() }
 })
