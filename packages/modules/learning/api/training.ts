@@ -445,6 +445,9 @@ export async function finishTraining(actor: Actor, input: unknown): Done {
 
 const byId = (ids: string[]) => sql`(${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`
 
+/** Before any entry, as closing and finishing do: the training, shared, in id order (NEW-2420). */
+const shareTrainings = (tx: Tx, which: SQL) => tx.execute(sql`select 1 from learn_trainings where space_id in (${which}) order by space_id for share`)
+
 /** The office records who did it; one row that is not open saves nothing. */
 export async function recordTraining(actor: Actor, input: unknown): Done {
   const data = recordTrainingSchema.parse(input)
@@ -452,6 +455,7 @@ export async function recordTraining(actor: Actor, input: unknown): Done {
   return withTenant(tenant, async (tx) => {
     await requireAdmin(tx, actor)
     return keyed(tx, actor, 'record', data, async () => {
+      await shareTrainings(tx, sql`${data.trainingId}::uuid`)
       await loadTraining(tx, data.trainingId)
       const today = await todayOf(tx)
       if (data.completedOn > today || data.completedOn < dayFrom(today, -366)) throw fieldError('completedOn', 'Choose a day within the last year.')
@@ -476,6 +480,7 @@ export async function cancelEnrolments(actor: Actor, input: unknown): Done {
     await requireAdmin(tx, actor)
     return keyed(tx, actor, 'cancel', data, async () => {
       const ids = [...new Set(data.ids)]
+      await shareTrainings(tx, sql`select training_id from learn_enrolments where id in ${byId(ids)}`)
       const found = await tx.execute<{ training_id: string }>(sql`select training_id from learn_enrolments where id in ${byId(ids)} and cancelled_at is null order by id for update`)
       if (found.rows.length !== ids.length) throw notOpen()
       await tx.execute(sql`update learn_enrolments set cancelled_at = now(), cancel_reason = ${data.reason} where id in ${byId(ids)}`)
