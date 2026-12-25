@@ -95,3 +95,12 @@ export const assignSchema = z.object({
 })
 const personId = z.string().regex(/^(staff:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|user:[^\s]{1,200})$/i)
 export const assignPeopleSchema = z.object({ trainingId: z.uuid(), ids: z.array(personId).min(1).max(500) })
+
+export const finishTrainingSchema = z.object({ enrolmentId: z.uuid(), revision: z.coerce.number().int().min(1) })
+export const recordTrainingSchema = z.object({
+  trainingId: z.uuid(),
+  completedOn: z.iso.date(),
+  note: typed(z.string().trim().max(300).refine(lines).optional()),
+  rows: z.array(z.object({ enrolmentId: z.uuid(), done: z.preprocess(ticked, z.boolean()).default(false) })).min(1).max(1000),
+})
+export const cancelEnrolmentsSchema = z.object({ ids: z.array(z.uuid()).min(1).max(500), reason: reasonText })

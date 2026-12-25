@@ -57,7 +57,7 @@ export const who = (actor: Actor, institutionId: string) => ({ institutionId, ac
 
 export type Target = { kind: 'class'; offeringId: string } | { kind: 'section'; sectionId: string }
 
-const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+export const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 
 /** `offering:<uuid>` or `section:<uuid>`; anything else is 404 no_such_class. */
 export function parseTarget(value: string): Target {

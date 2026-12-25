@@ -1,9 +1,10 @@
 import { sql, type SQL } from 'drizzle-orm'
 import { audit, withIdempotencyKey, withTenant } from '@campusos/db'
+import { cursorColumn, finishPage, keyset, orderKeys, readPage, searchAny, type Page, type PageRequest, type SortSpec } from '@campusos/module-framework'
 import { notify } from '@campusos/module-notices/api'
-import { fieldError, LearnError, MODULE, safeLink, tenantOf, who, type Actor, type Choice, type Tx } from './core'
+import { fieldError, LearnError, MODULE, safeLink, tenantOf, UUID, who, type Actor, type Choice, type Tx } from './core'
 import { learnKeys } from '../schema'
-import { addTrainingSchema, assignPeopleSchema, assignSchema, changeTrainingSchema, closeTrainingSchema, trainingIdSchema } from './schemas'
+import { addTrainingSchema, assignPeopleSchema, assignSchema, cancelEnrolmentsSchema, changeTrainingSchema, closeTrainingSchema, finishTrainingSchema, recordTrainingSchema, trainingIdSchema } from './schemas'
 
 /**
  * Staff training (P2-39 g). Every "today" here is `public.campusos_today()`, the institution's day.
@@ -306,3 +307,207 @@ export async function addNewPeople(actor: Actor, input: unknown): Done {
   })
 }
 
+
+export type TrainingState = 'open' | 'overdue' | 'done' | 'cancelled' | 'left'
+export const STATE_WORDS: Record<TrainingState, string> = { open: 'Open', overdue: 'Overdue', done: 'Done', left: 'Left', cancelled: 'Cancelled' }
+
+/**
+ * The state, computed when read (D2954), over an entry `e` and the staff of today `people`: cancelled, done, left,
+ * overdue, open. Without `hr` nothing is known about somebody named only by a staff record, so they are not "left".
+ */
+const stateOf = (hr: boolean) => sql`case
+  when e.cancelled_at is not null then 'cancelled'
+  when e.completed_on is not null then 'done'
+  when ${hr ? sql`true` : sql`not (e.user_id is null and e.staff_id is not null)`}
+   and not exists (select 1 from people p where p.staff_id = e.staff_id or p.user_id = e.user_id) then 'left'
+  when e.due_on < public.campusos_today() then 'overdue'
+  else 'open' end`
+
+/** Whose entry it is (also a login linked yesterday): by the login, or by the staff record that carries it. */
+async function ownedBy(tx: Tx, userId: string): Promise<SQL> {
+  const [table] = (await tx.execute<{ there: boolean }>(sql`select to_regclass('public.hr_staff') is not null as there`)).rows
+  return table!.there
+    ? sql`(e.user_id = ${userId} or e.staff_id in (select s.id from hr_staff s where s.user_id = ${userId}))`
+    : sql`e.user_id = ${userId}`
+}
+
+export type MyTraining = { enrolmentId: string; trainingId: string; title: string; dueOn: string; completedOn: string | null; state: TrainingState }
+
+/** The person's own, open ones first by due day, then finished ones, newest first. */
+export async function myTrainings(actor: Actor): Promise<MyTraining[]> {
+  const tenant = tenantOf(actor)
+  return withTenant(tenant, async (tx) => {
+    const found = await tx.execute<MyTraining & Record<string, unknown>>(sql`
+      with people as (${await people(tx, tenant)})
+      select e.id as "enrolmentId", e.training_id as "trainingId", s.title, e.due_on::text as "dueOn", e.completed_on::text as "completedOn", ${stateOf(await hrOn(tx, tenant))} as state
+        from learn_enrolments e join learn_spaces s on s.id = e.training_id
+       where ${await ownedBy(tx, actor.id)} and e.cancelled_at is null
+       order by e.completed_on is not null, case when e.completed_on is null then e.due_on end, e.completed_on desc, s.title, e.id
+       limit 100`)
+    return found.rows
+  })
+}
+
+export type TrainingView = {
+  trainingId: string
+  title: string
+  body: string
+  linkHost: string | null
+  finish: 'self' | 'recorded'
+  revision: number
+  days: number
+  closed: boolean
+  /** The reader's own entry, the open one first; `null` for an administrator without one. */
+  entry: { id: string; dueOn: string; completedOn: string | null; state: TrainingState } | null
+}
+
+/** The training and the reader's own entry, or 404: administrators, and whoever has an entry that is not cancelled. */
+async function readTraining(tx: Tx, actor: Actor, id: string) {
+  if (!new RegExp(`^${UUID}$`, 'i').test(id)) throw noTraining()
+  const tenant = tenantOf(actor)
+  const training = await loadTraining(tx, id)
+  const [entry] = (await tx.execute<NonNullable<TrainingView['entry']> & Record<string, unknown>>(sql`
+    with people as (${await people(tx, tenant)})
+    select e.id, e.due_on::text as "dueOn", e.completed_on::text as "completedOn", ${stateOf(await hrOn(tx, tenant))} as state
+      from learn_enrolments e
+     where e.training_id = ${id} and ${await ownedBy(tx, actor.id)} and e.cancelled_at is null
+     order by e.completed_on is not null, e.completed_on desc, e.id limit 1`)).rows
+  if (!entry && !(await requireAdmin(tx, actor).then(() => true, () => false))) throw noTraining()
+  return { training, entry: entry ?? null }
+}
+
+export async function trainingView(actor: Actor, trainingId: string): Promise<TrainingView> {
+  return withTenant(tenantOf(actor), async (tx) => {
+    const { training, entry } = await readTraining(tx, actor, trainingId)
+    const { title, body, finish, revision, days, closed, linkUrl } = training
+    return { trainingId, title, body, finish, revision, days, closed, linkHost: linkUrl ? new URL(linkUrl).host : null, entry }
+  })
+}
+
+export async function openTrainingLink(actor: Actor, trainingId: string): Promise<Response> {
+  return withTenant(tenantOf(actor), async (tx) => {
+    const { training } = await readTraining(tx, actor, trainingId)
+    if (!training.linkUrl) throw noTraining()
+    return new Response(null, { status: 303, headers: { location: training.linkUrl, 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' } })
+  })
+}
+
+/** "I have finished", once, on the version of the text the person has seen (D2955). */
+export async function finishTraining(actor: Actor, input: unknown): Done {
+  const data = finishTrainingSchema.parse(input)
+  const tenant = tenantOf(actor)
+  return withTenant(tenant, async (tx) => keyed(tx, actor, 'finish', data, async () => {
+    const mine = await ownedBy(tx, actor.id)
+    const [found] = (await tx.execute<{ training_id: string }>(sql`select e.training_id from learn_enrolments e where e.id = ${data.enrolmentId} and ${mine}`)).rows
+    if (!found) throw noTraining()
+    // The training first and shared, so that a change of its text waits, then the entry: the order closing takes.
+    await tx.execute(sql`select 1 from learn_trainings where space_id = ${found.training_id} for share`)
+    const training = await loadTraining(tx, found.training_id)
+    const [entry] = (await tx.execute<{ open: boolean }>(sql`select completed_on is null and cancelled_at is null as open from learn_enrolments where id = ${data.enrolmentId} for update`)).rows
+    if (training.finish === 'recorded') throw new LearnError(409, 'recorded_only', 'The office records this training. Ask your administrator.')
+    if (!entry!.open) throw notOpen()
+    if (training.revision !== data.revision) throw changedSince()
+    await tx.execute(sql`update learn_enrolments set completed_on = public.campusos_today(), source = 'self', completed_revision = ${training.revision},
+      user_id = coalesce(user_id, ${actor.id}) where id = ${data.enrolmentId}`)
+    await audit(tx, { ...who(actor, tenant), action: 'learning.training_finished', entity: 'learn_enrolments', entityId: data.enrolmentId, reason: 'training finished', detail: { trainingId: found.training_id, version: training.revision } })
+    return { id: found.training_id, notice: 'Recorded. Thank you.' }
+  }))
+}
+
+const byId = (ids: string[]) => sql`(${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})`
+
+/** The office records who did it; one row that is not open saves nothing. */
+export async function recordTraining(actor: Actor, input: unknown): Done {
+  const data = recordTrainingSchema.parse(input)
+  const tenant = tenantOf(actor)
+  return withTenant(tenant, async (tx) => {
+    await requireAdmin(tx, actor)
+    return keyed(tx, actor, 'record', data, async () => {
+      await loadTraining(tx, data.trainingId)
+      const today = await todayOf(tx)
+      if (data.completedOn > today || data.completedOn < dayFrom(today, -366)) throw fieldError('completedOn', 'Choose a day within the last year.')
+      const ids = [...new Set(data.rows.filter((r) => r.done).map((r) => r.enrolmentId))]
+      if (ids.length === 0) return { id: data.trainingId, notice: 'Nobody was ticked.' }
+      const open = await tx.execute(sql`select id from learn_enrolments
+        where id in ${byId(ids)} and training_id = ${data.trainingId} and completed_on is null and cancelled_at is null order by id for update`)
+      if (open.rows.length !== ids.length) throw notOpen()
+      await tx.execute(sql`update learn_enrolments e set completed_on = ${data.completedOn}::date, source = 'recorded', completed_revision = t.revision,
+        note = ${data.note || null}, recorded_by = ${actor.id} from learn_trainings t where t.space_id = e.training_id and e.id in ${byId(ids)}`)
+      await audit(tx, { ...who(actor, tenant), action: 'learning.training_recorded', entity: 'learn_trainings', entityId: data.trainingId, reason: 'training recorded', detail: { count: ids.length, day: data.completedOn } })
+      return { id: data.trainingId, notice: `Recorded for ${count(ids.length)}.` }
+    })
+  })
+}
+
+/** Takes people off, or takes a wrong record back: the row stays, with the reason. */
+export async function cancelEnrolments(actor: Actor, input: unknown): Done {
+  const data = cancelEnrolmentsSchema.parse(input)
+  const tenant = tenantOf(actor)
+  return withTenant(tenant, async (tx) => {
+    await requireAdmin(tx, actor)
+    return keyed(tx, actor, 'cancel', data, async () => {
+      const ids = [...new Set(data.ids)]
+      const found = await tx.execute<{ training_id: string }>(sql`select training_id from learn_enrolments where id in ${byId(ids)} and cancelled_at is null order by id for update`)
+      if (found.rows.length !== ids.length) throw notOpen()
+      await tx.execute(sql`update learn_enrolments set cancelled_at = now(), cancel_reason = ${data.reason} where id in ${byId(ids)}`)
+      await audit(tx, { ...who(actor, tenant), action: 'learning.training_cancelled', entity: 'learn_enrolments', entityId: ids[0]!, reason: 'entries cancelled', detail: { ids } })
+      return { id: found.rows[0]!.training_id, notice: `Cancelled for ${count(ids.length)}.` }
+    })
+  })
+}
+
+export type RegisterRow = {
+  id: string
+  name: string
+  department: string
+  designation: string
+  assignedOn: string
+  dueOn: string
+  state: TrainingState
+  completedOn: string | null
+  by: string
+  version: number | null
+  note: string
+}
+
+const REGISTER_SORTS: SortSpec = {
+  name: { dir: 'asc', keys: [{ sql: sql`r.name`, type: 'text' }, { sql: sql`r.id`, type: 'uuid' }] },
+}
+export const registerPage = (req: Request, prefix: string) => readPage(req, prefix, REGISTER_SORTS, 'name', 50)
+
+/** Who must do it, by when, who did it and who says so; the host's `Export CSV` reads every page of it. */
+export async function register(
+  actor: Actor,
+  trainingId: string,
+  state: TrainingState | undefined,
+  page: PageRequest,
+): Promise<Page<RegisterRow> & { counts: Record<TrainingState, number> }> {
+  const tenant = tenantOf(actor)
+  return withTenant(tenant, async (tx) => {
+    await requireAdmin(tx, actor)
+    if (!new RegExp(`^${UUID}$`, 'i').test(trainingId)) throw noTraining()
+    await loadTraining(tx, trainingId)
+    const hr = await hrOn(tx, tenant)
+    const base = sql`with people as (${await people(tx, tenant)}),
+      r as (
+        select e.id, e.person_name as name,
+               coalesce((select p.department from people p where p.staff_id = e.staff_id or p.user_id = e.user_id limit 1), '') as department,
+               coalesce((select p.designation from people p where p.staff_id = e.staff_id or p.user_id = e.user_id limit 1), '') as designation,
+               e.assigned_on::text as "assignedOn", e.due_on::text as "dueOn", e.completed_on::text as "completedOn",
+               case e.source when 'self' then 'The person' when 'recorded' then coalesce((select u.name from users u where u.id = e.recorded_by), 'The office') else '' end as by,
+               e.completed_revision as version, coalesce(e.cancel_reason, e.note, '') as note, ${stateOf(hr)} as state
+          from learn_enrolments e where e.training_id = ${trainingId}
+      )`
+    const keys = REGISTER_SORTS[page.sort]!.keys
+    const where = sql.join([state ? sql`r.state = ${state}` : sql`true`, searchAny(page.q, [sql`r.name`]) ?? sql`true`], sql` and `)
+    const found = await tx.execute<RegisterRow & { _cursor: string[] }>(sql`${base}
+      select r.*, ${cursorColumn(keys)} as _cursor from r
+       where ${where} and ${keyset(keys, page) ?? sql`true`}
+       order by ${sql.join(orderKeys(keys, page.dir), sql`, `)} limit ${page.limit + 1}`)
+    const [total] = (await tx.execute<{ n: number }>(sql`${base} select count(*)::int as n from r where ${where}`)).rows
+    const counts: Record<TrainingState, number> = { open: 0, overdue: 0, done: 0, left: 0, cancelled: 0 }
+    const by = await tx.execute<{ state: TrainingState; n: number }>(sql`${base} select state, count(*)::int as n from r group by state`)
+    for (const row of by.rows) counts[row.state] = row.n
+    return { ...finishPage(found.rows, page, total!.n), counts }
+  })
+}
