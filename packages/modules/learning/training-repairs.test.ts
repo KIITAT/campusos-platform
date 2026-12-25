@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
-import { cleanup, company } from './fixtures.test'
+import { cleanup, company, ownerClient } from './fixtures.test'
 import { rows, today, type Co } from './training-fixtures.test'
 import * as api from './api'
 
@@ -141,4 +141,42 @@ test('one person with two open entries finishes both at once (NEW-2419)', async 
   await api.finishTraining(login, { enrolmentId: before[0]!.enrolmentId, revision: 1 })
   assert.deepEqual((await api.myTrainings(login)).map((m) => m.state), ['done', 'done'])
   await assert.rejects(api.finishTraining(login, { enrolmentId: before[1]!.enrolmentId, revision: 1 }), code('not_open'))
+})
+
+/**
+ * Runs `run` while another transaction has run `hold`; reports whether it had to wait for that transaction.
+ * `then` is run by the holder before it commits.
+ */
+async function whileHeld<T>(hold: [string, unknown[]], run: () => Promise<T>, then?: [string, unknown[]]) {
+  const holder = await ownerClient()
+  try {
+    await holder.query('begin')
+    const pid = (await holder.query('select pg_backend_pid() as pid')).rows[0]!.pid
+    await holder.query(...hold)
+    let settled = false
+    const result = run().then((value) => ({ value, error: undefined }), (error: { code?: string }) => ({ value: undefined, error }))
+    void result.then(() => { settled = true })
+    let waited = false
+    for (let i = 0; i < 300 && !settled && !waited; i++) {
+      waited = (await rows('select 1 from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))', [pid])).length > 0
+      if (!waited) await new Promise((r) => setTimeout(r, 10))
+    }
+    if (then) await holder.query(...then)
+    await holder.query('commit')
+    return { waited, ...(await result) }
+  } finally {
+    await holder.end()
+  }
+}
+const training = (id: string): [string, unknown[]] => ['select 1 from learn_trainings where space_id = $1 for update', [id]]
+
+test('recording and cancelling take the training first, as closing does, so they cannot deadlock (NEW-2420)', async () => {
+  const c = await company()
+  const t = await fire(c)
+  const day = await today(c)
+  const [a, b] = [(await entryOf(c, t, 'Cleaner')).id!, (await entryOf(c, t, 'Washer')).id!]
+  const recorded = await whileHeld(training(t), async () => api.recordTraining(c.actor('admin'), { trainingId: t, completedOn: day, rows: [{ enrolmentId: a, done: true }] }))
+  assert.deepEqual([recorded.waited, recorded.error], [true, undefined])
+  const cancelled = await whileHeld(training(t), () => api.cancelEnrolments(c.actor('admin'), { ids: [b], reason: 'not needed there' }))
+  assert.deepEqual([cancelled.waited, cancelled.error], [true, undefined])
 })
