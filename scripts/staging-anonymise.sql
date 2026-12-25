@@ -290,6 +290,8 @@ INSERT INTO staging_columns VALUES
   ('hr_payslip_reissues', 'reason', 'text'),
   ('hr_payslips', 'statutory tax', 'json'),
   ('hr_pay_components', 'label', '''Component '' || code'),
+  ('hr_salary_structure_lines', 'label', '''Component '' || code'),
+  ('mentor_leave_types', 'name', '''Leave type '' || nextval(''staging_seq'')'),
   ('hr_gratuity_valuations', 'reference', 'unique'),
   ('hr_onboarding_templates', 'name note', 'text'),
   ('hr_onboarding_template_activities', 'title owner', 'text'),
