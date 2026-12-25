@@ -500,7 +500,6 @@
   },
   "public.chat_conversations": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -518,13 +517,11 @@
    "campusos_app": [
     "DELETE",
     "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.chat_messages": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -642,6 +639,14 @@
     "UPDATE"
    ]
   },
+  "public.enrollment_credit_limits": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
   "public.enrollment_fed_sections": {
    "campusos_app": [
     "DELETE",
@@ -675,6 +680,30 @@
    ]
   },
   "public.exam_backlog_bookings": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.exam_co_exams": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.exam_co_po": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.exam_course_outcomes": {
    "campusos_app": [
     "DELETE",
     "INSERT",
@@ -739,6 +768,22 @@
    ]
   },
   "public.exam_marks_history": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.exam_obe_settings": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.exam_programme_outcomes": {
    "campusos_app": [
     "DELETE",
     "INSERT",
@@ -2431,6 +2476,35 @@
     "UPDATE"
    ]
   },
+  "public.meetings": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.meetings_invites": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT"
+   ]
+  },
+  "public.meetings_opens": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.meetings_settings": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
   "public.mentor_assignments": {
    "campusos_app": [
     "DELETE",
@@ -2643,47 +2717,43 @@
   },
   "public.pos_approvals": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
+   ]
+  },
+  "public.pos_bill_consumption": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT"
    ]
   },
   "public.pos_bill_lines": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.pos_bill_taxes": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.pos_bills": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.pos_cash_movements": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.pos_checkouts": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -2693,13 +2763,11 @@
    "campusos_app": [
     "DELETE",
     "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.pos_combos": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -2707,31 +2775,24 @@
   },
   "public.pos_credit_lines": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.pos_credit_notes": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.pos_credit_taxes": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.pos_floors": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -2747,7 +2808,6 @@
   },
   "public.pos_idempotency_keys": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -2757,21 +2817,17 @@
    "campusos_app": [
     "DELETE",
     "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.pos_kot_lines": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.pos_kots": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -2781,21 +2837,17 @@
    "campusos_app": [
     "DELETE",
     "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.pos_menu_history": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.pos_menu_items": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -2803,7 +2855,6 @@
   },
   "public.pos_modifier_groups": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -2811,10 +2862,22 @@
   },
   "public.pos_modifiers": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
+   ]
+  },
+  "public.pos_offline_leases": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.pos_offline_lost": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT"
    ]
   },
   "public.pos_order_lines": {
@@ -2827,7 +2890,6 @@
   },
   "public.pos_orders": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -2835,7 +2897,6 @@
   },
   "public.pos_outlets": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -2843,7 +2904,6 @@
   },
   "public.pos_postings": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -2851,18 +2911,22 @@
   },
   "public.pos_prints": {
    "campusos_app": [
-    "DELETE",
+    "INSERT",
+    "SELECT"
+   ]
+  },
+  "public.pos_receipt_emails": {
+   "campusos_app": [
     "INSERT",
     "SELECT",
     "UPDATE"
    ]
   },
-  "public.pos_receipt_emails": {
+  "public.pos_recipe_lines": {
    "campusos_app": [
     "DELETE",
     "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.pos_refunds": {
@@ -2875,7 +2939,6 @@
   },
   "public.pos_registers": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -2883,7 +2946,6 @@
   },
   "public.pos_series_counters": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -2891,7 +2953,6 @@
   },
   "public.pos_sessions": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -2907,6 +2968,25 @@
   },
   "public.pos_stations": {
    "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.pos_stock_count_lines": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT"
+   ]
+  },
+  "public.pos_stock_counts": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT"
+   ]
+  },
+  "public.pos_table_orders": {
+   "campusos_app": [
     "DELETE",
     "INSERT",
     "SELECT",
@@ -2915,7 +2995,6 @@
   },
   "public.pos_tables": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -2931,10 +3010,15 @@
   },
   "public.pos_variants": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
+   ]
+  },
+  "public.pos_wastage": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT"
    ]
   },
   "public.privacy_officers": {
@@ -3065,6 +3149,94 @@
    ]
   },
   "public.quiz_responses": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.regulator_account_heads": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.regulator_intakes": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.regulator_nad_batch_rows": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.regulator_nad_batches": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.regulator_nad_records": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.regulator_posts": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.regulator_program_facts": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.regulator_progressions": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.regulator_settings": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.regulator_staff_facts": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.regulator_student_facts": {
    "campusos_app": [
     "DELETE",
     "INSERT",
@@ -3277,15 +3449,12 @@
   },
   "public.workflow_decisions": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.workflow_delegations": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -3293,15 +3462,11 @@
   },
   "public.workflow_doc_types": {
    "campusos_app": [
-    "DELETE",
-    "INSERT",
-    "SELECT",
-    "UPDATE"
+    "SELECT"
    ]
   },
   "public.workflow_requests": {
    "campusos_app": [
-    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
