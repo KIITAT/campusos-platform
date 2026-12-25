@@ -184,18 +184,26 @@ async function enrol(tx: Tx, actor: Actor, trainingId: string, source: SQL, wher
   const held = mode === 'again' ? sql`e.completed_on is null and e.cancelled_at is null` : mode === 'first' ? sql`e.cancelled_at is null` : sql`true`
   return (await tx.execute<Made>(sql`
     insert into learn_enrolments (institution_id, training_id, staff_id, user_id, person_name, due_on, assigned_by)
+    with held as materialized (select e.staff_id, e.login from ${await entries(tx)} e where e.training_id = ${trainingId} and ${held})
     select ${tenantOf(actor)}, ${trainingId}, p.staff_id, p.user_id, p.name, ${dueOn}::date, ${actor.id}
       from (${source}) p
      where ${where}
-       and not exists (select 1 from learn_enrolments e
-                        where e.training_id = ${trainingId} and (e.staff_id = p.staff_id or e.user_id = p.user_id) and ${held})
+       and not exists (select 1 from held h where h.staff_id = p.staff_id)
+       and not exists (select 1 from held h where h.login = p.user_id)
      order by p.name, p.staff_id, p.user_id
     on conflict do nothing
     returning id, user_id`)).rows
 }
 
-/** An entry made before the person had a login gets it, unless that login has an open entry of its own. */
+/**
+ * Before anybody is enrolled: an open entry lets go of a login its staff record no longer has, and an entry made
+ * before the person had a login gets it, unless that login has an open entry of its own.
+ */
 async function linkLogins(tx: Tx, tenant: string, trainingId: string): Promise<void> {
+  if (!(await staffTable(tx))) return
+  await tx.execute(sql`update learn_enrolments e set user_id = null from hr_staff s
+    where e.training_id = ${trainingId} and e.staff_id = s.id and e.completed_on is null and e.cancelled_at is null
+      and e.user_id is not null and e.user_id is distinct from s.user_id`)
   if (!(await hrOn(tx, tenant))) return
   await tx.execute(sql`update learn_enrolments e set user_id = u.id
     from hr_staff s
@@ -206,10 +214,9 @@ async function linkLogins(tx: Tx, tenant: string, trainingId: string): Promise<v
 
 const count = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`
 
-/** Link the logins, tell those who have one, keep the count in the audit log, and say what happened. */
+/** Tell those who have one, keep the count in the audit log, and say what happened. */
 async function finishAssigning(tx: Tx, actor: Actor, trainingId: string, made: Made[], group: string): Promise<string> {
   const tenant = tenantOf(actor)
-  await linkLogins(tx, tenant, trainingId)
   if (made.length === 0) return 'Nobody new. Everyone in this group has it already.'
   const told = await tx.execute<{ user_id: string }>(sql`select distinct user_id from learn_enrolments
     where id in (${sql.join(made.map((m) => sql`${m.id}::uuid`), sql`, `)}) and user_id is not null`)
@@ -252,6 +259,7 @@ export async function assign(actor: Actor, input: unknown): Done {
       const [size] = (await tx.execute<{ n: number }>(sql`select count(*)::int as n from (${all}) p where ${inGroup(group)}`)).rows
       if (size!.n > MAX_PEOPLE) throw new LearnError(409, 'too_many_people', 'One training can be assigned to at most 5,000 people at once.')
       if (size!.n === 0) throw noGroup()
+      await linkLogins(tx, tenant, data.trainingId)
       const made = await enrol(tx, actor, data.trainingId, all, inGroup(group), data.dueOn, data.again === 'yes' ? 'again' : 'first')
       let stopped = false
       if (data.later === 'yes') {
@@ -284,6 +292,7 @@ export async function assignPeople(actor: Actor, input: unknown): Done {
       const found = (await tx.execute<{ staff_id: string | null; user_id: string | null }>(sql`select p.staff_id, p.user_id from (${all}) p where ${chosen}`)).rows
       const known = new Set(found.flatMap((p) => [p.staff_id && `staff:${p.staff_id}`, p.user_id && `user:${p.user_id}`]))
       if (data.ids.some((i) => !known.has(i))) throw notOpen()
+      await linkLogins(tx, tenant, data.trainingId)
       const made = await enrol(tx, actor, data.trainingId, all, chosen, dayFrom(await todayOf(tx), t.days), 'again')
       return { id: data.trainingId, notice: await finishAssigning(tx, actor, data.trainingId, made, 'single people') }
     })
@@ -302,6 +311,7 @@ export async function addNewPeople(actor: Actor, input: unknown): Done {
       const all = await people(tx, tenant)
       const groups = (await tx.execute<Group & Record<string, unknown>>(sql`select kind, value from learn_training_groups where training_id = ${data.trainingId} order by kind, value`)).rows
       const made: Made[] = []
+      await linkLogins(tx, tenant, data.trainingId)
       for (const g of groups) made.push(...await enrol(tx, actor, data.trainingId, all, inGroup(g), due, 'new'))
       return { id: data.trainingId, notice: await finishAssigning(tx, actor, data.trainingId, made, 'stored groups') }
     })
@@ -312,6 +322,21 @@ export async function addNewPeople(actor: Actor, input: unknown): Done {
 export type TrainingState = 'open' | 'overdue' | 'done' | 'cancelled' | 'left'
 export const STATE_WORDS: Record<TrainingState, string> = { open: 'Open', overdue: 'Overdue', done: 'Done', left: 'Left', cancelled: 'Cancelled' }
 
+/** Is the staff table there at all, whether or not `hr` is on. */
+async function staffTable(tx: Tx): Promise<boolean> {
+  return (await tx.execute<{ there: boolean }>(sql`select to_regclass('public.hr_staff') is not null as there`)).rows[0]!.there
+}
+
+/**
+ * The entries with `login`, whose each one is today (NEW-2417, 2418; `learn_login` in the database): where there is a
+ * staff record its present login decides alone, and `user_id` counts only without one.
+ */
+async function entries(tx: Tx): Promise<SQL> {
+  return (await staffTable(tx))
+    ? sql`(select e.*, case when s.id is null then e.user_id else s.user_id end as login from learn_enrolments e left join hr_staff s on s.id = e.staff_id)`
+    : sql`(select e.*, e.user_id as login from learn_enrolments e)`
+}
+
 /**
  * The state, computed when read (D2954), over an entry `e` and the staff of today `people`: cancelled, done, left,
  * overdue, open. Without `hr` nothing is known about somebody named only by a staff record, so they are not "left".
@@ -319,17 +344,17 @@ export const STATE_WORDS: Record<TrainingState, string> = { open: 'Open', overdu
 const stateOf = (hr: boolean) => sql`case
   when e.cancelled_at is not null then 'cancelled'
   when e.completed_on is not null then 'done'
-  when ${hr ? sql`true` : sql`not (e.user_id is null and e.staff_id is not null)`}
+  when ${hr ? sql`true` : sql`not (e.login is null and e.staff_id is not null)`}
    and not exists (select 1 from people p where p.staff_id = e.staff_id)
-   and not exists (select 1 from people p where p.user_id = e.user_id) then 'left'
+   and not exists (select 1 from people p where p.user_id = e.login) then 'left'
   when e.due_on < public.campusos_today() then 'overdue'
   else 'open' end`
 
-/** Whose entry it is (also a login linked yesterday): by the login, or by the staff record that carries it. */
+/** The entries `e` of one login, by the rule of `entries`. */
 async function ownedBy(tx: Tx, userId: string): Promise<SQL> {
-  const [table] = (await tx.execute<{ there: boolean }>(sql`select to_regclass('public.hr_staff') is not null as there`)).rows
-  return table!.there
-    ? sql`(e.user_id = ${userId} or e.staff_id in (select s.id from hr_staff s where s.user_id = ${userId}))`
+  return (await staffTable(tx))
+    ? sql`(e.staff_id in (select s.id from hr_staff s where s.user_id = ${userId})
+        or (e.user_id = ${userId} and not exists (select 1 from hr_staff s where s.id = e.staff_id)))`
     : sql`e.user_id = ${userId}`
 }
 
@@ -342,7 +367,7 @@ export async function myTrainings(actor: Actor): Promise<MyTraining[]> {
     const found = await tx.execute<MyTraining & Record<string, unknown>>(sql`
       with people as materialized (${await people(tx, tenant)})
       select e.id as "enrolmentId", e.training_id as "trainingId", s.title, e.due_on::text as "dueOn", e.completed_on::text as "completedOn", ${stateOf(await hrOn(tx, tenant))} as state
-        from learn_enrolments e join learn_spaces s on s.id = e.training_id
+        from ${await entries(tx)} e join learn_spaces s on s.id = e.training_id
        where ${await ownedBy(tx, actor.id)} and e.cancelled_at is null
        order by e.completed_on is not null, case when e.completed_on is null then e.due_on end, e.completed_on desc, s.title, e.id
        limit 100`)
@@ -371,7 +396,7 @@ async function readTraining(tx: Tx, actor: Actor, id: string) {
   const [entry] = (await tx.execute<NonNullable<TrainingView['entry']> & Record<string, unknown>>(sql`
     with people as materialized (${await people(tx, tenant)})
     select e.id, e.due_on::text as "dueOn", e.completed_on::text as "completedOn", ${stateOf(await hrOn(tx, tenant))} as state
-      from learn_enrolments e
+      from ${await entries(tx)} e
      where e.training_id = ${id} and ${await ownedBy(tx, actor.id)} and e.cancelled_at is null
      order by e.completed_on is not null, e.completed_on desc, e.id limit 1`)).rows
   if (!entry && !(await requireAdmin(tx, actor).then(() => true, () => false))) throw noTraining()
@@ -410,7 +435,7 @@ export async function finishTraining(actor: Actor, input: unknown): Done {
     if (!entry!.open) throw notOpen()
     if (training.revision !== data.revision) throw changedSince()
     await tx.execute(sql`update learn_enrolments set completed_on = public.campusos_today(), source = 'self', completed_revision = ${training.revision},
-      user_id = coalesce(user_id, ${actor.id}) where id = ${data.enrolmentId}`)
+      user_id = ${actor.id} where id = ${data.enrolmentId}`)
     await audit(tx, { ...who(actor, tenant), action: 'learning.training_finished', entity: 'learn_enrolments', entityId: data.enrolmentId, reason: 'training finished', detail: { trainingId: found.training_id, version: training.revision } })
     return { id: found.training_id, notice: 'Recorded. Thank you.' }
   }))
@@ -493,12 +518,12 @@ export async function register(
     const base = sql`with people as materialized (${await people(tx, tenant)}),
       r as (
         select e.id, e.person_name as name,
-               coalesce((select p.department from people p where p.staff_id = e.staff_id or p.user_id = e.user_id limit 1), '') as department,
-               coalesce((select p.designation from people p where p.staff_id = e.staff_id or p.user_id = e.user_id limit 1), '') as designation,
+               coalesce((select p.department from people p where p.staff_id = e.staff_id or p.user_id = e.login limit 1), '') as department,
+               coalesce((select p.designation from people p where p.staff_id = e.staff_id or p.user_id = e.login limit 1), '') as designation,
                e.assigned_on::text as "assignedOn", e.due_on::text as "dueOn", e.completed_on::text as "completedOn",
                case e.source when 'self' then 'The person' when 'recorded' then coalesce((select u.name from users u where u.id = e.recorded_by), 'The office') else '' end as by,
                e.completed_revision as version, coalesce(e.cancel_reason, e.note, '') as note, ${stateOf(hr)} as state
-          from learn_enrolments e where e.training_id = ${trainingId}
+          from ${await entries(tx)} e where e.training_id = ${trainingId}
       )`
     const keys = REGISTER_SORTS[page.sort]!.keys
     const where = sql.join([state ? sql`r.state = ${state}` : sql`true`, searchAny(page.q, [sql`r.name`]) ?? sql`true`], sql` and `)
@@ -523,7 +548,7 @@ export async function listTrainings(actor: Actor): Promise<TrainingRow[]> {
     await requireAdmin(tx, actor)
     return (await tx.execute<TrainingRow & Record<string, unknown>>(sql`
       with people as materialized (${await people(tx, tenant)}),
-      r as (select e.training_id, ${stateOf(await hrOn(tx, tenant))} as state from learn_enrolments e)
+      r as (select e.training_id, ${stateOf(await hrOn(tx, tenant))} as state from ${await entries(tx)} e)
       select t.space_id as id, s.title, count(r.state) filter (where r.state <> 'cancelled')::int as people,
              count(r.state) filter (where r.state = 'done')::int as done, count(r.state) filter (where r.state = 'overdue')::int as overdue,
              t.closed_at is not null as closed
@@ -558,8 +583,8 @@ export async function openEntries(actor: Actor, trainingId: string, from: number
     const rows = (await tx.execute<OpenEntry & Record<string, unknown>>(sql`
       with people as materialized (${await people(tx, tenant)})
       select e.id as "enrolmentId", e.person_name as name,
-             coalesce((select p.department from people p where p.staff_id = e.staff_id or p.user_id = e.user_id limit 1), '') as department
-        from learn_enrolments e where ${open} order by e.person_name, e.id limit ${limit} offset ${from}`)).rows
+             coalesce((select p.department from people p where p.staff_id = e.staff_id or p.user_id = e.login limit 1), '') as department
+        from ${await entries(tx)} e where ${open} order by e.person_name, e.id limit ${limit} offset ${from}`)).rows
     const [total] = (await tx.execute<{ n: number }>(sql`select count(*)::int as n from learn_enrolments e where ${open}`)).rows
     return { rows, total: total!.n }
   })

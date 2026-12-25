@@ -92,6 +92,9 @@ export interface ExportBundle {
  * is exported only as `EXPORT_POLICY` classifies it, and credentials never are
  * (SEC-01). An unclassified table is left out, and CI names it.
  */
+/** References a module's dpdp_subject view answers for instead: whose row it is can differ from the column (NEW-2418). */
+const ANSWERED_BY_VIEW: ReadonlySet<string> = new Set(['learn_enrolments.user_id'])
+
 export async function exportSubject(
   institutionId: string,
   userId: string,
@@ -131,7 +134,7 @@ export async function exportSubject(
   await withTenant(institutionId, async (tx) => {
     for (const { table_name, column_name } of classified) {
       const rule = EXPORT_POLICY[table_name]!
-      if (throughAuth(rule)) continue
+      if (throughAuth(rule) || ANSWERED_BY_VIEW.has(`${table_name}.${column_name}`)) continue
       // Text a person deleted from someone else's message is that person's data, not the deleter's (NEW-995).
       const cols = table_name === 'chat_messages' && column_name === 'deleted_by'
         ? sql`id, conversation_id, created_at, edited_at, deleted_at`

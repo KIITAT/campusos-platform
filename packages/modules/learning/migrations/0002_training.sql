@@ -1,8 +1,9 @@
 -- P2-39 g, part A: staff training, who must do it, by when, who did it (D2948 to D2957).
 -- Rollback (owner, dump first; the dump is the only proof of training afterwards):
---   DROP FUNCTION dpdp_retention.purge_learning_training(uuid), dpdp_subject.erase_learning_training(text);
+--   DROP VIEW dpdp_subject.learning_about;
+--   DROP FUNCTION dpdp_retention.purge_learning_training(uuid), dpdp_subject.erase_learning_training(text), learn_entries_of(text);
 --   DROP TABLE learn_enrolments, learn_training_groups, learn_trainings;
---   DROP FUNCTION learn_enrolment_guard(), learn_training_guard();
+--   DROP FUNCTION learn_enrolment_guard(), learn_training_guard(), learn_login(uuid, text);
 --   DELETE FROM learn_spaces WHERE kind = 'training';
 -- Every "today" is the institution's day, campusos_today() of core 0030, never the server's.
 SET LOCAL lock_timeout = '5s';
@@ -115,9 +116,40 @@ END $$;
 --> statement-breakpoint
 CREATE TRIGGER learn_training_guard BEFORE INSERT OR UPDATE OR DELETE ON public.learn_trainings FOR EACH ROW EXECUTE FUNCTION public.learn_training_guard();
 --> statement-breakpoint
+-- Whose entry it is (NEW-2417, NEW-2418): where there is a staff record, its present login decides alone, and
+-- user_id counts only without one. hr may be absent, so its table is looked for when this runs.
+CREATE FUNCTION public.learn_login(staff uuid, own text) RETURNS text
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = public, pg_temp AS $$
+DECLARE theirs text;
+BEGIN
+  IF staff IS NOT NULL AND to_regclass('public.hr_staff') IS NOT NULL THEN
+    SELECT s.user_id INTO theirs FROM hr_staff s WHERE s.id = staff;
+    IF FOUND THEN RETURN theirs; END IF;
+  END IF;
+  RETURN own;
+END $$;
+--> statement-breakpoint
+-- The same rule, the other way round: the entries of one login, for the erasure and the export.
+CREATE FUNCTION public.learn_entries_of(who text) RETURNS SETOF uuid
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = public, pg_temp AS $$
+BEGIN
+  IF to_regclass('public.hr_staff') IS NULL THEN
+    RETURN QUERY SELECT e.id FROM learn_enrolments e WHERE e.user_id = who;
+  ELSE
+    RETURN QUERY
+      SELECT e.id FROM learn_enrolments e WHERE e.staff_id IN (SELECT s.id FROM hr_staff s WHERE s.user_id = who)
+      UNION ALL
+      SELECT e.id FROM learn_enrolments e WHERE e.user_id = who AND NOT EXISTS (SELECT 1 FROM hr_staff s WHERE s.id = e.staff_id);
+  END IF;
+END $$;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION public.learn_login(uuid, text), public.learn_entries_of(text) FROM PUBLIC;
+--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION public.learn_login(uuid, text), public.learn_entries_of(text) TO campusos_app;
+--> statement-breakpoint
 CREATE FUNCTION public.learn_enrolment_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
-DECLARE known boolean := false; free_cols text[] := ARRAY['note','cancel_reason','cancelled_at','user_id'];
+DECLARE known boolean := false; present text; free_cols text[] := ARRAY['note','cancel_reason','cancelled_at','user_id'];
 BEGIN
   IF TG_OP = 'DELETE' THEN
     IF pg_has_role(current_user, (SELECT c.relowner FROM pg_class c WHERE c.oid = TG_RELID), 'USAGE') THEN RETURN OLD; END IF;
@@ -149,10 +181,14 @@ BEGIN
   -- A deleted user only empties the reference. While the user exists nobody may, or the record could be given to somebody else.
   IF OLD.user_id IS NOT NULL AND NEW.user_id IS NULL AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = OLD.user_id) AND (to_jsonb(NEW) - 'user_id') = (to_jsonb(OLD) - 'user_id') THEN RETURN NEW; END IF;
   -- The erasure of the person's account blanks free text and may end an open entry.
-  IF public.campusos_erasure_allows(OLD.user_id, to_jsonb(OLD), to_jsonb(NEW), ARRAY['note','cancel_reason','cancelled_at']) THEN RETURN NEW; END IF;
+  IF public.campusos_erasure_allows(public.learn_login(OLD.staff_id, OLD.user_id), to_jsonb(OLD), to_jsonb(NEW), ARRAY['note','cancel_reason','cancelled_at']) THEN RETURN NEW; END IF;
+  -- An open entry lets go of a login its staff record no longer has, or takes the record's present one.
+  present := public.learn_login(OLD.staff_id, OLD.user_id);
   IF (NEW.id, NEW.institution_id, NEW.training_id, NEW.staff_id, NEW.person_name, NEW.assigned_on, NEW.due_on, NEW.assigned_by, NEW.created_at)
      IS DISTINCT FROM (OLD.id, OLD.institution_id, OLD.training_id, OLD.staff_id, OLD.person_name, OLD.assigned_on, OLD.due_on, OLD.assigned_by, OLD.created_at)
-     OR (OLD.user_id IS NOT NULL AND NEW.user_id IS DISTINCT FROM OLD.user_id) THEN
+     OR (OLD.user_id IS NOT NULL AND NEW.user_id IS DISTINCT FROM OLD.user_id AND NOT (
+           OLD.completed_on IS NULL AND OLD.cancelled_at IS NULL AND present IS DISTINCT FROM OLD.user_id
+           AND (NEW.user_id IS NULL OR NEW.user_id IS NOT DISTINCT FROM present))) THEN
     RAISE EXCEPTION 'a training record keeps its person and dates' USING ERRCODE = '23514', CONSTRAINT = 'learn_enrolment_fixed';
   END IF;
   -- Finished stays finished: afterwards it can only be cancelled, with a reason, and a cancelled one is final.
@@ -183,7 +219,7 @@ BEGIN
   GET DIAGNOSTICS m = ROW_COUNT;
   UPDATE learn_enrolments SET note = CASE WHEN note IS NULL THEN NULL ELSE '[erased]' END,
          cancel_reason = CASE WHEN cancel_reason IS NULL OR cancel_reason = 'account erased' THEN cancel_reason ELSE '[erased]' END
-   WHERE user_id = who AND (note <> '[erased]' OR cancel_reason NOT IN ('[erased]', 'account erased'));
+   WHERE id IN (SELECT public.learn_entries_of(who)) AND (note <> '[erased]' OR cancel_reason NOT IN ('[erased]', 'account erased'));
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN jsonb_build_object('learn_enrolments', n + m);
 END $$;
@@ -191,6 +227,14 @@ END $$;
 REVOKE ALL ON FUNCTION dpdp_subject.erase_learning_training(text) FROM PUBLIC;
 --> statement-breakpoint
 GRANT EXECUTE ON FUNCTION dpdp_subject.erase_learning_training(text) TO campusos_app;
+--> statement-breakpoint
+-- The person's records by the rule above; the export does not follow user_id on its own.
+CREATE VIEW dpdp_subject.learning_about WITH (security_invoker = true) AS
+  SELECT u.id AS subject_id, 'learn_enrolments'::text AS source, to_jsonb(e) AS row_data
+    FROM public.users u CROSS JOIN LATERAL public.learn_entries_of(u.id) AS mine(id)
+    JOIN public.learn_enrolments e ON e.id = mine.id;
+--> statement-breakpoint
+GRANT SELECT ON dpdp_subject.learning_about TO campusos_app;
 --> statement-breakpoint
 CREATE FUNCTION dpdp_retention.purge_learning_training(inst uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_temp AS $$

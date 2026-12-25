@@ -109,7 +109,10 @@ test('"Add new people" gives the old login of a moved record its own entry (NEW-
   await link(c, 'Cleaner', b.id)
   await api.addNewPeople(c.actor('admin'), { trainingId: t })
   assert.equal((await api.myTrainings(a)).length, 1)
-  assert.equal((await api.myTrainings(b)).length, 1)
+  // B also keeps the entry from the time they had no staff record; what matters is that the record's entry is theirs.
+  const id = (await entryOf(c, t, 'Cleaner')).id
+  assert.ok((await api.myTrainings(b)).some((m) => m.enrolmentId === id))
+  assert.ok(!(await api.myTrainings(a)).some((m) => m.enrolmentId === id))
 })
 
 test('a finished record follows its staff record, in the export and in the erasure (NEW-2418)', async () => {
