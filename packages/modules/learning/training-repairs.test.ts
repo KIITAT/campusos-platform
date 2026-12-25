@@ -28,3 +28,13 @@ test('the two manager pages stay quick with a few hundred people (NEW-2415)', as
   assert.deepEqual([list.length, list[0]!.people, open.total], [5, 313, 313])
   assert.ok(took < 6000, `${took} ms`)
 })
+
+test('a login without a name is never stored under its address, and can still be searched for by it (NEW-2416)', async () => {
+  const c = await company()
+  await rows(`update users set name = null where id = $1`, [c.people.teacher!.id])
+  const t = await fire(c)
+  const [kept] = await rows('select person_name from learn_enrolments where training_id = $1 and user_id = $2', [t, c.people.teacher!.id])
+  assert.equal(kept!.person_name, 'Staff member without a name')
+  const found = await api.searchPeople(c.actor('admin'), 'teacher@')
+  assert.deepEqual(found.map((p) => p.name), [`teacher@${c.slug}.test`])
+})
