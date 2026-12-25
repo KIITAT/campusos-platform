@@ -430,13 +430,15 @@ export async function finishTraining(actor: Actor, input: unknown): Done {
     // The training first and shared, so that a change of its text waits, then the entry: the order closing takes.
     await tx.execute(sql`select 1 from learn_trainings where space_id = ${found.training_id} for share`)
     const training = await loadTraining(tx, found.training_id)
-    const [entry] = (await tx.execute<{ open: boolean }>(sql`select completed_on is null and cancelled_at is null as open from learn_enrolments where id = ${data.enrolmentId} for update`)).rows
+    // Every open entry of this person here (NEW-2419): an entry by login and one by staff record can both be theirs.
+    const open = (await tx.execute<{ id: string }>(sql`select e.id from learn_enrolments e
+      where e.training_id = ${found.training_id} and ${mine} and e.completed_on is null and e.cancelled_at is null order by e.id for update of e`)).rows.map((r) => r.id)
     if (training.finish === 'recorded') throw new LearnError(409, 'recorded_only', 'The office records this training. Ask your administrator.')
-    if (!entry!.open) throw notOpen()
+    if (!open.includes(data.enrolmentId)) throw notOpen()
     if (training.revision !== data.revision) throw changedSince()
     await tx.execute(sql`update learn_enrolments set completed_on = public.campusos_today(), source = 'self', completed_revision = ${training.revision},
-      user_id = ${actor.id} where id = ${data.enrolmentId}`)
-    await audit(tx, { ...who(actor, tenant), action: 'learning.training_finished', entity: 'learn_enrolments', entityId: data.enrolmentId, reason: 'training finished', detail: { trainingId: found.training_id, version: training.revision } })
+      user_id = ${actor.id} where id in ${byId(open)}`)
+    for (const id of open) await audit(tx, { ...who(actor, tenant), action: 'learning.training_finished', entity: 'learn_enrolments', entityId: id, reason: 'training finished', detail: { trainingId: found.training_id, version: training.revision } })
     return { id: found.training_id, notice: 'Recorded. Thank you.' }
   }))
 }
