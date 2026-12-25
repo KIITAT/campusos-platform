@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
-import { cleanup, company, ownerClient } from './fixtures.test'
+import { classroom, cleanup, company, ownerClient } from './fixtures.test'
 
 after(cleanup)
 
@@ -61,6 +61,12 @@ test('a person needs one of the two ids, of this institution, and is no student'
     [null, null], [null, c.people.student!.id], [null, other.people.chef!.id], [other.staff.Cleaner!, null],
     ['00000000-0000-4000-8000-000000000000', null], [c.staff.Chef!, c.people.porter!.id],
   ] as const) await assert.rejects(enrol(c, t, staff, user), constraint('learn_enrolment_person'), `${staff} ${user}`)
+})
+
+test('a training sits on a space of its own kind, never on a section', async () => {
+  const c = await classroom()
+  const [space] = await asApp(c.id, `insert into learn_spaces (institution_id, kind, section_id) values ('${c.id}', 'section', '${c.section}') returning id`)
+  await assert.rejects(asApp(c.id, `insert into learn_trainings (space_id, institution_id, body, finish, days) values ('${space!.id}', '${c.id}', 'x', 'self', 14)`), constraint('learn_training_space'))
 })
 
 test('one open entry per person', async () => {
