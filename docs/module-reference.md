@@ -41,7 +41,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Reports](#reports) | 0.17.1 | 5 | 10 | notices |
 | [Skills](#skills) | 0.9.0 | 5 | 12 | None |
 | [Timetable](#timetable) | 0.26.0 | 12 | 42 | academic |
-| [Transport](#transport) | 0.27.0 | 4 | 14 | None |
+| [Transport](#transport) | 0.27.1 | 4 | 14 | None |
 
 <a id="academic"></a>
 ## Academic Core
