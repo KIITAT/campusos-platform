@@ -133,6 +133,7 @@ const NEW_FILES = new Set([
   'attendance/0007_register_submissions.sql',
   'fees/0017_offline_slip.sql',
   'fees/0018_gateway_clearing.sql',
+  'payments/0000_payments.sql',
 ])
 const NEW_CORE_FROM = 5
 

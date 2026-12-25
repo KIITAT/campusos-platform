@@ -259,6 +259,11 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   // The institution's own chart palette; names no person.
   charts_settings: 'exclude',
   documents_signatures: { only: ['id', 'document_id', 'signed_at', 'method', 'intent_version', 'sha256'] },
+  // payments (P2-20): connections are configuration with sealed keys; no token, gateway reference or link leaves.
+  // A capture names no other person, so an officer who closed one does not receive whose money it was.
+  payments_connections: 'exclude',
+  payments_attempts: { only: ['id', 'kind', 'amount', 'currency', 'state', 'created_at'] },
+  payments_captures: { only: ['id', 'gateway_payment_id', 'amount', 'currency', 'paid_at', 'method', 'created_at'] },
   pos_staff: 'export',
   pos_guests: 'export',
   pos_loyalty_ledger: { only: ['id', 'kind', 'points', 'created_at'] },
@@ -449,7 +454,7 @@ export function exportableRow(table: string, row: Record<string, unknown>): Reco
  * texts, so a receipt can say what was kept and on what footing.
  */
 /** Tables erasure only partly clears: their found counts stay on the receipt (NEW-996). */
-export const PARTLY_RETAINED: readonly string[] = ['chat_messages', 'offline_held', 'offline_devices']
+export const PARTLY_RETAINED: readonly string[] = ['chat_messages', 'offline_held', 'offline_devices', 'payments_attempts']
 
 export function retentionBasis(table: string): string {
   if (table.startsWith('chat_')) return 'a parent or student conversation, kept for child safeguarding until its retention ends (at least 365 days)'
@@ -461,7 +466,7 @@ export function retentionBasis(table: string): string {
   if (table === 'workflow_requests' || table === 'workflow_decisions' || table === 'workflow_delegations' || table === 'workflow_rules') {
     return 'approval records are evidence of who authorised an act'
   }
-  if (table.startsWith('fee_') || table.startsWith('finance_')) {
+  if (table.startsWith('fee_') || table.startsWith('finance_') || table.startsWith('payments_')) {
     return 'a financial record, kept for the period tax and accounting law requires'
   }
   if (table.startsWith('hr_')) {

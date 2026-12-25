@@ -2500,6 +2500,27 @@
     "UPDATE"
    ]
   },
+  "public.payments_attempts": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.payments_captures": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.payments_connections": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
   "public.placement_applications": {
    "campusos_app": [
     "DELETE",
