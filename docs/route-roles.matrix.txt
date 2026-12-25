@@ -140,7 +140,7 @@ POST /api/v1/modules/care/requests/close                                 SIHFALO
 POST /api/v1/modules/care/appointments                                   SIHFALO... gate
 POST /api/v1/modules/care/appointments/record                            SIHFALO... gate
 POST /api/v1/modules/care/notes                                          SIHFALO... gate
-GET /api/v1/modules/care/statistics                                      SI........ gate
+GET /api/v1/modules/care/statistics                                      SI........ op
 GET /api/v1/modules/care/settings                                        SI........ op
 POST /api/v1/modules/care/settings                                       SI........ op
 POST /api/v1/modules/care/counsellors                                    SI........ op
@@ -538,7 +538,7 @@ POST /api/v1/modules/finance/material-requests/issue                     SIHFALO
 POST /api/v1/modules/finance/material-requests/order                     SI..A..... op
 GET /api/v1/modules/finance/rfqs                                         SI..A..... op
 GET /api/v1/modules/finance/rfqs/compare                                 SI..A..... op
-POST /api/v1/modules/finance/rfqs                                        SI..A..... gate
+POST /api/v1/modules/finance/rfqs                                        SI..A..... op
 GET /api/v1/modules/finance/supplier-quotations                          SI..A..... op
 POST /api/v1/modules/finance/supplier-quotations                         SIHFALO... gate
 GET /api/v1/modules/finance/commitments                                  SI..A..... op
@@ -552,7 +552,7 @@ POST /api/v1/modules/finance/assets/cancel                               SI..A..
 POST /api/v1/modules/finance/assets/delete                               SI..A..... op
 POST /api/v1/modules/finance/assets/events                               SI..A..... op
 POST /api/v1/modules/finance/depreciation/run                            SI..A..... op
-GET /api/v1/modules/finance/depreciation                                 SI..A..... gate
+GET /api/v1/modules/finance/depreciation                                 SI..A..... op
 GET /api/v1/modules/finance/assets/maintenance-due                       SI..A..... op
 GET /api/v1/modules/finance/bank-accounts                                SI..A..... op
 POST /api/v1/modules/finance/bank-accounts                               SI........ op
@@ -574,7 +574,7 @@ POST /api/v1/modules/finance/bank-rules/apply                            SI..A..
 POST /api/v1/modules/finance/ai-proposals/run                            SI..A..... op
 POST /api/v1/modules/finance/ai-proposals/switch                         SI........ op
 POST /api/v1/modules/finance/ai-proposals/decide                         SI..A..... op
-GET /api/v1/modules/finance/bank/reconciliation                          SI..A..... gate
+GET /api/v1/modules/finance/bank/reconciliation                          SI..A..... op
 GET /api/v1/modules/finance/reports/trial-balance                        SI..A..... op
 GET /api/v1/modules/finance/reports/subledgers                           SI..A..... op
 POST /api/v1/modules/finance/gst/filings                                 SI........ op
@@ -588,7 +588,7 @@ GET /api/v1/modules/finance/reports/aging                                SI..A..
 GET /api/v1/modules/finance/reports/fund-statement                       SI..A..... op
 GET /api/v1/modules/finance/reports/funds                                SI..A..... op
 GET /api/v1/modules/finance/reports/cost-centers                         SI..A..... op
-GET /api/v1/modules/finance/reports/gstr1                                SI..A..... gate
+GET /api/v1/modules/finance/reports/gstr1                                SI..A..... op
 POST /api/v1/modules/finance/tds/challans                                SI........ op
 POST /api/v1/modules/finance/tds/deductor                                SI........ op
 GET /api/v1/modules/finance/tds/deductor                                 SI..A..... op
@@ -602,11 +602,11 @@ GET /api/v1/modules/finance/tds/interest                                 SI..A..
 POST /api/v1/modules/finance/gst/2b                                      SI..A..... op
 GET /api/v1/modules/finance/gst/2b                                       SI..A..... gate
 GET /api/v1/modules/finance/gst/2b/returns                               SI..A..... op
-GET /api/v1/modules/finance/reports/cmp08                                SI..A..... gate
-GET /api/v1/modules/finance/reports/gstr3b                               SI..A..... gate
-GET /api/v1/modules/finance/reports/hsn                                  SI..A..... gate
-GET /api/v1/modules/finance/reports/register                             SI..A..... gate
-GET /api/v1/modules/finance/reports/tds                                  SI..A..... gate
+GET /api/v1/modules/finance/reports/cmp08                                SI..A..... op
+GET /api/v1/modules/finance/reports/gstr3b                               SI..A..... op
+GET /api/v1/modules/finance/reports/hsn                                  SI..A..... op
+GET /api/v1/modules/finance/reports/register                             SI..A..... op
+GET /api/v1/modules/finance/reports/tds                                  SI..A..... op
 GET /api/v1/modules/finance/reports/export.csv                           SI..A..... gate
 GET /api/v1/modules/finance/imports                                      SI..A..... gate
 GET /api/v1/modules/finance/imports/template                             SI..A..... gate
@@ -935,17 +935,17 @@ GET /api/v1/modules/parents/children                                     SI.....
 GET /api/v1/modules/parents/child                                        SI......p. gate
 
 ## placement 0.25.0
-GET /api/v1/modules/placement/workspace                                  SI.....s.. gate
-GET /api/v1/modules/placement/statistics                                 SI........ gate
+GET /api/v1/modules/placement/workspace                                  SI.....s.. op
+GET /api/v1/modules/placement/statistics                                 SI........ op
 POST /api/v1/modules/placement/officers                                  SI........ op
-POST /api/v1/modules/placement/companies                                 SI........ gate
-POST /api/v1/modules/placement/drives                                    SI........ gate
-POST /api/v1/modules/placement/drives/state                              SI........ gate
+POST /api/v1/modules/placement/companies                                 SI........ op
+POST /api/v1/modules/placement/drives                                    SI........ op
+POST /api/v1/modules/placement/drives/state                              SI........ op
 POST /api/v1/modules/placement/apply                                     .......s.. op
 POST /api/v1/modules/placement/withdraw                                  .......s.. op
-POST /api/v1/modules/placement/rounds                                    SI........ gate
-POST /api/v1/modules/placement/results                                   SI........ gate
-POST /api/v1/modules/placement/offers                                    SI........ gate
+POST /api/v1/modules/placement/rounds                                    SI........ op
+POST /api/v1/modules/placement/results                                   SI........ op
+POST /api/v1/modules/placement/offers                                    SI........ op
 POST /api/v1/modules/placement/offers/respond                            .......s.. op
 GET /api/v1/modules/placement/imports                                    SIHF...... gate
 GET /api/v1/modules/placement/imports/template                           SIHF...... gate
