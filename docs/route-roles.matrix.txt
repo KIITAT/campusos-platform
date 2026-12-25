@@ -175,7 +175,7 @@ GET /api/v1/modules/ceremonies/verify                                    SIHF...
 
 ## charts 0.2.0
 
-## chat 0.6.1
+## chat 0.7.0
 GET /api/v1/modules/chat/conversations                                   SIHFALOsp. op
 POST /api/v1/modules/chat/conversations                                  SIHFALO.p. gate
 POST /api/v1/modules/chat/conversation/update                            SIHFALO... op
@@ -233,7 +233,7 @@ POST /api/v1/modules/crm/activities/done                                 SIHFALO
 POST /api/v1/modules/crm/leads/convert                                   SIHFALO... op
 POST /api/v1/modules/crm/leads/erase                                     SI........ op
 
-## documents 0.4.0
+## documents 0.5.0
 GET /api/v1/modules/documents/files                                      SIHFALOsp. op
 GET /api/v1/modules/documents/file                                       SIHFALOsp. op
 GET /api/v1/modules/documents/receipt.pdf                                SIHFALOsp. op
@@ -840,7 +840,7 @@ GET /api/v1/modules/hr/imports                                           SI.....
 GET /api/v1/modules/hr/imports/template                                  SI........ gate
 POST /api/v1/modules/hr/imports/run                                      SI........ gate
 
-## learning 0.4.0
+## learning 0.5.0
 GET /api/v1/modules/learning/classes                                     SIHF...... gate
 GET /api/v1/modules/learning/posts                                       SIHF...... gate
 POST /api/v1/modules/learning/posts                                      SIHF...... gate
@@ -854,6 +854,12 @@ GET /api/v1/modules/learning/submission                                  SIHF...
 GET /api/v1/modules/learning/me                                          .......s.. gate
 GET /api/v1/modules/learning/post                                        SIHF...sp. gate
 GET /api/v1/modules/learning/link                                        SIHF...sp. gate
+POST /api/v1/modules/learning/files                                      SIHF...... gate
+POST /api/v1/modules/learning/files/remove                               SIHF...... gate
+GET /api/v1/modules/learning/file                                        SIHF...sp. gate
+GET /api/v1/modules/learning/settings                                    SI........ op
+POST /api/v1/modules/learning/settings                                   SI........ gate
+POST /api/v1/modules/learning/settings/space                             S......... op
 GET /api/v1/modules/learning/training                                    SIHFALO... gate
 POST /api/v1/modules/learning/training/finish                            SIHFALO... gate
 GET /api/v1/modules/learning/training/one                                SIHFALO... gate
@@ -948,7 +954,7 @@ POST /api/v1/modules/notices/preferences                                 SIHFALO
 POST /api/v1/modules/notices/preferences/email                           SIHFALOsp. op
 POST /api/v1/modules/notices/preferences/mandatory                       SI........ op
 
-## parents 0.65.0
+## parents 0.66.0
 GET /api/v1/modules/parents/links                                        SI........ op
 POST /api/v1/modules/parents/links                                       SI......p. gate
 POST /api/v1/modules/parents/links/decide                                SI........ op

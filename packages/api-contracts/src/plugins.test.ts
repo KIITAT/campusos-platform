@@ -265,6 +265,7 @@ test('only the document routes return bytes instead of JSON', () => {
     'hr/payroll/payslip.pdf',
     'hr/payroll/tax-statement.pdf',
     'hr/payroll/tds-quarter',
+    'learning/file',
     'learning/link',
     'learning/training/link',
     'library/imports/template',

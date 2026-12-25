@@ -1,6 +1,6 @@
-import { param, requiredParam, TEACHING, type PluginActor, type PluginField, type PluginPage, type PluginSection } from '@campusos/module-framework'
+import { ADMIN, param, requiredParam, TEACHING, type PluginActor, type PluginField, type PluginPage, type PluginSection } from '@campusos/module-framework'
 import { withTenant } from '@campusos/db'
-import { classList, classPosts, isAdmin, postView, studentPosts, tenantOf, zoneChoices, zoneFor, listRow, tickWord, WORDS, submissionView, type Choice, type PostView, type StaffPost, type SubmissionView, type Work } from './api'
+import { classList, classPosts, filesOn, isAdmin, settingsView, TEACHER_TYPES, type SettingsView, postView, studentPosts, tenantOf, zoneChoices, zoneFor, listRow, tickWord, WORDS, submissionView, type Choice, type PostView, type StaffPost, type SubmissionView, type Work } from './api'
 import { localInput } from './api/time'
 import { sql } from 'drizzle-orm'
 import { trainingPages } from './training-pages'
@@ -104,6 +104,8 @@ const item: PluginPage = {
     return {
       post,
       from,
+      // Asked only for the staff of the class, who alone get a form for it.
+      filesOn: post.roster !== undefined && (await withTenant(tenantOf(actor), (tx) => filesOn(tx, tenantOf(actor)))),
       tickRows: roster.slice(from, from + PAGE).map((p) => ({ studentId: p.studentId, wasState: p.state ?? '', studentName: p.studentName, state: p.state ?? '' })),
       students: roster.length,
       works: (post.works ?? []).map((w) => ({
@@ -137,6 +139,7 @@ const item: PluginPage = {
     if (post.linkHost) {
       sections.push({ kind: 'links', links: [{ label: `Open ${post.linkHost}`, href: `/api/v1/modules/learning/link?postId=${post.postId}` }] })
     }
+    if (post.file) sections.push({ kind: 'links', links: [{ label: `Download ${post.file.name}`, href: `/api/v1/modules/learning/file?fileId=${post.file.fileId}` }] })
     if (!staff) return [...sections, ...ownWork(post)]
     if (post.accepts !== 'none') {
       sections.push({
@@ -153,6 +156,7 @@ const item: PluginPage = {
       })
     }
     if (post.withdrawn) return sections
+    if (data.filesOn) sections.push(fileForm(post))
     const inClass = (post.works ?? []).filter((w) => !w.leftClass)
     const waiting = inClass.filter((w) => !w.closed)
     if (post.accepts !== 'none' && waiting.length > 0) {
@@ -243,6 +247,24 @@ const item: PluginPage = {
     })
     return sections
   },
+}
+
+/** Add the one file, or take it away (D2924). */
+function fileForm(post: PostView): PluginSection {
+  if (post.file) {
+    return { kind: 'form', title: 'Remove the file', submit: 'Remove', path: '/files/remove', placement: 'action', note: 'Students can no longer open it.', fields: [hidden('fileId', post.file.fileId)] }
+  }
+  return {
+    kind: 'form',
+    title: 'Add a file',
+    submit: 'Add',
+    path: '/files',
+    placement: 'action',
+    fields: [
+      hidden('postId', post.postId),
+      { name: 'file', label: 'File', kind: 'file', accept: TEACHER_TYPES.join(','), hint: 'PDF, photo, Word, Excel or PowerPoint, at most 10 MB. The place is taken out of photos, not out of other files.' },
+    ],
+  }
 }
 
 /** What was handed in before the newest attempt, with what the teacher said to it. */
@@ -354,4 +376,74 @@ const mine: PluginPage = {
   },
 }
 
-export const pages: PluginPage[] = [home, item, mine, work, ...trainingPages]
+const megabytes = (n: number) => `${String(n).replace(/\B(?=(\d{3})+$)/g, ',')} MB`
+/** Rounded up, so that a small file never reads as none. */
+const inMegabytes = (bytes: number) => Math.ceil(bytes / (1024 * 1024))
+
+const files: PluginPage = {
+  path: '/files',
+  title: 'Files',
+  menu: 'Files',
+  roles: [...ADMIN],
+  async load(actor) {
+    const view = await settingsView(actor)
+    return { view, operator: actor.role === 'super_admin', largest: view.largest.map((f) => ({ ...f, mb: inMegabytes(f.size) })) }
+  },
+  sections(data) {
+    const view = data.view as SettingsView
+    const notes = [
+      !view.documentsOn && 'Files need the Documents module. Switch it on first.',
+      view.quotaMb === 0 && 'This institution has no file space yet. The operator of the server gives it.',
+      view.quotaMb > 0 && view.usedBytes > view.quotaMb * 1024 * 1024 * 0.8 && 'More than four fifths of the space is used. When it is full, no file can be added.',
+    ].filter((n): n is string => Boolean(n))
+    const sections: PluginSection[] = [
+      {
+        kind: 'figures',
+        figures: [
+          { label: 'Space', value: view.quotaMb ? megabytes(view.quotaMb) : 'none' },
+          { label: 'Used', value: megabytes(inMegabytes(view.usedBytes)) },
+          { label: 'Files', value: String(view.count) },
+        ],
+      },
+      ...notes.map((text): PluginSection => ({ kind: 'note', tone: 'warn', text })),
+      {
+        kind: 'form',
+        title: 'Teachers may add files',
+        submit: 'Save',
+        path: '/settings',
+        placement: 'inline',
+        note: 'Every file is also in every backup. Files are deleted after 400 days.',
+        fields: [{ name: 'teacherFiles', label: 'Teachers may add files', kind: 'select', options: [{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }], value: view.teacherFiles ? 'on' : 'off' }],
+      },
+    ]
+    if (data.operator) {
+      sections.push({
+        kind: 'form',
+        title: 'Space',
+        submit: 'Save',
+        path: '/settings/space',
+        placement: 'inline',
+        roles: ['super_admin'],
+        fields: [
+          { name: 'quotaMb', label: 'Space in MB', kind: 'number', value: String(view.quotaMb || 2048), hint: '0 for none, or 100 to 51,200. With seven daily backups on the same disk, plan nine times this.' },
+          { name: 'backups', label: 'Are old backups deleted on this server, and is the nightly clean-up running?', kind: 'select', options: [{ value: 'no', label: 'No' }, { value: 'yes', label: 'Yes' }], value: 'no' },
+        ],
+      })
+    }
+    sections.push({
+      kind: 'table',
+      title: 'Largest files',
+      rows: 'largest',
+      empty: 'No files yet.',
+      columns: [
+        { key: 'name', label: 'Name', href: '/m/learning/item?postId={postId}' },
+        { key: 'className', label: 'Class' },
+        { key: 'mb', label: 'MB' },
+        { key: 'addedOn', label: 'Added on', kind: 'date' },
+      ],
+    })
+    return sections
+  },
+}
+
+export const pages: PluginPage[] = [home, item, mine, work, files, ...trainingPages]

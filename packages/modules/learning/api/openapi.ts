@@ -1,6 +1,6 @@
 import * as z from 'zod'
 import { manifest } from '../manifest'
-import { addTrainingSchema, assignPeopleSchema, assignSchema, cancelEnrolmentsSchema, changeTrainingSchema, closeTrainingSchema, finishTrainingSchema, recordTrainingSchema, extensionSchema, handInSchema, postSchema, returnSchema, ticksSchema, updatePostSchema, withdrawSchema } from './schemas'
+import { addFileSchema, removeFileSchema, spaceSchema, switchesSchema, addTrainingSchema, assignPeopleSchema, assignSchema, cancelEnrolmentsSchema, changeTrainingSchema, closeTrainingSchema, finishTrainingSchema, recordTrainingSchema, extensionSchema, handInSchema, postSchema, returnSchema, ticksSchema, updatePostSchema, withdrawSchema } from './schemas'
 
 const base = manifest.apiBasePath
 const err = z.object({ error: z.string(), message: z.string() })
@@ -49,6 +49,18 @@ export const paths = {
       responses: { '303': { description: 'To the stored address' }, '404': { description: 'No such post for this reader', content: json(err) } },
     },
   },
+  [`${base}/files`]: post('Add one file to homework or a diary entry', addFileSchema, 'PDF, PNG, JPEG, Word, Excel or PowerPoint, at most 10 MB.'),
+  [`${base}/files/remove`]: post('Remove a file', removeFileSchema),
+  [`${base}/file`]: {
+    get: {
+      summary: 'Download a file',
+      tags: ['learning'],
+      parameters: [{ name: 'fileId', in: 'query', required: true, schema: { type: 'string' } }],
+      responses: { '200': { description: 'The file, always as a download' }, '404': { description: 'No such file for this reader', content: json(err) }, '410': { description: 'Removed or withdrawn', content: json(err) } },
+    },
+  },
+  [`${base}/settings`]: { ...get('The file space and switch'), ...post('Switch teachers\u2019 files on or off', switchesSchema) },
+  [`${base}/settings/space`]: post('Give file space; the operator of the server only', spaceSchema),
   [`${base}/training`]: get("The signed-in person's training"),
   [`${base}/training/finish`]: post('Say you have finished, on the version of the text you saw', finishTrainingSchema),
   [`${base}/training/one`]: get('One training: whoever has an entry in it, or an administrator', ['trainingId']),

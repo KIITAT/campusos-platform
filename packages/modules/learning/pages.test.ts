@@ -346,5 +346,8 @@ test('the page Files loads for an administrator, and the space form is only for 
   const page = await open(r.actor('admin'), '/files')
   const figures = page.find((s) => s.kind === 'figures')!
   assert.deepEqual(figures.kind === 'figures' && figures.figures.map((f) => f.value), ['100 MB', '1 MB', '1'])
-  assert.ok((await text(r.actor('admin'))).includes('sheet.pdf') && !(await text(r.actor('admin'))).includes('four fifths'))
+  const { pages } = await import('./pages')
+  const data = await pages.find((p) => p.path === '/files')!.load(r.actor('admin'), new Request('http://x.example/m/learning/files'))
+  assert.deepEqual((data.largest as { name: string }[]).map((f) => f.name), ['sheet.pdf'])
+  assert.ok(!(await text(r.actor('admin'))).includes('four fifths'))
 })

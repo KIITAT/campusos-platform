@@ -1,6 +1,6 @@
 import { jsonBody, param, requiredParam, type PluginRoute } from '@campusos/module-framework'
 import * as z from 'zod'
-import { registerPage, addTraining, assign, assignPeople, cancelEnrolments, changeTraining, closeTraining, finishTraining, groupChoices, listTrainings, myTrainings, openTrainingLink, recordTraining, register, trainingView, classChoices, classPosts, createPost, grantExtension, handIn, openLink, postView, returnWork, saveTicks, studentPosts, submissionView, updatePost, withdrawPost, type Actor } from './api'
+import { registerPage, addTraining, assign, assignPeople, cancelEnrolments, changeTraining, closeTraining, finishTraining, groupChoices, listTrainings, myTrainings, openTrainingLink, recordTraining, register, trainingView, addFile, classChoices, classPosts, createPost, openFile, removeFile, saveSpace, saveSwitches, settingsView, grantExtension, handIn, openLink, postView, returnWork, saveTicks, studentPosts, submissionView, updatePost, withdrawPost, type Actor } from './api'
 
 const stateParam = z.enum(['open', 'overdue', 'done', 'cancelled', 'left']).optional()
 
@@ -24,6 +24,12 @@ export const routes: PluginRoute[] = [
   { method: 'GET', path: '/me', handler: (a) => studentPosts(a, a.id) },
   { method: 'GET', path: '/post', handler: (a, req) => postView(a, requiredParam(req, 'postId'), param(req, 'studentId') || undefined) },
   { method: 'GET', path: '/link', raw: true, handler: (a, req) => openLink(a, requiredParam(req, 'postId')) },
+  post('/files', addFile),
+  post('/files/remove', removeFile),
+  { method: 'GET', path: '/file', raw: true, handler: (a, req) => openFile(a, requiredParam(req, 'fileId')) },
+  { method: 'GET', path: '/settings', handler: (a) => settingsView(a) },
+  post('/settings', saveSwitches),
+  post('/settings/space', saveSpace),
   { method: 'GET', path: '/training', handler: (a) => myTrainings(a) },
   post('/training/finish', finishTraining),
   { method: 'GET', path: '/training/one', handler: (a, req) => trainingView(a, requiredParam(req, 'trainingId')) },
