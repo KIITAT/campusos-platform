@@ -91,7 +91,7 @@ const columns = (sections: PluginSection[]) => {
 
 test('on a phone the due time and the choice come first', async () => {
   const { r, id } = await posted()
-  assert.deepEqual(columns(await open(r.actor('student'), '/me')), ['title', 'due', 'state', 'subject'])
+  assert.deepEqual(columns(await open(r.actor('student'), '/me')), ['title', 'state', 'due', 'subject'])
   const grid = forms(await open(r.actor('teacher'), '/item', `?postId=${id}`)).find((f) => f.title === 'Who did it')!
   const shown = (grid.fields.find((f) => f.name === 'rows') as unknown as { columns: { name: string; kind?: string }[] }).columns.filter((c) => c.kind !== 'hidden')
   assert.deepEqual(shown.map((c) => c.name), ['state', 'studentName'])
@@ -252,4 +252,30 @@ test('the box warns that replacing counts as late, only once the due time has pa
   const { localInput } = await import('./api/time')
   await grantExtension(r.actor('teacher'), { postId: id, studentId: r.people.student.id, dueAt: localInput(new Date(Date.now() + 3_600_000), 'UTC'), reason: 'was in hospital' })
   assert.equal(await note(), undefined, 'the pupil has more time')
+})
+
+test("the first post of an institution is offered the server's time zone, and no other guess (NEW-2237)", async () => {
+  const zone = async () => {
+    const r = await classroom()
+    return forms(await open(r.actor('teacher'), '/')).find((f) => f.title === 'New homework')!.fields.find((f) => f.name === 'timeZone')!.value
+  }
+  const before = process.env.CAMPUSOS_TIME_ZONE
+  try {
+    delete process.env.CAMPUSOS_TIME_ZONE
+    assert.equal(await zone(), '')
+    process.env.CAMPUSOS_TIME_ZONE = 'Mars/Olympus'
+    assert.equal(await zone(), '')
+    process.env.CAMPUSOS_TIME_ZONE = 'Europe/Paris'
+    assert.equal(await zone(), 'Europe/Paris')
+  } finally {
+    if (before === undefined) delete process.env.CAMPUSOS_TIME_ZONE
+    else process.env.CAMPUSOS_TIME_ZONE = before
+  }
+})
+
+test('the note on withdrawn homework says that handed-in work stays readable (NEW-2238)', async () => {
+  const { r, id } = await handedIn()
+  const { withdrawPost } = await import('./api')
+  await withdrawPost(r.actor('teacher'), { postId: id, reason: 'set by mistake' })
+  assert.ok(text(await open(r.actor('teacher'), '/item', `?postId=${id}`)).includes('Those who handed in still see their own work.'))
 })
