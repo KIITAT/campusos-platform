@@ -159,7 +159,7 @@ test('a pupil who left the class is no longer counted', async () => {
 test('posting to a class with no pupils says so', async () => {
   const { createPost } = await api()
   const r = await classroom()
-  await rows('update academic_sections set school_promoted_at = now() where id = $1', [r.section])
+  await rows("update academic_sections set school_promoted_at = now() - interval '2 days' where id = $1", [r.section])
   const nobody = 'No pupil is in this class on that day, so nobody can see it.'
   assert.equal((await createPost(r.actor('teacher'), homework(r))).notice, `Homework posted. ${nobody}`)
   assert.equal((await createPost(r.actor('admin'), homework(r, { kind: 'diary', dueAt: undefined }))).notice, `Diary entry posted. ${nobody}`)
