@@ -130,3 +130,15 @@ test('a finished record follows its staff record, in the export and in the erasu
   await erase(c, b.id)
   assert.equal((await entryOf(c, t, 'Cleaner')).note, '[erased]')
 })
+
+test('one person with two open entries finishes both at once (NEW-2419)', async () => {
+  const c = await company()
+  const login = c.actor('teacher')
+  const t = await fire(c)
+  await link(c, 'Cleaner', login.id)
+  const before = await api.myTrainings(login)
+  assert.equal(before.length, 2)
+  await api.finishTraining(login, { enrolmentId: before[0]!.enrolmentId, revision: 1 })
+  assert.deepEqual((await api.myTrainings(login)).map((m) => m.state), ['done', 'done'])
+  await assert.rejects(api.finishTraining(login, { enrolmentId: before[1]!.enrolmentId, revision: 1 }), code('not_open'))
+})
