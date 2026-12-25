@@ -8,37 +8,38 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | Module | Version | Pages | API routes | Dependencies |
 |---|---|---:|---:|---|
 | [Academic Core](#academic) | 0.26.0 | 8 | 51 | None |
-| [Admissions](#admissions) | 0.29.0 | 3 | 9 | academic |
+| [Admissions](#admissions) | 0.31.0 | 3 | 9 | academic |
 | [Alumni and events](#alumni) | 0.8.0 | 4 | 12 | None |
-| [Approvals](#approvals) | 0.3.0 | 4 | 8 | notices |
-| [Attendance & QR](#attendance) | 0.33.0 | 8 | 30 | academic, notices |
-| [Student Care](#care) | 0.24.0 | 7 | 24 | academic, notices |
-| [Ceremonies](#ceremonies) | 0.28.0 | 6 | 23 | academic |
+| [Approvals](#approvals) | 0.6.0 | 4 | 8 | notices |
+| [Attendance & QR](#attendance) | 0.34.0 | 8 | 30 | academic, notices |
+| [Student Care](#care) | 0.25.0 | 7 | 24 | academic, notices |
+| [Ceremonies](#ceremonies) | 0.29.0 | 6 | 23 | academic |
 | [Charts](#charts) | 0.2.0 | 2 | 0 | None |
-| [Chat](#chat) | 0.4.0 | 3 | 22 | notices |
-| [Sales CRM](#crm) | 0.24.0 | 4 | 32 | finance, notices |
+| [Chat](#chat) | 0.5.0 | 3 | 22 | notices |
+| [Sales CRM](#crm) | 0.25.0 | 4 | 32 | finance, notices |
 | [Documents](#documents) | 0.3.0 | 1 | 8 | None |
 | [Enrollment](#enrollment) | 0.20.0 | 4 | 12 | academic |
-| [Examinations & Grading](#examinations) | 0.54.0 | 12 | 58 | academic, notices |
+| [Examinations & Grading](#examinations) | 0.56.0 | 12 | 58 | academic, notices |
 | [Feedback](#feedback) | 0.21.0 | 8 | 19 | academic |
-| [Fees & Finance](#fees) | 0.49.0 | 14 | 58 | academic, finance, notices |
-| [Finance & Books](#finance) | 0.33.0 | 92 | 209 | None |
+| [Fees & Finance](#fees) | 0.51.0 | 14 | 58 | academic, finance, notices |
+| [Finance & Books](#finance) | 0.35.0 | 94 | 212 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.7.0 | 2 | 7 | None |
-| [Hostel](#hostel) | 0.39.0 | 16 | 81 | academic, notices |
-| [HR & Payroll](#hr) | 0.43.0 | 18 | 134 | finance, notices |
-| [Library](#library) | 0.39.0 | 7 | 26 | academic, notices |
-| [Mentoring](#mentoring) | 0.58.0 | 6 | 19 | academic, notices |
-| [Communication & Notices](#notices) | 0.27.0 | 4 | 14 | academic |
-| [Parent Portal](#parents) | 0.58.0 | 4 | 13 | academic |
-| [Placement](#placement) | 0.24.0 | 8 | 15 | academic, notices |
+| [Hostel](#hostel) | 0.42.0 | 16 | 81 | academic, notices |
+| [HR & Payroll](#hr) | 0.44.0 | 18 | 134 | finance, notices |
+| [Library](#library) | 0.42.0 | 7 | 26 | academic, notices |
+| [Meetings](#meetings) | 0.2.1 | 3 | 12 | academic, notices |
+| [Mentoring](#mentoring) | 0.61.0 | 6 | 19 | academic, notices |
+| [Communication & Notices](#notices) | 0.28.0 | 4 | 14 | academic |
+| [Parent Portal](#parents) | 0.61.0 | 4 | 13 | academic |
+| [Placement](#placement) | 0.25.0 | 8 | 15 | academic, notices |
 | [Restaurant POS](#pos) | 0.10.0 | 13 | 98 | finance |
-| [Projects and timesheets](#projects) | 0.12.0 | 6 | 27 | finance |
+| [Projects and timesheets](#projects) | 0.13.0 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.21.0 | 7 | 22 | academic |
-| [Government returns](#regulator) | 0.2.0 | 10 | 32 | academic |
-| [Reports](#reports) | 0.15.0 | 5 | 10 | notices |
+| [Government returns](#regulator) | 0.4.0 | 10 | 32 | academic |
+| [Reports](#reports) | 0.16.0 | 5 | 10 | notices |
 | [Skills](#skills) | 0.8.0 | 5 | 12 | None |
 | [Timetable](#timetable) | 0.24.0 | 12 | 42 | academic |
-| [Transport](#transport) | 0.24.0 | 4 | 14 | None |
+| [Transport](#transport) | 0.26.0 | 4 | 14 | None |
 
 <a id="academic"></a>
 ## Academic Core
@@ -867,6 +868,8 @@ Source: `campusos-platform/packages/modules/finance/`.
 | `/m/finance/bank-line` | Match statement line | institution_admin, super_admin, accounts_staff |
 | `/m/finance/bank-rules` | Bank rules | institution_admin, super_admin, accounts_staff |
 | `/m/finance/bank/reconciliation` | Bank reconciliation | institution_admin, super_admin, accounts_staff |
+| `/m/finance/ai-proposals` | Bank match proposals | institution_admin, super_admin, accounts_staff |
+| `/m/finance/ai-proposal` | Bank match proposal | institution_admin, super_admin, accounts_staff |
 | `/m/finance/reports/aging` | Receivable and payable aging | institution_admin, super_admin, accounts_staff |
 | `/m/finance/reports/subledgers` | Sub-ledgers against the books | institution_admin, super_admin, accounts_staff |
 | `/m/finance/reports/funds` | Fund balances | institution_admin, super_admin, accounts_staff |
@@ -1062,6 +1065,9 @@ Source: `campusos-platform/packages/modules/finance/`.
 | `POST /api/v1/modules/finance/bank-rules` | Add a bank rule | `bankAccountId`, `contains`, `direction`, `accountId`, `costCenter`, `priority` |
 | `POST /api/v1/modules/finance/bank-rules/delete` | Remove a bank rule | See runtime OpenAPI schema |
 | `POST /api/v1/modules/finance/bank-rules/apply` | Post and match every unmatched line a rule recognises | See runtime OpenAPI schema |
+| `POST /api/v1/modules/finance/ai-proposals/run` | Look for bank matches now | See runtime OpenAPI schema |
+| `POST /api/v1/modules/finance/ai-proposals/switch` | Switch bank match proposals on or off | `enabled` |
+| `POST /api/v1/modules/finance/ai-proposals/decide` | Approve or refuse a bank match proposal | `proposalId`, `step`, `decision`, `note` |
 | `GET /api/v1/modules/finance/bank/reconciliation` | The bank reconciliation statement on a day | See runtime OpenAPI schema |
 | `GET /api/v1/modules/finance/reports/trial-balance` | Trial balance with opening and closing, as a tree | See runtime OpenAPI schema |
 | `GET /api/v1/modules/finance/reports/subledgers` | Each sub-ledger beside its control account | See runtime OpenAPI schema |
@@ -1104,6 +1110,8 @@ Source: `campusos-platform/packages/modules/finance/`.
 
 - `finance.recurring`: daily scheduled; roles institution_admin, accounts_staff, super_admin.
 - `finance.depreciation`: daily scheduled; roles institution_admin, accounts_staff, super_admin.
+- `finance.ai-bank-match-nightly`: daily scheduled; roles institution_admin, accounts_staff, super_admin.
+- `finance.ai-bank-match`: explicitly queued; roles institution_admin, accounts_staff, super_admin.
 
 <a id="helpdesk"></a>
 ## Helpdesk and grievance
@@ -1477,6 +1485,43 @@ Source: `campusos-platform/packages/modules/library/`.
 ### Background jobs
 
 - `library.closing-sweep`: explicitly queued; roles institution_admin, super_admin, library_staff.
+
+<a id="meetings"></a>
+## Meetings
+
+Online classes and meetings through your own Zoom, Google Meet or Teams.
+
+Module roles: `institution_admin`, `super_admin`, `hod`, `faculty`, `accounts_staff`, `library_staff`, `hostel_staff`, `student`, `parent`.
+Source: `campusos-platform/packages/modules/meetings/`.
+
+### Screens
+
+| Path | Page | Roles |
+|---|---|---|
+| `/m/meetings` | Meetings | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff, student, parent |
+| `/m/meetings/meeting` | Meeting | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff, student, parent |
+| `/m/meetings/settings` | Meeting settings | institution_admin, super_admin |
+
+### Operations
+
+| Method and path | Operation | Body fields / query parameters |
+|---|---|---|
+| `GET /api/v1/modules/meetings/meetings` | Meetings the caller hosts or is invited to | `past` (query), `from` (query), `after` (query), `afterStart` (query) |
+| `GET /api/v1/modules/meetings/meeting` | One meeting, without its link | `id` (query) |
+| `POST /api/v1/modules/meetings/meetings` | Create a meeting with a link from Zoom, Google Meet or Teams | `title`, `note`, `link`, `startsAt`, `endsAt`, `emails`, `allStaff`, `sectionId`, `students`, `parents`, `studentId` |
+| `POST /api/v1/modules/meetings/meetings/update` | Change a meeting or replace its link | `meetingId`, `title`, `note`, `link`, `startsAt`, `endsAt` |
+| `POST /api/v1/modules/meetings/meetings/cancel` | Cancel a meeting and remove its link | `meetingId` |
+| `GET /api/v1/modules/meetings/student-choices` | Find a student the caller teaches, to invite the parents | `q` (query) |
+| `POST /api/v1/modules/meetings/invite` | Invite more colleagues, a class or parents | `meetingId`, `emails`, `allStaff`, `sectionId`, `students`, `parents`, `studentId` |
+| `POST /api/v1/modules/meetings/uninvite` | Remove an invitation | `inviteId` |
+| `GET /api/v1/modules/meetings/join` | Join: redirect to the meeting provider (binary response) | `id` (query) |
+| `POST /api/v1/modules/meetings/join` | Join: the address of the meeting, for the app | `meetingId` |
+| `GET /api/v1/modules/meetings/settings` | The time zone meetings are shown in | See runtime OpenAPI schema |
+| `POST /api/v1/modules/meetings/settings` | Choose the time zone | `timeZone` |
+
+### Background jobs
+
+- `meetings.tick`: explicitly queued; roles institution_admin, super_admin.
 
 <a id="mentoring"></a>
 ## Mentoring
