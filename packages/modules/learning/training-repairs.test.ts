@@ -193,3 +193,15 @@ test('an old form cannot undo how a training is finished or its days, and the lo
   const d = log!.detail as { before: Record<string, unknown>; after: Record<string, unknown> }
   assert.deepEqual([d.before.finish, d.before.days, d.after.finish, d.after.days], ['self', 14, 'recorded', 90])
 })
+
+test('the name of an erased login without a record goes after 400 days, also in an open training (NEW-2423)', async () => {
+  const c = await company()
+  const t = await fire(c)
+  await erase(c, c.people.teacher!.id)
+  await api.cancelEnrolments(c.actor('admin'), { ids: [(await entryOf(c, t, 'Cleaner')).id!], reason: 'not needed there' })
+  await rows(`set session_replication_role = replica; update learn_enrolments set cancelled_at = now() - interval '401 days' where training_id = '${t}' and cancelled_at is not null`)
+  const [gone] = await rows('select dpdp_retention.purge_learning_training($1) as out', [c.id])
+  assert.deepEqual(gone!.out, { learn_enrolments: 1 })
+  assert.equal((await rows('select 1 from learn_enrolments where training_id = $1 and user_id = $2', [t, c.people.teacher!.id])).length, 0)
+  assert.ok((await entryOf(c, t, 'Cleaner')).id, 'somebody taken off who is still staff keeps the row, so they are not added again')
+})
