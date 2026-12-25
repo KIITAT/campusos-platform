@@ -242,17 +242,22 @@ export async function fiscalYearOf(tx: Tx, institutionId: string, isoDate: strin
   return made
 }
 
-/**
- * NEW-2149: entries posted straight into a year no document ever numbered leave it without a row, and only a
- * year with a row can be closed. Made for the year-end form and command, never for a report. A date in a gap
- * between hand-made years stays without one.
- */
-async function makeYearsOfEntries(tx: Tx, institutionId: string) {
+/** One day of each month that holds entries no fiscal year covers. */
+async function daysWithoutYear(tx: Tx) {
   const res = await tx.execute(sql`
     select min(b.posting_date)::text as day from finance_daily_balances b
      where not exists (select 1 from finance_fiscal_years y where b.posting_date between y.starts_on and y.ends_on)
      group by date_trunc('month', b.posting_date) order by 1`)
-  for (const { day } of res.rows as { day: string }[]) {
+  return (res.rows as { day: string }[]).map((r) => r.day)
+}
+
+/**
+ * NEW-2149: entries posted straight into a year no document ever numbered leave it without a row, and only a
+ * year with a row can be closed. Made by the close command, never by looking (NEW-2240). A date in a gap
+ * between hand-made years stays without one.
+ */
+async function makeYearsOfEntries(tx: Tx, institutionId: string) {
+  for (const day of await daysWithoutYear(tx)) {
     await fiscalYearOf(tx, institutionId, day).catch((e: unknown) => {
       if (!(e instanceof FinanceError && e.code === 'no_fiscal_year')) throw e
     })
@@ -270,7 +275,7 @@ export async function fiscalYearsAround(actor: Actor, today: string) {
     }
     const current = await covering(today)
     const start = current?.startsOn ?? fiscalBounds((await settingsWithin(tx, tenant)).fiscalYearStartMonth, today).startsOn
-    const last = await covering(new Date(Date.parse(`${start}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10))
+    const last = await covering(new Date(Date.parse(`${start}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10)) // locale-ok: the day before a given date, not today
     return { current: current && span(current), last: last && span(last) }
   })
 }
@@ -293,12 +298,27 @@ export async function fiscalShort(tx: Tx, institutionId: string, isoDate: string
   return { label: fy.label, short }
 }
 
+/**
+ * The years with a row, and as open years with no id the ones that hold entries and have none, so the year-end
+ * form offers them; only closing one writes its row (NEW-2240). One that would overlap a hand-made year is left
+ * out, as closing could not make it.
+ */
 export async function listFiscalYears(actor: Actor) {
   const tenant = requireRead(actor)
   return withTenant(tenant, async (tx) => {
     await fiscalYearOf(tx, tenant, await localToday(tx, tenant))
-    await makeYearsOfEntries(tx, tenant)
-    return tx.select().from(fiscalYears).orderBy(asc(fiscalYears.startsOn))
+    const rows = await tx.select().from(fiscalYears)
+    const { fiscalYearStartMonth } = await settingsWithin(tx, tenant)
+    const missing = new Map<string, ReturnType<typeof fiscalBounds>>()
+    for (const day of await daysWithoutYear(tx)) {
+      const b = fiscalBounds(fiscalYearStartMonth, day)
+      if (!rows.some((y) => y.startsOn <= b.endsOn && y.endsOn >= b.startsOn)) missing.set(b.startsOn, b)
+    }
+    const unmade = [...missing.values()].map((b) => ({
+      id: null, institutionId: tenant, label: b.label, startsOn: b.startsOn, endsOn: b.endsOn,
+      status: 'open' as const, closedAt: null, closedBy: null, closingEntryId: null, reopenedReason: null,
+    }))
+    return [...rows, ...unmade].sort((a, b) => a.startsOn.localeCompare(b.startsOn))
   })
 }
 

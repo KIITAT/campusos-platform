@@ -67,7 +67,7 @@ export const withLedger = <Row extends { isGroup: boolean }>(rows: Row[]) => row
 // The drill-down carries the period and the fund and cost-centre filters, so the ledger opens on the same slice.
 export const ledgerColumn = (data: Period): PluginColumn => ({ key: 'ledgerLabel', label: 'Ledger', href: `${ROOT}/reports/general-ledger?accountId={id}&from=${data.from}&to=${data.to}${(['fundId', 'costCenter'] as const).map(key => data.query[key] ? `&${key}=${encodeURIComponent(data.query[key]!)}` : '').join('')}` })
 
-const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+const day = (ms: number) => new Date(ms).toISOString().slice(0, 10) // locale-ok: calendar sums on the institution's own day, held as UTC
 const at = (year: number, month: number, date: number) => Date.UTC(year, month - 1, date)
 
 type Years = { current?: { startsOn: string }; last?: { startsOn: string; endsOn: string } }

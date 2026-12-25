@@ -37,7 +37,7 @@ export interface StatementRow {
   particulars: string
   drPaise: number | null
   crPaise: number | null
-  /** Text, so the side is read, not only seen: "₹2,500.00 Dr". */
+  /** Text, so the side is read, not only seen: "2,500.00 Dr", with the currency sign. */
   balance: string
   balancePaise: number
 }
