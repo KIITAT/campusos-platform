@@ -687,3 +687,28 @@ test('a results file is audited with its counts (NEW-1255)', async () => {
   const r = await owner.query(`select detail from audit_log where institution_id = $1 and action = 'nad.result_imported'`, [w.id])
   assert.deepEqual(r.rows.map((x) => x.detail), [{ accepted: 1, rejected: 0 }])
 })
+
+// NEW-2071: the queries of one transaction are sent one after the other on its connection.
+type PgClient = { _activeQuery?: unknown; _queryQueue: unknown[]; query: (...args: unknown[]) => unknown }
+async function sentWhileBusy(work: () => Promise<unknown>): Promise<number> {
+  const { Client } = createRequire(new URL('../../db/package.json', import.meta.url))('pg') as { Client: { prototype: PgClient } }
+  const real = Client.prototype.query
+  let count = 0
+  Client.prototype.query = function (this: PgClient, ...args: unknown[]) {
+    if (this._activeQuery || this._queryQueue.length) count++
+    return real.apply(this, args)
+  }
+  try {
+    await work()
+  } finally {
+    Client.prototype.query = real
+  }
+  return count
+}
+
+test('a batch is built one query after the other', async () => {
+  const w = await world()
+  await certificate(w, w.students[0]!, 'CERT-2026-0009')
+  assert.equal(await sentWhileBusy(() => build(w)), 0)
+  assert.equal(await sentWhileBusy(() => reg.buildBatch(w.admin, { kind: 'certificate', trial: false })), 0)
+})

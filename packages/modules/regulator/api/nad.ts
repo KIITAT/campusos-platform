@@ -100,7 +100,10 @@ async function marksheetRows(tx: Tx, termId: string, org: { code: string; name: 
   const ids = [...byStudent.keys()]
   if (!ids.length) return { term, rows: [] as Built[], blocked: [] as Blocked[], skipped: 0, subjects: 0 }
 
-  const [persons, abc, cohorts, versions] = await Promise.all([people(tx, ids), apaarIdsWithin(tx, ids), cohortYearsOf(tx, ids), gpaPolicyVersions(tx)])
+  const persons = await people(tx, ids)
+  const abc = await apaarIdsWithin(tx, ids)
+  const cohorts = await cohortYearsOf(tx, ids)
+  const versions = await gpaPolicyVersions(tx)
   const progs = new Map(
     (
       await tx.execute(sql`select p.id, p.code, p.name, p.level, p.exit_of_program_id, d.name as dept from academic_programs p join academic_departments d on d.id = p.department_id`)
@@ -231,7 +234,9 @@ async function certificateRows(tx: Tx, org: { code: string; name: string }) {
        where c.docstatus in ('submitted', 'cancelled') order by c.serial`)
   ).rows as { id: string; serial: string; student_id: string; student_name: string; program_code: string; program_name: string; cgpa: string | null; conferred: string; docstatus: string; level: string | null }[]
   const ids = [...new Set(certs.map((c) => c.student_id))]
-  const [persons, abc, recs] = await Promise.all([people(tx, ids), apaarIdsWithin(tx, ids), records(tx, 'certificate', certs.map((c) => c.id))])
+  const persons = await people(tx, ids)
+  const abc = await apaarIdsWithin(tx, ids)
+  const recs = await records(tx, 'certificate', certs.map((c) => c.id))
   const waiting = await backingOff(tx)
   const rows: Built[] = []
   const blocked: Blocked[] = []
