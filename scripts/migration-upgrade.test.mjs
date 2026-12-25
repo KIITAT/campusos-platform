@@ -33,6 +33,7 @@ const NEW_FILES = new Set([
   'finance/0023_ai_bank_match.sql',
   'learning/0000_learning.sql',
   'learning/0001_submissions.sql',
+  'documents/0002_learning_files.sql',
   'learning/0002_training.sql',
   'fees/0006_money_outlives_the_person.sql',
   'fees/0007_idempotency_and_references.sql',
