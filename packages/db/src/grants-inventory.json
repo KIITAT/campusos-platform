@@ -2329,6 +2329,14 @@
     "UPDATE"
    ]
   },
+  "public.learn_enrolments": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
   "public.learn_extensions": {
    "campusos_app": [
     "DELETE",
@@ -2370,6 +2378,22 @@
    ]
   },
   "public.learn_ticks": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.learn_training_groups": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.learn_trainings": {
    "campusos_app": [
     "DELETE",
     "INSERT",

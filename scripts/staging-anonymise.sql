@@ -94,6 +94,18 @@ BEGIN
     UPDATE public.learn_submissions SET body = 'Removed for staging', feedback = CASE WHEN feedback IS NOT NULL THEN 'Removed for staging' END;
   END IF;
 END $$;
+-- Staff training (P2-39 g): titles, texts, links, groups, names, notes and reasons are all typed by people. A closed
+-- training and a finished record are final, so this runs with the triggers off too.
+DO $$
+BEGIN
+  IF to_regclass('public.learn_enrolments') IS NOT NULL THEN
+    UPDATE public.learn_spaces SET title = 'Training' WHERE kind = 'training';
+    UPDATE public.learn_trainings SET body = '', link_url = NULL;
+    DELETE FROM public.learn_training_groups;
+    UPDATE public.learn_enrolments SET person_name = 'Person', note = CASE WHEN note IS NOT NULL THEN 'removed' END,
+      cancel_reason = CASE WHEN cancel_reason IS NOT NULL THEN 'removed for staging' END;
+  END IF;
+END $$;
 SET LOCAL session_replication_role = origin;
 
 -- A copy must not be able to take money (P2-20, D2643): no gateway keys, every connection stopped.

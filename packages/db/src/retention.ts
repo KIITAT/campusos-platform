@@ -36,6 +36,7 @@ export const RETENTION_SCHEDULE: readonly { table: string; module: string; rule:
   { table: 'learn_ticks', module: 'learning', rule: 'the lesson day is more than 400 days ago' },
   { table: 'learn_submissions', module: 'learning', rule: 'the lesson day is more than 400 days ago' },
   { table: 'learn_extensions', module: 'learning', rule: 'the lesson day is more than 400 days ago' },
+  { table: 'learn_enrolments', module: 'learning', rule: 'cancelled without being finished more than 400 days ago, in a closed training' },
 ]
 
 export interface PurgeReport {
