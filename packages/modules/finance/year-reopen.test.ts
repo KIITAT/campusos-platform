@@ -132,7 +132,11 @@ for (const [how, listFirst] of [['as Settings lists it', true], ['by its name al
     await fiscalYearsAround(admin, '2025-05-01')
     assert.deepEqual(await years(), [])
 
-    if (listFirst) assert.ok((await listFiscalYears(admin)).some((y) => y.label === '2024-25'))
+    if (listFirst) {
+      assert.ok((await listFiscalYears(admin)).some((y) => y.label === '2024-25' && y.status === 'open'))
+      // NEW-2240: the list offers the year and writes no row for it; only the close command does.
+      assert.ok(!(await years()).includes('2024-25'))
+    }
     await closeFiscalYear(admin, { label: '2024-25' })
     assert.equal(await statusOf({ id, label: '2024-25' }), 'closed')
     await assert.rejects(closeFiscalYear(admin, { label: '2019-20' }), /no such fiscal year/)
