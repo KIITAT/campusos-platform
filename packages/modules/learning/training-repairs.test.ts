@@ -180,3 +180,16 @@ test('recording and cancelling take the training first, as closing does, so they
   const cancelled = await whileHeld(training(t), () => api.cancelEnrolments(c.actor('admin'), { ids: [b], reason: 'not needed there' }))
   assert.deepEqual([cancelled.waited, cancelled.error], [true, undefined])
 })
+
+test('an old form cannot undo how a training is finished or its days, and the log shows both (NEW-2421)', async () => {
+  const c = await company()
+  const t = await fire(c)
+  const form = { trainingId: t, revision: 1, title: 'Fire safety', body: 'Walk to the yard', wasFinish: 'self', wasDays: 14 }
+  await api.changeTraining(c.actor('admin'), { ...form, finish: 'recorded', days: 90 })
+  await assert.rejects(api.changeTraining(c.actor('admin'), { ...form, finish: 'self', days: 14 }), code('changed_since'))
+  const [kept] = await rows('select finish, days, revision from learn_trainings where space_id = $1', [t])
+  assert.deepEqual(kept, { finish: 'recorded', days: 90, revision: 1 })
+  const [log] = await rows(`select detail from audit_log where institution_id = $1 and action = 'learning.training_changed'`, [c.id])
+  const d = log!.detail as { before: Record<string, unknown>; after: Record<string, unknown> }
+  assert.deepEqual([d.before.finish, d.before.days, d.after.finish, d.after.days], ['self', 14, 'recorded', 90])
+})
