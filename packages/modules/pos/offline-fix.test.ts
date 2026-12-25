@@ -8,7 +8,7 @@ import { billTotals } from '@campusos/money/bill'
 import { entryProblem, type ChainEntry } from '@campusos/money/offline'
 import * as api from './api'
 import { pages } from './pages'
-import { armDesk, entry, outletInput, ready, release, seal, upload, type Desk, type Sent, type Tender } from './offline-support.test'
+import { armDesk, entry, outletInput, ready, release, seal, upload, type Desk, type Pick, type Sent, type Tender } from './offline-support.test'
 import { order, pos, sell, till, waitingOn } from './test-support.test'
 
 // The fix round of P2-24b steps a1 to a4 (review P2-24b-a).
@@ -311,4 +311,126 @@ test('the largest entries that pass entryProblem are stored (NEW-2177)', async (
     await upload(d, [seal(d, x)])
   }
   assert.equal((await q(sql`select 1 from pos_bills where institution_id = ${o.id}`)).length, extremes.length)
+})
+
+// The last small fixes (review P2-24b-a-2).
+
+test('a discount hidden, invented or moved on the menu amount is flagged (NEW-2278)', async () => {
+  const { m, d } = await ready({ approvalThresholdPaise: 100 })
+  const spoils: [string, number, (x: ChainEntry) => void][] = [
+    // 50% off with every discount figure set to 0: the manager's limit would be passed unseen.
+    ['hidden', 5000, (x) => { x.totals.discountPaise = 0; x.lines.forEach((l) => l.billLines.forEach((b) => { b.discountPaise = 0 })) }],
+    ['invented', 0, (x) => { x.totals.discountPaise = 500; x.lines[0]!.billLines[0]!.discountPaise = 500 }],
+    ['menu amount', 0, (x) => { x.lines[0]!.billLines[0]!.menuAmountPaise += 500 }],
+  ]
+  for (const [name, discountBp, spoil] of spoils) {
+    const honest = entry(d, [{ itemId: m.tea }, { comboId: m.combo }], { discountBp })
+    const x = structuredClone(honest) as ChainEntry
+    spoil(x)
+    d.head = honest.prevHash
+    d.seq = honest.seq
+    assert.deepEqual(await flagsOf(d, seal(d, x)), ['entry_differs'], name)
+  }
+})
+
+test('a changed price mode is flagged when no figure changes with it (NEW-2175)', async () => {
+  let exempt = ''
+  const { m, d } = await ready({}, async (o, m) => {
+    exempt = (await q<{ id: string }>(sql`insert into finance_tax_templates (institution_id, name, treatment) values (${o.id}, 'Exempt goods', 'exempt') returning id`))[0]!.id
+    await api.saveItem(o.admin, { id: m.cola, code: 'COLA', name: 'Cola', category: 'Drinks', pricePaise: 5000, stationId: o.bar, taxTemplateId: exempt })
+  })
+  const honest = entry(d, [{ itemId: m.cola }])
+  d.head = honest.prevHash
+  d.seq = honest.seq
+  // No tax and no discount: only the mode differs.
+  assert.deepEqual(await flagsOf(d, seal(d, { ...honest, pricesIncludeTax: true })), ['entry_differs'])
+})
+
+test('honest bills on random menus get no flag (NEW-2278)', async () => {
+  const seed = Number(process.env.MENU_SEED ?? Math.floor(Math.random() * 2 ** 31))
+  let state = seed
+  const rnd = (n: number) => { state = (state * 48271 + 11) % 2147483647; return state % n }
+  const names = ['चाय', 'मसाला डोसा', 'Paneer, grilled', 'Rice (half)', 'Lassi, sweet, large', 'पनीर, टिक्का']
+  for (const inclusive of [false, true, false, true]) {
+    // Prices with tax are whole rupees.
+    const price = () => (inclusive ? (20 + rnd(400)) * 100 : 1999 + rnd(40_000))
+    const extra: Pick[] = []
+    let combos: string[] = []
+    const { d } = await ready({ pricesIncludeTax: inclusive, approvalThresholdPaise: 100_000_000 }, async (o) => {
+      const id = async (p: Promise<unknown>) => ((await p) as { id: string }).id
+      const groups = []
+      for (const [name, minSelect] of [['Spice, level', 1], ['ऐड-ऑन', 0]] as const) {
+        const groupId = await id(api.saveGroup(o.admin, { name, minSelect, maxSelect: 2 }))
+        const mods = []
+        for (const n of ['Extra, hot', 'घी']) mods.push(await id(api.saveModifier(o.admin, { groupId, name: n, deltaPaise: inclusive ? rnd(20) * 100 : rnd(2000) })))
+        groups.push({ groupId, mods, minSelect })
+      }
+      const items: { itemId: string; variantId?: string; price: number; plain: boolean }[] = []
+      for (let i = 0; i < 5; i++) {
+        const pricePaise = price()
+        const itemId = await id(api.saveItem(o.admin, { code: `R${i}`, name: `${names[rnd(names.length)]} ${i}`, category: 'Mains', pricePaise, stationId: rnd(2) ? o.kit : o.bar }))
+        let variantId: string | undefined
+        if (rnd(2)) for (const n of ['छोटा', 'Large, 500 ml']) variantId = await id(api.saveVariant(o.admin, { itemId, name: n, pricePaise: price() }))
+        const linked = i < 3 ? groups.slice(0, 1 + rnd(2)) : []
+        if (linked.length) await api.linkGroups(o.admin, { itemId, groupIds: linked.map((g) => g.groupId) })
+        items.push({ itemId, variantId, price: pricePaise, plain: !linked.length })
+        extra.push({ itemId, variantId, modifierIds: linked.flatMap((g) => (g.minSelect || rnd(2) ? g.mods.slice(0, 1 + rnd(2)) : [])) })
+      }
+      const [a, b] = items.filter((x) => x.plain)
+      const sharePaise = (10 + rnd(90)) * 100
+      combos = [await id(api.saveCombo(o.admin, { code: 'THALI', name: 'थाली, पूरी', pricePaise: 3 * sharePaise,
+        components: [{ itemId: a!.itemId, variantId: a!.variantId, qty: 2, sharePaise: 2 * sharePaise }, { itemId: b!.itemId, variantId: b!.variantId, qty: 1, sharePaise }] }))]
+    })
+    const bills = Array.from({ length: 25 }, () => {
+      const picks: Pick[] = Array.from({ length: 1 + rnd(4) }, () => (rnd(5) === 0 ? { comboId: combos[0]!, qty: 1 + rnd(3) } : { ...extra[rnd(extra.length)]!, qty: 1 + rnd(9) }))
+      return entry(d, picks, { discountBp: rnd(2) ? 0 : 1 + rnd(1500) })
+    })
+    const got = await upload(d, bills)
+    assert.deepEqual(got.accepted.map((a) => a.flags).filter((f) => f.length), [], `MENU_SEED=${seed}`)
+  }
+})
+
+test('the release locks the session before the lease, so an end, a release and an arm cannot deadlock (NEW-2281)', async () => {
+  const { o, d } = await ready()
+  let letGo = () => {}
+  const held = new Promise<void>((r) => { letGo = r })
+  let locked = () => {}
+  const isLocked = new Promise<void>((r) => { locked = r })
+  // The end of the lease: it holds the lease row and nothing else.
+  const ending = authDb.transaction(async (tx) => {
+    await tx.execute(sql`update pos_offline_leases set status = 'closed', closed_at = now() where id = ${d.leaseId}`)
+    locked()
+    await held
+  })
+  await isLocked
+  const made: Promise<unknown>[] = []
+  try {
+    for (const [i, call] of [() => release(d, 0), () => armDesk(o, o.cashierA, o.regA)].entries()) {
+      made.push(call())
+      made[i]!.catch(() => {})
+      await waitingOn('%from pos\\_%update%', i + 1)
+    }
+  } finally {
+    letGo()
+    await ending
+  }
+  const got = await Promise.allSettled(made)
+  assert.deepEqual(got.map((r) => (r.status === 'rejected' ? String((r.reason as { cause?: unknown }).cause ?? r.reason) : 'ok')), ['ok', 'ok'])
+  assert.equal((got[1] as PromiseFulfilledResult<Desk>).value.seq, 501)
+})
+
+test('the rollback of 0006 stops while a lease is live (NEW-2281)', async () => {
+  await ready()
+  await assert.rejects(authDb.transaction(async (tx) => {
+    await tx.execute(sql.raw(rollbackSql()))
+    throw new Error('the rollback ran')
+  }), (e) => /live lease/.test(String((e as { cause?: unknown }).cause ?? e)))
+})
+
+test('an ended lease is offered for release with its warning (NEW-2282)', async () => {
+  const { o, d } = await ready()
+  await api.endOffline(o.cashierA, { leaseId: d.leaseId, installId: d.installId, lastSeq: 0 })
+  const page = pages.find((p) => p.path === '/offline')!
+  const data = (await page.load(o.managerA, { url: new URL('http://x/offline'), params: {} } as never)) as { leaseOptions: { label: string }[] }
+  assert.match(data.leaseOptions[0]!.label, /\(ended\): release only if its computer still shows unsent bills$/)
 })

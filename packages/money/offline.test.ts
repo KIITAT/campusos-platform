@@ -107,3 +107,16 @@ test('entryProblem holds every limit the server and the database hold (NEW-2177)
   assert.equal(entryProblem(bare), null)
   for (const nothing of [null, undefined, 1, 'x', [], {}] as Loose[]) assert.equal(entryProblem(nothing), 'bad_state', String(nothing))
 })
+
+test('400 tax rows pass and 401 do not', () => {
+  const rows = (n: number) => verdict((x) => { x.taxes = [...x.taxes, ...Array.from({ length: n - x.taxes.length }, () => ({ ...x.taxes[0]!, taxPaise: 0 }))] })
+  assert.equal(rows(400), null)
+  assert.equal(rows(401), 'bad_state')
+})
+
+test('a year of other than four digits and the all-F UUID in capitals are refused before printing (NEW-2281)', () => {
+  for (const issuedAt of ['+010000-01-01T00:00:00.000Z', '-000001-01-01T00:00:00.000Z']) assert.equal(verdict((x) => { x.issuedAt = issuedAt }), 'bad_state', issuedAt)
+  assert.equal(verdict((x) => { x.lines[0]!.menuItemId = 'FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF' }), 'bad_state')
+  assert.equal(verdict((x) => { x.lines[0]!.menuItemId = 'ffffffff-ffff-ffff-ffff-ffffffffffff' }), null)
+  assert.equal(verdict((x) => { x.id = x.id.toUpperCase() }), null)
+})
