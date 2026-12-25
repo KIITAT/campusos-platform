@@ -24,12 +24,12 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Fees & Finance](#fees) | 0.50.0 | 14 | 58 | academic, finance, notices |
 | [Finance & Books](#finance) | 0.35.0 | 94 | 212 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.7.0 | 2 | 7 | None |
-| [Hostel](#hostel) | 0.40.0 | 16 | 81 | academic, notices |
+| [Hostel](#hostel) | 0.41.0 | 16 | 81 | academic, notices |
 | [HR & Payroll](#hr) | 0.43.0 | 18 | 134 | finance, notices |
-| [Library](#library) | 0.40.0 | 7 | 26 | academic, notices |
-| [Mentoring](#mentoring) | 0.59.0 | 6 | 19 | academic, notices |
+| [Library](#library) | 0.41.0 | 7 | 26 | academic, notices |
+| [Mentoring](#mentoring) | 0.60.0 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.27.0 | 4 | 14 | academic |
-| [Parent Portal](#parents) | 0.59.0 | 4 | 13 | academic |
+| [Parent Portal](#parents) | 0.60.0 | 4 | 13 | academic |
 | [Placement](#placement) | 0.24.0 | 8 | 15 | academic, notices |
 | [Restaurant POS](#pos) | 0.9.0 | 12 | 91 | finance |
 | [Projects and timesheets](#projects) | 0.13.0 | 6 | 27 | finance |
