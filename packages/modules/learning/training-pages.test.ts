@@ -102,3 +102,24 @@ test('the grid is split at 200', async () => {
     assert.deepEqual(links.links.map((l) => l.label), ['1 to 200', '201 to 266'])
   }
 })
+
+test('what the pages say is true: the note, the count, a leaver, a long list of groups (NEW-2422)', async () => {
+  const c = await company()
+  const t = await fire(c, 'recorded')
+  const admin = c.actor('admin')
+  const [chef] = await rows('select id from learn_enrolments where training_id = $1 and staff_id = $2', [t, c.staff.Chef])
+  await api.recordTraining(admin, { trainingId: t, completedOn: await today(c), note: 'held by Meera', rows: [{ enrolmentId: chef!.id, done: true }] })
+  // The hint on "Record as done" says the person sees the note.
+  assert.match(text(await open(admin, '/training/record', `?trainingId=${t}`)), /Seen by the person\./)
+  assert.ok((await api.myTrainings(c.actor('chef')))[0]!.note === 'held by Meera')
+  assert.ok((await open(c.actor('chef'), '/training')).some((s) => s.kind === 'table' && s.columns.some((col) => col.key === 'note')))
+  // The column counts entries, not people: a renewal adds one.
+  const table = (await open(admin, '/training/manage')).find((s) => s.kind === 'table')!
+  assert.equal(table.kind === 'table' && table.columns.find((col) => col.key === 'people')!.label, 'Entries')
+  await assert.rejects(api.assignPeople(admin, { trainingId: t, ids: [`staff:${c.staff.Gone}`] }), { code: 'no_longer_staff' })
+  const cut = /Only the first 300 choices are listed\./
+  assert.doesNotMatch(text(await open(admin, '/training/register', `?trainingId=${t}`)), cut)
+  await rows(`insert into hr_staff (institution_id, employee_code, name, designation, department, joined_on)
+    select $1, 'G' || g, 'Zed ' || g, 'Helper', 'Dept ' || lpad(g::text, 4, '0'), public.campusos_today() - 30 from generate_series(1, 300) g`, [c.id])
+  assert.match(text(await open(admin, '/training/register', `?trainingId=${t}`)), cut)
+})
