@@ -81,7 +81,9 @@ CREATE TEMP TABLE staging_columns (t text, cols text, kind text) ON COMMIT DROP;
 INSERT INTO staging_columns VALUES
   ('users', 'name email emailVerified image date_of_birth name_key', 'handled'),
   ('audit_log', 'actor_email reason detail salt', 'handled'),
-  ('platform_audit_log', 'actor_email reason detail salt', 'handled'),
+  ('platform_audit_log', 'actor_email reason detail salt prev_hash hash', 'handled'),
+  ('audit_chain', 'prev_hash hash', 'handled'),
+  ('sensitive_reads', 'prev_hash hash', 'handled'),
   ('care_requests', '*', 'handled'),
   ('care_results', '*', 'handled'),
   ('care_appointments', '*', 'handled'),
@@ -275,7 +277,7 @@ INSERT INTO staging_columns VALUES
   ('hr_expense_claims', 'title decision_note', 'text'),
   ('hr_goals', 'title description', 'text'),
   ('hr_interview_feedback', 'notes', 'text'),
-  ('hr_job_applicants', 'name notes', 'text'),
+  ('hr_job_applicants', 'name notes source', 'text'),
   ('hr_job_applicants', 'email', 'email'),
   ('hr_job_applicants', 'phone', 'phone'),
   ('hr_job_requisitions', 'reason decision_note', 'text'),
@@ -287,6 +289,24 @@ INSERT INTO staging_columns VALUES
   ('hr_payslip_reissues', 'snapshot', 'json'),
   ('hr_payslip_reissues', 'reason', 'text'),
   ('hr_payslips', 'statutory tax', 'json'),
+  ('hr_pay_components', 'label', '''Component '' || code'),
+  ('hr_gratuity_valuations', 'reference', 'unique'),
+  ('hr_onboarding_templates', 'name note', 'text'),
+  ('hr_onboarding_template_activities', 'title owner', 'text'),
+  ('hr_onboardings', 'template_name', 'text'),
+  ('hr_onboarding_activities', 'title owner', 'text'),
+  -- A leave type's name and code can both say why somebody is away.
+  ('hr_leave_types', 'code', 'unique'),
+  ('hr_leave_types', 'name', '''Leave type '' || nextval(''staging_seq'')'),
+  ('parent_links', 'relation', 'text'),
+  ('parent_guardian_invites', 'relation', 'text'),
+  ('projects_projects', 'name', '''Project '' || code'),
+  ('projects_milestones', 'name', '''Milestone '' || nextval(''staging_seq'')'),
+  ('crm_teams', 'name', '''Team '' || nextval(''staging_seq'')'),
+  ('fee_bank_accounts', 'label', '''Account '' || nextval(''staging_seq'')'),
+  ('academic_course_equivalences', 'note', 'text'),
+  -- The reference of an entry made by hand is typed; the others point at records.
+  ('finance_journal_entries', 'source_ref', 'CASE WHEN source_module = ''manual'' AND source_ref !~ ''^reversal:[0-9a-f-]{36}$'' THEN ''manual-'' || nextval(''staging_seq'') ELSE source_ref END'),
   ('hr_remittances', 'challan_ref', 'unique'),
   ('hr_remittances', 'note void_reason', 'text'),
   ('hr_salary_payments', 'reference', 'text'),
@@ -395,8 +415,8 @@ INSERT INTO staging_columns VALUES
   ('hr_job_openings', 'title description', 'text'),
   -- A saved chart may carry a title and filter values that someone typed; its version number stays.
   ('charts_definitions', 'definition', 'json'),
-  -- The line of an advance recovery quotes the purpose typed for the advance.
-  ('hr_payslips', 'lines', 'coalesce((SELECT jsonb_agg(CASE WHEN x ? ''advanceId'' THEN x || ''{"label":"Advance recovery"}'' ELSE x END ORDER BY o) FROM jsonb_array_elements(lines) WITH ORDINALITY AS a(x, o)), ''[]'')');
+  -- The label of a payslip line is typed with its component, or quotes the purpose typed for an advance.
+  ('hr_payslips', 'lines', 'coalesce((SELECT jsonb_agg(CASE WHEN x ? ''label'' THEN x || jsonb_build_object(''label'', CASE WHEN x ? ''advanceId'' THEN ''Advance recovery'' ELSE concat_ws('' '', ''Component'', x->>''code'') END) ELSE x END ORDER BY o) FROM jsonb_array_elements(lines) WITH ORDINALITY AS a(x, o)), ''[]'')');
 
 CREATE TEMP SEQUENCE staging_seq;
 
@@ -477,4 +497,26 @@ DELETE FROM public.sensitive_reads WHERE module_id = 'care';
 -- The chain links its rows to the trail, and no foreign key fires here: the links go first.
 DELETE FROM public.audit_chain WHERE audit_id IN (SELECT id FROM public.audit_log WHERE module_id = 'care');
 DELETE FROM public.audit_log WHERE module_id = 'care';
+-- A grievance is not copied, nor its trail: that it is missing would otherwise say which it was. Children first.
+DO $$
+BEGIN
+  IF to_regclass('public.helpdesk_cases') IS NOT NULL THEN
+    DELETE FROM public.audit_chain WHERE audit_id IN (SELECT id FROM public.audit_log WHERE module_id = 'helpdesk'
+      AND entity_id IN (SELECT id::text FROM public.helpdesk_cases WHERE kind = 'grievance'));
+    DELETE FROM public.audit_log WHERE module_id = 'helpdesk'
+      AND entity_id IN (SELECT id::text FROM public.helpdesk_cases WHERE kind = 'grievance');
+    DELETE FROM public.helpdesk_messages WHERE case_id IN (SELECT id FROM public.helpdesk_cases WHERE kind = 'grievance');
+    DELETE FROM public.helpdesk_cases WHERE kind = 'grievance';
+  END IF;
+END $$;
+-- Nor which student was asked about counselling self-checks.
+DELETE FROM public.audit_chain WHERE audit_id IN (SELECT id FROM public.audit_log WHERE entity = 'guardian_consents'
+  AND entity_id IN (SELECT id::text FROM public.guardian_consents WHERE purpose = 'care_self_checks'));
+DELETE FROM public.audit_log WHERE entity = 'guardian_consents'
+  AND entity_id IN (SELECT id::text FROM public.guardian_consents WHERE purpose = 'care_self_checks');
+DELETE FROM public.guardian_consents WHERE purpose = 'care_self_checks';
+-- The links of the chains are made of the rows as they were written: they are replaced by random values.
+UPDATE public.audit_chain SET prev_hash = sha256(uuid_send(gen_random_uuid())), hash = sha256(uuid_send(gen_random_uuid()));
+UPDATE public.platform_audit_log SET prev_hash = sha256(uuid_send(gen_random_uuid())), hash = sha256(uuid_send(gen_random_uuid()));
+UPDATE public.sensitive_reads SET prev_hash = sha256(uuid_send(gen_random_uuid())), hash = sha256(uuid_send(gen_random_uuid()));
 SET LOCAL session_replication_role = origin;
