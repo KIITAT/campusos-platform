@@ -245,3 +245,15 @@ test('nothing is returned about a pupil who has been erased (NEW-2231)', async (
     await assert.rejects(giveBack(s.r, s.postId), constraint('learn_submission_erased'))
   } finally { await s.owner.end() }
 })
+
+test("the late mark also goes off when the class's own due time covers the hand-in, and never goes on (NEW-2262)", async () => {
+  const s = await seed({ due: `now() - interval '1 hour'` })
+  try {
+    await insert(s.r, s.postId)
+    const mark = (to: boolean) => asApp(s.r.id, `update learn_submissions set late = ${to} where post_id = '${s.postId}' returning late`)
+    await assert.rejects(mark(false), constraint('learn_submission_late'))
+    await s.owner.query(`update learn_posts set due_at = now() + interval '1 hour' where id = $1`, [s.postId])
+    assert.equal((await mark(false))[0]!.late, false)
+    await assert.rejects(mark(true), constraint('learn_submission_late'))
+  } finally { await s.owner.end() }
+})
