@@ -17,7 +17,7 @@ const bad = () => new GatewayError('bad_answer')
 export const fakeGateway: Gateway = {
   id: FAKE_ID,
   label: 'Fake gateway (tests only)',
-  currencies: ['INR', 'JPY', 'KWD'],
+  currencies: ['INR', 'JPY', 'KWD'], // locale-ok: currencies of the test-only fake gateway
   fields: [
     { name: 'keyId', label: 'Key id', secret: false, pattern: { test: /^fk_test_[A-Za-z0-9]+$/, live: /^fk_live_[A-Za-z0-9]+$/ } },
     { name: 'keySecret', label: 'Key secret', secret: true, pattern: { test: /^\S{8,}$/, live: /^\S{8,}$/ } },
@@ -52,7 +52,7 @@ export const fakeGateway: Gateway = {
 /** A loopback server answering for one sample at a time, and a fetch that sends the adapter's https calls to it. */
 export async function startFake(): Promise<Harness & { close(): Promise<void> }> {
   let scenario: Scenario = 'open'
-  let sample: Sample = { reference: '', gatewayRef: 'chk_1', amount: 0, currency: 'INR' }
+  let sample: Sample = { reference: '', gatewayRef: 'chk_1', amount: 0, currency: 'INR' } // locale-ok: sample money of the test-only fake gateway
   let requested: string | number | undefined
 
   const pay = (id: string, over: Partial<Wire> = {}): Wire =>

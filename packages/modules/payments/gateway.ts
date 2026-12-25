@@ -59,7 +59,7 @@ export function paymentFault(payment: unknown, askedId?: string): PaymentFault |
   if (!Number.isSafeInteger(p.amount) || (p.amount as number) <= 0) return 'amount'
   if (typeof p.currency !== 'string' || !/^[A-Z]{3}$/.test(p.currency)) return 'currency'
   // The years catch seconds read as milliseconds and the reverse; an invalid date has year NaN.
-  const year = p.paidAt instanceof Date ? p.paidAt.getUTCFullYear() : NaN
+  const year = p.paidAt instanceof Date ? p.paidAt.getUTCFullYear() : NaN // locale-ok: a UTC year as a sanity bound, no calendar day is derived
   if (!(year >= 2000 && year <= 9999)) return 'date'
   if (!['upi', 'card', 'bank_transfer', 'other'].includes(p.method as string)) return 'method'
   return typeof p.refunded === 'boolean' ? null : 'refunded'

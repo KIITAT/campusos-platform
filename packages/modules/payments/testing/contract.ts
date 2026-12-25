@@ -25,7 +25,7 @@ export interface Harness {
 const AMOUNTS: Record<string, number> = { INR: 1234567, JPY: 5000, KWD: 12340 }
 
 export function gatewayContract(harness: () => Harness) {
-  const sample = (currency = 'INR'): Sample => ({ reference: crypto.randomUUID(), gatewayRef: 'chk_1', amount: AMOUNTS[currency] ?? 10000, currency })
+  const sample = (currency = 'INR'): Sample => ({ reference: crypto.randomUUID(), gatewayRef: 'chk_1', amount: AMOUNTS[currency] ?? 10000, currency }) // locale-ok: sample money of the shared contract test
   const open = (scenario: Scenario, s: Sample, mode: Mode = 'test') =>
     connect(harness().gateway, mode, harness().values[mode], harness().play(scenario, s))
   const create = (s: Sample, scenario: Scenario = 'open') => harness().gateway.create(open(scenario, s), {
