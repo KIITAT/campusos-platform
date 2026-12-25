@@ -319,7 +319,8 @@ const stateOf = (hr: boolean) => sql`case
   when e.cancelled_at is not null then 'cancelled'
   when e.completed_on is not null then 'done'
   when ${hr ? sql`true` : sql`not (e.user_id is null and e.staff_id is not null)`}
-   and not exists (select 1 from people p where p.staff_id = e.staff_id or p.user_id = e.user_id) then 'left'
+   and not exists (select 1 from people p where p.staff_id = e.staff_id)
+   and not exists (select 1 from people p where p.user_id = e.user_id) then 'left'
   when e.due_on < public.campusos_today() then 'overdue'
   else 'open' end`
 
@@ -338,7 +339,7 @@ export async function myTrainings(actor: Actor): Promise<MyTraining[]> {
   const tenant = tenantOf(actor)
   return withTenant(tenant, async (tx) => {
     const found = await tx.execute<MyTraining & Record<string, unknown>>(sql`
-      with people as (${await people(tx, tenant)})
+      with people as materialized (${await people(tx, tenant)})
       select e.id as "enrolmentId", e.training_id as "trainingId", s.title, e.due_on::text as "dueOn", e.completed_on::text as "completedOn", ${stateOf(await hrOn(tx, tenant))} as state
         from learn_enrolments e join learn_spaces s on s.id = e.training_id
        where ${await ownedBy(tx, actor.id)} and e.cancelled_at is null
@@ -367,7 +368,7 @@ async function readTraining(tx: Tx, actor: Actor, id: string) {
   const tenant = tenantOf(actor)
   const training = await loadTraining(tx, id)
   const [entry] = (await tx.execute<NonNullable<TrainingView['entry']> & Record<string, unknown>>(sql`
-    with people as (${await people(tx, tenant)})
+    with people as materialized (${await people(tx, tenant)})
     select e.id, e.due_on::text as "dueOn", e.completed_on::text as "completedOn", ${stateOf(await hrOn(tx, tenant))} as state
       from learn_enrolments e
      where e.training_id = ${id} and ${await ownedBy(tx, actor.id)} and e.cancelled_at is null
@@ -488,7 +489,7 @@ export async function register(
     if (!new RegExp(`^${UUID}$`, 'i').test(trainingId)) throw noTraining()
     await loadTraining(tx, trainingId)
     const hr = await hrOn(tx, tenant)
-    const base = sql`with people as (${await people(tx, tenant)}),
+    const base = sql`with people as materialized (${await people(tx, tenant)}),
       r as (
         select e.id, e.person_name as name,
                coalesce((select p.department from people p where p.staff_id = e.staff_id or p.user_id = e.user_id limit 1), '') as department,
@@ -520,7 +521,7 @@ export async function listTrainings(actor: Actor): Promise<TrainingRow[]> {
   return withTenant(tenant, async (tx) => {
     await requireAdmin(tx, actor)
     return (await tx.execute<TrainingRow & Record<string, unknown>>(sql`
-      with people as (${await people(tx, tenant)}),
+      with people as materialized (${await people(tx, tenant)}),
       r as (select e.training_id, ${stateOf(await hrOn(tx, tenant))} as state from learn_enrolments e)
       select t.space_id as id, s.title, count(r.state) filter (where r.state <> 'cancelled')::int as people,
              count(r.state) filter (where r.state = 'done')::int as done, count(r.state) filter (where r.state = 'overdue')::int as overdue,
@@ -554,7 +555,7 @@ export async function openEntries(actor: Actor, trainingId: string, from: number
     await loadTraining(tx, trainingId)
     const open = sql`e.training_id = ${trainingId} and e.completed_on is null and e.cancelled_at is null`
     const rows = (await tx.execute<OpenEntry & Record<string, unknown>>(sql`
-      with people as (${await people(tx, tenant)})
+      with people as materialized (${await people(tx, tenant)})
       select e.id as "enrolmentId", e.person_name as name,
              coalesce((select p.department from people p where p.staff_id = e.staff_id or p.user_id = e.user_id limit 1), '') as department
         from learn_enrolments e where ${open} order by e.person_name, e.id limit ${limit} offset ${from}`)).rows

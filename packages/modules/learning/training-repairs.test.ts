@@ -26,6 +26,5 @@ test('the two manager pages stay quick with a few hundred people (NEW-2415)', as
   const open = await api.openEntries(c.actor('admin'), t, 0)
   const took = Date.now() - began
   assert.deepEqual([list.length, list[0]!.people, open.total], [5, 313, 313])
-  console.log('took', took)
   assert.ok(took < 6000, `${took} ms`)
 })
