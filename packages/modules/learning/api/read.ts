@@ -168,7 +168,7 @@ export async function studentPosts(actor: Actor, studentId: string): Promise<{ i
       select p.id, p.kind, ${subject} as subject, p.title, p.for_date::text as for_date, ${due_} as due_at, p.time_zone, k.state,
              p.accepts, p.withdrawn_at, h.attempt is not null as handed, h.late, h.again, h.returned_at is not null as returned,
              coalesce(m.created_at > p.created_at, false) as joined_after,
-             p.cutoff_at is null or now() <= greatest(p.cutoff_at, e.due_at) as open
+             p.cutoff_at is null or date_trunc('minute', now()) <= greatest(p.cutoff_at, e.due_at) as open
         from learn_posts p
         join learn_spaces s on s.id = p.space_id
         left join academic_offerings o on o.id = s.offering_id
@@ -182,7 +182,7 @@ export async function studentPosts(actor: Actor, studentId: string): Promise<{ i
          and (p.withdrawn_at is null or h.attempt is not null)
          and (${due_} >= now() - interval '14 days' or p.for_date >= current_date - 14 or h.returned_at >= now() - interval '14 days'
            -- work that waits to be returned stays, however old
-           or (h.attempt is not null and h.returned_at is null))
+           or (h.attempt is not null and h.returned_at is null and p.withdrawn_at is null))
        order by coalesce(${due_} >= now(), false) desc, case when ${due_} >= now() then ${due_} end, p.for_date desc, p.created_at desc, p.id
        limit ${SHOWN + 1}`)
     const items = found.rows.slice(0, SHOWN).map((r) => {
@@ -273,7 +273,8 @@ async function ownPart(tx: Tx, post: PostRow, child: Child, mayWrite: boolean): 
   const [at] = (await tx.execute<{ joined_after: boolean }>(sql`select m.created_at > p.created_at as joined_after from learn_posts p
     join academic_section_members m on m.section_id = ${post.sectionId} and m.user_id = ${child.studentId} where p.id = ${post.id}`)).rows
   const own = await extensionOf(tx, post.id, child.studentId)
-  const open = !post.cutoffAt || Date.now() <= Math.max(post.cutoffAt.getTime(), own?.getTime() ?? 0)
+  // To the end of its minute, as the database counts it.
+  const open = !post.cutoffAt || Math.floor(Date.now() / 60_000) * 60_000 <= Math.max(post.cutoffAt.getTime(), own?.getTime() ?? 0)
   const status = statusOf({ kind: post.kind, accepts: post.accepts, work, tick: child.state, joinedAfter: at?.joined_after ?? false, open })
   return {
     mine: child.state,

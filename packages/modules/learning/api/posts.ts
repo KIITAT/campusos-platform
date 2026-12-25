@@ -144,6 +144,12 @@ export async function updatePost(actor: Actor, input: unknown): Promise<Result> 
     await tx.execute(sql`update learn_posts set title = ${data.title}, body = ${data.body}, link_url = ${link}, due_at = ${dueAt?.toISOString() ?? null},
       accepts = ${accepts}, cutoff_at = ${cutoffAt?.toISOString() ?? null}
       where id = ${post.id}`)
+    // Work that waits and was handed in by the new due time is no longer late (NEW-2262), as with more time for one
+    // student. After the update above: the guard reads the post's due time.
+    if (dueAt) {
+      await tx.execute(sql`update learn_submissions set late = false where post_id = ${post.id}
+        and late and returned_at is null and date_trunc('minute', handed_in_at) <= ${dueAt.toISOString()}`)
+    }
     await audit(tx, {
       ...who(actor, tenant), action: 'learning.corrected', entity: 'learn_posts', entityId: post.id, reason: `${named(post.kind)} corrected`,
       detail: {

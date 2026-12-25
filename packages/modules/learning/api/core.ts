@@ -31,10 +31,10 @@ export const ERASED = 'This student\u2019s record has been erased. Nothing more 
 const REFUSALS: Record<string, [code: string, message: string]> = {
   learn_submission_closed: ['closed', 'The last time to hand in has passed.'],
   learn_submission_not_open: ['not_open', 'Nothing is handed in for this homework.'],
-  learn_submission_attempt: ['already_returned', 'Your teacher has already returned this.'],
   learn_submission_returned: ['already_returned', 'Your teacher has already returned this.'],
   learn_submission_erased: ['erased', ERASED],
-  // Two hand-ins at the same moment: the second one lost.
+  // Two hand-ins at the same moment: the second one lost, at the index or, once the first is stored, at the guard.
+  learn_submission_attempt: ['changed_since', 'Someone changed this since you opened it. Reload the page.'],
   learn_submissions_attempt: ['changed_since', 'Someone changed this since you opened it. Reload the page.'],
 }
 
