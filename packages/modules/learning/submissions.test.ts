@@ -276,3 +276,15 @@ test('the pupil list says what is to be handed in and what was', async () => {
   await handIn(r.actor('student'), { postId: id, body: 'x' })
   assert.equal(await state(), 'Handed in')
 })
+
+test('a browser line break counts once, in the work and in the feedback (NEW-2228)', async () => {
+  const { handIn, returnWork, submissionView } = await api()
+  const { r, id } = await posted()
+  // A form sends every line break as two characters.
+  const body = `${'a'.repeat(39)}\r\n`.repeat(240) + 'b'.repeat(400)
+  const { id: work } = await handIn(r.actor('student'), { postId: id, body })
+  assert.equal((await hands(r))[0]!.body, body.replaceAll('\r\n', '\n'))
+  const view = await submissionView(r.actor('teacher'), work)
+  await returnWork(r.actor('teacher'), { submissionId: work, handedInAt: view.handedInAt, feedback: `${'c'.repeat(98)}\r\n`.repeat(40) + 'd', again: false })
+  assert.equal((await submissionView(r.actor('student'), work)).feedback!.length, 99 * 40 + 1)
+})
