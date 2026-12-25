@@ -127,6 +127,7 @@ const NEW_FILES = new Set([
   'regulator/0000_regulator.sql',
   'regulator/0001_nad_batches.sql',
   'examinations/0009_outcomes.sql',
+  'meetings/0000_meeting_links.sql',
   'attendance/0006_daily_status.sql',
   'attendance/0007_register_submissions.sql',
   'fees/0017_offline_slip.sql',

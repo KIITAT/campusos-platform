@@ -108,6 +108,9 @@ importers:
       '@campusos/module-library':
         specifier: workspace:*
         version: link:../modules/library
+      '@campusos/module-meetings':
+        specifier: workspace:*
+        version: link:../modules/meetings
       '@campusos/module-mentoring':
         specifier: workspace:*
         version: link:../modules/mentoring
@@ -844,6 +847,34 @@ importers:
       '@types/react':
         specifier: ^19.2.18
         version: 19.3.0
+      tsx:
+        specifier: ^4.23.12
+        version: 4.23.13
+
+  packages/modules/meetings:
+    dependencies:
+      '@campusos/db':
+        specifier: workspace:*
+        version: link:../../db
+      '@campusos/module-academic':
+        specifier: workspace:*
+        version: link:../academic
+      '@campusos/module-framework':
+        specifier: workspace:*
+        version: link:../../module-framework
+      '@campusos/module-notices':
+        specifier: workspace:*
+        version: link:../notices
+      drizzle-orm:
+        specifier: ^0.45.2
+        version: 0.45.2(@types/pg@8.23.1)(pg@8.23.0)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^24.10.1
+        version: 24.13.4
       tsx:
         specifier: ^4.23.12
         version: 4.23.13
