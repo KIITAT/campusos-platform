@@ -72,7 +72,7 @@ const home: PluginPage = {
       ],
     })
     for (const [kind, title] of [['homework', 'New homework'], ['diary', 'New diary entry']] as const) {
-      sections.push({ kind: 'form', title, submit: 'Post', path: '/posts', placement: 'action', fields: newFields(kind, target, data.zone as string) })
+      sections.push({ kind: 'form', title, submit: 'Post', path: '/posts', placement: 'action', keepTyped: true, fields: newFields(kind, target, data.zone as string) })
     }
     return sections
   },
@@ -205,6 +205,7 @@ const item: PluginPage = {
     sections.push({
       kind: 'form',
       title: 'Correct',
+      keepTyped: true,
       submit: 'Save',
       path: '/posts/update',
       placement: 'action',
@@ -248,6 +249,7 @@ function ownWork(post: PostView): PluginSection[] {
     sections.push({
       kind: 'form',
       title: 'Hand in',
+      keepTyped: true,
       ...(late ? { note: 'If you replace your work now, it counts as late.' } : {}),
       submit: 'Hand in',
       path: '/submissions',
@@ -297,6 +299,7 @@ const work: PluginPage = {
     sections.push({
       kind: 'form',
       title: 'Return',
+      keepTyped: true,
       submit: 'Return',
       path: '/submissions/return',
       placement: 'inline',

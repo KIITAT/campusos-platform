@@ -215,6 +215,12 @@ export interface PluginForm {
    * create form is a list first, and a page that is only a form is the form.
    */
   placement?: 'action' | 'inline'
+  /**
+   * For a form where much is typed: when it is refused, the host gives the text back. Text, textarea, date,
+   * datetime and select fields only, kept in the browser tab for two minutes. Never set it on a form with
+   * health, pay, bank or identity data. An older host does nothing with it.
+   */
+  keepTyped?: true
 }
 
 /**
