@@ -228,3 +228,28 @@ test("a pupil's page reads no classmate's text, and the teacher's list reads non
     Client.prototype.query = real
   }
 })
+
+test('the box warns that replacing counts as late, only once the due time has passed (NEW-2232)', async () => {
+  const { r, id } = await handedIn()
+  const note = async () => forms(await open(r.actor('student'), '/item', `?postId=${id}`))[0]!.note
+  const due = async (sql: string) => {
+    const owner = await ownerClient()
+    try {
+      await owner.query('set session_replication_role = replica')
+      await owner.query(`update learn_posts set due_at = ${sql} where id = $1`, [id])
+    } finally {
+      await owner.end()
+    }
+  }
+  const seconds = new Date().getSeconds()
+  if (seconds > 56) await new Promise((resolve) => setTimeout(resolve, (61 - seconds) * 1000))
+  assert.equal(await note(), undefined)
+  await due(`date_trunc('minute', now())`)
+  assert.equal(await note(), undefined, 'within the due minute')
+  await due(`date_trunc('minute', now()) - interval '1 minute'`)
+  assert.equal(await note(), 'If you replace your work now, it counts as late.')
+  const { grantExtension } = await import('./api')
+  const { localInput } = await import('./api/time')
+  await grantExtension(r.actor('teacher'), { postId: id, studentId: r.people.student.id, dueAt: localInput(new Date(Date.now() + 3_600_000), 'UTC'), reason: 'was in hospital' })
+  assert.equal(await note(), undefined, 'the pupil has more time')
+})

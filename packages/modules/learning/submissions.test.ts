@@ -46,7 +46,7 @@ const hands = (r: Room) => rows('select id, student_id, attempt, body, late, ret
 test('a submission after the due time is flagged late, and staff, pupil and guardian see it', async () => {
   const { handIn, postView } = await api()
   const { r, id } = await posted()
-  await dueWas(id, `now() - interval '1 second'`)
+  await dueWas(id, `now() - interval '2 minutes'`)
   await handIn(r.actor('student'), { postId: id, body: 'Done' })
   assert.equal((await postView(r.actor('student'), id)).work!.late, true)
   assert.equal((await postView(r.actor('parent'), id)).work!.state, 'Handed in late')
@@ -331,4 +331,37 @@ test('two replacements at once from the same page: the second is told to reload 
   assert.equal(out.early, 'waiting')
   assert.equal(out.error?.code, 'changed_since')
   assert.equal((await hands(r))[0]!.body, 'Second')
+})
+
+test('more time given clears the late mark of the work that waits, and of no other (NEW-2232)', async () => {
+  const { grantExtension, handIn, postView } = await api()
+  const { r, id } = await posted()
+  await handIn(r.actor('student'), { postId: id, body: 'On time' })
+  await dueWas(id, `now() - interval '2 minutes'`)
+  await handIn(r.actor('student'), { postId: id, body: 'One comma changed', ...(await shown(r, id)) })
+  await handIn(r.actor('classmate'), { postId: id, body: 'Also late' })
+  assert.equal((await postView(r.actor('student'), id)).work!.late, true)
+  await grantExtension(r.actor('teacher'), { postId: id, studentId: r.people.student.id, dueAt: inMinutes(60), reason: 'was in hospital' })
+  const work = (await postView(r.actor('student'), id)).work!
+  assert.deepEqual([work.late, work.state, work.body], [false, 'Handed in', 'One comma changed'])
+  assert.equal((await postView(r.actor('classmate'), id)).work!.late, true)
+})
+
+test('nothing more is written about an erased pupil (NEW-2231)', async () => {
+  const { eraseSubject } = await import('@campusos/db')
+  const { grantExtension, handIn, returnWork, submissionView } = await api()
+  const { r, id } = await posted()
+  const { id: other } = await handIn(r.actor('classmate'), { postId: id, body: 'Classmate words' })
+  const { id: work } = await handIn(r.actor('student'), { postId: id, body: 'Student words' })
+  const opened = await submissionView(r.actor('teacher'), work)
+  await eraseSubject(r.id, r.people.student.id, { actorId: r.people.admin.id, reason: 'test erasure' })
+  await assert.rejects(returnWork(r.actor('teacher'), { submissionId: work, handedInAt: opened.handedInAt, feedback: 'Asha did well', again: false }), refused(409, 'erased'))
+  await assert.rejects(grantExtension(r.actor('teacher'), { postId: id, studentId: r.people.student.id, dueAt: `${day(5)}T10:00`, reason: 'was in hospital' }), refused(404, 'not_in_class'))
+  assert.equal((await submissionView(r.actor('teacher'), other)).nextId, undefined)
+  const { pages } = await import('./pages')
+  const page = pages.find((p) => p.path === '/work')!
+  const sections = page.sections(await page.load(r.actor('teacher'), new Request(`http://x.example/m/learning/work?submissionId=${work}`)))
+  assert.ok(!sections.some((x) => x.kind === 'form'), 'no Return form')
+  assert.equal((await sent(r)).length, 0)
+  assert.equal((await rows('select feedback from learn_submissions where id = $1', [work]))[0]!.feedback, null)
 })
