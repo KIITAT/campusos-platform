@@ -182,3 +182,49 @@ test('the two boxes say how long a text may be (NEW-2228)', async () => {
   assert.equal((await box('student', '/item', `?postId=${id}`, 'body')).hint, 'At most 10,000 characters.')
   assert.equal((await box('teacher', '/work', `?submissionId=${second}`, 'feedback')).hint, 'At most 4,000 characters.')
 })
+
+test('both pages keep the earlier attempts and their feedback under the newest (NEW-2230)', async () => {
+  const { r, id, second } = await handedIn()
+  const { handIn, postView, returnWork, submissionView } = await import('./api')
+  const view = await submissionView(r.actor('teacher'), second)
+  await returnWork(r.actor('teacher'), { submissionId: second, handedInAt: view.handedInAt, feedback: 'Look at paragraph 2', again: true })
+  const seen = (await postView(r.actor('student'), id)).work!
+  const { id: newest } = await handIn(r.actor('student'), { postId: id, body: 'Improved words', handedInAt: seen.handedInAt, attempt: 2 })
+  for (const [who, path, query] of [
+    ['student', '/item', `?postId=${id}`],
+    ['parent', '/item', `?postId=${id}&studentId=${r.people.student.id}`],
+    ['teacher', '/work', `?submissionId=${newest}`],
+  ] as const) {
+    const sections = await open(r.actor(who), path, query)
+    const all = text(sections)
+    for (const words of ['Improved words', 'Student words', 'Look at paragraph 2', 'Attempt 1']) assert.ok(all.includes(words), `${who}: ${words}`)
+    assert.ok(!all.includes('Classmate words'), who)
+    const form = sections.findIndex((s) => s.kind === 'form' && s.method !== 'GET')
+    const earlier = sections.findIndex((s) => s.kind === 'prose' && s.text === 'Student words')
+    assert.ok(form === -1 || earlier > form, `${who}: the earlier attempt stands under the form`)
+  }
+})
+
+test("a pupil's page reads no classmate's text, and the teacher's list reads none at all (NEW-2235)", async () => {
+  const { r, id } = await handedIn()
+  const { createRequire } = await import('node:module')
+  const { Client } = createRequire(new URL('../../db/package.json', import.meta.url))('pg') as { Client: { prototype: { query: (...a: unknown[]) => unknown } } }
+  const read: string[] = []
+  const real = Client.prototype.query
+  Client.prototype.query = function (this: unknown, ...args: unknown[]) {
+    const out = real.apply(this as never, args as never)
+    if (out instanceof Promise) void out.then((res) => read.push(JSON.stringify((res as { rows?: unknown }).rows ?? '')), () => {})
+    return out
+  }
+  try {
+    await open(r.actor('student'), '/item', `?postId=${id}`)
+    await open(r.actor('parent'), '/item', `?postId=${id}&studentId=${r.people.student.id}`)
+    assert.ok(read.join().includes('Student words'), 'the capture works')
+    assert.ok(!read.join().includes('Classmate words'), "a pupil's page read the classmate's text")
+    read.length = 0
+    await open(r.actor('teacher'), '/item', `?postId=${id}`)
+    assert.ok(!/(Classmate|Student) words/.test(read.join()), "the teacher's list read the texts")
+  } finally {
+    Client.prototype.query = real
+  }
+})
