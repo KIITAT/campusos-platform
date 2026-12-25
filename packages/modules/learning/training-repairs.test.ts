@@ -205,3 +205,67 @@ test('the name of an erased login without a record goes after 400 days, also in 
   assert.equal((await rows('select 1 from learn_enrolments where training_id = $1 and user_id = $2', [t, c.people.teacher!.id])).length, 0)
   assert.ok((await entryOf(c, t, 'Cleaner')).id, 'somebody taken off who is still staff keeps the row, so they are not added again')
 })
+
+// NEW-2424: rules that had no test.
+
+const newText = (id: string): [string, unknown[]] => [`update learn_trainings set body = 'New words' where space_id = $1`, [id]]
+
+test('finishing waits for a change of the text and is then refused (NEW-2424)', async () => {
+  const c = await company()
+  const t = await fire(c)
+  const [mine] = await api.myTrainings(c.actor('chef'))
+  const got = await whileHeld(newText(t), () => api.finishTraining(c.actor('chef'), { enrolmentId: mine!.enrolmentId, revision: 1 }))
+  assert.deepEqual([got.waited, got.error?.code], [true, 'changed_since'])
+})
+
+test('finishing an entry that is being cancelled answers "not open", not a server error (NEW-2424)', async () => {
+  const c = await company()
+  await fire(c)
+  const [mine] = await api.myTrainings(c.actor('chef'))
+  const got = await whileHeld(
+    [`update learn_enrolments set cancelled_at = now(), cancel_reason = 'not needed there' where id = $1`, [mine!.enrolmentId]],
+    () => api.finishTraining(c.actor('chef'), { enrolmentId: mine!.enrolmentId, revision: 1 }),
+  )
+  assert.deepEqual([got.waited, got.error?.code], [true, 'not_open'])
+})
+
+test('changing waits for another change and is then refused (NEW-2424)', async () => {
+  const c = await company()
+  const t = await fire(c)
+  const got = await whileHeld(newText(t), () => api.changeTraining(c.actor('admin'), { trainingId: t, revision: 1, wasFinish: 'self', wasDays: 14, title: 'Fire safety', body: 'Mine', finish: 'self', days: 14 }))
+  assert.deepEqual([got.waited, got.error?.code], [true, 'changed_since'])
+})
+
+test('a staff record whose login is erased can still be assigned, without a login (NEW-2424)', async () => {
+  const c = await company()
+  await erase(c, c.people.chef!.id)
+  const t = await fire(c, {}, 'department:kitchen')
+  assert.equal((await entryOf(c, t, 'Chef')).user_id, null)
+})
+
+test('assigning again beside a second open entry of one login links neither over the other (NEW-2424)', async () => {
+  const c = await company()
+  const t = await fire(c)
+  await link(c, 'Cleaner', c.people.teacher!.id)
+  await api.assign(c.actor('admin'), { trainingId: t, group: 'all', dueOn: await today(c, 14) })
+  assert.equal((await entryOf(c, t, 'Cleaner')).user_id, null)
+})
+
+test('an entry is overdue only from the day after it was due (NEW-2424)', async () => {
+  const c = await company()
+  const t = await fire(c)
+  const stateWhenDue = async (offset: number) => {
+    await rows(`set session_replication_role = replica; update learn_enrolments set due_on = public.campusos_today() + ${offset} where training_id = '${t}'`)
+    return (await api.myTrainings(c.actor('chef')))[0]!.state
+  }
+  assert.deepEqual([await stateWhenDue(0), await stateWhenDue(-1)], ['open', 'overdue'])
+})
+
+test("the register's total follows its filter (NEW-2424)", async () => {
+  const c = await company()
+  const t = await fire(c)
+  const [mine] = await api.myTrainings(c.actor('chef'))
+  await api.finishTraining(c.actor('chef'), { enrolmentId: mine!.enrolmentId, revision: 1 })
+  const page = api.registerPage(new Request('http://x.example/m/learning/training/register'), '')
+  assert.equal((await api.register(c.actor('admin'), t, 'done', page)).total, 1)
+})
