@@ -199,3 +199,38 @@ test('a reversal is found by index, not by reading the ledger once for every pos
   const [row] = (await authDb.execute(sql`select indexdef from pg_indexes where indexname = 'finance_entries_reversal'`)).rows
   assert.match(String(row?.indexdef), /ON public\.finance_journal_entries USING btree \(reversal_of\) WHERE \(reversal_of IS NOT NULL\)/)
 })
+
+test('lines with the same date and number are locked in the order of their ids', async () => {
+  // Two statements with one line each, the first line stored carrying the larger id.
+  let b!: Awaited<ReturnType<typeof books>>, ba!: { id: string }, ids!: string[]
+  for (let tries = 0; ; tries++) {
+    assert.ok(tries < 40)
+    b = await books()
+    ba = (await createBankAccount(b.admin, { bankName: 'State Bank', accountNumber: '1122334455', ifsc: 'SBIN0001234' })) as { id: string }
+    ids = []
+    for (const name of ['FIRST', 'SECOND']) {
+      const csv = `Txn Date,Narration,Chq/Ref No,Withdrawal Amt,Deposit Amt,Closing Balance\n01/05/2025,${name},,,500.00,0.00\n`
+      await importStatement(b.staff, { bankAccountId: ba.id, file: { name: `${name}.csv`, type: 'text/csv', size: csv.length, base64: Buffer.from(csv).toString('base64') } })
+      const rows = (await withTenant(b.id, (tx) => tx.execute(sql`select id from finance_bank_statement_lines where bank_account_id = ${ba.id} and description = ${name}`))).rows as { id: string }[]
+      ids.push(rows[0]!.id)
+    }
+    if (ids[0]! > ids[1]!) break
+  }
+  const [larger, smaller] = ids
+  let running!: ReturnType<typeof autoMatch>
+  await withTenant(b.id, async (tx) => {
+    await tx.execute(sql`select id from finance_bank_statement_lines where id = ${smaller} for update`)
+    running = autoMatch(b.staff, { bankAccountId: ba.id })
+    running.catch(() => {})
+    for (let waited = 0; ; waited++) {
+      await tx.execute(sql`select pg_stat_clear_snapshot()`)
+      const blocked = await tx.execute(sql`select 1 from pg_stat_activity where wait_event_type = 'Lock' and query ilike '%finance_bank_statement_lines%' and datname = current_database()`)
+      if (blocked.rows.length > 0) break
+      assert.ok(waited < 500, 'the automatic run did not reach the lines')
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    const free = await withTenant(b.id, (other) => other.execute(sql`select id from finance_bank_statement_lines where id = ${larger} for update skip locked`))
+    assert.equal(free.rows.length, 1, 'the line with the larger id was locked first')
+  })
+  await running
+})
