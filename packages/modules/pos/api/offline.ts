@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import * as z from 'zod'
 import { fiscalShort, settingsWithin, templatesWithin } from '@campusos/module-finance/api'
 import { billTotals, expandCombo, priceLine } from '@campusos/money/bill'
-import { chainHash, entryProblem, GENESIS, looksLikeCard, MAX_OFFLINE_MS, MAX_UNSYNCED } from '@campusos/money/offline'
+import { chainHash, entryProblem, GENESIS, looksLikeCard, MAX_OFFLINE_MS, MAX_UNSYNCED, type ChainEntry } from '@campusos/money/offline'
 import { businessDate, fail, isManager, need, needAt, one, outletById, outletHint, rejectCardNumber, rows, run, sha256, writeAudit, type Actor, type Outlet, type Tx } from './core'
 import { sessionAt } from './sessions'
 import { billOrder, buildBill, frozenLines, snapshotHash, type BillDraft } from './snapshot'
@@ -320,7 +320,7 @@ function entryDiffers(pack: OfflinePack, e: Sent): boolean {
         name: `${combo.name}: ${p.name}`, detail: null, qty: p.qty, ratePaise: p.unitRatePaise, hsnSac: itemOf(p.itemId).hsnSac, taxTemplateId: itemOf(p.itemId).taxTemplateId, modifiers: [] })))
     }
     if (got.sort().join() !== want.sort().join()) return true
-    const rowsOf = (taxes: Sent['taxes']) => taxes.map((t) => JSON.stringify([t.templateId, t.component, t.rateBp, t.taxablePaise, t.taxPaise])).sort().join()
+    const rowsOf = (taxes: ChainEntry['taxes']) => taxes.map((t) => JSON.stringify([t.templateId, t.component, t.rateBp, t.taxablePaise, t.taxPaise])).sort().join()
     const own = billTotals({ lines: e.lines.map((l) => ({ qty: l.qty, ratePaise: l.ratePaise, taxTemplateId: l.taxTemplateId })), discountBp: e.discountBp,
       pricesIncludeTax: pack.outlet.pricesIncludeTax, roundInvoices: pack.roundInvoices, templates: pack.taxTemplates })
     return rowsOf(e.taxes) !== rowsOf(own.taxes)
