@@ -240,10 +240,12 @@ CREATE FUNCTION dpdp_retention.purge_learning_training(inst uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_temp AS $$
 DECLARE n integer;
 BEGIN
-  -- Only what proves nothing: cancelled without ever being finished, in a training that is closed. In an open one the row
-  -- keeps the daily job from adding the person again. Finished records stay (D2957).
+  -- Only what proves nothing: cancelled without ever being finished. In an open training the row keeps the daily job
+  -- from adding the person again, so it goes there only when nobody could: a login without a staff record that is
+  -- erased or gone (NEW-2423). Finished records stay (D2957).
   DELETE FROM learn_enrolments e WHERE e.institution_id = inst AND e.completed_on IS NULL AND e.cancelled_at < now() - interval '400 days'
-     AND EXISTS (SELECT 1 FROM learn_trainings t WHERE t.space_id = e.training_id AND t.closed_at IS NOT NULL);
+     AND (EXISTS (SELECT 1 FROM learn_trainings t WHERE t.space_id = e.training_id AND t.closed_at IS NOT NULL)
+          OR (e.staff_id IS NULL AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = e.user_id AND u.erased_at IS NULL)));
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN jsonb_build_object('learn_enrolments', n);
 END $$;
