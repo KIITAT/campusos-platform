@@ -1,9 +1,10 @@
 -- P2-24b: offline billing leases, lost numbers and offline bill columns.
--- Rollback (only before any offline bill exists; it stops otherwise). Run the whole block as the owner:
+-- Rollback (only before any offline bill exists and with no live lease; it stops otherwise). Run the whole block as the owner:
 --   DO $undo$
 --   BEGIN
---     IF EXISTS (SELECT 1 FROM public.pos_bills WHERE lease_id IS NOT NULL) OR EXISTS (SELECT 1 FROM public.pos_offline_lost) THEN
---       RAISE EXCEPTION 'offline bills or set-aside numbers exist: pos 0006 cannot be undone';
+--     IF EXISTS (SELECT 1 FROM public.pos_bills WHERE lease_id IS NOT NULL) OR EXISTS (SELECT 1 FROM public.pos_offline_lost)
+--       OR EXISTS (SELECT 1 FROM public.pos_offline_leases WHERE status = 'active') THEN
+--       RAISE EXCEPTION 'offline bills, set-aside numbers or a live lease exist: pos 0006 cannot be undone';
 --     END IF;
 --     ALTER TABLE public.pos_bills DROP COLUMN offline_flags, DROP COLUMN offline_issued_at, DROP COLUMN offline_hash, DROP COLUMN lease_id;
 --     DROP TABLE public.pos_offline_lost;

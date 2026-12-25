@@ -60,7 +60,8 @@ const storable = (s: string) => !s.includes('\u0000') && !/[\ud800-\udbff](?![\u
 const sum = <T>(list: T[], of: (x: T) => number) => list.reduce((n, x) => n + of(x), 0)
 
 // The shape the server's schema asks for: exactly these keys, ids it reads as UUIDs, lists it takes.
-const UUID = /^([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|0{8}-0{4}-0{4}-0{4}-0{12}|f{8}-f{4}-f{4}-f{4}-f{12})$/i
+// Either case, except the all-F UUID, which the server reads in small letters only.
+const UUID = /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|0{8}-0{4}-0{4}-0{4}-0{12}|f{8}-f{4}-f{4}-f{4}-f{12})$/
 const HEX = /^[0-9a-f]{64}$/
 const uuid = (v: unknown) => typeof v === 'string' && UUID.test(v)
 const maybeUuid = (v: unknown) => v === null || uuid(v)
@@ -91,8 +92,8 @@ function shaped(e: unknown): boolean {
     && list(e.lines, 100, lineShape) && list(e.taxes, 400, taxShape)
 }
 
-/** A time exactly as `toISOString` writes it, of a day that exists. PostgreSQL has no year 0. */
-const readTime = (s: string) => !s.startsWith('0000') && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString() === s
+/** A time exactly as `toISOString` writes it, of a day that exists, with a year of four digits. PostgreSQL has no year 0. */
+const readTime = (s: string) => /^[0-9]{4}-/.test(s) && !s.startsWith('0000') && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString() === s
 
 /**
  * Every rule the database or the books enforce on an offline bill, or null. The till asks before it prints and the

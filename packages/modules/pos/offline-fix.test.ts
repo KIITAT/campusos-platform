@@ -214,7 +214,7 @@ test('the rollback of 0006 stops while offline bills exist (NEW-2182)', async ()
   await assert.rejects(authDb.transaction(async (tx) => {
     await tx.execute(sql.raw(rollbackSql()))
     throw new Error('the rollback ran')
-  }), (e) => /offline bills or set-aside numbers exist/.test(String((e as { cause?: unknown }).cause ?? e)))
+  }), (e) => /offline bills, set-aside numbers or a live lease exist/.test(String((e as { cause?: unknown }).cause ?? e)))
 })
 
 /** Every place in a value, as a setter and the value there now. */
@@ -320,7 +320,7 @@ test('a discount hidden, invented or moved on the menu amount is flagged (NEW-22
   const spoils: [string, number, (x: ChainEntry) => void][] = [
     // 50% off with every discount figure set to 0: the manager's limit would be passed unseen.
     ['hidden', 5000, (x) => { x.totals.discountPaise = 0; x.lines.forEach((l) => l.billLines.forEach((b) => { b.discountPaise = 0 })) }],
-    ['invented', 0, (x) => { x.totals.discountPaise = 500; x.lines[0]!.billLines[0]!.discountPaise = 500 }],
+    ['invented', 0, (x) => { x.totals.discountPaise = 50; x.lines[0]!.billLines[0]!.discountPaise = 50 }],
     ['menu amount', 0, (x) => { x.lines[0]!.billLines[0]!.menuAmountPaise += 500 }],
   ]
   for (const [name, discountBp, spoil] of spoils) {

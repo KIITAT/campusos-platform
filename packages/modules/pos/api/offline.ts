@@ -203,14 +203,17 @@ export async function releaseOffline(actor: Actor, input: unknown) {
   return run(actor, releaseSchema, input, async (tx, d, tenant) => {
     const { cap } = await needAt(tx, actor, 'manager', 'pos_offline_leases', d.leaseId)
     rejectCardNumber(d.reason)
+    // The session before the lease, as arm takes them, or an end, a release and an arm at once can deadlock (NEW-2281).
+    // A lease never changes its session, so it is read before either lock.
+    const session = (await one<{ status: string }>(tx, sql`select status from pos_sessions where id = (select session_id from pos_offline_leases where id = ${d.leaseId}) for no key update`))!
     const lease = await lockLease(tx, d.leaseId)
     // An administrator may release their own, or a one-person shop could never count its register again (NEW-2093).
     const self = lease.holderId === actor.id
     if (self && cap !== 'admin') fail('same_person')
     if (lease.status !== 'active') {
-      // A desktop that ended with too low a number still holds bills (NEW-2178). Its session is locked as arm locks it, so
+      // A desktop that ended with too low a number still holds bills (NEW-2178). The session is locked as arm locks it, so
       // no later lease can start beside this release, and with none the series counter is still this lease's.
-      const open = lease.status === 'closed' && (await one<{ status: string }>(tx, sql`select status from pos_sessions where id = ${lease.sessionId} for no key update`))?.status === 'open'
+      const open = lease.status === 'closed' && session.status === 'open'
       if (!open || (await one(tx, sql`select 1 as x from pos_offline_leases a join pos_offline_leases b on b.register_id = a.register_id and b.armed_at > a.armed_at where a.id = ${lease.id} limit 1`))) fail('lease_closed')
     }
     const from = await lastNumber(tx, lease.registerId, lease.seriesScope)
@@ -284,8 +287,8 @@ const lineKey = (l: { menuItemId: string; variantId: string | null; comboId: str
   JSON.stringify([l.menuItemId, l.variantId, l.comboId, l.name, l.detail, l.qty, l.ratePaise, l.hsnSac, l.taxTemplateId, l.modifiers.map((m) => [m.modifierId, m.name, m.deltaPaise])])
 
 /**
- * Whether an entry that names the current pack differs from it in a price, tax class, name, HSN or tax row (NEW-2175). A till
- * that was not edited can only differ when the menu was changed and changed back while an order was open (D2380e).
+ * Whether an entry that names the current pack differs from it in a price, tax class, name, HSN, tax row, bill line or total
+ * (NEW-2175, NEW-2278). A till that was not edited can only differ when the menu was changed and changed back while an order was open (D2380e).
  */
 function entryDiffers(pack: OfflinePack, e: Sent): boolean {
   try {
@@ -323,7 +326,11 @@ function entryDiffers(pack: OfflinePack, e: Sent): boolean {
     const rowsOf = (taxes: ChainEntry['taxes']) => taxes.map((t) => JSON.stringify([t.templateId, t.component, t.rateBp, t.taxablePaise, t.taxPaise])).sort().join()
     const own = billTotals({ lines: e.lines.map((l) => ({ qty: l.qty, ratePaise: l.ratePaise, taxTemplateId: l.taxTemplateId })), discountBp: e.discountBp,
       pricesIncludeTax: pack.outlet.pricesIncludeTax, roundInvoices: pack.roundInvoices, templates: pack.taxTemplates })
-    return rowsOf(e.taxes) !== rowsOf(own.taxes)
+    // The discounts and menu amounts too: with them at 0, a discount over the limit would pass unseen.
+    const money = (lines: { billLines: Sent['lines'][number]['billLines'] }[], t: Sent['totals']) => JSON.stringify([
+      lines.map((l) => l.billLines.map((b) => [b.qty, b.ratePaise, b.taxablePaise, b.menuAmountPaise, b.discountPaise])),
+      [t.netPaise, t.taxPaise, t.roundingPaise, t.totalPaise, t.discountPaise]])
+    return rowsOf(e.taxes) !== rowsOf(own.taxes) || money(e.lines, e.totals) !== money(own.lines, own.totals)
   } catch {
     // Something the pack does not have: an item, a variant, a modifier, a combo or a tax class.
     return true
