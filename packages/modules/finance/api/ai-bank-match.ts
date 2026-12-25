@@ -7,7 +7,7 @@ import {
 import * as wf from '@campusos/db/workflow'
 import * as z from 'zod'
 import { matchLine } from './bank'
-import { FinanceError, named, requireConfigure, requireOperate, requireRead, type Actor } from './core'
+import { FinanceError, named, requireConfigure, requireOperate, requireRead, type Actor, type Tx, withoutNestedLoops } from './core'
 import { daysBetween } from './numbers'
 
 /**
@@ -112,12 +112,14 @@ async function openOn(db: Db, bank: Bank, { reversed, skip }: ReturnType<typeof 
       from finance_bank_statement_lines where bank_account_id = ${bank.id}::uuid and status = 'unmatched' order by txn_date, id`))
     .map((l) => ({ ...l, deposit: Number(l.deposit), withdrawal: Number(l.withdrawal) }))
   if (lines.length === 0) return { lines, postings: [] }
-  const postings = (await list<{ id: string; entry: string; day: string; debit: string; credit: string }>(db, sql`
+  // Hashed, as `unclaimed` in bank.ts is: on old statistics a nested loop reads lines times entries (NEW-2169).
+  // Both logins' transactions take the setting; the helper only calls `execute`.
+  const postings = (await withoutNestedLoops(db as Tx, () => list<{ id: string; entry: string; day: string; debit: string; credit: string }>(db, sql`
     select g.id::text as id, e.id::text as entry, e.posting_date::text as day, g.debit_paise::text as debit, g.credit_paise::text as credit
       from finance_journal_lines g join finance_journal_entries e on e.id = g.entry_id
      where g.account_id = ${bank.account}::uuid and e.posting_date between ${lines[0]!.day}::date - ${WINDOW_DAYS}::int and ${lines.at(-1)!.day}::date + ${WINDOW_DAYS}::int
        and not exists (select 1 from finance_bank_statement_lines s where s.matched_line_id = g.id)
-     order by e.posting_date, g.id`))
+     order by e.posting_date, g.id`)))
     .filter((g) => !skip.has(g.entry))
     .map((g) => ({ id: g.id, day: g.day, debit: Number(g.debit), credit: Number(g.credit), reversed: reversed.has(g.entry) }))
   return { lines, postings }
