@@ -396,3 +396,73 @@ test('work that waits stays on the pupil list however old it is (NEW-2238)', asy
   const list = async () => (await studentPosts(r.actor('student'), r.people.student.id)).items.map((i) => i.postId)
   assert.deepEqual(await list(), [id])
 })
+
+/** Seconds of the clock matter below: wait out the last of a minute, so it cannot turn in the middle of a test. */
+async function earlyInTheMinute() {
+  while (new Date().getSeconds() >= 45 || new Date().getSeconds() < 1) await new Promise((resolve) => setTimeout(resolve, 500))
+}
+
+test("a later due time for the class clears the late mark of the work it now covers, and of no other (NEW-2262)", async () => {
+  const { handIn, postView, returnWork, submissionView, updatePost } = await api()
+  const { r, id } = await posted()
+  await dueWas(id, `now() - interval '1 hour'`)
+  await handIn(r.actor('student'), { postId: id, body: 'Late, waiting' })
+  const { id: returned } = await handIn(r.actor('classmate'), { postId: id, body: 'Late, returned' })
+  const view = await submissionView(r.actor('teacher'), returned)
+  await returnWork(r.actor('teacher'), { submissionId: returned, handedInAt: view.handedInAt, again: false })
+  const change = (revision: number, dueAt: string) => updatePost(r.actor('teacher'), { postId: id, revision, title: 'Essay', body: 'One page', dueAt, accepts: 'text' })
+  const late = async (who: 'student' | 'classmate') => (await postView(r.actor(who), id)).work!.late
+  const revision = async () => (await postView(r.actor('teacher'), id)).revision
+
+  // Later, but still before the work was handed in: it stays late.
+  await change(await revision(), inMinutes(-30))
+  assert.equal(await late('student'), true)
+  await change(await revision(), inMinutes(60))
+  assert.equal(await late('student'), false)
+  assert.equal((await postView(r.actor('student'), id)).work!.state, 'Handed in')
+  assert.equal(await late('classmate'), true, 'returned work is final')
+})
+
+test('withdrawn homework leaves the pupil list, waiting work or not (NEW-2264)', async () => {
+  const { handIn, studentPosts, withdrawPost } = await api()
+  const { r, id } = await posted()
+  await handIn(r.actor('student'), { postId: id, body: 'Done' })
+  await dueWas(id, `now() - interval '300 days', for_date = current_date - 300`)
+  await withdrawPost(r.actor('teacher'), { postId: id, reason: 'set by mistake' })
+  assert.deepEqual((await studentPosts(r.actor('student'), r.people.student.id)).items, [])
+})
+
+test('the last time to hand in closes at the end of its minute, as late does (NEW-2264)', async () => {
+  const { handIn, postView, studentPosts } = await api()
+  await earlyInTheMinute()
+  const now = await posted()
+  await dueWas(now.id, `date_trunc('minute', now()), cutoff_at = date_trunc('minute', now())`)
+  const me = now.r.actor('student')
+  assert.equal((await postView(me, now.id)).canHandIn, true)
+  assert.equal((await studentPosts(me, me.id)).items[0]!.status, 'To hand in')
+  await handIn(me, { postId: now.id, body: 'At the last minute' })
+  assert.equal((await postView(me, now.id)).work!.late, false)
+
+  const gone = await posted()
+  await dueWas(gone.id, `date_trunc('minute', now()) - interval '1 minute', cutoff_at = date_trunc('minute', now()) - interval '1 minute'`)
+  const other = gone.r.actor('student')
+  assert.equal((await postView(other, gone.id)).canHandIn, false)
+  assert.equal((await studentPosts(other, other.id)).items[0]!.status, undefined)
+  await assert.rejects(handIn(other, { postId: gone.id, body: 'Too late' }), refused(409, 'closed'))
+})
+
+test('two second attempts at once: the one that loses is not told it was returned (NEW-2264)', async () => {
+  const { handIn, returnWork, submissionView } = await api()
+  const { r, id } = await posted()
+  const { id: first } = await handIn(r.actor('student'), { postId: id, body: 'First' })
+  const view = await submissionView(r.actor('teacher'), first)
+  await returnWork(r.actor('teacher'), { submissionId: first, handedInAt: view.handedInAt, again: true })
+  const page = await shown(r, id)
+  // Holds the returned row, as a hand-in under way does, and stores the second attempt.
+  const out = await race(r.id, `with held as (select id from learn_submissions where id = '${first}' for update)
+    insert into learn_submissions (institution_id, post_id, student_id, attempt, body) select '${r.id}', '${id}', '${r.people.student.id}', 2, 'one' from held`,
+    () => handIn(r.actor('student'), { postId: id, body: 'two', ...page }))
+  assert.equal(out.early, 'waiting')
+  assert.equal(out.error?.code, 'changed_since')
+  assert.equal((await hands(r)).length, 2)
+})
