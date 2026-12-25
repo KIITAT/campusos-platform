@@ -60,6 +60,17 @@ const moved = <T>(rows: T[], key: (row: T) => string) => rows.reduce((map, row) 
   return map
 }, new Map<string, T[]>())
 
+/** The row that fits, if it is the only one. It stops at the second: an office may hold thousands of equal amounts (NEW-2171). */
+function single<T>(rows: T[], fits: (row: T) => boolean): T | null {
+  let found: T | null = null
+  for (const row of rows) {
+    if (!fits(row)) continue
+    if (found) return null
+    found = row
+  }
+  return found
+}
+
 /**
  * Pairs where the line fits one posting only and the posting fits that line only. A reversed entry or a reversal
  * whose partner is matched still competes, as in automatic matching, and is never proposed itself.
@@ -69,9 +80,8 @@ export function onlyPairs(lines: Line[], postings: Posting[]): [Line, Posting][]
   const byPosting = moved(postings, postingKey)
   const byLine = moved(lines, lineKey)
   return lines.flatMap((l) => {
-    const mine = (byPosting.get(lineKey(l)) ?? []).filter((g) => near(l, g))
-    const only = mine.length === 1 ? mine[0]! : null
-    return only && !only.reversed && byLine.get(lineKey(l))!.filter((o) => near(o, only)).length === 1 ? [[l, only] as [Line, Posting]] : []
+    const only = single(byPosting.get(lineKey(l)) ?? [], (g) => near(l, g))
+    return only && !only.reversed && single(byLine.get(lineKey(l))!, (o) => near(o, only)) ? [[l, only] as [Line, Posting]] : []
   })
 }
 
