@@ -174,3 +174,11 @@ test('a guardian sees the state and the returned feedback and no form', async ()
   assert.deepEqual(changing(mine), ['Hand in'])
   assert.equal(forms(mine)[0]!.fields.find((f) => f.name === 'body')!.value, 'Student words')
 })
+
+test('the two boxes say how long a text may be (NEW-2228)', async () => {
+  const { r, id, second } = await handedIn()
+  const box = async (who: 'student' | 'teacher', path: string, query: string, name: string) =>
+    forms(await open(r.actor(who), path, query)).flatMap((f) => f.fields).find((f) => f.name === name)!
+  assert.equal((await box('student', '/item', `?postId=${id}`, 'body')).hint, 'At most 10,000 characters.')
+  assert.equal((await box('teacher', '/work', `?submissionId=${second}`, 'feedback')).hint, 'At most 4,000 characters.')
+})
