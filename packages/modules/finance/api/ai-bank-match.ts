@@ -176,7 +176,7 @@ async function look(ai: AiTx, institutionId: string, runId: string, { foreign, r
 /** The lines of new proposals, locked at once and by date, the order "Apply bank rules" takes them in. */
 const lockLines = async (db: Db, ids: string[]) => {
   if (ids.length === 0) return
-  await db.execute(sql`select id from finance_bank_statement_lines where id = any(${`{${ids.join(',')}}`}::uuid[]) order by txn_date, seq for update`)
+  await db.execute(sql`select id from finance_bank_statement_lines where id = any(${`{${ids.join(',')}}`}::uuid[]) order by txn_date, seq, id for update`)
 }
 
 export const bankMatchKind: ProposalKind = {
@@ -201,7 +201,7 @@ export const bankMatchKind: ProposalKind = {
     const among = (ids: string[]) => sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)
     // Every row the match relies on, lines first as matching and deleting a statement do. FOR UPDATE, so that a
     // reversal and another match, which take only the foreign key's KEY SHARE lock, wait until this is done.
-    await tx.execute(sql`select id from finance_bank_statement_lines where id in (${among(pairs.map((p) => p.lineId))}) order by txn_date, seq for update`)
+    await tx.execute(sql`select id from finance_bank_statement_lines where id in (${among(pairs.map((p) => p.lineId))}) order by txn_date, seq, id for update`)
     await tx.execute(sql`select g.id from finance_journal_lines g join finance_journal_entries e on e.id = g.entry_id
       where g.id in (${among(pairs.map((p) => p.glLineId))}) order by g.id for update of g, e`)
     // Asked again, after the locks: is each pair still the only one (NEW-2045)? A line or entry added from here

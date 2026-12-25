@@ -9,6 +9,7 @@
     "./manifest": "./manifest.ts",
     "./api": "./api/index.ts",
     "./api/openapi": "./api/openapi.ts",
+    "./api/photo": "./api/photo.ts",
     "./routes": "./routes.ts",
     "./plugin": "./plugin.ts",
     "./migrations": "./migrations",

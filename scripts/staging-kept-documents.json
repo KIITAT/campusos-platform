@@ -1,0 +1,21 @@
+{
+  "attendance_daily_submissions.result": "sectionId onDate present absent late leave unmarked corrected notice",
+  "care_instruments.options": "label score",
+  "care_instruments.items": "text options scored safety optional label score",
+  "care_instruments.bands": "from to label advice",
+  "dashboard_layouts.layout": "v blocks ref size",
+  "exam_marks_history.before_mark": "obtained absent revision",
+  "exam_marks_history.after_mark": "obtained absent revision",
+  "exam_report_card_entries.grades": "*",
+  "finance_bank_accounts.csv_mapping": "date valueDate description reference withdrawal deposit amount drCr balance dateOrder",
+  "hostel_mess_rebates.postings": "termId termCode kind amountPaise creditNoteId",
+  "pos_menu_history.snapshot": "*",
+  "pos_order_lines.modifiers": "groupId modifierId name deltaPaise",
+  "pos_sessions.close_warnings": "unpostedBills unmatchedDigitalTenders pendingRefundPaise pendingRefunds openOrders heldOrders",
+  "quiz_questions.choices": "id label correct",
+  "reports_runs.columns": "key label kind",
+  "timetable_runs.options": "keepTeachers keepLive iterations offeringIds",
+  "timetable_runs.cost": "total preference sameDay sectionGaps teacherGaps consecutive balance unstaffed",
+  "timetable_runs.stats": "blocks placed iterations ms seed moves place move swap teacher",
+  "workflow_requests.steps": "seq kind approver slaHours escalateToRole"
+}

@@ -94,12 +94,12 @@ export async function studentConsents(actor: Actor, studentId: string): Promise<
   if (!isOffice(actor) && actor.id !== studentId && !viewsOnBehalf(actor, studentId)) {
     throw new AcademicError(403, 'not_permitted_consent', 'you may not see these choices')
   }
-  return withTenant(tenant, async (tx) =>
-    Promise.all(
-      CONSENT_PURPOSES.map(async (purpose) => {
-        const c = await currentConsent(tx, studentId, purpose)
-        return { purpose, decision: c?.decision ?? 'not asked', basis: (c?.basis as ConsentBasis | undefined) ?? null, recordedAt: c?.recordedAt ?? null }
-      }),
-    ),
-  )
+  return withTenant(tenant, async (tx) => {
+    const choices: StudentConsent[] = []
+    for (const purpose of CONSENT_PURPOSES) {
+      const c = await currentConsent(tx, studentId, purpose)
+      choices.push({ purpose, decision: c?.decision ?? 'not asked', basis: (c?.basis as ConsentBasis | undefined) ?? null, recordedAt: c?.recordedAt ?? null })
+    }
+    return choices
+  })
 }

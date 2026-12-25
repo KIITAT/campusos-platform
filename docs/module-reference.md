@@ -7,39 +7,38 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 
 | Module | Version | Pages | API routes | Dependencies |
 |---|---|---:|---:|---|
-| [Academic Core](#academic) | 0.26.0 | 8 | 51 | None |
-| [Admissions](#admissions) | 0.31.0 | 3 | 9 | academic |
+| [Academic Core](#academic) | 0.27.0 | 8 | 51 | None |
+| [Admissions](#admissions) | 0.30.0 | 3 | 9 | academic |
 | [Alumni and events](#alumni) | 0.8.0 | 4 | 12 | None |
-| [Approvals](#approvals) | 0.6.0 | 4 | 8 | notices |
-| [Attendance & QR](#attendance) | 0.34.0 | 8 | 30 | academic, notices |
-| [Student Care](#care) | 0.25.0 | 7 | 24 | academic, notices |
+| [Approvals](#approvals) | 0.5.0 | 4 | 8 | notices |
+| [Attendance & QR](#attendance) | 0.33.0 | 8 | 30 | academic, notices |
+| [Student Care](#care) | 0.24.0 | 7 | 24 | academic, notices |
 | [Ceremonies](#ceremonies) | 0.29.0 | 6 | 23 | academic |
 | [Charts](#charts) | 0.2.0 | 2 | 0 | None |
-| [Chat](#chat) | 0.5.0 | 3 | 22 | notices |
+| [Chat](#chat) | 0.4.0 | 3 | 22 | notices |
 | [Sales CRM](#crm) | 0.25.0 | 4 | 32 | finance, notices |
 | [Documents](#documents) | 0.3.0 | 1 | 8 | None |
 | [Enrollment](#enrollment) | 0.20.0 | 4 | 12 | academic |
-| [Examinations & Grading](#examinations) | 0.56.0 | 12 | 58 | academic, notices |
+| [Examinations & Grading](#examinations) | 0.55.0 | 12 | 58 | academic, notices |
 | [Feedback](#feedback) | 0.21.0 | 8 | 19 | academic |
-| [Fees & Finance](#fees) | 0.51.0 | 14 | 58 | academic, finance, notices |
-| [Finance & Books](#finance) | 0.35.0 | 94 | 212 | None |
+| [Fees & Finance](#fees) | 0.50.0 | 14 | 58 | academic, finance, notices |
+| [Finance & Books](#finance) | 0.36.0 | 94 | 212 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.7.0 | 2 | 7 | None |
 | [Hostel](#hostel) | 0.42.0 | 16 | 81 | academic, notices |
-| [HR & Payroll](#hr) | 0.44.0 | 18 | 134 | finance, notices |
+| [HR & Payroll](#hr) | 0.43.0 | 18 | 134 | finance, notices |
 | [Library](#library) | 0.42.0 | 7 | 26 | academic, notices |
-| [Meetings](#meetings) | 0.2.1 | 3 | 12 | academic, notices |
 | [Mentoring](#mentoring) | 0.61.0 | 6 | 19 | academic, notices |
-| [Communication & Notices](#notices) | 0.28.0 | 4 | 14 | academic |
+| [Communication & Notices](#notices) | 0.27.0 | 4 | 14 | academic |
 | [Parent Portal](#parents) | 0.61.0 | 4 | 13 | academic |
-| [Placement](#placement) | 0.25.0 | 8 | 15 | academic, notices |
-| [Restaurant POS](#pos) | 0.10.0 | 13 | 98 | finance |
+| [Placement](#placement) | 0.24.0 | 8 | 15 | academic, notices |
+| [Restaurant POS](#pos) | 0.9.0 | 12 | 91 | finance |
 | [Projects and timesheets](#projects) | 0.13.0 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.21.0 | 7 | 22 | academic |
 | [Government returns](#regulator) | 0.4.0 | 10 | 32 | academic |
-| [Reports](#reports) | 0.16.0 | 5 | 10 | notices |
-| [Skills](#skills) | 0.8.0 | 5 | 12 | None |
+| [Reports](#reports) | 0.15.0 | 5 | 10 | notices |
+| [Skills](#skills) | 0.9.0 | 5 | 12 | None |
 | [Timetable](#timetable) | 0.24.0 | 12 | 42 | academic |
-| [Transport](#transport) | 0.26.0 | 4 | 14 | None |
+| [Transport](#transport) | 0.25.0 | 4 | 14 | None |
 
 <a id="academic"></a>
 ## Academic Core
@@ -1486,43 +1485,6 @@ Source: `campusos-platform/packages/modules/library/`.
 
 - `library.closing-sweep`: explicitly queued; roles institution_admin, super_admin, library_staff.
 
-<a id="meetings"></a>
-## Meetings
-
-Online classes and meetings through your own Zoom, Google Meet or Teams.
-
-Module roles: `institution_admin`, `super_admin`, `hod`, `faculty`, `accounts_staff`, `library_staff`, `hostel_staff`, `student`, `parent`.
-Source: `campusos-platform/packages/modules/meetings/`.
-
-### Screens
-
-| Path | Page | Roles |
-|---|---|---|
-| `/m/meetings` | Meetings | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff, student, parent |
-| `/m/meetings/meeting` | Meeting | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff, student, parent |
-| `/m/meetings/settings` | Meeting settings | institution_admin, super_admin |
-
-### Operations
-
-| Method and path | Operation | Body fields / query parameters |
-|---|---|---|
-| `GET /api/v1/modules/meetings/meetings` | Meetings the caller hosts or is invited to | `past` (query), `from` (query), `after` (query), `afterStart` (query) |
-| `GET /api/v1/modules/meetings/meeting` | One meeting, without its link | `id` (query) |
-| `POST /api/v1/modules/meetings/meetings` | Create a meeting with a link from Zoom, Google Meet or Teams | `title`, `note`, `link`, `startsAt`, `endsAt`, `emails`, `allStaff`, `sectionId`, `students`, `parents`, `studentId` |
-| `POST /api/v1/modules/meetings/meetings/update` | Change a meeting or replace its link | `meetingId`, `title`, `note`, `link`, `startsAt`, `endsAt` |
-| `POST /api/v1/modules/meetings/meetings/cancel` | Cancel a meeting and remove its link | `meetingId` |
-| `GET /api/v1/modules/meetings/student-choices` | Find a student the caller teaches, to invite the parents | `q` (query) |
-| `POST /api/v1/modules/meetings/invite` | Invite more colleagues, a class or parents | `meetingId`, `emails`, `allStaff`, `sectionId`, `students`, `parents`, `studentId` |
-| `POST /api/v1/modules/meetings/uninvite` | Remove an invitation | `inviteId` |
-| `GET /api/v1/modules/meetings/join` | Join: redirect to the meeting provider (binary response) | `id` (query) |
-| `POST /api/v1/modules/meetings/join` | Join: the address of the meeting, for the app | `meetingId` |
-| `GET /api/v1/modules/meetings/settings` | The time zone meetings are shown in | See runtime OpenAPI schema |
-| `POST /api/v1/modules/meetings/settings` | Choose the time zone | `timeZone` |
-
-### Background jobs
-
-- `meetings.tick`: explicitly queued; roles institution_admin, super_admin.
-
 <a id="mentoring"></a>
 ## Mentoring
 
@@ -1704,7 +1666,6 @@ Source: `campusos-platform/packages/modules/pos/`.
 | `/m/pos/session` | Register | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
 | `/m/pos/approvals` | Approvals | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
 | `/m/pos/postings` | Posting queue | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
-| `/m/pos/offline` | Offline billing | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
 | `/m/pos/stock` | Recipes and stock | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
 | `/m/pos/reports` | POS reports | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
 
@@ -1738,13 +1699,6 @@ Source: `campusos-platform/packages/modules/pos/`.
 | `GET /api/v1/modules/pos/reports/pending-posting` | Postings not yet in the books | `outletId` (query) |
 | `GET /api/v1/modules/pos/reports/series` | Number series and any gaps | `registerId` (query), `outletId` (query) |
 | `GET /api/v1/modules/pos/reports/loyalty` | Points earned, redeemed, expired and outstanding | `from` (query), `to` (query) |
-| `GET /api/v1/modules/pos/offline/pack` | The menu, taxes and series for offline billing | `leaseId` (query) |
-| `GET /api/v1/modules/pos/offline/leases` | Offline leases | `outletId` (query) |
-| `GET /api/v1/modules/pos/offline/flagged` | Offline bills with flags | `from` (query), `to` (query), `outletId` (query) |
-| `POST /api/v1/modules/pos/offline/arm` | Take or renew offline billing for a register | `registerId`, `installId`, `leaseId`, `lastSeq` |
-| `POST /api/v1/modules/pos/offline/upload` | Upload offline bills in number order | `leaseId`, `installId`, `bills` |
-| `POST /api/v1/modules/pos/offline/end` | End offline billing after a full sync | `leaseId`, `installId`, `lastSeq` |
-| `POST /api/v1/modules/pos/offline/release` | Release a lost desktop's offline series | `leaseId`, `lastPrintedSeq`, `reason` |
 | `GET /api/v1/modules/pos/print/kot` | Print data for a kitchen ticket | `kotId` (query) |
 | `GET /api/v1/modules/pos/print/receipt` | Print data for a receipt, marked DUPLICATE after the first | `billId` (query) |
 | `GET /api/v1/modules/pos/print/estimate` | Print data for an order estimate (not a tax invoice) | `orderId` (query) |
@@ -1752,7 +1706,7 @@ Source: `campusos-platform/packages/modules/pos/`.
 | `GET /api/v1/modules/pos/guest/export` | Export one guest's data | `id` (query), `outletId` (query) |
 | `POST /api/v1/modules/pos/order/line/discount` | Discount one line of an order | `orderId`, `expectedVersion`, `lineId`, `discountBp`, `approvalId` |
 | `POST /api/v1/modules/pos/order/customer` | Name the business the bill is for | `orderId`, `expectedVersion`, `partyId`, `gstin`, `name`, `address`, `clear` |
-| `POST /api/v1/modules/pos/outlet/save` | Create or update an outlet | `id`, `name`, `code`, `address`, `fsaiNo`, `seriesPrefix`, `taxTemplateId`, `warehouseId`, `costCenter`, `cashAccountId`, `upiAccountId`, `cardAccountId`, `approvalThresholdPaise`, `maxDiscountBp`, `billFooter`, `taxProfile`, `loyaltyEnabled`, `earnPointsPer100Rupees`, `redeemValuePaise`, `minRedeemPoints`, `maxRedeemBp`, `pointsExpiryDays`, `active`, `pricesIncludeTax`, `kdsWarnMinutes`, `kdsLateMinutes`, `qrOrdering`, `offlineEnabled`, `cogsAccountId`, `wastageAccountId` |
+| `POST /api/v1/modules/pos/outlet/save` | Create or update an outlet | `id`, `name`, `code`, `address`, `fsaiNo`, `seriesPrefix`, `taxTemplateId`, `warehouseId`, `costCenter`, `cashAccountId`, `upiAccountId`, `cardAccountId`, `approvalThresholdPaise`, `maxDiscountBp`, `billFooter`, `taxProfile`, `loyaltyEnabled`, `earnPointsPer100Rupees`, `redeemValuePaise`, `minRedeemPoints`, `maxRedeemBp`, `pointsExpiryDays`, `active`, `pricesIncludeTax`, `kdsWarnMinutes`, `kdsLateMinutes`, `qrOrdering`, `cogsAccountId`, `wastageAccountId` |
 | `POST /api/v1/modules/pos/menu/copy` | Copy one outlet's menu into another that has none | `fromOutletId`, `toOutletId` |
 | `POST /api/v1/modules/pos/register/save` | Create or update a register | `registerId`, `code`, `name`, `seriesCode`, `active`, `outletId` |
 | `POST /api/v1/modules/pos/staff/appoint` | Appoint a cashier or manager | `userId`, `capability`, `outletId` |

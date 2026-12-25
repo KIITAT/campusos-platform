@@ -2,6 +2,7 @@ import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { createRequire } from 'node:module'
 import { eq, like, sql as raw } from 'drizzle-orm'
 import { authDb, institutions, users, withTenant } from '@campusos/db'
 import {
@@ -28,6 +29,8 @@ import { manifest } from './manifest'
  * course grade -- by the student, by a teacher with evidence, as a history
  * nobody rewrites.
  */
+
+const { Client } = createRequire(new URL('../../db/package.json', import.meta.url))('pg')
 
 const SLUG = 'skill-test-'
 let n = 0
@@ -250,5 +253,30 @@ test('skills stand alone: no dependency, and nothing that reads or writes a grad
   // module's package, or its tables, would be a dependency by the back door.
   for (const other of [/@campusos\/module-(?!framework)/, /exam_marks/, /course_completions/, /academic_/]) {
     assert.ok(!other.test(source), `skills reaches into ${other}`)
+  }
+})
+
+test('an institution with kept assessments is deleted whichever of its cascades runs first (NEW-2076)', async () => {
+  const c = await campus()
+  await selfAssess(c.asha, { skillId: c.sql, rank: 1 })
+  const owner = new Client({ connectionString: process.env.MIGRATION_DATABASE_URL })
+  await owner.connect()
+  try {
+    await owner.query('begin')
+    // Cascades run in the order of their constraints' trigger names, compared as text. Both constraints are made anew,
+    // one after the other, so that the assessments go before the people whatever object ids the server has reached.
+    await owner.query(`alter table skill_assessments drop constraint skill_assessments_institution_id_institutions_id_fk,
+      add constraint skill_assessments_institution_id_institutions_id_fk foreign key (institution_id) references institutions(id) on delete cascade`)
+    await owner.query(`alter table users drop constraint users_institution_id_institutions_id_fk,
+      add constraint users_institution_id_institutions_id_fk foreign key (institution_id) references institutions(id) on delete cascade`)
+    // While the institution stands, an assessment is still kept.
+    await owner.query('savepoint kept')
+    await assert.rejects(owner.query('delete from skill_assessments where institution_id = $1', [c.id]), /a judgement is kept/)
+    await owner.query('rollback to kept')
+    await owner.query('delete from institutions where id = $1', [c.id])
+    assert.equal((await owner.query('select count(*)::int as n from skill_assessments where institution_id = $1', [c.id])).rows[0].n, 0)
+  } finally {
+    await owner.query('rollback')
+    await owner.end()
   }
 })

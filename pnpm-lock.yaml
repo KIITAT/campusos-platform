@@ -727,6 +727,9 @@ importers:
       '@campusos/module-attendance':
         specifier: workspace:*
         version: link:../attendance
+      '@campusos/module-documents':
+        specifier: workspace:*
+        version: link:../documents
       '@campusos/module-fees':
         specifier: workspace:*
         version: link:../fees
