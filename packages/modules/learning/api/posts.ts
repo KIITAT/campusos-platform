@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { audit, withIdempotencyKey, withTenant } from '@campusos/db'
-import { LearnError, fieldError, loadPost, notYourClass, parseTarget, safeLink, sectionOf, spaceFor, targetText, teachesTarget, tenantOf, who, type Actor, type Tx } from './core'
+import { LearnError, fieldError, loadPost, notYourClass, parseTarget, safeLink, sectionOf, spaceFor, targetText, teachesTarget, tenantOf, who, zoneChoices, type Actor, type Tx } from './core'
 import { alertClass, alertMoved, forgetAlerts, pupils } from './alerts'
 import { learnKeys } from '../schema'
 import { postSchema, updatePostSchema, withdrawSchema } from './schemas'
@@ -130,7 +130,8 @@ export async function updatePost(actor: Actor, input: unknown): Promise<Result> 
       && (await tx.execute(sql`select 1 from learn_submissions where post_id = ${post.id} limit 1`)).rows.length > 0) {
       throw new LearnError(409, 'has_hand_ins', 'Work has already been handed in.')
     }
-    let cutoffAt: Date | null = null
+    // The form always says whether work is handed in. A correction that does not say leaves the last time alone.
+    let cutoffAt: Date | null = data.accepts === undefined && data.cutoffAt === undefined ? post.cutoffAt : null
     if (data.cutoffAt) {
       const unchanged = post.cutoffAt && data.cutoffAt === localInput(post.cutoffAt, post.timeZone)
       cutoffAt = unchanged ? post.cutoffAt : dueInstant(data.cutoffAt, post.timeZone, 'cutoffAt')
@@ -168,11 +169,13 @@ export async function withdrawPost(actor: Actor, input: unknown): Promise<Result
   })
 }
 
-/** The zone to offer: this person's last post, else the institution's last, else null (D2722). */
+/** The zone to offer: this person's last post, else the institution's last, else the server's, else null (D2722). */
 export async function zoneFor(tx: Tx, actor: Actor): Promise<string | null> {
   const found = await tx.execute<{ time_zone: string }>(
     sql`select time_zone from learn_posts order by (created_by is not distinct from ${actor.id}) desc, created_at desc limit 1`,
   )
-  return found.rows[0]?.time_zone ?? null
+  if (found.rows[0]) return found.rows[0].time_zone
+  const server = process.env.CAMPUSOS_TIME_ZONE
+  return server && (await zoneChoices(tx)).some((z) => z.value === server) ? server : null
 }
 

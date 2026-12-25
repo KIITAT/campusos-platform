@@ -174,6 +174,8 @@ export async function grantExtension(actor: Actor, input: unknown): Promise<Resu
     if (post.withdrawnAt) throw new LearnError(409, 'withdrawn', 'This was withdrawn and cannot be changed.')
     if (post.accepts === 'none') throw new LearnError(409, 'not_open', 'Nothing is handed in for this homework.')
     if (!(await inClass(tx, post, data.studentId))) throw new LearnError(404, 'not_in_class', 'A listed student is not in this class.')
+    const [newest] = await attemptsOf(tx, post, data.studentId)
+    if (newest?.returned && !newest.again) throw new LearnError(409, 'already_returned', 'This has already been returned.')
     const dueAt = dueInstant(data.dueAt, post.timeZone)
     if (dueAt.getTime() <= Math.max(Date.now(), post.dueAt!.getTime())) {
       throw new LearnError(400, 'due_in_past', 'Choose a time after the due time of the class, and ahead of now.')
