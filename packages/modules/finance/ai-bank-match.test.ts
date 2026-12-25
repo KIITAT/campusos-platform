@@ -538,6 +538,12 @@ test('a bank account kept in a foreign currency is left out, and the page says s
   assert.deepEqual(await statusOf(b, 'dollars as rupees'), ['invalid'])
 })
 
+test('the list page says which lines the agent does not look at or leaves to a person (NEW-2172)', async () => {
+  const said = await notes(await books())
+  assert.match(said, /Lines set aside are not looked at\./)
+  assert.match(said, /Lines with the same amount as another line or entry within 30 days are left for you\./)
+})
+
 test('refused batches do not silence the agent, and the page says what becomes of them (NEW-2049)', async () => {
   const b = await books()
   for (let i = 0; i < 510; i++) await received(b, 10_000 + i * 100)
