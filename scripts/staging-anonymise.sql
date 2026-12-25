@@ -89,7 +89,9 @@ SET LOCAL session_replication_role = origin;
 DO $$
 BEGIN
   IF to_regclass('public.payments_connections') IS NOT NULL THEN
-    EXECUTE 'UPDATE public.payments_connections SET sealed = NULL, sealed_pending = NULL, settings_pending = NULL, state = ''stopped''';
+    -- The name of a connection and the closing note of a payment are typed by a person (NEW-2302).
+    EXECUTE 'UPDATE public.payments_connections SET sealed = NULL, sealed_pending = NULL, settings_pending = NULL, state = ''stopped'', label = ''Staging connection''';
+    EXECUTE 'UPDATE public.payments_captures SET resolution = ''redacted for staging'' WHERE resolution IS NOT NULL';
     -- The token opens production's pay page and checkout_url a real checkout.
     EXECUTE 'UPDATE public.payments_attempts SET token = gen_random_uuid()::text, checkout_url = NULL, next_check_at = NULL';
   END IF;
