@@ -69,6 +69,36 @@ test('a training sits on a space of its own kind, never on a section', async () 
   await assert.rejects(asApp(c.id, `insert into learn_trainings (space_id, institution_id, body, finish, days) values ('${space!.id}', '${c.id}', 'x', 'self', 14)`), constraint('learn_training_space'))
 })
 
+test('the database holds each limit on its own, whatever the code sends', async () => {
+  const c = await company()
+  const space = async () => (await asApp(c.id, `insert into learn_spaces (institution_id, kind, title) values ('${c.id}', 'training', 'Limits') returning id`))[0]!.id as string
+  for (const [body, link, finish, days, name] of [
+    ['x', 'http://example.org/', 'self', 14, 'learn_trainings_text'],
+    ['x'.repeat(4001), null, 'self', 14, 'learn_trainings_text'],
+    ['x', null, 'attended', 14, 'learn_trainings_finish'],
+    ['x', null, 'self', 0, 'learn_trainings_days'],
+    ['x', null, 'self', 366, 'learn_trainings_days'],
+  ] as const) {
+    const id = await space()
+    await assert.rejects(asApp(c.id, `insert into learn_trainings (space_id, institution_id, body, link_url, finish, days) values ('${id}', '${c.id}', '${body}', ${link ? `'${link}'` : 'null'}, '${finish}', ${days})`), constraint(name), name)
+  }
+  const t = await training(c)
+  for (const [kind, value] of [['role', 'x'], ['all', 'x'], ['department', '']]) {
+    await assert.rejects(asApp(c.id, `insert into learn_training_groups (institution_id, training_id, kind, value) values ('${c.id}', '${t}', '${kind}', '${value}')`), constraint('learn_training_groups_kind'), `${kind} ${value}`)
+  }
+  await assert.rejects(enrol(c, t, c.staff.Cleaner!, null, ' '), constraint('learn_enrolments_text'))
+  const id = await enrol(c, t, c.staff.Cleaner!, null)
+  const set = (change: string) => asApp(c.id, `update learn_enrolments set ${change} where id = '${id}'`)
+  const done = `completed_on = public.campusos_today(), source = 'recorded'`
+  await assert.rejects(set(`${done}, note = '${'x'.repeat(301)}'`), constraint('learn_enrolments_text'))
+  for (const change of [`source = 'self'`, `note = 'too early'`, 'completed_on = public.campusos_today()', `completed_on = public.campusos_today(), source = 'heard'`]) {
+    await assert.rejects(set(change), constraint('learn_enrolments_done'), change)
+  }
+  for (const change of ['cancelled_at = now()', `cancel_reason = 'no time given'`, `cancelled_at = now(), cancel_reason = 'no'`]) {
+    await assert.rejects(set(change), constraint('learn_enrolments_cancelled'), change)
+  }
+})
+
 test('one open entry per person', async () => {
   const c = await company()
   const t = await training(c)
