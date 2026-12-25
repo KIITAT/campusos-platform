@@ -31,7 +31,7 @@ GRANT SELECT ON "institution_profile" TO campusos_app;
 --> statement-breakpoint
 CREATE FUNCTION public.campusos_profile()
 RETURNS TABLE (country text, time_zone text, base_currency text, fiscal_year_start_month smallint, locale text)
-LANGUAGE plpgsql STABLE SET search_path = pg_catalog, public AS $$
+LANGUAGE plpgsql STABLE PARALLEL SAFE SET search_path = pg_catalog, public AS $$
 DECLARE
   tenant uuid := nullif(current_setting('app.institution_id', true), '')::uuid;
 BEGIN
@@ -55,10 +55,10 @@ BEGIN
 END $$;
 --> statement-breakpoint
 CREATE FUNCTION public.campusos_zone() RETURNS text
-LANGUAGE sql STABLE SET search_path = pg_catalog, public AS $$ SELECT p.time_zone FROM public.campusos_profile() p $$;
+LANGUAGE sql STABLE PARALLEL SAFE SET search_path = pg_catalog, public AS $$ SELECT p.time_zone FROM public.campusos_profile() p $$;
 --> statement-breakpoint
 CREATE FUNCTION public.campusos_today() RETURNS date
-LANGUAGE sql STABLE SET search_path = pg_catalog, public AS $$ SELECT (now() AT TIME ZONE public.campusos_zone())::date $$;
+LANGUAGE sql STABLE PARALLEL SAFE SET search_path = pg_catalog, public AS $$ SELECT (now() AT TIME ZONE public.campusos_zone())::date $$;
 --> statement-breakpoint
 REVOKE ALL ON FUNCTION public.campusos_profile(), public.campusos_zone(), public.campusos_today() FROM PUBLIC;
 --> statement-breakpoint
