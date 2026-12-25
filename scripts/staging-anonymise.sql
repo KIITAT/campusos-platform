@@ -111,6 +111,8 @@ INSERT INTO staging_columns VALUES
   ('attendance_idempotency_keys', '*', 'delete'),
   ('fee_idempotency_keys', '*', 'delete'),
   ('learn_idempotency_keys', '*', 'delete'),
+  ('learn_files', 'name', 'handled'),
+  ('learn_files', 'sha256', 'sha0'),
   ('pos_idempotency_keys', '*', 'delete'),
   ('projects_idempotency_keys', '*', 'delete'),
   ('pos_bills', 'snapshot_hash', 'hex'),
@@ -534,6 +536,11 @@ BEGIN
   END IF;
   IF to_regclass('public.learn_submissions') IS NOT NULL THEN
     UPDATE public.learn_submissions SET body = 'Removed for staging', feedback = CASE WHEN feedback IS NOT NULL THEN 'Removed for staging' END;
+  END IF;
+  -- Files of homework (P2-39 d): every byte goes, and the names with them.
+  IF to_regclass('public.learn_files') IS NOT NULL THEN
+    IF to_regclass('public.documents_files') IS NOT NULL THEN DELETE FROM public.documents_files WHERE scope = 'learning'; END IF;
+    UPDATE public.learn_files SET name = 'file', document_id = NULL, freed_at = coalesce(freed_at, now());
   END IF;
 END $$;
 -- Staff training (P2-39 g): titles, texts, links, groups, names, notes and reasons are all typed by people. A closed

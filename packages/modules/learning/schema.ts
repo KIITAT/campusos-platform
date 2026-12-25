@@ -188,4 +188,44 @@ export const enrolments = pgTable(
   ],
 )
 
+/** Files (cut d): the switch and the space. Only the operator of the server gives space (D2923). */
+export const settings = pgTable(
+  'learn_settings',
+  {
+    institutionId: uuid('institution_id').primaryKey().references(() => institutions.id, { onDelete: 'cascade' }),
+    teacherFiles: boolean('teacher_files').notNull().default(false),
+    fileQuotaMb: integer('file_quota_mb').notNull().default(0),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+  },
+  () => [tenantPolicy('learn_settings')],
+)
+
+/** What a stored file belongs to. The bytes are a `documents_files` row and may be gone; this row outlives them. */
+export const files = pgTable(
+  'learn_files',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    institutionId: tenantId(),
+    postId: uuid('post_id'),
+    submissionId: uuid('submission_id'),
+    itemId: uuid('item_id'),
+    studentId: text('student_id').references(() => users.id, { onDelete: 'cascade' }),
+    documentId: uuid('document_id'),
+    name: text().notNull(),
+    mediaType: text('media_type').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    sha256: text().notNull(),
+    createdAt: at('created_at').notNull().defaultNow(),
+    removedAt: at('removed_at'),
+    freedAt: at('freed_at'),
+  },
+  (t) => [
+    uniqueIndex('learn_files_one_per_post').on(t.postId).where(sql`post_id is not null and removed_at is null and freed_at is null`),
+    index('learn_files_stored').on(t.institutionId).where(sql`document_id is not null`),
+    index('learn_files_document').on(t.documentId).where(sql`document_id is not null`),
+    index('learn_files_student_idx').on(t.studentId).where(sql`student_id is not null`),
+    tenantPolicy('learn_files'),
+  ],
+)
+
 export const learnKeys = idempotencyKeysTable('learn_idempotency_keys')

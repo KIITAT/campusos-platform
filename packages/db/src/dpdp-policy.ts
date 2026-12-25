@@ -423,6 +423,8 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   learn_enrolments: { only: ['id', 'person_name', 'assigned_on', 'due_on', 'completed_on', 'source', 'note', 'cancelled_at', 'cancel_reason'] },
   // The reason is the teacher's note and may name others.
   learn_extensions: { only: ['post_id', 'due_at', 'created_at'] },
+  // Only rows with a student_id belong to a person; a teacher's file is the class's material, like the post (D2720).
+  learn_files: { only: ['id', 'name', 'media_type', 'size_bytes', 'created_at', 'removed_at'] },
   learn_idempotency_keys: 'exclude',
   learn_posts: { only: ['id', 'kind', 'title', 'for_date', 'created_at'] },
   learn_spaces: 'exclude',

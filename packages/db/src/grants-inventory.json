@@ -2345,6 +2345,14 @@
     "UPDATE"
    ]
   },
+  "public.learn_files": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
   "public.learn_idempotency_keys": {
    "campusos_app": [
     "DELETE",
@@ -2354,6 +2362,14 @@
    ]
   },
   "public.learn_posts": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.learn_settings": {
    "campusos_app": [
     "DELETE",
     "INSERT",

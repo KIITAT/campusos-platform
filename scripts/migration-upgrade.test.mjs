@@ -35,6 +35,7 @@ const NEW_FILES = new Set([
   'learning/0001_submissions.sql',
   'documents/0002_learning_files.sql',
   'learning/0002_training.sql',
+  'learning/0003_files.sql',
   'fees/0006_money_outlives_the_person.sql',
   'fees/0007_idempotency_and_references.sql',
   'hr/0010_money_outlives_the_person.sql',
