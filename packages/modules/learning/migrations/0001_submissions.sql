@@ -82,10 +82,13 @@ BEGIN
       END IF;
       RETURN NEW;
     END IF;
-    -- Without new work the late mark changes in one way only: off, when more time now covers the hand-in.
+    -- Without new work the late mark changes in one way only: off, when more time, or a later due time of the class,
+    -- now covers the hand-in.
     IF NEW.late IS DISTINCT FROM OLD.late AND (to_jsonb(NEW) - 'late') = (to_jsonb(OLD) - 'late') THEN
-      IF OLD.late AND EXISTS (SELECT 1 FROM learn_extensions e WHERE e.post_id = OLD.post_id AND e.student_id = OLD.student_id
-           AND e.due_at >= date_trunc('minute', OLD.handed_in_at)) THEN RETURN NEW; END IF;
+      IF OLD.late AND (EXISTS (SELECT 1 FROM learn_extensions e WHERE e.post_id = OLD.post_id AND e.student_id = OLD.student_id
+             AND e.due_at >= date_trunc('minute', OLD.handed_in_at))
+           OR EXISTS (SELECT 1 FROM learn_posts d WHERE d.id = OLD.post_id AND d.due_at >= date_trunc('minute', OLD.handed_in_at)))
+      THEN RETURN NEW; END IF;
       RAISE EXCEPTION 'the late mark is the database''s' USING ERRCODE = '23514', CONSTRAINT = 'learn_submission_late';
     END IF;
   END IF;
@@ -98,7 +101,8 @@ BEGIN
   -- The clock is read after any wait for a lock, so a queued hand-in is judged by when it is written.
   -- Whole milliseconds: the page sends this value back, and a JavaScript date holds no more.
   NEW.handed_in_at := date_trunc('milliseconds', clock_timestamp());
-  IF p.cutoff_at IS NOT NULL AND NEW.handed_in_at > greatest(p.cutoff_at, own) THEN
+  -- To the end of its minute, as "late" is counted below.
+  IF p.cutoff_at IS NOT NULL AND date_trunc('minute', NEW.handed_in_at) > greatest(p.cutoff_at, own) THEN
     RAISE EXCEPTION 'the last time to hand in has passed' USING ERRCODE = '23514', CONSTRAINT = 'learn_submission_closed';
   END IF;
   -- Late from the next full minute: a due time is shown without seconds.
