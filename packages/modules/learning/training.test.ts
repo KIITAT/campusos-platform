@@ -40,6 +40,8 @@ test('"today" is the institution\'s day, not the day of the server', async () =>
   // A zone whose day is not the server's UTC day at this hour.
   const zone = new Date().getUTCHours() >= 10 ? 'Pacific/Kiritimati' : 'Pacific/Pago_Pago'
   await rows('insert into institution_profile (institution_id, time_zone) values ($1, $2)', [c.id, zone])
+  // Until finance and the profile are kept in step, finance's zone is what counts (core 0030).
+  await rows('insert into finance_settings (institution_id, time_zone) values ($1, $2)', [c.id, zone])
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(new Date())
   assert.equal(await today(c), day)
   assert.notEqual(day, new Date().toISOString().slice(0, 10))
@@ -215,7 +217,7 @@ test('adding, changing and closing keep the text each version had', async () => 
   await assert.rejects(change(1, { body: 'Stale' }), code('changed_since'))
   await change(2, { body: 'Two', title: 'Fire' })
   assert.equal(await version(), 3)
-  const [last] = await rows(`select detail from audit_log where institution_id = $1 and action = 'learning.training_changed' order by id desc limit 1`, [c.id])
+  const [last] = await rows(`select detail from audit_log where institution_id = $1 and action = 'learning.training_changed' order by at desc limit 1`, [c.id])
   const detail = last!.detail as { before: Record<string, unknown>; after: Record<string, unknown> }
   assert.deepEqual([detail.before.title, detail.before.text, detail.after.title, detail.after.text, detail.after.version], ['Fire and smoke', 'One', 'Fire', 'Two', 3])
 
@@ -223,7 +225,7 @@ test('adding, changing and closing keep the text each version had', async () => 
   const [first] = await enrolments(c, t)
   await rows(`update learn_enrolments set completed_on = public.campusos_today(), source = 'recorded', completed_revision = 1 where id = $1`, [first!.id])
   await api.closeTraining(c.actor('admin'), { trainingId: t, reason: 'replaced by a course' })
-  assert.deepEqual((await enrolments(c, t)).map((r) => r.cancel_reason).sort(), ['replaced by a course', null])
+  assert.deepEqual((await enrolments(c, t)).map((r) => r.cancel_reason).sort(), [null, 'replaced by a course'])
   await assert.rejects(assign(c, t, 'all'), code('training_closed'))
   await assert.rejects(change(3, {}), code('training_closed'))
   await assert.rejects(assign(c, '00000000-0000-4000-8000-000000000000', 'all'), code('no_such_training'))
