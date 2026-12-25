@@ -102,9 +102,9 @@ INSERT INTO staging_columns VALUES
   ('sessions', '*', 'delete'),
   ('verificationToken', '*', 'delete'),
   ('device_tokens', '*', 'delete'),
-  -- Who joined which meeting; the product itself keeps it for a short time only.
+  -- The product keeps the record of opened meetings for a short time only.
   ('meetings_opens', '*', 'delete'),
-  -- A meeting link lets anyone join.
+  -- Meeting links are emptied.
   ('meetings', 'title note', 'text'),
   ('meetings', 'url', 'null'),
   ('assistant_events', '*', 'delete'),
