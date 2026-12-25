@@ -12,6 +12,7 @@ import examinations from '@campusos/module-examinations/plugin'
 import fees from '@campusos/module-fees/plugin'
 import finance from '@campusos/module-finance/plugin'
 import library from '@campusos/module-library/plugin'
+import learning from '@campusos/module-learning/plugin'
 import hostel from '@campusos/module-hostel/plugin'
 import hr from '@campusos/module-hr/plugin'
 import notices from '@campusos/module-notices/plugin'
@@ -55,6 +56,7 @@ const PLUGINS: Plugin[] = [
   fees,
   finance,
   library,
+  learning,
   hostel,
   meetings,
   hr,
@@ -203,7 +205,9 @@ test('the whole product still answers the same number of endpoints', () => {
   // P2-40a: +11 (meetings)
   // P2-40b: +1 (meetings: the picker for one student's parents)
   // P2-24b: +7 (pos: offline arm, pack, upload, end, release, leases, flagged bills)
-  assert.equal(total, 1156, `expected 1156 endpoints across all modules, found ${total}`)
+  // P2-39 a: +9 (learning: classes, posts, correct, withdraw, ticks, my homework, one post, its link)
+  // P2-39 c: +4 (learning: hand in, return, more time, one hand-in)
+  assert.equal(total, 1169, `expected 1169 endpoints across all modules, found ${total}`)
 })
 
 test('a longer path is never swallowed by a shorter one', () => {
@@ -259,6 +263,7 @@ test('only the document routes return bytes instead of JSON', () => {
     'hr/payroll/payslip.pdf',
     'hr/payroll/tax-statement.pdf',
     'hr/payroll/tds-quarter',
+    'learning/link',
     'library/imports/template',
     'meetings/join',
     'mentoring/imports/template',

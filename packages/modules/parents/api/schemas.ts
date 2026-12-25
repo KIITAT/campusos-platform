@@ -106,6 +106,24 @@ export const childOverviewSchema = z
           .nullable(),
       })
       .nullable(),
+    learning: z
+      .object({
+        /** Homework still due first, then the rest, as the child's own list has it. */
+        items: z.array(z.object({
+          postId: z.string(),
+          kind: z.enum(['homework', 'diary']),
+          subject: z.string(),
+          title: z.string(),
+          forDate: z.string(),
+          dueAt: z.string().nullable(),
+          dueText: z.string(),
+          timeZone: z.string(),
+          state: z.enum(['done', 'not_done', 'excused']).nullable(),
+        })),
+        /** Rows were left out of the list. */
+        more: z.boolean(),
+      })
+      .nullable(),
     library: z
       .object({
         openCount: z.number().int(),

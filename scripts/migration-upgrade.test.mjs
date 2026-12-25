@@ -31,6 +31,8 @@ const { migrate } = require('drizzle-orm/node-postgres/migrator')
 /** The module files P0-01, P0-06, P0-07 and P0-08 added. Everything else is the previous level. */
 const NEW_FILES = new Set([
   'finance/0023_ai_bank_match.sql',
+  'learning/0000_learning.sql',
+  'learning/0001_submissions.sql',
   'fees/0006_money_outlives_the_person.sql',
   'fees/0007_idempotency_and_references.sql',
   'hr/0010_money_outlives_the_person.sql',

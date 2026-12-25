@@ -19,6 +19,8 @@ import { manifest as attendanceManifest } from '@campusos/module-attendance/mani
 import { manifest as examinationsManifest } from '@campusos/module-examinations/manifest'
 import { manifest as feesManifest } from '@campusos/module-fees/manifest'
 import { manifest as hostelManifest } from '@campusos/module-hostel/manifest'
+import { manifest as learningManifest } from '@campusos/module-learning/manifest'
+import { studentPosts } from '@campusos/module-learning/api'
 import { manifest as libraryManifest } from '@campusos/module-library/manifest'
 import { manifest as parentsManifest } from '../manifest'
 import { myAttendance } from '@campusos/module-attendance/api'
@@ -79,6 +81,7 @@ const requireAdmin = (actor: Actor) => {
  * dependency on, which is exactly the set it can read through.
  */
 const KNOWN = [
+  learningManifest,
   parentsManifest,
   academicManifest,
   attendanceManifest,
@@ -728,7 +731,8 @@ export async function childOverview(
   })
   if (!student) throw new ParentError(404, 'no_such_student', 'no such student')
 
-  const [attendanceOn, examsOn, feesOn, libraryOn, hostelOn] = await Promise.all([
+  const [learningOn, attendanceOn, examsOn, feesOn, libraryOn, hostelOn] = await Promise.all([
+    on('learning', tenant),
     on('attendance', tenant),
     on('examinations', tenant),
     on('fees', tenant),
@@ -741,11 +745,17 @@ export async function childOverview(
     studentName: student.name,
     studentEmail: student.email,
     sections: [],
+    learning: null,
     attendance: null,
     results: null,
     fees: null,
     library: null,
     hostel: null,
+  }
+
+  if (learningOn) {
+    overview.learning = await studentPosts(viewer, studentId)
+    overview.sections.push('learning')
   }
 
   if (attendanceOn) {

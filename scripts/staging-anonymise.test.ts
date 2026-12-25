@@ -56,6 +56,24 @@ before(async () => {
     `insert into invitations (institution_id, email, role, token_hash, expires_at) values ($1, 'kavya@p111.test', 'student', md5(random()::text), now() + interval '1 day')`,
     [inst],
   )
+  // A teacher's words about people, on a post still shown and on a withdrawn one.
+  const space = (await client.query(`insert into learn_spaces (institution_id, kind, title) values ($1, 'training', 'Induction') returning id`, [inst])).rows[0]!.id
+  for (const withdrawn of [false, true]) {
+    await client.query(
+      `insert into learn_posts (institution_id, space_id, kind, title, body, link_url, for_date, time_zone, withdrawn_at, withdraw_reason)
+       values ($1, $2, 'diary', 'Asha Verma', 'Ask Asha Verma', 'https://a.example/asha', current_date, 'UTC', $3, $4)`,
+      [inst, space, withdrawn ? new Date() : null, withdrawn ? 'Asha Verma left the school' : null],
+    )
+  }
+  // A pupil's own words, what the teacher said back, and why one pupil has more time. The guards ask for a real
+  // class; what is tested here is the script, so they are off while the rows are written.
+  await client.query('set session_replication_role = replica')
+  const homework = (await client.query(`insert into learn_posts (institution_id, space_id, kind, title, for_date, due_at, time_zone, accepts)
+    values ($1, $2, 'homework', 'x', current_date, now(), 'UTC', 'text') returning id`, [inst, space])).rows[0]!.id
+  await client.query(`insert into learn_submissions (institution_id, post_id, student_id, attempt, body, feedback, returned_at)
+    values ($1, $2, $3, 1, 'I am Asha Verma', 'Well done, Asha', now())`, [inst, homework, staffId])
+  await client.query(`insert into learn_extensions (institution_id, post_id, student_id, due_at, reason) values ($1, $2, $3, now(), 'Asha was in hospital')`, [inst, homework, staffId])
+  await client.query('set session_replication_role = origin')
 })
 
 after(async () => {
@@ -124,6 +142,13 @@ test('anonymises inside the transaction', async () => {
     assert.match(staff.email, /@staging.invalid$/)
     const invited = (await client.query('select email from invitations where institution_id = $1', [inst])).rows
     assert.equal((await client.query('select count(*)::int as n from assistant_events')).rows[0].n, 0)
+    const work = (await client.query('select body, feedback from learn_submissions where institution_id = $1', [inst])).rows
+    assert.deepEqual(work, [{ body: 'Removed for staging', feedback: 'Removed for staging' }])
+    // The erasure of the person removes the extension, and the teacher's reason with it.
+    assert.deepEqual((await client.query('select reason from learn_extensions where institution_id = $1', [inst])).rows, [])
+    const posts = (await client.query('select title, body, link_url, withdraw_reason from learn_posts where institution_id = $1 and kind = \'diary\' order by withdrawn_at nulls first', [inst])).rows
+    const blank = { title: 'Removed for staging', body: '', link_url: null }
+    assert.deepEqual(posts, [{ ...blank, withdraw_reason: null }, { ...blank, withdraw_reason: 'removed for staging' }])
     assert.equal(invited.length, 1)
     assert.match(invited[0].email, /@staging.invalid$/)
   } finally {

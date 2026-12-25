@@ -83,6 +83,17 @@ BEGIN
 END $$;
 UPDATE public.audit_log SET detail = NULL, actor_email = NULL, reason = 'redacted for staging';
 UPDATE public.platform_audit_log SET detail = NULL, actor_email = NULL, reason = 'redacted for staging';
+-- A teacher's words name people, and a withdrawn post is final, so its triggers are off here too.
+DO $$
+BEGIN
+  IF to_regclass('public.learn_posts') IS NOT NULL THEN
+    UPDATE public.learn_posts SET title = 'Removed for staging', body = '', link_url = NULL,
+      withdraw_reason = CASE WHEN withdraw_reason IS NOT NULL THEN 'removed for staging' END;
+  END IF;
+  IF to_regclass('public.learn_submissions') IS NOT NULL THEN
+    UPDATE public.learn_submissions SET body = 'Removed for staging', feedback = CASE WHEN feedback IS NOT NULL THEN 'Removed for staging' END;
+  END IF;
+END $$;
 SET LOCAL session_replication_role = origin;
 
 -- A copy must not be able to take money (P2-20, D2643): no gateway keys, every connection stopped.

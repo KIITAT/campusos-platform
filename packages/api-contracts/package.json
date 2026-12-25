@@ -37,6 +37,7 @@
     "@campusos/module-hostel": "workspace:*",
     "@campusos/module-helpdesk": "workspace:*",
     "@campusos/module-hr": "workspace:*",
+    "@campusos/module-learning": "workspace:*",
     "@campusos/module-library": "workspace:*",
     "@campusos/module-meetings": "workspace:*",
     "@campusos/module-mentoring": "workspace:*",

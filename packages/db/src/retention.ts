@@ -33,6 +33,9 @@ export const RETENTION_SCHEDULE: readonly { table: string; module: string; rule:
   { table: 'meetings', module: 'meetings', rule: 'ended more than 400 days ago' },
   { table: 'meetings_opens', module: 'meetings', rule: 'last opened more than 90 days ago' },
   { table: 'hostel_presence_log', module: 'hostel', rule: 'older than the presence retention days (default 90); resolved cases and decided passes likewise' },
+  { table: 'learn_ticks', module: 'learning', rule: 'the lesson day is more than 400 days ago' },
+  { table: 'learn_submissions', module: 'learning', rule: 'the lesson day is more than 400 days ago' },
+  { table: 'learn_extensions', module: 'learning', rule: 'the lesson day is more than 400 days ago' },
 ]
 
 export interface PurgeReport {
