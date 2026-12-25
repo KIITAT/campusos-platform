@@ -206,6 +206,8 @@ async function values() {
     // A filler is particular to its column, so that no seeded row points at another.
     const text = mark ? `SENTINEL${n}` : `${c.t}.${c.c}.${n}`
     if (c.t === 'care_requests' && c.c === 'topic') return `'health'`
+    // Only an entry made by hand carries a typed reference.
+    if (c.t === 'finance_journal_entries' && c.c === 'source_module' && !mark) return `'manual'`
     if (c.t === 'reports_reports' && c.c === 'spec') return `'{"filters":[{"column":"a","op":"eq","value":"${text}"}]}'`
     // Documents whose check asks for a shape.
     if (c.t === 'pos_table_orders' && c.c === 'lines') return `'[{"note":"${text}"}]'`
@@ -541,7 +543,7 @@ test('typed words inside payslip lines, job openings and saved charts are replac
     await seed('charts_definitions', { institution_id: i, definition: `'{"v":1,"title":"Dues of R. Sharma"}'` })
     await anonymise()
     assert.deepEqual((await only('hr_payslips', 'lines'))[0].lines, [
-      { code: 'basic', label: 'Basic pay', kind: 'earning', amountPaise: 9 },
+      { code: 'basic', label: 'Component basic', kind: 'earning', amountPaise: 9 },
       { advanceId: 'a', code: 'advance_recovery:a', label: 'Advance recovery', kind: 'deduction', amountPaise: 1 },
     ])
     assert.deepEqual(await only('hr_job_openings', 'title, description'), [{ title: 'redacted for staging', description: 'redacted for staging' }])
@@ -560,5 +562,104 @@ test('a removed audit row takes its link in the chain with it', async () => {
     await client.query(`insert into audit_log (institution_id, module_id, action, entity, entity_id, reason) values ($1, 'care', 'test', 'x', '1', 'after')`, [inst])
     await client.query(`insert into sensitive_reads (institution_id, module_id, kind, entity, entity_id, purpose) select $1, module_id, kind, entity, entity_id, purpose from sensitive_reads limit 1`, [inst])
     await client.query('set constraints all immediate')
+  })
+})
+
+test('the chain values are renewed and new rows are still sealed', async () => {
+  await rolledBack(async () => {
+    const i = `'${inst}'`
+    const id = '00000000-0000-4000-8000-000000000002'
+    // A row from before the salts, sealed as the first link of its chain.
+    await client.query('SET LOCAL session_replication_role = replica')
+    await client.query('delete from audit_chain where institution_id = $1', [inst])
+    await client.query(`insert into audit_log (id, institution_id, actor_email, module_id, action, entity, entity_id, reason) values ($1, $2, 'asha@p111.test', 'core', 'old', 'user', '1', 'because')`, [id, inst])
+    const sealed = `campusos_audit_hash($2::bytea, a.institution_id::text, 1, a.id, a.at, a.institution_id, a.actor_id, a.module_id, a.action, a.entity, a.entity_id, 'asha@p111.test', 'because', null, null)`
+    const genesis = (await client.query('select campusos_audit_genesis($1) as g', [inst])).rows[0].g
+    await client.query(`insert into audit_chain (audit_id, institution_id, seq, prev_hash, hash) select a.id, a.institution_id, 1, $2, ${sealed} from audit_log a where a.id = $1`, [id, genesis])
+    await seed('platform_audit_log', { institution_id: i, seq: '1000000', prev_hash: `'\\x01'`, hash: `'\\x02'` })
+    await seed('sensitive_reads', { institution_id: i, seq: '1000000', prev_hash: `'\\x01'`, hash: `'\\x02'` })
+    await anonymise()
+    for (const prev of ['c.prev_hash', 'campusos_audit_genesis(c.institution_id::text)']) {
+      const same = await client.query(`select 1 from audit_chain c join audit_log a on a.id = c.audit_id where a.id = $1 and c.hash = ${sealed.replace('$2::bytea', prev)}`, [id])
+      assert.equal(same.rowCount, 0, prev)
+    }
+    for (const t of ['platform_audit_log', 'sensitive_reads']) {
+      const rows = (await client.query(`select 1 from ${t} where institution_id = $1 and (hash = '\\x02' or prev_hash = '\\x01')`, [inst])).rows
+      assert.deepEqual(rows, [], t)
+    }
+    await client.query(`insert into audit_log (institution_id, module_id, action, entity, entity_id, reason) values ($1, 'core', 'new', 'user', '1', 'after')`, [inst])
+    await client.query('set constraints all immediate')
+    const last = (await client.query(`
+      select c.prev_hash = p.hash as linked,
+             c.hash = campusos_audit_hash(c.prev_hash, a.institution_id::text, c.seq, a.id, a.at, a.institution_id, a.actor_id, a.module_id, a.action, a.entity, a.entity_id, a.actor_email, a.reason, a.detail, a.salt) as verifies
+        from audit_chain c join audit_log a on a.id = c.audit_id join audit_chain p on p.institution_id = c.institution_id and p.seq = c.seq - 1
+       where a.institution_id = $1 and a.action = 'new'`, [inst])).rows
+    assert.deepEqual(last, [{ linked: true, verifies: true }])
+  })
+})
+
+test('further typed words are replaced', async () => {
+  await rolledBack(async () => {
+    const i = `'${inst}'`
+    const words = `'Uncle R. Sharma'`
+    await seed('hr_job_applicants', { institution_id: i, source: words })
+    await seed('hr_pay_components', { institution_id: i, code: `'loan'`, label: words })
+    await seed('hr_payslips', { institution_id: i, lines: `'[{"code":"loan","label":"Loan to R. Sharma","kind":"earning","amountPaise":9}]'` })
+    await seed('parent_links', { institution_id: i, relation: words })
+    await seed('parent_guardian_invites', { institution_id: i, relation: words })
+    await seed('projects_projects', { institution_id: i, code: `'PR-1'`, name: words })
+    await seed('projects_milestones', { institution_id: i, name: words })
+    await seed('crm_teams', { institution_id: i, name: words })
+    await seed('fee_bank_accounts', { institution_id: i, label: words })
+    await seed('academic_course_equivalences', { institution_id: i, note: words })
+    await seed('hr_gratuity_valuations', { institution_id: i, reference: words })
+    await seed('finance_journal_entries', { institution_id: i, source_module: `'manual'`, source_ref: words })
+    await seed('finance_journal_entries', { institution_id: i, source_module: `'fees'`, source_ref: `'payment:1'` })
+    await seed('finance_journal_entries', { institution_id: i, source_module: `'manual'`, source_ref: `'reversal:00000000-0000-4000-8000-000000000001'` })
+    await seed('hr_onboarding_templates', { institution_id: i, code: `'T-1'`, name: words, note: words })
+    await seed('hr_onboarding_template_activities', { institution_id: i, title: words, owner: words })
+    await seed('hr_onboardings', { institution_id: i, template_name: words })
+    await seed('hr_onboarding_activities', { institution_id: i, title: words, owner: words })
+    await anonymise()
+    const columns = [
+      ['hr_job_applicants', 'source'], ['hr_pay_components', 'label'], ['parent_links', 'relation'], ['parent_guardian_invites', 'relation'], ['projects_projects', 'name'], ['projects_milestones', 'name'],
+      ['crm_teams', 'name'], ['fee_bank_accounts', 'label'], ['academic_course_equivalences', 'note'], ['hr_gratuity_valuations', 'reference'], ['finance_journal_entries', 'source_ref'], ['hr_onboarding_templates', 'name'],
+      ['hr_onboarding_templates', 'note'], ['hr_onboarding_template_activities', 'title'], ['hr_onboarding_template_activities', 'owner'], ['hr_onboardings', 'template_name'], ['hr_onboarding_activities', 'title'], ['hr_onboarding_activities', 'owner'],
+    ]
+    for (const [t, c] of columns) assert.deepEqual(await only(t!, `${c}`).then((r) => r.filter((x: Record<string, string>) => /Sharma/.test(x[c!]!))), [], `${t}.${c}`)
+    assert.deepEqual(await only('hr_pay_components', 'label'), [{ label: 'Component loan' }])
+    assert.deepEqual((await only('hr_payslips', 'lines'))[0].lines, [{ code: 'loan', label: 'Component loan', kind: 'earning', amountPaise: 9 }])
+    assert.deepEqual(await only('projects_projects', 'name'), [{ name: 'Project PR-1' }])
+    const refs = (await only('finance_journal_entries', 'source_ref')).map((r: { source_ref: string }) => r.source_ref)
+    assert.ok(refs.includes('payment:1') && refs.includes('reversal:00000000-0000-4000-8000-000000000001'), refs.join())
+  })
+})
+
+test('grievances, self-check consents and leave type names are not copied', async () => {
+  await rolledBack(async () => {
+    const i = `'${inst}'`
+    const id = (n: number) => `00000000-0000-4000-8000-0000000001${n}`
+    await seed('helpdesk_cases', { id: `'${id(10)}'`, institution_id: i, kind: `'grievance'`, confidential: 'true' })
+    await seed('helpdesk_cases', { id: `'${id(11)}'`, institution_id: i, kind: `'helpdesk'` })
+    for (const n of [10, 11]) await seed('helpdesk_messages', { institution_id: i, case_id: `'${id(n)}'` })
+    await seed('guardian_consents', { id: `'${id(20)}'`, institution_id: i, purpose: `'care_self_checks'` })
+    await seed('guardian_consents', { id: `'${id(21)}'`, institution_id: i, purpose: `'apaar'` })
+    const trail = [['helpdesk', 'helpdesk', 10], ['helpdesk', 'helpdesk', 11], ['core', 'guardian_consents', 20], ['core', 'guardian_consents', 21]] as const
+    for (const [n, [m, entity, at]] of trail.entries()) {
+      await seed('audit_log', { id: `'${id(30 + n)}'`, institution_id: i, module_id: `'${m}'`, entity: `'${entity}'`, entity_id: `'${id(at)}'` })
+      await seed('audit_chain', { audit_id: `'${id(30 + n)}'`, institution_id: i, seq: String(1000 + n) })
+    }
+    await seed('hr_leave_types', { institution_id: i, code: `'MAT'`, name: `'Maternity leave'` })
+    await anonymise()
+    assert.deepEqual(await only('helpdesk_cases', 'id'), [{ id: id(11) }])
+    assert.deepEqual(await only('helpdesk_messages', 'case_id'), [{ case_id: id(11) }])
+    assert.deepEqual(await only('guardian_consents', 'purpose'), [{ purpose: 'apaar' }])
+    for (const t of ['audit_log', 'audit_chain']) {
+      const key = t === 'audit_log' ? 'id' : 'audit_id'
+      const left = (await client.query(`select ${key} as id from ${t} where ${key} = any($1) order by 1`, [[30, 31, 32, 33].map(id)])).rows.map((r: { id: string }) => r.id)
+      assert.deepEqual(left, [id(31), id(33)], t)
+    }
+    const [type] = await only('hr_leave_types', 'code, name')
+    assert.doesNotMatch(`${type.code} ${type.name}`, /MAT|Maternity/i)
   })
 })
