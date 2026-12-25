@@ -1,8 +1,12 @@
 -- P2-30 cut a: one organisation profile per institution, read only, and the three functions that read it (D2480 to D2483).
 -- Pre-flight: none. Adds only. Nobody can write the table until the next profile migration.
--- Rollback (web first): DROP FUNCTION public.campusos_today(), public.campusos_zone(), public.campusos_profile(); DROP TABLE public.institution_profile;
--- and remove the 0030 row from the drizzle journal. A DROP is a contract change, so a forward compensation file must start
+-- Rollback, as the owner, web first. A later migrate applies only what is newer than the newest row it holds, so this file
+-- also comes off before an older core migration is rolled back to be applied again (the indented lines are the statements;
+-- scripts/migration-upgrade.test.mjs runs them). A DROP is a contract change, so a forward compensation file must start
 -- with a "-- campusos:contract <reason>" line.
+--   DROP FUNCTION public.campusos_today(), public.campusos_zone(), public.campusos_profile();
+--   DROP TABLE public.institution_profile;
+--   DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1798113745878; -- the journal's "when" of this file
 CREATE TABLE "institution_profile" (
 	"institution_id" uuid PRIMARY KEY NOT NULL,
 	"country" text DEFAULT 'IN' NOT NULL,
