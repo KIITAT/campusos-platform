@@ -31,6 +31,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Mentoring](#mentoring) | 0.62.0 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.29.0 | 4 | 14 | academic |
 | [Parent Portal](#parents) | 0.62.0 | 4 | 13 | academic |
+| [Online payments](#payments) | 0.1.0 | 0 | 0 | finance, notices |
 | [Placement](#placement) | 0.26.0 | 8 | 15 | academic, notices |
 | [Restaurant POS](#pos) | 0.11.0 | 13 | 98 | finance |
 | [Projects and timesheets](#projects) | 0.14.0 | 6 | 27 | finance |
@@ -38,7 +39,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Government returns](#regulator) | 0.5.0 | 10 | 32 | academic |
 | [Reports](#reports) | 0.17.0 | 5 | 10 | notices |
 | [Skills](#skills) | 0.9.0 | 5 | 12 | None |
-| [Timetable](#timetable) | 0.25.0 | 12 | 42 | academic |
+| [Timetable](#timetable) | 0.26.0 | 12 | 42 | academic |
 | [Transport](#transport) | 0.27.0 | 4 | 14 | None |
 
 <a id="academic"></a>
@@ -1640,6 +1641,24 @@ Source: `campusos-platform/packages/modules/parents/`.
 | `POST /api/v1/modules/parents/guardians/withdraw` | Withdraw a guardian invitation, and the access it gave | `invitationId`, `reason` |
 | `GET /api/v1/modules/parents/children` | This parent’s claims, verified or not | See runtime OpenAPI schema |
 | `GET /api/v1/modules/parents/child` | One child, across whichever modules the institution has enabled | See runtime OpenAPI schema |
+
+<a id="payments"></a>
+## Online payments
+
+Take payments through the institution's own gateway account: the money goes from the payer to the gateway to the institution's bank.
+
+Module roles: `super_admin`, `institution_admin`, `accounts_staff`, `student`, `parent`.
+Source: `campusos-platform/packages/modules/payments/`.
+
+### Screens
+
+| Path | Page | Roles |
+|---|---|---|
+
+### Operations
+
+| Method and path | Operation | Body fields / query parameters |
+|---|---|---|
 
 <a id="placement"></a>
 ## Placement
