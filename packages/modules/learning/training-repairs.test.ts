@@ -134,7 +134,7 @@ test('a finished record follows its staff record, in the export and in the erasu
 test('one person with two open entries finishes both at once (NEW-2419)', async () => {
   const c = await company()
   const login = c.actor('teacher')
-  const t = await fire(c)
+  await fire(c)
   await link(c, 'Cleaner', login.id)
   const before = await api.myTrainings(login)
   assert.equal(before.length, 2)
