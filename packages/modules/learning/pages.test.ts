@@ -289,3 +289,62 @@ test('only the forms with written text ask the host to keep what was typed (NEW-
   assert.deepEqual(await kept('teacher', '/item', `?postId=${id}`), ['Correct'])
   assert.deepEqual(await kept('teacher', '/', `?target=offering:${r.offering}`), ['New homework', 'New diary entry'])
 })
+
+/** Files on: `documents`, space from the operator and the institution's switch. */
+async function filesOnFor(institutionId: string, teacher = true, quota = 2048) {
+  const owner = await ownerClient()
+  try {
+    await owner.query(`insert into institution_modules (institution_id, module_id, enabled) values ($1, 'documents', true) on conflict do nothing`, [institutionId])
+    await owner.query(`insert into learn_settings (institution_id, teacher_files, file_quota_mb) values ($1, $2, $3)
+      on conflict (institution_id) do update set teacher_files = excluded.teacher_files, file_quota_mb = excluded.file_quota_mb`, [institutionId, teacher, quota])
+  } finally {
+    await owner.end()
+  }
+}
+const sheet = { name: 'sheet.pdf', type: 'application/pdf', size: 9, base64: Buffer.from('%PDF-1.4\n').toString('base64') }
+const links = (sections: PluginSection[]) => sections.flatMap((s) => (s.kind === 'links' ? s.links.map((l) => l.label) : []))
+
+test('the file forms are there only when files are on; a student has the download and no form', async () => {
+  const { addFile, withdrawPost } = await import('./api')
+  const { r, id } = await posted()
+  const item = (who: 'teacher' | 'student' | 'parent' | 'admin') => open(r.actor(who), '/item', `?postId=${id}`)
+  assert.ok(!changing(await item('teacher')).includes('Add a file'))
+  await filesOnFor(r.id)
+  assert.ok(changing(await item('teacher')).includes('Add a file'))
+  const add = forms(await item('teacher')).find((f) => f.title === 'Add a file')!
+  assert.deepEqual([add.path, add.placement, add.fields.map((f) => f.kind)], ['/files', 'action', ['hidden', 'file']])
+  const { id: fileId } = await addFile(r.actor('teacher'), { postId: id, file: sheet })
+  assert.ok(changing(await item('teacher')).includes('Remove the file') && !changing(await item('teacher')).includes('Add a file'))
+  for (const who of ['student', 'parent'] as const) {
+    const seen = await item(who)
+    assert.ok(links(seen).includes('Download sheet.pdf'), who)
+    assert.ok(JSON.stringify(seen).includes(`/api/v1/modules/learning/file?fileId=${fileId}`), who)
+    assert.ok(!changing(seen).some((t) => /file/i.test(t)), who)
+  }
+  await filesOnFor(r.id, false)
+  assert.ok(links(await item('student')).includes('Download sheet.pdf'), 'switched off keeps what is there')
+  assert.ok(!changing(await item('teacher')).some((t) => /file/i.test(t)))
+  await filesOnFor(r.id)
+  await withdrawPost(r.actor('teacher'), { postId: id, reason: 'Set by mistake' })
+  assert.ok(!changing(await item('teacher')).some((t) => /file/i.test(t)))
+  assert.ok(!links(await item('student').catch(() => [])).some((l) => l.startsWith('Download')))
+})
+
+test('the page Files loads for an administrator, and the space form is only for the operator', async () => {
+  const { addFile } = await import('./api')
+  const { r, id } = await posted()
+  const operator = { ...r.actor('admin'), role: 'super_admin' as const }
+  const text = async (actor: PluginActor) => JSON.stringify(await open(actor, '/files'))
+  assert.ok((await text(r.actor('admin'))).includes('Files need the Documents module.') && (await text(r.actor('admin'))).includes('no file space yet'))
+  assert.deepEqual(changing(await open(r.actor('admin'), '/files')), ['Teachers may add files'])
+  assert.deepEqual(changing(await open(operator, '/files')), ['Teachers may add files', 'Space'])
+  const space = forms(await open(operator, '/files')).find((f) => f.title === 'Space')!
+  assert.deepEqual(space.fields.map((f) => [f.name, f.value]), [['quotaMb', '2048'], ['backups', 'no']])
+  await filesOnFor(r.id, true, 100)
+  assert.ok((await text(r.actor('admin'))).includes('No files yet.'))
+  await addFile(r.actor('teacher'), { postId: id, file: sheet })
+  const page = await open(r.actor('admin'), '/files')
+  const figures = page.find((s) => s.kind === 'figures')!
+  assert.deepEqual(figures.kind === 'figures' && figures.figures.map((f) => f.value), ['100 MB', '1 MB', '1'])
+  assert.ok((await text(r.actor('admin'))).includes('sheet.pdf') && !(await text(r.actor('admin'))).includes('four fifths'))
+})
