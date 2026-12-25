@@ -423,6 +423,18 @@ test("a later due time for the class clears the late mark of the work it now cov
   assert.equal(await late('classmate'), true, 'returned work is final')
 })
 
+test('a due time moved to the very minute of a late hand-in clears the mark: minutes are compared, not seconds (NEW-2300)', async () => {
+  const { handIn, postView, updatePost } = await api()
+  const { r, id } = await posted()
+  await dueWas(id, `now() - interval '1 hour'`)
+  const { id: submission } = await handIn(r.actor('student'), { postId: id, body: 'Late, waiting' })
+  // The form sends a minute. The hand-in was seconds into that minute, so a comparison to the second would keep it late.
+  const [sent] = await rows('select handed_in_at from learn_submissions where id = $1', [submission])
+  const { revision } = await postView(r.actor('teacher'), id)
+  await updatePost(r.actor('teacher'), { postId: id, revision, title: 'Essay', body: 'One page', dueAt: localInput(sent.handed_in_at, 'UTC'), accepts: 'text' })
+  assert.equal((await postView(r.actor('student'), id)).work!.late, false)
+})
+
 test('withdrawn homework leaves the pupil list, waiting work or not (NEW-2264)', async () => {
   const { handIn, studentPosts, withdrawPost } = await api()
   const { r, id } = await posted()
