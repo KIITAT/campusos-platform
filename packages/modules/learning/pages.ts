@@ -243,7 +243,7 @@ function ownWork(post: PostView): PluginSection[] {
       placement: 'inline',
       fields: [
         hidden('postId', post.postId),
-        { name: 'body', label: 'Your work', kind: 'textarea', rows: 8, value: work?.body ?? '' },
+        { name: 'body', label: 'Your work', kind: 'textarea', rows: 8, value: work?.body ?? '', hint: 'At most 10,000 characters.' },
       ],
     })
   } else if (work) {
@@ -288,7 +288,7 @@ const work: PluginPage = {
       fields: [
         hidden('submissionId', w.submissionId),
         hidden('handedInAt', w.handedInAt),
-        { name: 'feedback', label: 'Feedback', kind: 'textarea', rows: 4, optional: true },
+        { name: 'feedback', label: 'Feedback', kind: 'textarea', rows: 4, optional: true, hint: 'At most 4,000 characters.' },
         { name: 'again', label: 'Let the student try again', kind: 'checkbox' },
       ],
     })
