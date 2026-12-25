@@ -489,7 +489,7 @@ export async function ticketPhoto(actor: Actor, id: string) {
     }[]
     if (!p) throw new HostelError(404, 'no_such_record', 'no such photo')
     await loadTicket(tx, ctx, p.ticket_id)
-    // Cleaned again as it is sent (NEW-2151): a stored row may hold more than the picture.
+    // The bytes are cleaned on the way out too (NEW-2151).
     let content: Buffer
     try {
       content = cleanPhoto(p.content, p.type as 'image/png' | 'image/jpeg')

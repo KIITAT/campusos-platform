@@ -305,10 +305,10 @@ test('a second picture behind the first is not stored, the turning is, and a cut
   )
 })
 
-test('a photo stored with the camera data in it is sent without it; an unreadable one is not sent (NEW-2151)', async () => {
+test('a stored photo is sent cleaned; an unreadable one is not sent (NEW-2151)', async () => {
   const r = await raiseTicket(s1(), water())
   const p = await addPhoto(s1(), { ticketId: r.id, file: file(JPEG, 'image/jpeg', 'room.jpg') })
-  // The bytes as released versions stored them: what was uploaded.
+  // A row holding the uploaded bytes as they are.
   const put = (bytes: Buffer) => authDb.execute(sql`update hostel_ticket_photos set content = ${bytes}, size = ${bytes.length} where id = ${p.id}`)
   await put(JPEG)
   const got = await ticketPhoto(s1(), p.id)

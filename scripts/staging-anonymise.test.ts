@@ -196,6 +196,7 @@ async function values() {
     if (c.t === 'exam_report_card_templates' && c.c === 'template') return `'{"version":1,"signatory":"${text}"}'`
     if (c.t === 'exam_report_card_versions' && c.c === 'payload') return `'{"format":1,"templateRevision":1,"template":{},"report":{"name":"${text}","attendance":{}}}'`
     if (c.t === 'hr_payslips' && c.c === 'lines') return `'[{"advanceId":"a","label":"${text}"}]'`
+    if (c.t === 'charts_definitions' && c.c === 'definition') return `'{"v":1,"title":"${text}"}'`
     if (c.c === 'institution_id' && !mark) return `'${inst}'`
     switch (c.type) {
       case 'uuid': return 'gen_random_uuid()'

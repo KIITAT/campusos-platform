@@ -382,7 +382,13 @@ INSERT INTO staging_columns VALUES
   ('hr_job_requisitions', 'designation', 'text'),
   ('care_counsellors', 'title', 'text'),
   ('finance_tds_deductor', 'responsible_designation', 'text'),
-  ('fee_letter_settings', 'signatory_title', 'text');
+  ('fee_letter_settings', 'signatory_title', 'text'),
+  -- An applicant leads to the opening, and the opening names the post.
+  ('hr_job_openings', 'title description', 'text'),
+  -- A saved chart may carry a title and filter values that someone typed; its version number stays.
+  ('charts_definitions', 'definition', 'json'),
+  -- The line of an advance recovery quotes the purpose typed for the advance.
+  ('hr_payslips', 'lines', 'coalesce((SELECT jsonb_agg(CASE WHEN x ? ''advanceId'' THEN x || ''{"label":"Advance recovery"}'' ELSE x END ORDER BY o) FROM jsonb_array_elements(lines) WITH ORDINALITY AS a(x, o)), ''[]'')');
 
 CREATE TEMP SEQUENCE staging_seq;
 
@@ -460,5 +466,7 @@ BEGIN
 END $$;
 DELETE FROM public.notifications WHERE module_id = 'care';
 DELETE FROM public.sensitive_reads WHERE module_id = 'care';
+-- The chain links its rows to the trail, and no foreign key fires here: the links go first.
+DELETE FROM public.audit_chain WHERE audit_id IN (SELECT id FROM public.audit_log WHERE module_id = 'care');
 DELETE FROM public.audit_log WHERE module_id = 'care';
 SET LOCAL session_replication_role = origin;
