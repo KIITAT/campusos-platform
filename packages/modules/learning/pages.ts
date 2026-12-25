@@ -241,9 +241,12 @@ function ownWork(post: PostView): PluginSection[] {
   if (work) sections.push({ kind: 'note', text: `${work.state}. Handed in ${work.handedText}.` })
   if (work?.feedback) sections.push({ kind: 'prose', title: 'Feedback', text: work.feedback })
   if (post.canHandIn) {
+    // The due time here is the pupil's own, and counts to the end of its minute as the database counts it.
+    const late = work && Math.floor(Date.now() / 60_000) * 60_000 > Date.parse(post.dueAt!)
     sections.push({
       kind: 'form',
       title: 'Hand in',
+      ...(late ? { note: 'If you replace your work now, it counts as late.' } : {}),
       submit: 'Hand in',
       path: '/submissions',
       placement: 'inline',
@@ -288,7 +291,7 @@ const work: PluginPage = {
     ]
     if (w.feedback) sections.push({ kind: 'prose', title: 'Feedback', text: w.feedback })
     // Only the staff of the class are told who has left it, and only they return work.
-    if (w.leftClass === undefined || w.returned || w.withdrawn) return [...sections, ...earlierSections(w.earlier)]
+    if (w.leftClass === undefined || w.erased || w.returned || w.withdrawn) return [...sections, ...earlierSections(w.earlier)]
     sections.push({
       kind: 'form',
       title: 'Return',

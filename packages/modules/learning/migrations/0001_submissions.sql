@@ -74,7 +74,16 @@ BEGIN
       IF (NEW.body, NEW.handed_in_at, NEW.late) IS DISTINCT FROM (OLD.body, OLD.handed_in_at, OLD.late) THEN
         RAISE EXCEPTION 'returning does not change the work' USING ERRCODE = '23514', CONSTRAINT = 'learn_submission_returned';
       END IF;
+      IF NOT EXISTS (SELECT 1 FROM users u WHERE u.id = NEW.student_id AND u.erased_at IS NULL) THEN
+        RAISE EXCEPTION 'nothing is written about an erased pupil' USING ERRCODE = '23514', CONSTRAINT = 'learn_submission_erased';
+      END IF;
       RETURN NEW;
+    END IF;
+    -- Without new work the late mark changes in one way only: off, when more time now covers the hand-in.
+    IF NEW.late IS DISTINCT FROM OLD.late AND (to_jsonb(NEW) - 'late') = (to_jsonb(OLD) - 'late') THEN
+      IF OLD.late AND EXISTS (SELECT 1 FROM learn_extensions e WHERE e.post_id = OLD.post_id AND e.student_id = OLD.student_id
+           AND e.due_at >= date_trunc('minute', OLD.handed_in_at)) THEN RETURN NEW; END IF;
+      RAISE EXCEPTION 'the late mark is the database''s' USING ERRCODE = '23514', CONSTRAINT = 'learn_submission_late';
     END IF;
   END IF;
   SELECT * INTO p FROM learn_posts WHERE id = NEW.post_id;
@@ -89,7 +98,8 @@ BEGIN
   IF p.cutoff_at IS NOT NULL AND NEW.handed_in_at > greatest(p.cutoff_at, own) THEN
     RAISE EXCEPTION 'the last time to hand in has passed' USING ERRCODE = '23514', CONSTRAINT = 'learn_submission_closed';
   END IF;
-  NEW.late := NEW.handed_in_at > greatest(p.due_at, own);
+  -- Late from the next full minute: a due time is shown without seconds.
+  NEW.late := date_trunc('minute', NEW.handed_in_at) > greatest(p.due_at, own);
   IF TG_OP = 'INSERT' THEN
     SELECT s.attempt, s.returned_at, s.again INTO prior FROM learn_submissions s
      WHERE s.post_id = NEW.post_id AND s.student_id = NEW.student_id ORDER BY s.attempt DESC LIMIT 1;
