@@ -288,3 +288,47 @@ test('a browser line break counts once, in the work and in the feedback (NEW-222
   await returnWork(r.actor('teacher'), { submissionId: work, handedInAt: view.handedInAt, feedback: `${'c'.repeat(98)}\r\n`.repeat(40) + 'd', again: false })
   assert.equal((await submissionView(r.actor('student'), work)).feedback!.length, 99 * 40 + 1)
 })
+
+/** What the box's hidden fields held when the page was drawn: the newest hand-in's time and the attempt it writes. */
+async function shown(r: Room, postId: string) {
+  const { postView } = await api()
+  const view = await postView(r.actor('student'), postId)
+  return { handedInAt: view.work?.handedInAt, attempt: view.work ? view.work.attempt + (view.work.returned ? 1 : 0) : 1 }
+}
+
+test('an older tab does not replace newer work (NEW-2229)', async () => {
+  const { handIn } = await api()
+  const { r, id } = await posted()
+  const before = await shown(r, id)
+  await handIn(r.actor('student'), { postId: id, body: 'Draft', ...before })
+  await assert.rejects(handIn(r.actor('student'), { postId: id, body: 'From a page with nothing on it', ...before }), refused(409, 'changed_since'))
+  const old = await shown(r, id)
+  await handIn(r.actor('student'), { postId: id, body: 'Final', ...old })
+  await assert.rejects(handIn(r.actor('student'), { postId: id, body: 'Old draft', ...old }), refused(409, 'changed_since'))
+  assert.deepEqual((await hands(r)).map((h) => h.body), ['Final'])
+})
+
+test('a page opened before the return with another try hands in nothing (NEW-2229)', async () => {
+  const { handIn, returnWork, submissionView } = await api()
+  const { r, id } = await posted()
+  const { id: work } = await handIn(r.actor('student'), { postId: id, body: 'Draft' })
+  const old = await shown(r, id)
+  const view = await submissionView(r.actor('teacher'), work)
+  await returnWork(r.actor('teacher'), { submissionId: work, handedInAt: view.handedInAt, feedback: 'Once more', again: true })
+  await assert.rejects(handIn(r.actor('student'), { postId: id, body: 'Draft', ...old }), refused(409, 'changed_since'))
+  assert.equal((await hands(r)).length, 1)
+  await handIn(r.actor('student'), { postId: id, body: 'Second try', ...(await shown(r, id)) })
+  assert.deepEqual((await hands(r)).map((h) => [h.attempt, h.body]), [[1, 'Draft'], [2, 'Second try']])
+})
+
+test('two replacements at once from the same page: the second is told to reload (NEW-2229)', async () => {
+  const { handIn } = await api()
+  const { r, id } = await posted()
+  const { id: work } = await handIn(r.actor('student'), { postId: id, body: 'First' })
+  const old = await shown(r, id)
+  const out = await race(r.id, `update learn_submissions set body = 'Second' where id = '${work}'`,
+    () => handIn(r.actor('student'), { postId: id, body: 'Third', ...old }))
+  assert.equal(out.early, 'waiting')
+  assert.equal(out.error?.code, 'changed_since')
+  assert.equal((await hands(r))[0]!.body, 'Second')
+})
