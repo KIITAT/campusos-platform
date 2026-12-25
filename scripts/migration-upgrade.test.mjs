@@ -56,6 +56,7 @@ const NEW_FILES = new Set([
   'placement/0001_dpdp_subject.sql',
   'alumni/0001_dpdp_subject.sql',
   'skills/0001_dpdp_subject.sql',
+  'skills/0002_institution_delete.sql',
   'hostel/0002_dpdp_subject.sql',
   'attendance/0003_dpdp_subject.sql',
   'mentoring/0002_dpdp_subject.sql',

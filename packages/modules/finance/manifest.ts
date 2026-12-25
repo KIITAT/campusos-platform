@@ -19,7 +19,7 @@ export const manifest: ModuleManifest = {
   name: 'Finance & Books',
   description:
     'Double-entry books for the whole institution: ledger, receivables and payables, GST and TDS, bank import and reconciliation, stock with batches and serials, purchasing and selling, fixed assets, funds and grants, and statements.',
-  version: '0.36.0',
+  version: '0.37.0',
   alwaysEnabled: false,
   dependsOn: [],
   pricing: { model: 'flat_monthly', priceINR: 2000 },

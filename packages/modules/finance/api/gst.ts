@@ -76,7 +76,8 @@ async function taxRows(tx: Tx, kind: 'sales' | 'purchase', from: string, to: str
            o.number as return_number, o.posting_date::text as return_date,
            p.name as party, p.gstin, p.gst_category, p.state_code, i.place_of_supply, i.reverse_charge, i.total_paise,
            t.treatment,
-           coalesce(x.rate_bp - coalesce((select c.rate_bp from finance_tax_components c where c.template_id = l.tax_template_id and c.component = 'cess' limit 1), 0), 0)::int as rate_bp,
+           -- The cess rate comes off only when this invoice has a cess row: one that rounded to nothing was never added.
+           coalesce(x.rate_bp - case when x.cess is null then 0 else coalesce((select c.rate_bp from finance_tax_components c where c.template_id = l.tax_template_id and c.component = 'cess' limit 1), 0) end, 0)::int as rate_bp,
            l.taxable::bigint as taxable_paise,
            coalesce(x.igst, 0)::bigint as igst, coalesce(x.cgst, 0)::bigint as cgst, coalesce(x.sgst, 0)::bigint as sgst,
            coalesce(x.cess, 0)::bigint as cess, coalesce(x.ineligible, 0)::bigint as ineligible
@@ -180,13 +181,23 @@ export async function gstr1(actor: Actor, input: { from: string; to: string }) {
       originalDate: r.return_date,
     })
 
+    // One row for each number series and fiscal year: the series is what stands before the running number.
     const docs = await tx.execute(sql`
       select case when is_return then 'Credit note' else 'Invoice for outward supply' end as nature,
-             min(number) as first, max(number) as last, count(*)::int as total,
-             count(*) filter (where docstatus = 'cancelled')::int as cancelled
-        from finance_invoices
-       where kind = 'sales' and docstatus <> 'draft' and posting_date between ${input.from}::date and ${input.to}::date
-       group by is_return`)
+             (array_agg(number order by running, number))[1] as first, (array_agg(number order by running desc, number desc))[1] as last,
+             count(*)::int as total, count(*) filter (where docstatus = 'cancelled')::int as cancelled,
+             max(running) - min(running) + 1 > count(*) as gaps
+        from (select i.is_return, i.number, i.docstatus, y.starts_on as year, regexp_replace(i.number, '[0-9]+$', '') as series,
+                     substring(i.number from '[0-9]+$')::numeric as running
+                from finance_invoices i
+                left join finance_fiscal_years y on i.posting_date between y.starts_on and y.ends_on
+               where i.kind = 'sales' and i.docstatus <> 'draft' and i.posting_date between ${input.from}::date and ${input.to}::date) d
+       group by is_return, series, year
+       order by is_return desc, series, year`)
+    const documents = (docs.rows as { nature: string; first: string; last: string; total: number; cancelled: number; gaps: boolean | null }[]).map(
+      ({ gaps, ...row }): typeof row & { note?: string } =>
+        gaps ? { ...row, note: 'Not every number from first to last is dated in this period.' } : row,
+    )
 
     return {
       from: input.from,
@@ -201,7 +212,7 @@ export async function gstr1(actor: Actor, input: { from: string; to: string }) {
       cdnur: cdnur.filter((r) => interState(r)).map(line),
       nil,
       hsn: await hsnSummary(tx, 'sales', input.from, input.to),
-      documents: docs.rows as { nature: string; first: string; last: string; total: number; cancelled: number }[],
+      documents,
     }
   })
 }

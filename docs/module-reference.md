@@ -7,7 +7,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 
 | Module | Version | Pages | API routes | Dependencies |
 |---|---|---:|---:|---|
-| [Academic Core](#academic) | 0.27.0 | 8 | 51 | None |
+| [Academic Core](#academic) | 0.28.0 | 8 | 51 | None |
 | [Admissions](#admissions) | 0.32.1 | 3 | 9 | academic |
 | [Alumni and events](#alumni) | 0.9.0 | 4 | 12 | None |
 | [Approvals](#approvals) | 0.7.1 | 4 | 8 | notices |
@@ -16,30 +16,30 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Ceremonies](#ceremonies) | 0.30.0 | 6 | 23 | academic |
 | [Charts](#charts) | 0.2.0 | 2 | 0 | None |
 | [Chat](#chat) | 0.6.1 | 3 | 22 | notices |
-| [Sales CRM](#crm) | 0.26.1 | 4 | 32 | finance, notices |
+| [Sales CRM](#crm) | 0.27.0 | 4 | 32 | finance, notices |
 | [Documents](#documents) | 0.4.0 | 1 | 8 | None |
 | [Enrollment](#enrollment) | 0.21.0 | 4 | 12 | academic |
 | [Examinations & Grading](#examinations) | 0.57.1 | 12 | 58 | academic, notices |
 | [Feedback](#feedback) | 0.22.0 | 8 | 19 | academic |
 | [Fees & Finance](#fees) | 0.52.1 | 14 | 58 | academic, finance, notices |
-| [Finance & Books](#finance) | 0.36.0 | 94 | 212 | None |
+| [Finance & Books](#finance) | 0.37.0 | 94 | 212 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.8.0 | 2 | 7 | None |
-| [Hostel](#hostel) | 0.43.1 | 16 | 81 | academic, notices |
+| [Hostel](#hostel) | 0.44.0 | 16 | 81 | academic, notices |
 | [HR & Payroll](#hr) | 0.45.1 | 18 | 134 | finance, notices |
 | [Learning](#learning) | 0.4.0 | 10 | 27 | academic, notices |
-| [Library](#library) | 0.43.1 | 7 | 26 | academic, notices |
+| [Library](#library) | 0.44.0 | 7 | 26 | academic, notices |
 | [Meetings](#meetings) | 0.3.1 | 3 | 12 | academic, notices |
-| [Mentoring](#mentoring) | 0.62.1 | 6 | 19 | academic, notices |
+| [Mentoring](#mentoring) | 0.63.0 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.29.1 | 4 | 14 | academic |
-| [Parent Portal](#parents) | 0.64.0 | 4 | 13 | academic |
+| [Parent Portal](#parents) | 0.65.0 | 4 | 13 | academic |
 | [Online payments](#payments) | 0.1.0 | 0 | 0 | finance, notices |
 | [Placement](#placement) | 0.26.1 | 8 | 15 | academic, notices |
 | [Restaurant POS](#pos) | 0.11.0 | 13 | 98 | finance |
 | [Projects and timesheets](#projects) | 0.14.0 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.22.0 | 7 | 22 | academic |
-| [Government returns](#regulator) | 0.5.1 | 10 | 32 | academic |
+| [Government returns](#regulator) | 0.6.0 | 10 | 32 | academic |
 | [Reports](#reports) | 0.17.1 | 5 | 10 | notices |
-| [Skills](#skills) | 0.9.0 | 5 | 12 | None |
+| [Skills](#skills) | 0.10.0 | 5 | 12 | None |
 | [Timetable](#timetable) | 0.26.0 | 12 | 42 | academic |
 | [Transport](#transport) | 0.27.1 | 4 | 14 | None |
 
@@ -1481,7 +1481,7 @@ Source: `campusos-platform/packages/modules/learning/`.
 | `GET /api/v1/modules/learning/training/list` | Every training and how far it is | See runtime OpenAPI schema |
 | `GET /api/v1/modules/learning/training/register` | Who must do a training, by when, and who did it | `trainingId` (query), `state` (query), `after` (query), `q` (query), `n` (query) |
 | `POST /api/v1/modules/learning/training/add` | Add a training | `title`, `body`, `link`, `finish`, `days` |
-| `POST /api/v1/modules/learning/training/change` | Change a training | `trainingId`, `revision`, `title`, `body`, `link`, `finish`, `days` |
+| `POST /api/v1/modules/learning/training/change` | Change a training | `trainingId`, `revision`, `wasFinish`, `wasDays`, `title`, `body`, `link`, `finish`, `days` |
 | `POST /api/v1/modules/learning/training/close` | Close a training, with a reason | `trainingId`, `reason` |
 | `POST /api/v1/modules/learning/training/assign` | Assign a group, or with group "new" add who joined the stored groups | `trainingId`, `group`, `dueOn`, `again`, `later` |
 | `POST /api/v1/modules/learning/training/assign-people` | Assign single people | `trainingId`, `ids` |

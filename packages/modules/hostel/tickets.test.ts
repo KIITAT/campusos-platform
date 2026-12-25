@@ -18,7 +18,7 @@ import {
   ticketView,
   type Actor,
 } from './api'
-import { stripImageMetadata } from './api/photo-meta'
+import { cleanPhoto } from '@campusos/module-documents/api/photo'
 
 const SLUG = 'htk-test'
 const SLUG_B = 'htk-test-b'
@@ -286,7 +286,39 @@ test('photo metadata is stripped: no Exif in a stored JPEG, no tEXt or eXIf in a
   for (const bad of ['tEXt', 'eXIf', 'tIME', 'secret place']) assert.ok(!b.content.includes(Buffer.from(bad)), bad)
   for (const good of ['IHDR', 'IDAT', 'IEND']) assert.ok(b.content.includes(Buffer.from(good)), good)
   assert.equal(b.sha256, b.real)
-  assert.deepEqual(stripImageMetadata(PNG, 'image/png').length < PNG.length, true)
+  assert.deepEqual(cleanPhoto(PNG, 'image/png').length < PNG.length, true)
+})
+
+test('a second picture behind the first is not stored, the turning is, and a cut-off photo is refused', async () => {
+  const t = await raiseTicket(s1(), water())
+  const turned = [...Buffer.from('Exif\0\0'), 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0]
+  const first = Buffer.from([...JPEG.subarray(0, 2), ...seg(0xe1, turned), ...JPEG.subarray(2)])
+  const added = await addPhoto(s1(), { ticketId: t.id, file: file(Buffer.concat([first, JPEG]), 'image/jpeg', 'two.jpg') })
+  const stored = (await withTenant(inst, (tx) => tx.execute(sql`select content from hostel_ticket_photos where id = ${added.id}`))).rows[0] as { content: Buffer }
+  for (const hidden of ['GPSLatitude', 'a comment']) assert.ok(!stored.content.includes(Buffer.from(hidden)), hidden)
+  assert.deepEqual([...stored.content.subarray(-2)], [0xff, 0xd9])
+  assert.equal(stored.content.indexOf(Buffer.from([0xff, 0xd9])), stored.content.length - 2, 'one picture')
+  assert.ok(stored.content.includes(Buffer.from([1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6])), 'the turning stays')
+  await assert.rejects(
+    () => addPhoto(s1(), { ticketId: t.id, file: file(first.subarray(0, first.length - 2), 'image/jpeg', 'cut.jpg') }),
+    (e: unknown) => e instanceof HostelError && e.code === 'wrong_type' && e.message === 'the photo is not a readable image/jpeg',
+  )
+})
+
+test('a stored photo is sent cleaned; an unreadable one is not sent (NEW-2151)', async () => {
+  const r = await raiseTicket(s1(), water())
+  const p = await addPhoto(s1(), { ticketId: r.id, file: file(JPEG, 'image/jpeg', 'room.jpg') })
+  // A row holding the uploaded bytes as they are.
+  const put = (bytes: Buffer) => authDb.execute(sql`update hostel_ticket_photos set content = ${bytes}, size = ${bytes.length} where id = ${p.id}`)
+  await put(JPEG)
+  const got = await ticketPhoto(s1(), p.id)
+  assert.ok(!got.content.includes(Buffer.from('GPSLatitude')))
+  assert.deepEqual(got.content, cleanPhoto(JPEG, 'image/jpeg'))
+  assert.equal(got.size, got.content.length)
+
+  await put(JPEG.subarray(0, JPEG.length - 2))
+  await assert.rejects(() => ticketPhoto(s1(), p.id), (e: unknown) => e instanceof HostelError && e.code === 'photo_unreadable' && e.message === 'this photo cannot be shown')
+  await assert.rejects(() => ticketPhoto(s2(), p.id), rejectsWith('no_such_record'))
 })
 
 test('a student with 10 open tickets cannot raise an 11th; after one is cancelled they can', async () => {
