@@ -30,7 +30,8 @@ export const plainPaise = (paise: number) =>
  * fractional part is read as its own integer instead.
  *
  * Accepts what a clerk actually types: separators, a currency symbol, a
- * trailing or leading space. Rejects anything else rather than guessing.
+ * trailing or leading space. Rejects anything else rather than guessing. A comma
+ * is digit grouping only, so "12,50" is refused and not read as 1250 (NEW-1569).
  */
 export function parseRupeesToPaise(input: unknown): number | null {
   if (typeof input === 'number') {
@@ -39,7 +40,10 @@ export function parseRupeesToPaise(input: unknown): number | null {
   }
   if (typeof input !== 'string') return null
 
-  const cleaned = input.trim().replace(/[₹,\s]/g, '')
+  const bare = input.trim().replace(/[₹\s]/g, '')
+  // Written again in finance's parseDecimal on purpose: a module imports no new host name (D2511).
+  if (bare.includes(',') && !/^[1-9]\d{0,2}(,\d{2,3})*,\d{3}(\.\d*)?$/.test(bare)) return null
+  const cleaned = bare.replace(/,/g, '')
   if (!/^\d{1,15}(\.\d{1,2})?$/.test(cleaned)) return null
 
   const [whole, frac = ''] = cleaned.split('.')

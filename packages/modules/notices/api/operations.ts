@@ -94,6 +94,7 @@ const requirePoster = (actor: Actor) => {
  * notifying; `notify` refuses any other.
  */
 export const NOTIFICATION_CATEGORIES: Record<string, string> = {
+  regulator: 'Government returns',
   notices: 'Notices',
   attendance: 'Attendance',
   examinations: 'Results',
@@ -110,6 +111,7 @@ export const NOTIFICATION_CATEGORIES: Record<string, string> = {
   library: 'Library',
   chat: 'Chat',
   meetings: 'Meetings',
+  learning: 'Homework and learning',
 }
 
 /**
@@ -197,20 +199,12 @@ async function deliverTo(tx: Tx, institutionId: string, input: NotifyInput, user
   const recipients = userIds.filter((u) => !muted.has(u))
   if (recipients.length === 0) return 0
 
-  const inserted = await tx
-    .insert(notifications)
-    .values(
-      recipients.map((userId) => ({
-        institutionId,
-        userId,
-        moduleId: input.moduleId,
-        title: input.title,
-        body: input.body,
-        link,
-        noticeId: input.noticeId ?? null,
-      })),
-    )
-    .returning({ id: notifications.id, userId: notifications.userId })
+  // The people are one JSON parameter, as in `notifyEach`: one row of parameters each ends at about 9,000 people.
+  const inserted = (await tx.execute(sql`
+    insert into notifications (institution_id, user_id, module_id, title, body, link, notice_id)
+    select ${institutionId}, t.user_id, ${input.moduleId}, ${input.title}, ${input.body}, ${link}::text, ${input.noticeId ?? null}::uuid
+      from jsonb_array_elements_text(${JSON.stringify(recipients)}::jsonb) as t(user_id)
+    returning id, user_id as "userId"`)).rows as { id: string; userId: string }[]
   await dispatch(tx, institutionId, input.moduleId, input.title, input.body, link, inserted)
   return inserted.length
 }

@@ -19,6 +19,7 @@ import {
   reconciliation,
   studentLedger,
   studentLedgerWithStatement,
+  gatewayReceiptIds,
   type Actor,
   qrSection,
   upiFor,
@@ -377,6 +378,7 @@ export const pages: PluginPage[] = [
       const { ledger: l, statement: st } = await studentLedgerWithStatement(a, studentId, term.id)
       // More rows than the table can show: say so, and draw no footer that claims to total a cut list.
       const cut = st.rows.length > STATEMENT_ROWS
+      const gateway = await gatewayReceiptIds(a, studentId, term.id)
       return {
         // Drawn only when it reproduces the books' balance; the tables below stand on their own.
         statement: st.reconciled ? st.rows : [],
@@ -421,6 +423,12 @@ export const pages: PluginPage[] = [
           })),
         receipts: l.payments
           .filter((p) => p.status === 'live')
+          .map((p) => ({
+            value: p.id,
+            label: `${p.receiptNo} - ${formatPaise(p.amountPaise)}`,
+          })),
+        voidable: l.payments
+          .filter((p) => p.status === 'live' && !gateway.has(p.id))
           .map((p) => ({
             value: p.id,
             label: `${p.receiptNo} - ${formatPaise(p.amountPaise)}`,
@@ -578,6 +586,8 @@ export const pages: PluginPage[] = [
           { name: 'drawerIfsc', label: "Drawer's IFSC", optional: true, hint: 'Cheques: printed on the cheque' },
           { name: 'drawerAccount', label: "Drawer's account number", optional: true },
           { name: 'notes', label: 'Notes', optional: true },
+          { name: 'offlineRef', label: 'Provisional slip number', optional: true, hint: 'Only when the payer holds a provisional slip' },
+          { name: 'receivedOn', label: 'Received on', kind: 'date', optional: true, hint: 'The day on the slip. Empty means today.' },
           { name: 'allowAdvance', label: 'Record the excess as an advance', kind: 'checkbox', optional: true },
         ],
       },
@@ -634,7 +644,7 @@ export const pages: PluginPage[] = [
         path: '/payments/void',
         roles: [...ADMIN],
         fields: [
-          { name: 'paymentId', label: 'Receipt', kind: 'select', options: 'receipts' },
+          { name: 'paymentId', label: 'Receipt', kind: 'select', options: 'voidable' },
           { name: 'reason', label: 'Reason', hint: 'At least five characters' },
         ],
       },

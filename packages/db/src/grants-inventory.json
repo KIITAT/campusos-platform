@@ -196,6 +196,26 @@
     "UPDATE"
    ]
   },
+  "public.ai_proposals": {
+   "campusos_app": [
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.ai_runs": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.ai_settings": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
   "public.alumni_events": {
    "campusos_app": [
     "DELETE",
@@ -235,6 +255,12 @@
     "UPDATE"
    ]
   },
+  "public.attendance_daily_submissions": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT"
+   ]
+  },
   "public.attendance_devices": {
    "campusos_app": [
     "DELETE",
@@ -244,6 +270,14 @@
    ]
   },
   "public.attendance_excuses": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.attendance_idempotency_keys": {
    "campusos_app": [
     "DELETE",
     "INSERT",
@@ -466,6 +500,7 @@
   },
   "public.chat_conversations": {
    "campusos_app": [
+    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -483,11 +518,13 @@
    "campusos_app": [
     "DELETE",
     "INSERT",
-    "SELECT"
+    "SELECT",
+    "UPDATE"
    ]
   },
   "public.chat_messages": {
    "campusos_app": [
+    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -2257,6 +2294,11 @@
     "SELECT"
    ]
   },
+  "public.institution_profile": {
+   "campusos_app": [
+    "SELECT"
+   ]
+  },
   "public.institutions": {
    "campusos_app": [
     "SELECT"
@@ -2273,6 +2315,62 @@
     "UPDATE"
    ],
    "campusos_auth": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.learn_alerts": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.learn_extensions": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.learn_idempotency_keys": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.learn_posts": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.learn_spaces": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.learn_submissions": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.learn_ticks": {
+   "campusos_app": [
     "DELETE",
     "INSERT",
     "SELECT",
@@ -2421,6 +2519,27 @@
     "UPDATE"
    ]
   },
+  "public.offline_devices": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.offline_held": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.offline_settings": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
   "public.parent_guardian_invites": {
    "campusos_app": [
     "DELETE",
@@ -2432,6 +2551,27 @@
   "public.parent_links": {
    "campusos_app": [
     "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.payments_attempts": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.payments_captures": {
+   "campusos_app": [
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.payments_connections": {
+   "campusos_app": [
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -3137,12 +3277,15 @@
   },
   "public.workflow_decisions": {
    "campusos_app": [
+    "DELETE",
     "INSERT",
-    "SELECT"
+    "SELECT",
+    "UPDATE"
    ]
   },
   "public.workflow_delegations": {
    "campusos_app": [
+    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"
@@ -3150,11 +3293,15 @@
   },
   "public.workflow_doc_types": {
    "campusos_app": [
-    "SELECT"
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
    ]
   },
   "public.workflow_requests": {
    "campusos_app": [
+    "DELETE",
     "INSERT",
     "SELECT",
     "UPDATE"

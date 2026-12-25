@@ -29,6 +29,10 @@ type Method = (typeof paymentMethodEnum.enumValues)[number]
  */
 const landedIn = (method: Method): 'cash' | 'bank' => (method === 'cash' ? 'cash' : 'bank')
 
+/** A gateway's money is in its clearing account until it is settled to the bank (P2-20). */
+const moneyLine = (method: Method, clearingAccountId: string | null | undefined) =>
+  clearingAccountId ? { accountId: clearingAccountId } : { purpose: landedIn(method) }
+
 /**
  * The charges of a term becoming money owed.
  *
@@ -91,6 +95,7 @@ export async function postPayment(
     amountPaise: number
     method: Method
     receivedAt: Date
+    clearingAccountId?: string | null
   },
   postingDate: string,
 ): Promise<void> {
@@ -101,7 +106,7 @@ export async function postPayment(
     sourceModule: 'fees',
     sourceRef: `payment:${payment.id}`,
     lines: [
-      { purpose: landedIn(payment.method), debitPaise: payment.amountPaise },
+      { ...moneyLine(payment.method, payment.clearingAccountId), debitPaise: payment.amountPaise },
       { purpose: 'fees_receivable', creditPaise: payment.amountPaise },
     ],
   })
@@ -122,6 +127,7 @@ export async function postRefund(
     amountPaise: number
     method: Method
     refundedAt: Date
+    clearingAccountId?: string | null
   },
 ): Promise<void> {
   await postWithin(tx, institutionId, actorId, {
@@ -131,7 +137,7 @@ export async function postRefund(
     sourceRef: `refund:${refund.id}`,
     lines: [
       { purpose: 'fees_receivable', debitPaise: refund.amountPaise },
-      { purpose: landedIn(refund.method), creditPaise: refund.amountPaise },
+      { ...moneyLine(refund.method, refund.clearingAccountId), creditPaise: refund.amountPaise },
     ],
   })
 }

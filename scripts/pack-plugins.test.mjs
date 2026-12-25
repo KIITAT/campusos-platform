@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -12,11 +12,19 @@ const ROOT = resolve(import.meta.dirname, '..')
 
 test('the host API 1 framework and DB shims keep their published value exports', async () => {
   for (const [specifier, expected] of [
-    ['@campusos/db', '5f276a007b0350a29fb8bef92913113b6baacd98352dfb05e19857a1b0734c9c'],
-    ['@campusos/module-framework', '261364d8ee94d5a17b0609ba1407db0a27bd230e4fb50ceda37cb6c07d4eb9e2'],
+    ['@campusos/db', 'c76a5044fe12f35a0d7ecafc4f6f902e790f1d964d2de241e01611df63d61e13'],
+    ['@campusos/module-framework', 'f87c6305cc66a04af4a1ed9989af5f55dbffa1956452be14a625cc593e94e6f7'],
   ]) {
     const names = (await exportNames(specifier, RESOLVE_DIR)).sort()
     assert.equal(createHash('sha256').update(JSON.stringify(names)).digest('hex'), expected, specifier)
+  }
+})
+
+test('the payments archive carries no fake gateway (P2-20)', () => {
+  execFileSync('pnpm', ['pack:plugins'], { cwd: ROOT, stdio: 'ignore', shell: true })
+  const dir = join(ROOT, 'dist', 'plugins', 'payments')
+  for (const file of readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile())) {
+    assert.doesNotMatch(readFileSync(join(file.parentPath, file.name), 'utf8'), /campusos-fake-gateway|fake\.invalid/, file.name)
   }
 })
 

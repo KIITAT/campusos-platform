@@ -105,6 +105,38 @@ test('every module installs on core plus only its declared dependencies (DATA-03
   assert.deepEqual(failures, [])
 })
 
+test('payments 0000 refuses a half-made or finance-less database, and rolls back completely', { skip: !url && 'MIGRATION_DATABASE_URL is not set' }, async () => {
+  const name = `${base}_payments_rollback`
+  await admin((c) => c.query(`create database "${name}" template "${CORE}"`))
+  try {
+    await withClient(at(name), async (c) => {
+      const migration = readFileSync(join(MODULES, 'payments', 'migrations', '0000_payments.sql'), 'utf8')
+      const rollback = migration.match(/^-- Rollback[^\n]*\n((?:-- {2,}[^\n]*\n)+)/m)?.[1]
+      assert.ok(rollback, 'the migration documents its rollback SQL')
+      await assert.rejects(c.query(migration), /finance module must be installed first/)
+      const finance = join(MODULES, 'finance', 'migrations')
+      for (const file of readdirSync(finance).filter((f) => f.endsWith('.sql')).sort()) {
+        await c.query(readFileSync(join(finance, file), 'utf8'))
+      }
+      await c.query('create table public.payments_attempts (id uuid primary key)')
+      await assert.rejects(c.query(migration), /the payments tables already exist/)
+      await c.query('drop table public.payments_attempts')
+      const catalog = async () => (await c.query(`
+        select 'relation' as kind, nspname, relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace where nspname = 'public'
+        union all
+        select 'function', nspname, proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where nspname in ('public', 'dpdp_subject')
+        order by kind, nspname, name`)).rows
+      const before = await catalog()
+      await c.query(migration)
+      await c.query(rollback.replace(/^--\s{2,}/gm, ''))
+      assert.deepEqual(await catalog(), before)
+      await c.query(migration)
+    })
+  } finally {
+    await admin((c) => c.query(`drop database "${name}"`))
+  }
+})
+
 test('POS 0000 rolls back completely and can be reapplied on a fresh database', { skip: !url && 'MIGRATION_DATABASE_URL is not set' }, async (t) => {
   const name = `${base}_pos_rollback`
   await admin((c) => c.query(`create database "${name}" template "${CORE}"`))
@@ -164,6 +196,12 @@ test('POS 0000 rolls back completely and can be reapplied on a fresh database', 
                has_table_privilege('campusos_app', 'pos_sessions', 'DELETE') as session_delete
       `)
       assert.deepEqual(grants, { table_update: false, id_update: true, session_delete: false })
+
+      // The POS suite below needs the whole module, not 0000 alone (NEW-1473).
+      const pos = join(MODULES, 'pos', 'migrations')
+      for (const file of readdirSync(pos).filter((f) => f.endsWith('.sql') && !f.startsWith('0000')).sort()) {
+        await c.query(readFileSync(join(pos, file), 'utf8').replaceAll('--> statement-breakpoint', ''))
+      }
     })
 
     await t.test('POS operates with its migration grants', (testContext) => {
@@ -185,6 +223,71 @@ test('POS 0000 rolls back completely and can be reapplied on a fresh database', 
       const passed = run.stdout.match(/^# pass ([1-9]\d*)$/m)
       assert.ok(passed, `the POS suite must run at least one test\n${run.stdout}${run.stderr}`)
       testContext.diagnostic(`${passed[1]} POS tests passed with the migration grants`)
+    })
+  } finally {
+    await admin((c) => c.query(`drop database "${name}"`))
+  }
+})
+
+test('meetings 0000 rolls back completely, refuses parked tables and can be reapplied', { skip: !url && 'MIGRATION_DATABASE_URL is not set' }, async (t) => {
+  const name = `${base}_meetings_rollback`
+  await admin((c) => c.query(`create database "${name}" template "${CORE}"`))
+  try {
+    await withClient(at(name), async (c) => {
+      // academic, notices and meetings only: the module installs without parents.
+      for (const m of closure('meetings').filter((id) => id !== 'meetings')) {
+        const dir = join(MODULES, m, 'migrations')
+        for (const file of readdirSync(dir).filter((f) => f.endsWith('.sql')).sort()) await c.query(readFileSync(join(dir, file), 'utf8'))
+      }
+      const migration = readFileSync(join(MODULES, 'meetings', 'migrations', '0000_meeting_links.sql'), 'utf8')
+      const rollback = migration.match(/^-- Rollback[^\n]*\n((?:-- {2,}[^\n]*\n)+)/m)?.[1]
+      assert.ok(rollback, 'the migration documents its rollback SQL')
+
+      await t.test('pre-flight refuses a database with one meetings table of a test build', async () => {
+        await c.query('create table public.meetings_invites (id uuid primary key)')
+        try {
+          await assert.rejects(c.query(migration), /meetings tables already exist/)
+        } finally {
+          await c.query('drop table public.meetings_invites')
+        }
+      })
+
+      const catalog = async () => (await c.query(`
+        select 'relation' as kind, nspname, relname as name, c.oid
+          from pg_class c join pg_namespace n on n.oid = c.relnamespace
+         where nspname = 'public'
+        union all
+        select 'function', nspname, proname, p.oid
+          from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+         where nspname in ('public', 'dpdp_subject', 'dpdp_retention')
+        order by kind, nspname, name, oid`)).rows
+      // The host's broad grants, on what is there and on what a module adds: meetings then narrows its own.
+      await c.query(`
+        grant select, insert, update, delete on all tables in schema public to campusos_app;
+        grant usage, select on all sequences in schema public to campusos_app;
+        alter default privileges in schema public grant select, insert, update, delete on tables to campusos_app;
+      `)
+      const before = await catalog()
+      await c.query(migration)
+      await c.query(rollback.replace(/^--\s{2,}/gm, ''))
+      assert.deepEqual(await catalog(), before, 'rollback removes the meetings tables and functions only')
+      await c.query(migration)
+
+      await t.test('meetings works without the parents module, list page included', (testContext) => {
+        const app = new URL(process.env.DATABASE_URL)
+        app.pathname = `/${name}`
+        const cwd = join(MODULES, 'meetings')
+        const env = { ...process.env, DATABASE_URL: app.toString(), MIGRATION_DATABASE_URL: at(name) }
+        delete env.AUTH_DATABASE_URL
+        delete env.NODE_TEST_CONTEXT
+        const files = readdirSync(cwd).filter((file) => file.endsWith('.test.ts'))
+        const run = spawnSync(process.execPath, ['--import', 'tsx', '--test', '--test-concurrency=1', '--test-reporter=tap', ...files], { cwd, env, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 })
+        assert.ifError(run.error)
+        assert.equal(run.status, 0, run.stdout + run.stderr)
+        const passed = run.stdout.match(/^# pass ([1-9]\d*)$/m)
+        assert.ok(passed, `the meetings suite must run\n${run.stdout}${run.stderr}`)
+        testContext.diagnostic(`${passed[1]} meetings tests passed without parents`)
+      })
     })
   } finally {
     await admin((c) => c.query(`drop database "${name}"`))

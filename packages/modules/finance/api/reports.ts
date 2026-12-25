@@ -34,6 +34,22 @@ interface Filters {
 const filterSql = (f: Filters) =>
   sql`${f.fundId ? sql`and b.fund_id = ${f.fundId}::uuid` : sql``} ${f.costCenter ? sql`and b.cost_center = ${f.costCenter}` : sql``}`
 
+/**
+ * NEW-1960: called first by a report that joins journal lines to their
+ * entries. Right after many postings
+ * the statistics do not know the new rows, the planner expects one of each and
+ * loops over the entries once per line: 5,100 lines took minutes. A hash or
+ * merge join costs the same whatever it guessed. Lasts to the end of the
+ * transaction. Without nested loops a lines filter must be a value the index on
+ * it can take (a list, or `= any(array(...))`), never a join to a subquery, or
+ * every institution's lines are read.
+ *
+ * Inside `withTenantBatch` or `withAssistantRead` the transaction is the whole
+ * batch: a report that becomes an assistant tool or part of an import has to
+ * switch it on again, as `withoutNestedLoops` does.
+ */
+const linearJoins = (tx: Tx) => tx.execute(sql`set local enable_nestloop = off`)
+
 /** Per account: debits and credits before `from`, between `from` and `to`, from the daily balances (REL-03). */
 async function movements(tx: Tx, from: string | null, to: string, f: Filters & { closing?: boolean } = {}) {
   const res = await tx.execute(sql`
@@ -241,6 +257,7 @@ export async function balanceSheet(actor: Actor, input: { on?: string; fundId?: 
 export async function cashMovements(actor: Actor, input: { from?: string; to?: string; fundId?: string } = {}) {
   const tenant = requireRead(actor)
   return withTenant(tenant, async (tx) => {
+    await linearJoins(tx)
     const to = input.to ?? (await localToday(tx, tenant))
     const from = input.from ?? (await fyOf(tx, tenant, to)).startsOn
     const res = await tx.execute(sql`
@@ -250,14 +267,14 @@ export async function cashMovements(actor: Actor, input: { from?: string; to?: s
       moved as (
         select l.entry_id, sum(l.debit_paise - l.credit_paise) as net
           from finance_journal_lines l join finance_journal_entries e on e.id = l.entry_id
-         where l.account_id in (select id from cash) and e.posting_date between ${from}::date and ${to}::date
+         where l.account_id = any(array(select id from cash)) and e.posting_date between ${from}::date and ${to}::date
            ${input.fundId ? sql`and l.fund_id = ${input.fundId}::uuid` : sql``}
          group by l.entry_id having sum(l.debit_paise - l.credit_paise) <> 0
       ),
       other as (
         select l.entry_id, l.account_id, sum(l.credit_paise - l.debit_paise) as amount
           from finance_journal_lines l
-         where l.entry_id in (select entry_id from moved) and l.account_id not in (select id from cash)
+         where l.entry_id = any(array(select entry_id from moved)) and l.account_id not in (select id from cash)
          group by l.entry_id, l.account_id
       ),
       shares0 as (
@@ -292,7 +309,8 @@ export async function cashMovements(actor: Actor, input: { from?: string; to?: s
              coalesce(sum(l.debit_paise - l.credit_paise), 0)::bigint as closing
         from finance_journal_lines l join finance_journal_entries e on e.id = l.entry_id
         join finance_accounts a on a.id = l.account_id
-       where (a.subtype in ('cash', 'bank') or a.purpose in ('cash', 'bank')) and e.posting_date <= ${to}::date
+       where l.account_id = any(array(select id from finance_accounts where subtype in ('cash', 'bank') or purpose in ('cash', 'bank')))
+         and e.posting_date <= ${to}::date
          ${input.fundId ? sql`and l.fund_id = ${input.fundId}::uuid` : sql``}`)
     const b = bal.rows[0] as { opening: number; closing: number }
     const by = (activity: string) => {
@@ -337,6 +355,7 @@ export async function generalLedger(
   const tenant = requireRead(actor)
   for (const key of ['partyId', 'fundId'] as const) if (input[key]) uuidOf(input[key], key)
   return withTenant(tenant, async (tx) => {
+    await linearJoins(tx)
     const [account] = await tx.select().from(accounts).where(eq(accounts.id, input.accountId))
     if (!account) throw new FinanceError(404, 'no_such_account', 'no such account')
     const to = input.to ?? (await localToday(tx, tenant))
@@ -577,6 +596,7 @@ export async function aging(actor: Actor, input: { side: 'receivable' | 'payable
 export async function fundStatement(actor: Actor, input: { fundId: string; from?: string; to?: string }) {
   const tenant = requireRead(actor)
   return withTenant(tenant, async (tx) => {
+    await linearJoins(tx)
     const [fund] = await tx.select().from(funds).where(eq(funds.id, input.fundId))
     if (!fund) throw new FinanceError(404, 'no_such_fund', 'no such fund')
     const to = input.to ?? (await localToday(tx, tenant))
@@ -634,13 +654,14 @@ export async function fundStatement(actor: Actor, input: { fundId: string; from?
 export async function fundBalances(actor: Actor, input: { on?: string } = {}) {
   const tenant = requireRead(actor)
   return withTenant(tenant, async (tx) => {
+    await linearJoins(tx)
     const on = input.on ?? (await localToday(tx, tenant))
     const res = await tx.execute(sql`
       select f.id, f.code, f.name, f.kind, f.sanctioned_paise,
              coalesce(sum(l.credit_paise - l.debit_paise) filter (where a.type in ('income', 'equity')), 0)::bigint as received,
              coalesce(sum(l.debit_paise - l.credit_paise) filter (where a.type = 'expense' or a.subtype in ('fixed_asset', 'capital_wip')), 0)::bigint as spent
         from finance_funds f
-        left join finance_journal_lines l on l.fund_id = f.id
+        left join finance_journal_lines l on l.fund_id = f.id and l.fund_id = any(array(select id from finance_funds))
         left join finance_journal_entries e on e.id = l.entry_id and e.posting_date <= ${on}::date
         left join finance_accounts a on a.id = l.account_id and e.id is not null
        group by f.id order by f.code`)
@@ -663,6 +684,7 @@ export async function fundBalances(actor: Actor, input: { on?: string } = {}) {
 export async function costCenterReport(actor: Actor, input: { from?: string; to?: string } = {}) {
   const tenant = requireRead(actor)
   return withTenant(tenant, async (tx) => {
+    await linearJoins(tx)
     const to = input.to ?? (await localToday(tx, tenant))
     const from = input.from ?? (await fyOf(tx, tenant, to)).startsOn
     const res = await tx.execute(sql`
@@ -673,6 +695,7 @@ export async function costCenterReport(actor: Actor, input: { from?: string; to?
         join finance_journal_entries e on e.id = l.entry_id
         join finance_accounts a on a.id = l.account_id
        where e.posting_date between ${from}::date and ${to}::date and a.type in ('income', 'expense') and ${NOT_CLOSING}
+         and l.entry_id = any(array(select id from finance_journal_entries where posting_date between ${from}::date and ${to}::date))
        group by 1 order by 1`)
     const names = new Map((await tx.select({ code: costCenters.code, name: costCenters.name }).from(costCenters)).map((c) => [c.code, c.name]))
     return {

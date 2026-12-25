@@ -21,7 +21,7 @@ test('no form on any page asks for an internal id', async () => {
   await till(o, o.cashierA, o.regA)
   const b = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea }]))
   const typed: string[] = []
-  for (const [path, query] of [['/setup', ''], ['/menu', ''], ['/orders', ''], ['/bills', `?billId=${b.billId}`], ['/session', ''], ['/approvals', ''], ['/postings', ''], ['/reports', '']] as const) {
+  for (const [path, query] of [['/setup', ''], ['/menu', ''], ['/orders', ''], ['/bills', `?billId=${b.billId}`], ['/session', ''], ['/approvals', ''], ['/postings', ''], ['/stock', ''], ['/stock', `?targetKind=item&targetId=${m.tea}`], ['/reports', '']] as const) {
     for (const form of await forms(o.admin, path, query)) {
       for (const f of form.fields) {
         if (['text', 'textarea', 'number', undefined].includes(f.kind) && (/(Id|Ids)$/.test(f.name) && f.name !== 'fsaiNo' || f.name === 'costCenter' || f.name === 'lines')) typed.push(`${path} ${form.title}: ${f.name}`)
@@ -138,7 +138,7 @@ test('tickets, bill lines, approvals, refunds, payments and registers are chosen
   await api.decideApproval(o.managerA, { approvalId, decision: 'approve' })
   const credit = await fields(o.cashierA, '/bills', 'Create credit note', `?billId=${b.billId}`)
   assert.deepEqual(values(credit.approvalId!), [approvalId])
-  await api.createCredit(o.cashierA, { billId: b.billId, lines, reason: 'wrong item was served', approvalId, refundMethod: 'upi' })
+  await api.createCredit(o.cashierA, { billId: b.billId, lines, reason: 'wrong item was served', approvalId, refundMethod: 'upi', restock: 'false' })
   const refund = await fields(o.managerB, '/bills', 'Record a digital refund', `?billId=${b.billId}`)
   assert.equal(values(refund.refundId!).length, 1)
   await api.settleRefund(o.managerB, { refundId: values(refund.refundId!)[0], reference: 'REF-1' })
@@ -157,7 +157,7 @@ test('a price typed in rupees by mistake is corrected from the menu page, and no
   const o = await pos()
   const m = await menu(o)
   const finance = await createItem(o.admin, { code: 'MILK', name: 'Milk tea', uom: 'Nos' }) as { id: string }
-  const item = await api.saveItem(o.admin, { code: 'CHAI', name: 'Chai', category: 'Drinks', pricePaise: 120, stationId: o.kit, hsnSac: '996331', taxTemplateId: o.templateId, financeItemId: finance.id, position: 7 })
+  const item = await api.saveItem(o.admin, { code: 'CHAI', name: 'Chai', category: 'Drinks', pricePaise: 120, stationId: o.kit, hsnSac: '996331', taxTemplateId: o.templateId, financeItemId: finance.id, position: 7, description: 'Masala chai', diet: 'veg' })
   const variant = await api.saveVariant(o.admin, { itemId: item.id, name: 'Large', pricePaise: 150, financeItemId: finance.id })
   const modifier = await api.saveModifier(o.admin, { groupId: m.group, name: 'Ginger', deltaPaise: 5 })
   const cases = [

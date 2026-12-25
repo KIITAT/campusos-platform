@@ -311,6 +311,7 @@ export async function statementView(actor: Actor, page = statementPage(new Reque
       if (e instanceof FeeError && e.code === 'no_statement_account') return { account: null, message: e.message }
       throw e
     }
+    const gateway = (await tx.execute(sql`select 1 from fee_payments where clearing_account_id is not null and status = 'live' limit 1`)).rows.length > 0
     const unmatched = sql`s.bank_account_id = ${bank.id} and s.status = 'unmatched' and s.deposit_paise > 0`
     const search = searchAny(page.q, [sql`s.description`, sql`coalesce(s.reference, '')`])
     const where = search ? sql`${unmatched} and ${search}` : unmatched
@@ -354,6 +355,7 @@ export async function statementView(actor: Actor, page = statementPage(new Reque
     ).rows as { id: string; txnDate: string; description: string; depositPaise: string | number }[]
     return {
       account: { bankName: bank.bankName, accountNumber: bank.accountNumber },
+      gateway,
       totals: { count: Number(all!.n), amountPaise: Number(all!.paise) },
       // ponytail: the 200 oldest credits until P1-09's searchable picker; the table itself is complete.
       lineOptions: options.map((o) => ({ value: o.id, label: `${o.txnDate} ${formatPaise(Number(o.depositPaise))} ${o.description.slice(0, 40)}` })),

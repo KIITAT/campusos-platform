@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, lte, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, lte, sql, type SQL } from 'drizzle-orm'
 import { withTenant } from '@campusos/db'
 import { cursorColumn, finishPage, keyset, orderKeys, readPage, readUpload, type KeyColumn, type PageRequest } from '@campusos/module-framework'
 import * as z from 'zod'
@@ -11,11 +11,11 @@ import {
   entries,
   lines as glLines,
 } from '../schema'
-import { FinanceError, named, requireConfigure, requireOperate, requireRead, type Actor, type Tx } from './core'
+import { FinanceError, named, requireConfigure, requireOperate, requireRead, type Actor, type Tx, withoutNestedLoops } from './core'
 import { daysBetween } from './numbers'
-import { postWithin } from './operations'
+import { isPosted, postWithin } from './operations'
 import { refuseControlAccounts } from './subledgers'
-import { parseStatement, StatementError, type ColumnMapping } from './statements'
+import { listProblems, parseStatement, StatementError, type ColumnMapping } from './statements'
 
 /**
  * Bank accounts, their statements, and reconciling the two.
@@ -145,6 +145,12 @@ export const mappingSchema = z
   .refine((m) => m.amount || m.withdrawal || m.deposit, { message: 'name the amount column, or the withdrawal and deposit ones' })
   .meta({ id: 'FinanceBankCsvMapping' })
 
+/**
+ * The columns a person set for this bank. The form always sends a date order; a guess
+ * kept by an earlier version has none, and may be wrong, so it is not followed (NEW-1860).
+ */
+export const personMapping = (saved: unknown) => ((saved as ColumnMapping | null)?.dateOrder ? (saved as ColumnMapping) : null)
+
 /** Which column of this bank's downloads is which, when guessing gets it wrong. */
 export async function setMapping(actor: Actor, input: unknown) {
   const tenant = requireOperate(actor)
@@ -164,16 +170,22 @@ export async function importStatement(actor: Actor, input: unknown) {
   const tenant = requireOperate(actor)
   const data = z.object({ bankAccountId: z.uuid(), file: z.unknown() }).parse(input)
   const file = readUpload(data.file, { what: 'the statement', maxBytes: 5 * 1024 * 1024 })
-  return withTenant(tenant, (tx) =>
+  let forget: StatementError['forget']
+  const done = withTenant(tenant, (tx) =>
     named(async () => {
       const bank = await bankWithin(tx, data.bankAccountId)
       let parsed
       try {
-        parsed = parseStatement(file.bytes, file.name, (bank.csvMapping as ColumnMapping | null) ?? null)
+        const set = personMapping(bank.csvMapping)
+        // With its wrong column emptied a mapping may name no money column: the guess reads, in the same date order.
+        parsed = parseStatement(file.bytes, file.name, set && (set.amount || set.withdrawal || set.deposit) ? set : null, set?.dateOrder)
       } catch (e) {
-        if (e instanceof StatementError) throw new FinanceError(400, 'bad_statement', e.message)
-        throw e
+        if (!(e instanceof StatementError)) throw e
+        forget = e.forget
+        throw new FinanceError(400, 'bad_statement', e.message)
       }
+      const skipped = parsed.skipped ?? []
+      const notes = parsed.notes ?? []
       const [st] = await tx
         .insert(bankStatements)
         .values({
@@ -185,7 +197,8 @@ export async function importStatement(actor: Actor, input: unknown) {
           fromDate: parsed.fromDate ?? null,
           toDate: parsed.toDate ?? null,
           openingPaise: parsed.openingPaise ?? null,
-          closingPaise: parsed.closingPaise ?? (parsed.lines.at(-1)?.balancePaise ?? null),
+          // After a row left out, the last line read may not be the last of the statement.
+          closingPaise: parsed.closingPaise ?? (skipped.length ? null : (parsed.lines.at(-1)?.balancePaise ?? null)),
           lineCount: parsed.lines.length,
           importedBy: actor.id,
         })
@@ -205,20 +218,36 @@ export async function importStatement(actor: Actor, input: unknown) {
           balancePaise: l.balancePaise ?? null,
         })),
       )
-      // A guess that read the file is kept, so the next file from this bank is read the same way.
-      if (!bank.csvMapping && parsed.mapping) {
-        await tx.update(bankAccounts).set({ csvMapping: parsed.mapping as unknown as Record<string, string> }).where(eq(bankAccounts.id, bank.id))
-      }
       const matched = await autoMatchWithin(tx, actor, bank.id)
       return {
         id: st!.id,
         lines: parsed.lines.length,
         matched,
-        notice: `${parsed.lines.length} line(s) imported, ${matched} matched to the books.`,
+        skipped,
+        notes,
+        notice:
+          `${parsed.lines.length} line(s) imported, ${matched} matched to the books.` +
+          (skipped.length
+            ? ` NOT imported: ${skipped.length} row(s). ${listProblems(skipped)} Delete this statement and import the corrected file; if any of its lines is already matched or posted, import only the corrected row(s).`
+            : '') +
+          // Three fit beside the rows left out; the answer carries them all.
+          (notes.length ? ` ${notes.slice(0, 3).join(' ')}${notes.length > 3 ? ` And ${notes.length - 3} more note(s).` : ''}` : ''),
         next: `/m/finance/bank-account?id=${bank.id}`,
       }
     }),
   )
+  return done.catch(async (e) => {
+    // After the refusal has rolled back.
+    if (forget) {
+      await withTenant(tenant, (tx) =>
+        tx
+          .update(bankAccounts)
+          .set({ csvMapping: sql`${bankAccounts.csvMapping} - ${forget}::text` })
+          .where(eq(bankAccounts.id, data.bankAccountId)),
+      )
+    }
+    throw e
+  })
 }
 
 export async function deleteStatement(actor: Actor, input: unknown) {
@@ -226,6 +255,33 @@ export async function deleteStatement(actor: Actor, input: unknown) {
   const { statementId } = z.object({ statementId: z.uuid() }).parse(input)
   return withTenant(tenant, (tx) =>
     named(async () => {
+      // The database keeps a matched line, but not inside a cascade. Every line is locked, as matching
+      // locks one, so a match in flight is waited for and seen (NEW-1762).
+      const lines = await tx
+        .select({ id: bankStatementLines.id, status: bankStatementLines.status })
+        .from(bankStatementLines)
+        .where(eq(bankStatementLines.statementId, statementId))
+        .orderBy(asc(bankStatementLines.txnDate), asc(bankStatementLines.seq), asc(bankStatementLines.id))
+        .for('update')
+      // An entry posted from a line and then unmatched is still in the books until it is reversed.
+      const posted =
+        lines.length > 0 &&
+        (
+          await tx
+            .select({ id: entries.id })
+            .from(entries)
+            .where(
+              and(
+                eq(entries.sourceModule, MODULE),
+                inArray(entries.sourceRef, lines.map((l) => `bank-line:${l.id}`)),
+                sql`not exists (select 1 from finance_journal_entries r where r.reversal_of = "finance_journal_entries"."id")`,
+              ),
+            )
+            .limit(1)
+        ).length > 0
+      if (posted || lines.some((l) => l.status === 'matched')) {
+        throw new FinanceError(409, 'finance_bank_statement_matched', 'that statement has a line matched or posted to the books, so it is kept')
+      }
       await tx.delete(bankStatements).where(eq(bankStatements.id, statementId))
       return { notice: 'Statement removed.' }
     }),
@@ -234,9 +290,14 @@ export async function deleteStatement(actor: Actor, input: unknown) {
 
 // --- matching -----------------------------------------------------------------------
 
+/** No reversal, or reversed entry, of which no line is matched. Two of these, so that each is a plain join. */
+const openPartner = (partner: SQL) => sql`not exists (select 1 from finance_journal_entries p where ${partner}
+  and not exists (select 1 from finance_journal_lines pl join finance_bank_statement_lines s on s.matched_line_id = pl.id where pl.entry_id = p.id
+    and pl.id = any(array(select matched_line_id from finance_bank_statement_lines where matched_line_id is not null))))`
+
 /** Postings on a bank's account that no statement line has claimed yet. */
-async function unclaimed(tx: Tx, accountId: string, opts: { on?: string } = {}) {
-  return tx
+async function unclaimed(tx: Tx, accountId: string, opts: { on?: string; auto?: boolean } = {}) {
+  return withoutNestedLoops(tx, () => tx
     .select({
       id: glLines.id,
       debitPaise: glLines.debitPaise,
@@ -253,9 +314,13 @@ async function unclaimed(tx: Tx, accountId: string, opts: { on?: string } = {}) 
         eq(glLines.accountId, accountId),
         opts.on ? lte(entries.postingDate, opts.on) : undefined,
         sql`not exists (select 1 from finance_bank_statement_lines s where s.matched_line_id = "finance_journal_lines"."id")`,
+        // An entry and its reversal, neither matched, are not money still to come: left for a person (NEW-1865).
+        opts.auto
+          ? sql.join([openPartner(sql`p.reversal_of = "finance_journal_entries"."id"`), openPartner(sql`p.id = "finance_journal_entries"."reversal_of"`)], sql` and `)
+          : undefined,
       ),
     )
-    .orderBy(asc(entries.postingDate))
+    .orderBy(asc(entries.postingDate)))
 }
 
 /** Words of a narration that could be a reference: cheque numbers, UTRs, invoice numbers. */
@@ -279,9 +344,11 @@ async function autoMatchWithin(tx: Tx, actor: Actor, bankAccountId: string): Pro
     .select()
     .from(bankStatementLines)
     .where(and(eq(bankStatementLines.bankAccountId, bankAccountId), eq(bankStatementLines.status, 'unmatched')))
-    .orderBy(asc(bankStatementLines.txnDate), asc(bankStatementLines.seq))
+    .orderBy(asc(bankStatementLines.txnDate), asc(bankStatementLines.seq), asc(bankStatementLines.id))
+    // Locked before the postings are read, so that a match made meanwhile is seen in both.
+    .for('update')
   if (open.length === 0) return 0
-  const postings = await unclaimed(tx, bank.accountId)
+  const postings = await unclaimed(tx, bank.accountId, { auto: true })
   // Payment references (cheque and UTR numbers) live on the payment, not the line.
   const refs = await tx.execute(sql`
     select 'payment:' || p.id as ref, coalesce(p.instrument_no, '') || ' ' || coalesce(p.reference, '') || ' ' || coalesce(p.number, '') as words
@@ -315,11 +382,14 @@ async function autoMatchWithin(tx: Tx, actor: Actor, bankAccountId: string): Pro
       }
     }
     if (!pick) continue
-    used.add(pick.id)
-    await tx
+    // Only a line still unmatched is taken: one matched since it was read keeps its match.
+    const changed = await tx
       .update(bankStatementLines)
       .set({ status: 'matched', matchedLineId: pick.id, matchedBy: actor.id, matchedAt: new Date() })
-      .where(eq(bankStatementLines.id, line.id))
+      .where(and(eq(bankStatementLines.id, line.id), eq(bankStatementLines.status, 'unmatched')))
+      .returning({ id: bankStatementLines.id })
+    if (changed.length === 0) continue
+    used.add(pick.id)
     matched++
   }
   return matched
@@ -524,7 +594,11 @@ export async function applyRules(actor: Actor, input: unknown) {
         .select()
         .from(bankStatementLines)
         .where(and(eq(bankStatementLines.bankAccountId, bankAccountId), eq(bankStatementLines.status, 'unmatched')))
+        // Locked, so that a statement is not deleted between posting a line and matching it.
+        .orderBy(asc(bankStatementLines.txnDate), asc(bankStatementLines.seq), asc(bankStatementLines.id))
+        .for('update')
       let posted = 0
+      let once = 0
       for (const line of open) {
         const text = `${line.description} ${line.reference ?? ''}`.toLowerCase()
         const rule = rules.find(
@@ -533,10 +607,17 @@ export async function applyRules(actor: Actor, input: unknown) {
             (r.direction === 'any' || (r.direction === 'in') === line.depositPaise > 0),
         )
         if (!rule) continue
+        // A line posted once, then unmatched, keeps its source reference: posting it again is refused,
+        // and that would undo the whole run (NEW-1813).
+        if (await isPosted(tx, MODULE, `bank-line:${line.id}`)) {
+          once++
+          continue
+        }
         await postFromLineWithin(tx, actor, line, { accountId: rule.accountId, costCenter: rule.costCenter })
         posted++
       }
-      return { posted, notice: `${posted} line(s) posted by rule.` }
+      const left = once ? ` ${once} line(s) left: already posted from the statement once. Match them by hand or set them aside.` : ''
+      return { posted, notice: `${posted} line(s) posted by rule.${left}` }
     }),
   )
 }
@@ -620,7 +701,7 @@ export async function reconciliation(
         sql`${money} > 0`,
         sql`not exists (select 1 from finance_bank_statement_lines s where s.matched_line_id = finance_journal_lines.id and s.txn_date <= ${input.on}::date)`,
       )
-      const found = await tx
+      const found = await withoutNestedLoops(tx, () => tx
         .select({
           id: glLines.id,
           debitPaise: glLines.debitPaise,
@@ -633,12 +714,12 @@ export async function reconciliation(
         .innerJoin(entries, eq(entries.id, glLines.entryId))
         .where(and(where, keyset(LINE_KEYS, page)))
         .orderBy(...orderKeys(LINE_KEYS, page.dir))
-        .limit(page.limit + 1)
-      const [counted] = await tx
+        .limit(page.limit + 1))
+      const [counted] = await withoutNestedLoops(tx, () => tx
         .select({ n: sql<number>`count(*)::int`, paise: sql<string>`coalesce(sum(${money}), 0)::bigint` })
         .from(glLines)
         .innerJoin(entries, eq(entries.id, glLines.entryId))
-        .where(where)
+        .where(where))
       const done = finishPage(found, page, Number(counted?.n ?? 0))
       return { rows: done.rows, page: { total: done.total, next: done.next }, paise: Number(counted?.paise ?? 0) }
     }

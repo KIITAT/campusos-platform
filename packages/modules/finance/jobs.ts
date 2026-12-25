@@ -5,6 +5,7 @@ import { requireOperate } from './api/core'
 import { runRecurringWithin } from './api/trade'
 import { postDue } from './api/assets'
 import { localToday } from './api/years'
+import * as aiBank from './api/ai-bank-match'
 
 export const jobs: PluginJob[] = [
   { kind: 'finance.recurring', roles: ['institution_admin', 'accounts_staff', 'super_admin'], daily: true,
@@ -25,4 +26,6 @@ export const jobs: PluginJob[] = [
       return { rows }
     },
   },
+  { kind: 'finance.ai-bank-match-nightly', roles: ['institution_admin', 'accounts_staff', 'super_admin'], daily: true, run: aiBank.runNightly },
+  { kind: aiBank.JOB, roles: ['institution_admin', 'accounts_staff', 'super_admin'], run: aiBank.runJob },
 ]

@@ -56,3 +56,24 @@ test('account archive accepts the host checkbox strings and preserves false', ()
   assert.equal(archiveAccountSchema.parse({ accountId, archived: 'true' }).archived, true)
   assert.equal(archiveAccountSchema.parse({ accountId, archived: 'false' }).archived, false)
 })
+
+const kinds = (path: string, extra: Record<string, unknown>) => screen(path).sections({ ...data, ...extra })
+const forms = (path: string, extra: Record<string, unknown>) => kinds(path, extra).filter((s): s is PluginForm => s.kind === 'form').map((s) => s.title)
+const notes = (path: string, extra: Record<string, unknown>) => kinds(path, extra).flatMap((s) => (s.kind === 'note' ? [s.text] : []))
+
+test('the proposals page says why it is off, and keeps earlier proposals listed', () => {
+  const state = (ready: boolean, enabled: boolean) => ({ state: { ready, enabled }, proposals: [], runs: [] })
+  assert.match(notes('/ai-proposals', state(false, false))[0]!, /database login is not set up/)
+  assert.match(notes('/ai-proposals', state(true, false))[0]!, /switched off.*refused, but not approved/)
+  assert.deepEqual(forms('/ai-proposals', state(false, false)), [])
+  assert.deepEqual(forms('/ai-proposals', state(true, false)), ['Switch on'])
+  assert.deepEqual(forms('/ai-proposals', state(true, true)), ['Look for matches now', 'Switch off'])
+  for (const s of [state(false, false), state(true, false)]) assert.ok(kinds('/ai-proposals', s).some((x) => x.kind === 'table' && x.rows === 'proposals'))
+})
+
+test('only someone who may decide sees the buttons, and approve only while the agent is on', () => {
+  const document = (mayDecide: boolean, enabled: boolean) => ({ document: { id: '10000000-0000-4000-8000-000000000001', status: 'waiting', step: 1, mayDecide, enabled }, lines: [], decisions: [] })
+  assert.deepEqual(forms('/ai-proposal', document(false, true)), [])
+  assert.deepEqual(forms('/ai-proposal', document(true, true)), ['Approve and match', 'Refuse'])
+  assert.deepEqual(forms('/ai-proposal', document(true, false)), ['Refuse'])
+})

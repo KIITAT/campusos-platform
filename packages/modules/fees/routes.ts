@@ -60,6 +60,8 @@ import {
   listInvoices,
   reconciliation,
   paymentForReceipt,
+  offlinePayers,
+  paymentBySlip,
   receiptPdf,
   recordPayment,
   reconcilePayment,
@@ -81,6 +83,8 @@ export const routes: PluginRoute[] = [
   { method: 'POST', path: '/statement/match', handler: (actor) => matchStatement(actor as Actor) },
   { method: 'POST', path: '/statement/receipt', handler: async (actor, req) => receiptLine(actor as Actor, await jsonBody(req)) },
   { method: 'POST', path: '/bank-accounts/retire', handler: async (actor, req) => retireBankAccount(actor as Actor, await jsonBody(req)) },
+  { method: 'GET', path: '/offline-payers', handler: (actor, req) => offlinePayers(actor as Actor, (param(req, 'programs') ?? '').split(',').filter(Boolean)) },
+  { method: 'GET', path: '/payments/by-slip', handler: (actor, req) => paymentBySlip(actor as Actor, requiredParam(req, 'ref')) },
   { method: 'POST', path: '/transfers', handler: async (actor, req) => claimTransfer(actor as Actor, await jsonBody(req)) },
   { method: 'GET', path: '/transfers/mine', handler: (actor) => myClaims(actor as Actor) },
   { method: 'GET', path: '/transfers', handler: (actor, req) => claimQueue(actor as Actor, param(req, 'status'), claimPage(req, '')) },
@@ -246,6 +250,7 @@ export const routes: PluginRoute[] = [
   {
     method: 'POST',
     path: '/payments',
+    offline: true,
     handler: async (actor, req) => recordPayment(actor as Actor, await jsonBody(req)),
   },
   {

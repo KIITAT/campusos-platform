@@ -44,6 +44,8 @@ export interface Actor extends ViewerScope {
   email?: string | null
   role: Role
   institutionId: string | null
+  /** The request's idempotency key, set by the host. */
+  idempotencyKey?: string
 }
 
 export class AttendanceError extends Error {

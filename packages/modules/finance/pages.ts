@@ -11,6 +11,7 @@ import { stockPages } from './screens/stock'
 import { buyingPages } from './screens/buying'
 import { assetPages } from './screens/assets'
 import { bankPages } from './screens/bank'
+import { aiProposalPages } from './screens/ai-proposals'
 import { extraReportPages } from './screens/extra-reports'
 import {
   budgetReport,
@@ -245,7 +246,6 @@ const legacyPages: PluginPage[] = [
     roles: [...ADMIN],
     async load(actor, req) {
       const rows = await listPeriods(actor as Actor, {})
-      const now = new Date()
       // The month to check: named in the query, else the month before this one in the institution's own zone.
       const today = await withTenant(actor.institutionId!, (tx) => localToday(tx, actor.institutionId!))
       const [ty, tm] = today.split('-').map(Number) as [number, number]
@@ -264,7 +264,7 @@ const legacyPages: PluginPage[] = [
           month: `${p.year}-${String(p.month).padStart(2, '0')}`,
           reopened: p.reopenedReason ?? '',
         })),
-        thisMonth: `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`,
+        thisMonth: today.slice(0, 7),
         closedCount: String(rows.filter((p) => p.status === 'closed').length),
       }
     },
@@ -356,7 +356,8 @@ const legacyPages: PluginPage[] = [
     menu: 'Budgets',
     roles: [...ADMIN],
     async load(actor, req) {
-      const year = Number(param(req, 'year') ?? new Date().getUTCFullYear())
+      const today = await withTenant(actor.institutionId!, (tx) => localToday(tx, actor.institutionId!))
+      const year = Number(param(req, 'year') ?? today.slice(0, 4))
       const report = await budgetReport(actor as Actor, { year })
       const accounts = await listAccounts(actor as Actor)
       return {
@@ -443,4 +444,4 @@ const refusedAsNote = (page: PluginPage): PluginPage => ({
   sections: (data) => (typeof data.__refused === 'string' ? [{ kind: 'note', tone: 'warn', text: data.__refused }] : page.sections(data)),
 })
 
-export const pages: PluginPage[] = [...homePages, ...accountingPages, ...reportPages, ...setupPages, ...partyPages, ...sellingPages, ...paymentPages, ...stockPages, ...buyingPages, ...assetPages, ...bankPages, ...extraReportPages, ...legacyPages.filter(page => page.path !== '/' && page.path !== '/accounts')].map(refusedAsNote)
+export const pages: PluginPage[] = [...homePages, ...accountingPages, ...reportPages, ...setupPages, ...partyPages, ...sellingPages, ...paymentPages, ...stockPages, ...buyingPages, ...assetPages, ...bankPages, ...aiProposalPages, ...extraReportPages, ...legacyPages.filter(page => page.path !== '/' && page.path !== '/accounts')].map(refusedAsNote)

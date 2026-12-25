@@ -1,8 +1,9 @@
-import { sql } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import * as z from 'zod'
-import { audit, withTenant } from '@campusos/db'
+import { audit, withIdempotencyKey, withTenant } from '@campusos/db'
 import { sectionRosterOn } from '@campusos/module-academic/api'
 import { notify } from '@campusos/module-notices/api'
+import { attendanceIdempotencyKeys, dailySubmissions } from '../schema'
 import { AttendanceError, rulesOf, type Actor } from './operations'
 
 /**
@@ -57,6 +58,8 @@ export const markDaySchema = z
     ),
     /** The grid: a state per student named. Students not named are left as they are. */
     marks: z.array(gridRow).min(1).max(500).optional(),
+    /** When it was saved on the device, for a register sent later. */
+    capturedAt: z.iso.datetime().optional(),
   })
   .refine((d) => !d.marks || d.absent.length === 0, { path: ['marks'], message: 'send marks or absent, not both' })
   .refine((d) => !d.marks || new Set(d.marks.map((m) => m.studentId)).size === d.marks.length, { path: ['marks'], message: 'a student is listed twice' })
@@ -107,10 +110,13 @@ export async function pupilsOf(tx: Tx, sectionId: string, onDate: string): Promi
            and e.entity_id = ${sectionId}::text and (e.detail->>'startedOn')::date <= ${onDate}::date)
        and not exists (
          select 1 from academic_section_members old_member
-           join academic_sections src on src.id = old_member.section_id and src.school_promoted_at = m.created_at
+           -- The id is turned into text behind "offset 0": under row security, Postgres 18.7 no
+           -- longer put a cast of another table's column into the index condition, and read every section event (NEW-1650).
+           join (select s.id, s.id::text as id_text, s.school_promoted_at from academic_sections s offset 0) src
+             on src.id = old_member.section_id and src.school_promoted_at = m.created_at
            -- offset 0 keeps the entity_id lookup an index condition per source section, not a filter over every tenant's events
            cross join lateral (select e0.detail from audit_log e0 where e0.entity = 'academic_sections'
-             and e0.entity_id = src.id::text and e0.action = 'school.section_promoted' offset 0) e
+             and e0.entity_id = src.id_text and e0.action = 'school.section_promoted' offset 0) e
           where old_member.user_id = m.user_id
             and m.section_id::text in (e.detail->>'promotedSectionId', e.detail->>'detainedSectionId')
             and ((e.detail->>'startedOn')::date > ${onDate}::date or exists (
@@ -119,102 +125,126 @@ export async function pupilsOf(tx: Tx, sectionId: string, onDate: string): Promi
      order by p.roll_no nulls last, name, u.id`)).rows as unknown as Pupil[]
 }
 
+async function markDayWithin(tx: Tx, tenant: string, actor: Actor, d: z.output<typeof markDaySchema>) {
+  const absent = new Set(d.absent)
+  const section = await sectionFor(tx, actor, d.sectionId, true)
+  const now = await today(tx, tenant)
+  const [ok] = (await tx.execute(sql`
+    select ${d.onDate}::date between ${now}::date - ${DAILY_BACKDATE_DAYS}::int and ${now}::date as ok`)).rows as { ok: boolean }[]
+  if (!ok!.ok) throw new AttendanceError(400, 'day_out_of_range', `attendance is marked for today or the ${DAILY_BACKDATE_DAYS} days before it`)
+  // Two saves of one register serialise here, so an absentee is told once.
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`attendance.daily:${d.sectionId}:${d.onDate}`}, 0))`)
+  const pupils = await pupilsOf(tx, d.sectionId, d.onDate)
+  if (pupils.length === 0) throw new AttendanceError(409, 'empty_section', 'the section has no students')
+  const ids = new Set(pupils.map((p) => p.id))
+  if ([...absent, ...(d.marks ?? []).map((m) => m.studentId)].some((id) => !ids.has(id))) throw new AttendanceError(400, 'not_in_section', 'one of those students is not in this section')
+  const before = new Map(
+    ((await tx.execute(sql`
+      select student_id, present, status from attendance_daily_marks
+       where section_id = ${d.sectionId} and on_date = ${d.onDate}::date`)).rows as { student_id: string; present: boolean; status: string | null }[]).map((r) => [r.student_id, stateOf(r)]),
+  )
+  // The state each written student ends in. The old list says only absent or not: a late or on-leave mark that still fits it stays.
+  const target = new Map<string, State>()
+  if (d.marks) {
+    for (const m of d.marks) {
+      if (m.status === '' || m.status === m.wasStatus) continue // left as loaded, so a stale tab cannot undo another's mark
+      if (before.get(m.studentId) === m.status) continue // already as wanted, whoever saved it
+      if (m.wasStatus !== undefined && (before.get(m.studentId) ?? '') !== m.wasStatus) {
+        throw new AttendanceError(409, 'stale_register', 'a mark on this register changed since you opened it: reload the register and mark it again')
+      }
+      target.set(m.studentId, m.status)
+    }
+  } else {
+    for (const p of pupils) {
+      const was = before.get(p.id)
+      target.set(p.id, absent.has(p.id) ? (was === 'leave' ? 'leave' : 'absent') : was === 'late' ? 'late' : 'present')
+    }
+  }
+  const corrected = [...target].filter(([id, st]) => before.has(id) && before.get(id) !== st).length
+  if (target.size) {
+    await tx.execute(sql`
+      insert into attendance_daily_marks (institution_id, section_id, on_date, student_id, present, status, marked_by)
+      select ${tenant}::uuid, ${d.sectionId}::uuid, ${d.onDate}::date, x.id, x.status in ('present', 'late'), x.status, ${actor.id}
+        from unnest(${literal([...target.keys()])}::text[], ${literal([...target.values()])}::text[]) as x(id, status)
+      on conflict (section_id, on_date, student_id) do update
+         set present = excluded.present, status = excluded.status, marked_by = excluded.marked_by, marked_at = now()
+       where coalesce(attendance_daily_marks.status, case when attendance_daily_marks.present then 'present' else 'absent' end) is distinct from excluded.status`)
+  }
+
+  const newlyAbsent = pupils.filter((p) => target.get(p.id) === 'absent' && before.get(p.id) !== 'absent')
+  if (newlyAbsent.length) {
+    const excused = new Set(
+      ((await tx.execute(sql`
+        select distinct student_id from attendance_excuses
+         where student_id = any(${literal(newlyAbsent.map((p) => p.id))}::text[])
+           and revoked_at is null and offering_id is null
+           and ${d.onDate}::date between from_on and to_on`)).rows as { student_id: string }[]).map((r) => r.student_id),
+    )
+    const when = new Date(`${d.onDate}T00:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', dateStyle: 'medium' })
+    // ponytail: one notify per absentee, as tellAbsentees; batch if a section passes a few hundred.
+    for (const p of newlyAbsent) {
+      if (excused.has(p.id)) continue
+      await notify(tx, tenant, {
+        userIds: [p.id],
+        moduleId: MODULE,
+        title: `Absent on ${when}`,
+        body: `${p.name} was marked absent in ${section.name} on ${when}.`,
+        link: '/m/attendance/me',
+        alsoGuardians: { link: '/m/parents' },
+      })
+    }
+  }
+  const final = (id: string): State | '' => target.get(id) ?? before.get(id) ?? ''
+  const inState = (s: State) => pupils.filter((p) => final(p.id) === s).map((p) => p.id)
+  const tally = { absent: inState('absent'), late: inState('late'), leave: inState('leave') }
+  await audit(tx, {
+    institutionId: tenant,
+    actorId: actor.id,
+    actorEmail: actor.email ?? null,
+    moduleId: MODULE,
+    action: 'attendance.daily_marked',
+    entity: 'attendance_daily_marks',
+    entityId: `${d.sectionId}:${d.onDate}`,
+    reason: `${tally.absent.length} absent of ${pupils.length}; ${corrected} corrected`,
+    detail: { sectionId: d.sectionId, onDate: d.onDate, absent: tally.absent, late: tally.late, leave: tally.leave, corrected },
+  })
+  const n = { present: pupils.filter((p) => { const f = final(p.id); return f !== '' && isPresent(f) }).length, absent: tally.absent.length, late: tally.late.length, leave: tally.leave.length, unmarked: pupils.filter((p) => !final(p.id)).length }
+  const extra = [n.late && `${n.late} of them late`, n.leave && `${n.leave} on leave`, n.unmarked && `${n.unmarked} not marked`].filter(Boolean)
+  return {
+    sectionId: d.sectionId,
+    onDate: d.onDate,
+    ...n,
+    corrected,
+    notice: `Saved: ${n.present} present, ${n.absent} absent${extra.length ? `, ${extra.join(', ')}` : ''}.`,
+  }
+}
+
 /** Mark a section's day: from the old list, everyone not listed absent is present (D10 to D12); from the grid, the students it names. */
 export async function markDay(actor: Actor, input: unknown) {
   const tenant = tenantOf(actor)
   if (!mayKeep(actor.role)) throw new AttendanceError(403, 'forbidden', 'not permitted')
   const d = markDaySchema.parse(input)
-  const absent = new Set(d.absent)
   return withTenant(tenant, async (tx) => {
-    const section = await sectionFor(tx, actor, d.sectionId, true)
-    const now = await today(tx, tenant)
-    const [ok] = (await tx.execute(sql`
-      select ${d.onDate}::date between ${now}::date - ${DAILY_BACKDATE_DAYS}::int and ${now}::date as ok`)).rows as { ok: boolean }[]
-    if (!ok!.ok) throw new AttendanceError(400, 'day_out_of_range', `attendance is marked for today or the ${DAILY_BACKDATE_DAYS} days before it`)
-    // Two saves of one register serialise here, so an absentee is told once.
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`attendance.daily:${d.sectionId}:${d.onDate}`}, 0))`)
-    const pupils = await pupilsOf(tx, d.sectionId, d.onDate)
-    if (pupils.length === 0) throw new AttendanceError(409, 'empty_section', 'the section has no students')
-    const ids = new Set(pupils.map((p) => p.id))
-    if ([...absent, ...(d.marks ?? []).map((m) => m.studentId)].some((id) => !ids.has(id))) throw new AttendanceError(400, 'not_in_section', 'one of those students is not in this section')
-    const before = new Map(
-      ((await tx.execute(sql`
-        select student_id, present, status from attendance_daily_marks
-         where section_id = ${d.sectionId} and on_date = ${d.onDate}::date`)).rows as { student_id: string; present: boolean; status: string | null }[]).map((r) => [r.student_id, stateOf(r)]),
+    // The claim is the first statement: a second delivery waits here, before the section or the marks are read.
+    const { value, replayed } = await withIdempotencyKey<{ id: string; result: Awaited<ReturnType<typeof markDayWithin>> }>(
+      tx,
+      attendanceIdempotencyKeys,
+      { institutionId: tenant, actorId: actor.id, operation: 'daily', key: actor.idempotencyKey, request: d },
+      async () => {
+        const result = await markDayWithin(tx, tenant, actor, d)
+        if (!actor.idempotencyKey) return { id: '', result }
+        const [row] = await tx
+          .insert(dailySubmissions)
+          .values({ institutionId: tenant, sectionId: d.sectionId, onDate: d.onDate, markedBy: actor.id, capturedAt: d.capturedAt ? new Date(d.capturedAt) : null, result })
+          .returning({ id: dailySubmissions.id })
+        return { id: row!.id, result }
+      },
+      async (id) => {
+        const [row] = await tx.select({ id: dailySubmissions.id, result: dailySubmissions.result }).from(dailySubmissions).where(eq(dailySubmissions.id, id))
+        return row && { id: row.id, result: row.result as Awaited<ReturnType<typeof markDayWithin>> }
+      },
     )
-    // The state each written student ends in. The old list says only absent or not: a late or on-leave mark that still fits it stays.
-    const target = new Map<string, State>()
-    if (d.marks) {
-      for (const m of d.marks) {
-        if (m.status === '' || m.status === m.wasStatus) continue // left as loaded, so a stale tab cannot undo another's mark
-        if (m.wasStatus !== undefined && (before.get(m.studentId) ?? '') !== m.wasStatus) {
-          throw new AttendanceError(409, 'stale_register', 'a mark on this register changed since you opened it: reload the register and mark it again')
-        }
-        target.set(m.studentId, m.status)
-      }
-    } else {
-      for (const p of pupils) {
-        const was = before.get(p.id)
-        target.set(p.id, absent.has(p.id) ? (was === 'leave' ? 'leave' : 'absent') : was === 'late' ? 'late' : 'present')
-      }
-    }
-    const corrected = [...target].filter(([id, st]) => before.has(id) && before.get(id) !== st).length
-    if (target.size) {
-      await tx.execute(sql`
-        insert into attendance_daily_marks (institution_id, section_id, on_date, student_id, present, status, marked_by)
-        select ${tenant}::uuid, ${d.sectionId}::uuid, ${d.onDate}::date, x.id, x.status in ('present', 'late'), x.status, ${actor.id}
-          from unnest(${literal([...target.keys()])}::text[], ${literal([...target.values()])}::text[]) as x(id, status)
-        on conflict (section_id, on_date, student_id) do update
-           set present = excluded.present, status = excluded.status, marked_by = excluded.marked_by, marked_at = now()
-         where coalesce(attendance_daily_marks.status, case when attendance_daily_marks.present then 'present' else 'absent' end) is distinct from excluded.status`)
-    }
-
-    const newlyAbsent = pupils.filter((p) => target.get(p.id) === 'absent' && before.get(p.id) !== 'absent')
-    if (newlyAbsent.length) {
-      const excused = new Set(
-        ((await tx.execute(sql`
-          select distinct student_id from attendance_excuses
-           where student_id = any(${literal(newlyAbsent.map((p) => p.id))}::text[])
-             and revoked_at is null and offering_id is null
-             and ${d.onDate}::date between from_on and to_on`)).rows as { student_id: string }[]).map((r) => r.student_id),
-      )
-      const when = new Date(`${d.onDate}T00:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', dateStyle: 'medium' })
-      // ponytail: one notify per absentee, as tellAbsentees; batch if a section passes a few hundred.
-      for (const p of newlyAbsent) {
-        if (excused.has(p.id)) continue
-        await notify(tx, tenant, {
-          userIds: [p.id],
-          moduleId: MODULE,
-          title: `Absent on ${when}`,
-          body: `${p.name} was marked absent in ${section.name} on ${when}.`,
-          link: '/m/attendance/me',
-          alsoGuardians: { link: '/m/parents' },
-        })
-      }
-    }
-    const final = (id: string): State | '' => target.get(id) ?? before.get(id) ?? ''
-    const inState = (s: State) => pupils.filter((p) => final(p.id) === s).map((p) => p.id)
-    const tally = { absent: inState('absent'), late: inState('late'), leave: inState('leave') }
-    await audit(tx, {
-      institutionId: tenant,
-      actorId: actor.id,
-      actorEmail: actor.email ?? null,
-      moduleId: MODULE,
-      action: 'attendance.daily_marked',
-      entity: 'attendance_daily_marks',
-      entityId: `${d.sectionId}:${d.onDate}`,
-      reason: `${tally.absent.length} absent of ${pupils.length}; ${corrected} corrected`,
-      detail: { sectionId: d.sectionId, onDate: d.onDate, absent: tally.absent, late: tally.late, leave: tally.leave, corrected },
-    })
-    const n = { present: pupils.filter((p) => { const f = final(p.id); return f !== '' && isPresent(f) }).length, absent: tally.absent.length, late: tally.late.length, leave: tally.leave.length, unmarked: pupils.filter((p) => !final(p.id)).length }
-    const extra = [n.late && `${n.late} of them late`, n.leave && `${n.leave} on leave`, n.unmarked && `${n.unmarked} not marked`].filter(Boolean)
-    return {
-      sectionId: d.sectionId,
-      onDate: d.onDate,
-      ...n,
-      corrected,
-      notice: `Saved: ${n.present} present, ${n.absent} absent${extra.length ? `, ${extra.join(', ')}` : ''}.`,
-    }
+    return { ...value.result, ...(value.id && { submissionId: value.id }), ...(replayed && { replayed: true }) }
   })
 }
 

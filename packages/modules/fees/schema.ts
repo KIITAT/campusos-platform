@@ -20,6 +20,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { idempotencyKeysTable, institutions, tenantPolicy, users } from '@campusos/db'
 import { programs, terms } from '@campusos/module-academic/schema'
+import { accounts as financeAccounts } from '@campusos/module-finance/schema'
 
 /**
  * Fees and finance.
@@ -229,6 +230,11 @@ export const feePayments = pgTable(
     drawerAccount: text('drawer_account'),
     /** The fee heads at recording, as printed on the receipt (ACC-30). */
     breakup: jsonb().$type<{ heads: { label: string; chargedPaise: number; waivedPaise: number }[] }>(),
+    /** The provisional slip this payment was taken on offline, and when the device saved it (P2-34, fees 0017). */
+    offlineRef: text('offline_ref'),
+    offlineCapturedAt: timestamp('offline_captured_at', { withTimezone: true }),
+    /** Where a gateway's money sits until it is settled (fees 0018); null: cash or the bank. */
+    clearingAccountId: uuid('clearing_account_id').references(() => financeAccounts.id, { onDelete: 'no action' }),
   },
   (t) => [
     uniqueIndex('fee_payments_receipt').on(t.institutionId, t.receiptNo),
@@ -246,10 +252,21 @@ export const feePayments = pgTable(
     index('fee_payments_student').on(t.studentId),
     index('fee_payments_term').on(t.termId),
     check('fee_payments_amount', sql`amount_paise > 0`),
+    check('fee_payments_clearing', sql`clearing_account_id IS NULL OR (method NOT IN ('cash', 'cheque') AND btrim(coalesce(reference, '')) <> '')`),
+    uniqueIndex('fee_payments_clearing_reference')
+      .on(t.institutionId, t.clearingAccountId, t.reference)
+      .where(sql`clearing_account_id IS NOT NULL AND status = 'live'`),
     check('fee_payments_status', sql`status IN ('live', 'voided', 'bounced')`),
     check(
       'fee_payments_void_shape',
       sql`(status = 'live') = (voided_at IS NULL) AND (status = 'live' OR length(btrim(coalesce(void_reason, ''))) >= 5) AND ((status = 'bounced') = (bounced_on IS NOT NULL))`,
+    ),
+    uniqueIndex('fee_payments_offline_ref')
+      .on(t.institutionId, t.offlineRef)
+      .where(sql`offline_ref IS NOT NULL AND status = 'live'`),
+    check(
+      'fee_payments_offline_shape',
+      sql`(offline_ref IS NULL OR offline_ref ~ '^[A-Z0-9]{4}-([0-9]{4}|[1-9][0-9]{4,5})$') AND (offline_captured_at IS NULL OR offline_ref IS NOT NULL)`,
     ),
     check('fee_payments_bounce_cheque', sql`status <> 'bounced' OR method = 'cheque'`),
     check(
@@ -385,6 +402,8 @@ export const feeRefunds = pgTable(
     amountPaise: paise('amount_paise').notNull(),
     method: paymentMethodEnum().notNull(),
     reference: text(),
+    /** The receipt's clearing account, filled by the database (0018). Never written here. */
+    clearingAccountId: uuid('clearing_account_id'),
     reason: text().notNull(),
     refundedAt: timestamp('refunded_at', { withTimezone: true }).notNull().defaultNow(),
     refundedBy: text('refunded_by').references(() => users.id, { onDelete: 'set null' }),
@@ -392,7 +411,11 @@ export const feeRefunds = pgTable(
   },
   (t) => [
     index('fee_refunds_payment').on(t.paymentId),
+    uniqueIndex('fee_refunds_clearing_reference')
+      .on(t.institutionId, t.clearingAccountId, sql`upper(btrim(reference))`)
+      .where(sql`clearing_account_id IS NOT NULL`),
     check('fee_refunds_amount', sql`amount_paise > 0`),
+    check('fee_refunds_clearing', sql`clearing_account_id IS NULL OR coalesce(reference, '') ~ '^[!-~]+$'`),
     check('fee_refunds_reason', sql`length(trim(reason)) >= 5`),
     tenantPolicy('fee_refunds'),
   ],

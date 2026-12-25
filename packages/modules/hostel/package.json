@@ -1,6 +1,6 @@
 {
   "name": "@campusos/module-hostel",
-  "version": "0.36.0",
+  "version": "0.44.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -23,6 +23,7 @@
     "@campusos/db": "workspace:*",
     "@campusos/module-academic": "workspace:*",
     "@campusos/module-attendance": "workspace:*",
+    "@campusos/module-documents": "workspace:*",
     "@campusos/module-fees": "workspace:*",
     "@campusos/module-finance": "workspace:*",
     "@campusos/module-framework": "workspace:*",

@@ -1,6 +1,8 @@
 import { jsonBody, requiredParam, type PluginActor, type PluginRoute } from '@campusos/module-framework'
+import { withTenant } from '@campusos/db'
 import type * as z from 'zod'
 import * as api from './api'
+import * as aiBank from './api/ai-bank-match'
 
 /**
  * Every operation of the books, as an HTTP route.
@@ -61,8 +63,13 @@ const csv = (rows: Record<string, unknown>[], name: string) => ({
   fileName: `${name}.csv`,
   type: 'text/csv; charset=utf-8',
 })
-const today = () => new Date().toISOString().slice(0, 10)
-const range = (q: Query) => ({ from: q.from ?? `${today().slice(0, 8)}01`, to: q.to ?? today() })
+const today = (a: A) => withTenant(api.tenantOf(a), (tx) => api.localToday(tx, a.institutionId!))
+/** A report's period: what was asked, else this month so far in the institution's own zone. */
+const range = async (a: A, q: Query) => {
+  if (q.from !== undefined && q.to !== undefined) return { from: q.from, to: q.to }
+  const day = await today(a)
+  return { from: q.from ?? `${day.slice(0, 8)}01`, to: q.to ?? day }
+}
 const side = (q: Query) => (q.side === 'payable' ? 'payable' : 'receivable') as 'receivable' | 'payable'
 const kind = (q: Query) => (q.kind === 'purchase' ? 'purchase' : 'sales') as 'sales' | 'purchase'
 
@@ -245,7 +252,7 @@ export const specs: RouteSpec[] = [
   post('assets', '/assets/delete', 'Delete a draft asset', api.deleteAsset),
   post('assets', '/assets/events', 'Record a transfer, maintenance, count, write-down, sale or scrapping', api.recordAssetEvent, api.assetEventSchema),
   post('assets', '/depreciation/run', 'Post every period of depreciation that has ended', api.postDepreciation),
-  get('assets', '/depreciation', 'Depreciation for a period, by category', (a, q) => api.depreciationReport(a, range(q))),
+  get('assets', '/depreciation', 'Depreciation for a period, by category', async (a, q) => api.depreciationReport(a, await range(a, q))),
   get('assets', '/assets/maintenance-due', 'Maintenance due or overdue', (a, q) => api.maintenanceDue(a, { days: q.days ? Number(q.days) : undefined })),
 
   // --- the bank --------------------------------------------------------------------
@@ -267,8 +274,11 @@ export const specs: RouteSpec[] = [
   post('bank', '/bank-rules', 'Add a bank rule', api.createBankRule, api.bankRuleSchema),
   post('bank', '/bank-rules/delete', 'Remove a bank rule', api.deleteBankRule),
   post('bank', '/bank-rules/apply', 'Post and match every unmatched line a rule recognises', api.applyRules),
-  get('bank', '/bank/reconciliation', 'The bank reconciliation statement on a day', (a, q, req) =>
-    api.reconciliation(a, { bankAccountId: q.bankAccountId ?? '', on: q.on ?? today() }, {
+  post('bank', '/ai-proposals/run', 'Look for bank matches now', (a) => aiBank.runNow(a)),
+  post('bank', '/ai-proposals/switch', 'Switch bank match proposals on or off', aiBank.switchAgent, aiBank.switchSchema),
+  post('bank', '/ai-proposals/decide', 'Approve or refuse a bank match proposal', aiBank.decideBankMatch, aiBank.decideSchema),
+  get('bank', '/bank/reconciliation', 'The bank reconciliation statement on a day', async (a, q, req) =>
+    api.reconciliation(a, { bankAccountId: q.bankAccountId ?? '', on: q.on ?? (await today(a)) }, {
       notPresented: api.reconciliationPage(req, 'notPresented'),
       notCredited: api.reconciliationPage(req, 'notCredited'),
       bankOnly: api.reconciliationPage(req, 'bankOnly'),
@@ -290,7 +300,7 @@ export const specs: RouteSpec[] = [
     api.fundStatement(a, { fundId: q.fundId ?? '', from: q.from, to: q.to })),
   get('reports', '/reports/funds', "Every fund's balance", (a, q) => api.fundBalances(a, q)),
   get('reports', '/reports/cost-centers', 'Income and expenditure by cost centre', (a, q) => api.costCenterReport(a, q)),
-  get('reports', '/reports/gstr1', 'GSTR-1 tables for a period', (a, q) => api.gstr1(a, range(q))),
+  get('reports', '/reports/gstr1', 'GSTR-1 tables for a period', async (a, q) => api.gstr1(a, await range(a, q))),
   post('reports', '/tds/challans', 'Record a TDS challan against a month of deductions', api.recordChallan, api.recordChallanSchema),
   post('reports', '/tds/deductor', "Save the deductor's details for TDS statements", api.saveTdsDeductor, api.tdsDeductorSchema),
   get('reports', '/tds/deductor', "The deductor's details for TDS statements", (a) => api.tdsDeductor(a)),
@@ -313,18 +323,18 @@ export const specs: RouteSpec[] = [
   post('reports', '/gst/2b', 'Import a GSTR-2B JSON file (replaces that month)', api.import2b, api.import2bSchema),
   get('reports', '/gst/2b', 'A month of GSTR-2B against the purchase bills', (a, _q, req) => api.match2b(a, { period: requiredParam(req, 'period') })),
   get('reports', '/gst/2b/returns', 'GSTR-2B files imported', (a) => api.list2bReturns(a)),
-  get('reports', '/reports/cmp08', 'CMP-08 working for a quarter (composition dealers)', (a, q) => api.cmp08(a, range(q))),
-  get('reports', '/reports/gstr3b', 'GSTR-3B summary for a period', (a, q) => api.gstr3b(a, range(q))),
-  get('reports', '/reports/hsn', 'HSN/SAC summary', (a, q) => api.hsnReport(a, { kind: kind(q), ...range(q) })),
-  get('reports', '/reports/register', 'Sales or purchase register', (a, q) => api.register(a, { kind: kind(q), ...range(q) })),
-  get('reports', '/reports/tds', 'Tax deducted at source by section and payee', (a, q) => api.tdsReport(a, range(q))),
+  get('reports', '/reports/cmp08', 'CMP-08 working for a quarter (composition dealers)', async (a, q) => api.cmp08(a, await range(a, q))),
+  get('reports', '/reports/gstr3b', 'GSTR-3B summary for a period', async (a, q) => api.gstr3b(a, await range(a, q))),
+  get('reports', '/reports/hsn', 'HSN/SAC summary', async (a, q) => api.hsnReport(a, { kind: kind(q), ...(await range(a, q)) })),
+  get('reports', '/reports/register', 'Sales or purchase register', async (a, q) => api.register(a, { kind: kind(q), ...(await range(a, q)) })),
+  get('reports', '/reports/tds', 'Tax deducted at source by section and payee', async (a, q) => api.tdsReport(a, await range(a, q))),
   file(
     'reports',
     '/reports/export.csv',
     'A report as CSV: report=gstr1 (table=b2b|b2cl|b2cs|cdnr|cdnur|exports|sez), hsn, register, tds, aging, trial-balance, general-ledger',
     async (a, req) => {
       const q = query(req)
-      const r = range(q)
+      const r = await range(a, q)
       switch (q.report) {
         case 'gstr1': {
           const g = await api.gstr1(a, r)

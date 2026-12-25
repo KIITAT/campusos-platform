@@ -55,6 +55,10 @@ export const SAFE_COLUMNS: readonly string[] = [
   'attendance_devices.public_key',
   // The key of a preset remark in the class's report template ("steady"), not a credential.
   'exam_report_card_entries.remark_key',
+  // Student and term ids and roll numbers a NAD status file names; no secret (P3-01d, NEW-1209).
+  'regulator_nad_batch_rows.subject_key',
+  'regulator_nad_batch_rows.match_key',
+  'regulator_nad_records.subject_key',
 ]
 
 /**
@@ -89,6 +93,10 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   assistant_events: { only: ['turn_id', 'ordinal', 'occurred_at', 'kind', 'status', 'tool', 'source', 'row_count'] },
   // The person's saved dashboard: block refs and sizes (P2-26).
   dashboard_layouts: 'export',
+  offline_settings: 'exclude',
+  offline_devices: { omit: ['data_key'] },
+  offline_held: { omit: ['body', 'message', 'summary'] },
+  institution_profile: 'exclude',
   // A person's saved chart recipes: presentation choices and declared filters, never result rows (P2-27).
   charts_definitions: 'export',
   // The subject's own recorded choices (P1-08b).
@@ -99,6 +107,9 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   workflow_decisions: { only: ['id', 'request_id', 'step', 'decision', 'decided_by', 'on_behalf_of', 'created_at'] },
   workflow_delegations: { omit: ['reason'] },
   workflow_rules: { only: ['id', 'doc_type', 'created_by', 'created_at'] },
+  // The assistant's proposals (P2-31): which agent a person switched on or started. No proposal names a person.
+  ai_settings: { only: ['agent', 'enabled', 'updated_at'] },
+  ai_runs: { only: ['id', 'agent', 'trigger_kind', 'status', 'created_at', 'finished_at'] },
 
   // academic
   academic_class_changes: 'export',
@@ -120,6 +131,8 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   // attendance. The QR signing secrets are the teacher's credential for the
   // class: anybody holding one can mint scans for it (NEW-01).
   attendance_daily_marks: 'export',
+  attendance_idempotency_keys: 'exclude',
+  attendance_daily_submissions: { omit: ['result'] },
   attendance_devices: { omit: ['device_hash'] },
   attendance_excuses: 'export',
   attendance_offline_credentials: 'exclude',
@@ -158,15 +171,36 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   // enrollment
   enrollment_registration_events: 'export',
   enrollment_registrations: 'export',
+  // Who last changed an institution-wide credit limit; not about a student (P3-01a).
+  enrollment_credit_limits: 'exclude',
+
+  // regulator (P3-01c, decision 2164): a person's own statutory facts are exported; codes, intakes, posts, programme facts and account heads are not about a person
+  regulator_settings: 'exclude',
+  regulator_student_facts: 'export',
+  regulator_staff_facts: 'export',
+  regulator_program_facts: 'exclude',
+  regulator_intakes: 'exclude',
+  regulator_posts: 'exclude',
+  regulator_progressions: 'export',
+  regulator_account_heads: 'exclude',
+  // A batch's file holds other students' data and is the institution's statutory submission, kept indefinitely (decisions 2164, 2191); its rows and records are about the person (NEW-1209).
+  regulator_nad_batches: 'exclude',
+  regulator_nad_batch_rows: { omit: ['content_sha256'] },
+  regulator_nad_records: { omit: ['content_sha256'] },
 
   // examinations
   exam_backlog_bookings: 'export',
   exam_eligibility_waivers: 'export',
+  exam_co_exams: 'exclude',
+  exam_co_po: 'exclude',
+  exam_course_outcomes: 'exclude',
   exam_enrolments: 'export',
   exam_mark_requests: 'export',
   exam_marks: 'export',
   exam_marks_history: 'export',
   exam_question_papers: 'export',
+  exam_obe_settings: 'exclude',
+  exam_programme_outcomes: 'exclude',
   exam_report_card_entries: 'export',
   // Issued report cards (P1-13b.3): the pupil's own version metadata and printable payload; erasure empties the payload.
   exam_report_card_versions: 'export',
@@ -225,6 +259,11 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   // The institution's own chart palette; names no person.
   charts_settings: 'exclude',
   documents_signatures: { only: ['id', 'document_id', 'signed_at', 'method', 'intent_version', 'sha256'] },
+  // payments (P2-20): connections are configuration with sealed keys; no token, gateway reference or link leaves.
+  // A capture names no other person, so an officer who closed one does not receive whose money it was.
+  payments_connections: 'exclude',
+  payments_attempts: { only: ['id', 'kind', 'amount', 'currency', 'state', 'created_at'] },
+  payments_captures: { only: ['id', 'gateway_payment_id', 'amount', 'currency', 'paid_at', 'method', 'created_at'] },
   pos_staff: 'export',
   pos_guests: 'export',
   pos_loyalty_ledger: { only: ['id', 'kind', 'points', 'created_at'] },
@@ -244,6 +283,13 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   pos_receipt_emails: 'exclude',
   pos_idempotency_keys: 'exclude',
   pos_postings: 'exclude',
+  // A recipe is the menu's setup; a guest order holds a guest's name. Free-text reasons stay out.
+  pos_recipe_lines: 'exclude',
+  pos_table_orders: 'exclude',
+  pos_stock_counts: { only: ['id', 'business_date', 'created_at'] },
+  pos_offline_leases: { only: ['id', 'status', 'armed_at', 'closed_at'] },
+  pos_offline_lost: 'exclude',
+  pos_wastage: { only: ['id', 'qty_milli', 'business_date', 'created_at'] },
 
   // chat (P2-28a): message text is disclosed only through the chat routes and the safeguarding export
   chat_settings: 'exclude',
@@ -251,6 +297,12 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   chat_members: { only: ['conversation_id', 'joined_at'] },
   chat_messages: { only: ['id', 'conversation_id', 'body', 'created_at', 'edited_at', 'deleted_at'] },
   chat_message_versions: 'exclude',
+
+  // meetings: a title can name a child, so only the facts of the meeting go out; the link never does
+  meetings_settings: 'exclude',
+  meetings: { only: ['id', 'title', 'provider', 'starts_at', 'ends_at', 'status'] },
+  meetings_invites: { only: ['meeting_id', 'kind', 'added_at'] },
+  meetings_opens: { only: ['meeting_id', 'first_at', 'last_at', 'times'] },
 
   // helpdesk
   helpdesk_cases: 'export',
@@ -365,6 +417,16 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   reports_reports: 'export',
   reports_runs: 'exclude',
 
+  // learning (P2-39)
+  learn_alerts: 'exclude',
+  // The reason is the teacher's note and may name others.
+  learn_extensions: { only: ['post_id', 'due_at', 'created_at'] },
+  learn_idempotency_keys: 'exclude',
+  learn_posts: { only: ['id', 'kind', 'title', 'for_date', 'created_at'] },
+  learn_spaces: 'exclude',
+  learn_submissions: 'export',
+  learn_ticks: 'export',
+
   // quiz
   quiz_attempts: 'export',
   quiz_extensions: 'export',
@@ -402,17 +464,19 @@ export function exportableRow(table: string, row: Record<string, unknown>): Reco
  * texts, so a receipt can say what was kept and on what footing.
  */
 /** Tables erasure only partly clears: their found counts stay on the receipt (NEW-996). */
-export const PARTLY_RETAINED: readonly string[] = ['chat_messages']
+export const PARTLY_RETAINED: readonly string[] = ['chat_messages', 'offline_held', 'offline_devices', 'payments_attempts']
 
 export function retentionBasis(table: string): string {
   if (table.startsWith('chat_')) return 'a parent or student conversation, kept for child safeguarding until its retention ends (at least 365 days)'
   if (table === 'sensitive_reads') return 'the record of who opened sensitive records, kept as evidence of access'
+  if (table === 'offline_held') return 'a record of offline work the server refused, which may be the only record of money taken: while open it keeps the identifiers, amounts and payment details sent (such as a cheque number, IFSC and account number), with the summary and notes cleared where it names the person; once settled it keeps who settled it, when and the note'
+  if (table === 'offline_devices') return 'a device used for offline work: its code and encryption key are kept so that entries still waiting on it can be handed to the office; its label is erased'
   if (table === 'audit_log') return 'the audit trail, kept under the law that requires it (decision 181)'
   if (table === 'guardian_consents') return 'consent records are evidence the institution must produce (DPDP Act s.6(10))'
   if (table === 'workflow_requests' || table === 'workflow_decisions' || table === 'workflow_delegations' || table === 'workflow_rules') {
     return 'approval records are evidence of who authorised an act'
   }
-  if (table.startsWith('fee_') || table.startsWith('finance_')) {
+  if (table.startsWith('fee_') || table.startsWith('finance_') || table.startsWith('payments_')) {
     return 'a financial record, kept for the period tax and accounting law requires'
   }
   if (table.startsWith('hr_')) {

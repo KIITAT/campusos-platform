@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { sql } from 'drizzle-orm'
 import { authDb, withTenant } from '@campusos/db'
 import * as api from './api'
+import { entry, ready as offlineDesk, release, upload } from './offline-support.test'
 import { menu, order, pos, sell, till } from './test-support.test'
 
 const code = (e: unknown) => (e as { code?: string }).code
@@ -21,7 +22,7 @@ async function day() {
   const lines = [{ billLineId: line!.id, qtyMilli: 1000 }]
   const r = (await api.requestApproval(o.cashierA, { kind: 'credit', targetId: first.billId, reason: 'cold tea', lines })) as { approvalId: string }
   await api.decideApproval(o.managerA, { approvalId: r.approvalId, decision: 'approve' })
-  await api.createCredit(o.cashierA, { billId: first.billId, lines, reason: 'cold tea returned', approvalId: r.approvalId, refundMethod: 'cash' })
+  await api.createCredit(o.cashierA, { billId: first.billId, lines, reason: 'cold tea returned', approvalId: r.approvalId, refundMethod: 'cash', restock: false })
   const d = (await q<{ d: string }>(o.id, sql`select business_date::text as d from pos_bills limit 1`))[0]!.d
   return { o, m, d }
 }
@@ -109,4 +110,16 @@ test('loyalty movements are reported on the institution local date', async () =>
   const local = await api.loyaltyReport(o.managerA, { from: '2026-08-02', to: '2026-08-02' })
   assert.equal(previous.earned, 0)
   assert.equal(local.earned, 30)
+})
+
+test('numbers set aside by a release are lost until a late bill fills them, never gaps (P2-24b)', async () => {
+  const { o, m, d } = await offlineDesk()
+  await release(d, 0)
+  await upload(d, [entry(d, [{ itemId: m.tea }]), entry(d, [{ itemId: m.tea }])])
+  type Series = { registerId: string; series: string; scope: string; gaps: number[]; lost: number[] }
+  const mine = ((await api.seriesReport(o.managerA, {})) as Series[]).find((s) => s.scope === d.pack.seriesScope)!
+  assert.deepEqual(mine.gaps, [])
+  assert.deepEqual(mine.lost, Array.from({ length: 498 }, (_, i) => i + 3))
+  const other = (await api.saveOutlet(o.admin, { name: 'Other', code: 'OTHR', seriesPrefix: 'QQ', fsaiNo: '12345678901234', taxTemplateId: o.templateId })) as { id: string }
+  assert.deepEqual(await api.seriesReport(o.admin, { outletId: other.id }), [])
 })

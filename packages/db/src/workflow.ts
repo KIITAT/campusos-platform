@@ -88,21 +88,23 @@ export interface DocType {
   label: string
   mandatory: boolean
   selfCheck: string | null
+  /** Decided on the owning module's page, which carries it out; the inbox only lists it (P2-31). */
+  decideInModule: boolean
 }
 
-type DocTypeRow = { doc_type: string; module_id: string; label: string; mandatory: boolean; self_check: string | null }
+type DocTypeRow = { doc_type: string; module_id: string; label: string; mandatory: boolean; self_check: string | null; decide_in_module: boolean }
 const docTypeOf = (r: DocTypeRow): DocType => ({
-  docType: r.doc_type, moduleId: r.module_id, label: r.label, mandatory: r.mandatory, selfCheck: r.self_check,
+  docType: r.doc_type, moduleId: r.module_id, label: r.label, mandatory: r.mandatory, selfCheck: r.self_check, decideInModule: r.decide_in_module,
 })
 
 export async function docType(tx: Tx, name: string): Promise<DocType> {
-  const [r] = await rows<DocTypeRow>(tx, sql`select doc_type, module_id, label, mandatory, self_check from workflow_doc_types where doc_type = ${name}`)
+  const [r] = await rows<DocTypeRow>(tx, sql`select doc_type, module_id, label, mandatory, self_check, decide_in_module from workflow_doc_types where doc_type = ${name}`)
   if (!r) throw new WorkflowError(400, 'unknown_doc_type', 'no such document type')
   return docTypeOf(r)
 }
 
 export async function docTypes(tx: Tx): Promise<DocType[]> {
-  return (await rows<DocTypeRow>(tx, sql`select doc_type, module_id, label, mandatory, self_check from workflow_doc_types order by label`)).map(docTypeOf)
+  return (await rows<DocTypeRow>(tx, sql`select doc_type, module_id, label, mandatory, self_check, decide_in_module from workflow_doc_types order by label`)).map(docTypeOf)
 }
 
 export async function approverSets(tx: Tx): Promise<{ setName: string; label: string }[]> {
@@ -504,6 +506,8 @@ export async function decide(
   institutionId: string,
   actor: WfActor,
   input: { requestId: string; decision: 'approved' | 'rejected'; note?: string; step?: number },
+  /** Set only by the module that also carries the act out (`decide_in_module`). Not part of `input`, which holds a user's fields. */
+  from: { inModule?: boolean } = {},
 ): Promise<{ status: string; step: number }> {
   const [row] = await rows<RequestRow>(tx, sql`select ${REQUEST_COLUMNS} from workflow_requests where id = ${input.requestId}::uuid for update`)
   if (!row) throw new WorkflowError(404, 'no_such_request', 'no such request')
@@ -512,6 +516,8 @@ export async function decide(
     throw new WorkflowError(409, 'not_pending', 'this is no longer waiting for a decision')
   }
   const dt = await docType(tx, req.docType)
+  // An approval given anywhere else would be recorded and never carried out.
+  if (dt.decideInModule && !from.inModule) throw new WorkflowError(409, 'decide_in_module', 'open the proposal and decide it there')
   const st = await stateOf(tx, institutionId, req)
   const note = input.note?.trim() || undefined
   let at = st.step
@@ -625,6 +631,7 @@ export interface InboxRow {
   overdue: boolean
   onBehalfOf: string | null
   href: string
+  decideInModule: boolean
 }
 
 /** The oldest 500 requests this person may decide, or the one requested by its page. */
@@ -640,9 +647,9 @@ export async function inbox(tx: Tx, institutionId: string, actor: WfActor, reque
     else false end`
   const list = await rows<{
     id: string; doc_type: string; label: string; title: string; amount: string; step: number
-    steps: number; since: string; due_at: string | null; on_behalf_of: string | null; link: string
+    steps: number; since: string; due_at: string | null; on_behalf_of: string | null; link: string; decide_in_module: boolean
   }>(tx, sql`
-    select r.id, r.doc_type, t.label, r.title, r.amount_paise::text as amount, e.step,
+    select r.id, r.doc_type, t.label, t.decide_in_module, r.title, r.amount_paise::text as amount, e.step,
            jsonb_array_length(r.steps) as steps, r.step_since as since,
            r.step_since + make_interval(hours => (s.def ->> 'slaHours')::int) as due_at,
            case when own.allowed then null else cover.delegator_id end as on_behalf_of, r.link
@@ -669,7 +676,7 @@ export async function inbox(tx: Tx, institutionId: string, actor: WfActor, reque
     return {
       requestId: r.id, docType: r.doc_type, label: r.label, title: r.title, amountPaise: Number(r.amount),
       step: r.step, steps: r.steps, since: new Date(r.since), dueAt, overdue: dueAt !== null && dueAt.getTime() <= Date.now(),
-      onBehalfOf: r.on_behalf_of, href: r.link,
+      onBehalfOf: r.on_behalf_of, href: r.link, decideInModule: r.decide_in_module,
     }
   })
 }

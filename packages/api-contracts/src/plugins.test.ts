@@ -12,13 +12,16 @@ import examinations from '@campusos/module-examinations/plugin'
 import fees from '@campusos/module-fees/plugin'
 import finance from '@campusos/module-finance/plugin'
 import library from '@campusos/module-library/plugin'
+import learning from '@campusos/module-learning/plugin'
 import hostel from '@campusos/module-hostel/plugin'
 import hr from '@campusos/module-hr/plugin'
 import notices from '@campusos/module-notices/plugin'
 import parents from '@campusos/module-parents/plugin'
 import quizzes from '@campusos/module-quizzes/plugin'
 import skills from '@campusos/module-skills/plugin'
+import regulator from '@campusos/module-regulator/plugin'
 import feedback from '@campusos/module-feedback/plugin'
+import meetings from '@campusos/module-meetings/plugin'
 import mentoring from '@campusos/module-mentoring/plugin'
 import care from '@campusos/module-care/plugin'
 import timetable from '@campusos/module-timetable/plugin'
@@ -30,6 +33,7 @@ import chat from '@campusos/module-chat/plugin'
 import crm from '@campusos/module-crm/plugin'
 import documents from '@campusos/module-documents/plugin'
 import pos from '@campusos/module-pos/plugin'
+import payments from '@campusos/module-payments/plugin'
 import helpdesk from '@campusos/module-helpdesk/plugin'
 import placement from '@campusos/module-placement/plugin'
 import projects from '@campusos/module-projects/plugin'
@@ -52,12 +56,15 @@ const PLUGINS: Plugin[] = [
   fees,
   finance,
   library,
+  learning,
   hostel,
+  meetings,
   hr,
   notices,
   parents,
   quizzes,
   skills,
+  regulator,
   feedback,
   mentoring,
   care,
@@ -70,6 +77,7 @@ const PLUGINS: Plugin[] = [
   crm,
   documents,
   pos,
+  payments,
   helpdesk,
   placement,
   projects,
@@ -185,8 +193,21 @@ test('the whole product still answers the same number of endpoints', () => {
   // P2-01: +8 (approvals: inbox, decisions, rules and delegations)
   // P2-28a: +16 (chat: conversations, channels, members, contacts, student choices, messages, edits, deletes, read marks, search)
   // P2-24: +72 (pos: outlet, menu, orders, kitchen, billing, credits, registers, reports, print, guests, posting)
+  // P3-01a: +3 (enrollment: credit limits set, deleted and listed)
+  // P3-01b: +4 (academic: programme exit award, exit options, exit, re-entry)
+  // P3-01d: +7 (regulator: NAD batches built, discarded, marked uploaded, closed, listed, downloaded, and their blocked lists)
+  // P3-01c: +17 (regulator: settings, student and staff facts, programmes, intakes, posts, progressions, account heads; the module's three import routes)
   // P2-28b: +6 (chat: attachment download, retention settings read and write, safeguarded review list, messages and CSV export; the send route gains files, no new route)
-  assert.equal(total, 1060, `expected 1060 endpoints across all modules, found ${total}`)
+  // P2-24c: +19 (pos: menu copy and rollup, kitchen screen and availability, guest table orders, recipes, stock and its reports)
+  // P3-01, P3-02 (cuts e to h): +22 (examinations: outcomes, mapping and attainment 14; regulator: four returns, read and CSV, 8)
+  // P2-34: +2 (fees: offline payer list, slip lookup)
+  // P2-31c: +3 (finance: look for bank matches, switch the assistant, decide a proposal)
+  // P2-40a: +11 (meetings)
+  // P2-40b: +1 (meetings: the picker for one student's parents)
+  // P2-24b: +7 (pos: offline arm, pack, upload, end, release, leases, flagged bills)
+  // P2-39 a: +9 (learning: classes, posts, correct, withdraw, ticks, my homework, one post, its link)
+  // P2-39 c: +4 (learning: hand in, return, more time, one hand-in)
+  assert.equal(total, 1169, `expected 1169 endpoints across all modules, found ${total}`)
 })
 
 test('a longer path is never swallowed by a shorter one', () => {
@@ -219,6 +240,7 @@ test('only the document routes return bytes instead of JSON', () => {
     'examinations/admit-card.pdf',
     'examinations/grade-report.pdf',
     'examinations/imports/template',
+    'examinations/outcomes/attainment.csv', 'examinations/outcomes/programme-attainment.csv',
     'examinations/paper.pdf',
     'examinations/report-card.pdf',
     'examinations/transcript.pdf',
@@ -241,11 +263,19 @@ test('only the document routes return bytes instead of JSON', () => {
     'hr/payroll/payslip.pdf',
     'hr/payroll/tax-statement.pdf',
     'hr/payroll/tds-quarter',
+    'learning/link',
     'library/imports/template',
+    'meetings/join',
     'mentoring/imports/template',
     'mentoring/leave/document.pdf',
     'notices/board/attachment',
     'placement/imports/template',
+    'regulator/imports/template',
+    'regulator/nad/batches/file',
+    'regulator/returns/aishe/csv',
+    'regulator/returns/naac/csv',
+    'regulator/returns/nirf/csv',
+    'regulator/returns/udise/csv',
     'reports/reports/parquet',
     'reports/runs/csv',
     'timetable/live/pdf',

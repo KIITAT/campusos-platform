@@ -1,7 +1,7 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { deflateRawSync } from 'node:zlib'
-import { eq, like } from 'drizzle-orm'
+import { eq, like, sql } from 'drizzle-orm'
 import { authDb, institutions, users, withTenant } from '@campusos/db'
 import type { Role } from '@campusos/module-framework'
 import {
@@ -57,10 +57,13 @@ import {
   submitOrder,
   submitReceipt,
   cancelReceipt,
+  cancelInvoice,
+  makeReturn,
   trialBalance,
   trialBalanceReport,
   updateSettings,
   createStockEntry,
+  createTaxTemplate,
   type Actor,
 } from './api'
 import { assets, taxTemplates } from './schema'
@@ -205,6 +208,70 @@ test('a quotation becomes a sales order, goes out on a delivery note, and is bil
   assert.equal(r3['3.1'].outward.cgstPaise, 54_000)
   assert.equal(r3.payable.sgstPaise, 54_000)
   await balanced(b)
+})
+
+test('GSTR-1 lists each number series on its own, with its first, last, total and cancelled numbers', async () => {
+  const b = await books()
+  await updateSettings(b.admin, { stateCode: '21' })
+  const customer = await party(b, 'isCustomer', { stateCode: '21' })
+  const sell = async () =>
+    (await saveInvoice(b.staff, { kind: 'sales', partyId: customer, postingDate: DAY, lines: [{ description: 'Hall hire', qty: '1', rate: '100' }], submit: true })) as { id: string }
+  const credit = (invoiceId: string) => makeReturn(b.staff, { invoiceId, postingDate: DAY, submit: true })
+  const one = await sell()
+  const two = await sell()
+  await sell()
+  await credit(one.id)
+  // The prefix changes within the month; the counter runs on.
+  await withTenant(b.id, (tx) => tx.execute(sql`insert into finance_series (institution_id, doc_type, prefix, padding) values (${b.id}, 'sales_invoice', 'HH/{FYS}/', 4)`))
+  await sell()
+  const last = await sell()
+  await cancelInvoice(b.staff, { invoiceId: last.id, reason: 'raised twice' })
+  await cancelInvoice(b.staff, { invoiceId: two.id, reason: 'raised twice' })
+
+  const r = await gstr1(b.admin, { from: '2026-10-01', to: '2026-10-31' })
+  assert.deepEqual(r.documents, [
+    { nature: 'Credit note', first: 'SCN/2627/0001', last: 'SCN/2627/0001', total: 1, cancelled: 0 },
+    { nature: 'Invoice for outward supply', first: 'HH/2627/0004', last: 'HH/2627/0005', total: 2, cancelled: 1 },
+    { nature: 'Invoice for outward supply', first: 'SI/2627/0001', last: 'SI/2627/0003', total: 3, cancelled: 1 },
+  ])
+})
+
+test('GSTR-1 notes a range with gaps and keeps each fiscal year of a series apart (NEW-2162)', async () => {
+  const b = await books()
+  await updateSettings(b.admin, { stateCode: '21' })
+  const customer = await party(b, 'isCustomer', { stateCode: '21' })
+  const sell = (postingDate: string) => saveInvoice(b.staff, { kind: 'sales', partyId: customer, postingDate, lines: [{ description: 'Hall hire', qty: '1', rate: '100' }], submit: true })
+  // A prefix with no separator: the year's digits and the running number read as one number.
+  await withTenant(b.id, (tx) => tx.execute(sql`insert into finance_series (institution_id, doc_type, prefix, padding) values (${b.id}, 'sales_invoice', 'INV{FYS}', 4)`))
+  await sell(DAY)
+  await sell('2026-09-30')
+  await sell(DAY)
+  await sell('2027-04-05')
+
+  const october = (await gstr1(b.admin, { from: '2026-10-01', to: '2026-10-31' })).documents
+  assert.equal(october.length, 1)
+  assert.deepEqual([october[0]!.first, october[0]!.last, october[0]!.total], ['INV26270001', 'INV26270003', 2])
+  assert.match(october[0]!.note!, /not every number/i)
+
+  const twoYears = (await gstr1(b.admin, { from: '2026-09-01', to: '2027-04-30' })).documents
+  assert.deepEqual(twoYears.map((d) => [d.first, d.last, d.total, d.note]), [
+    ['INV26270001', 'INV26270003', 3, undefined],
+    ['INV27280001', 'INV27280001', 1, undefined],
+  ])
+})
+
+test('GSTR-1 shows the rate of a supply whose cess rounds to nothing (NEW-2184)', async () => {
+  const b = await books()
+  await updateSettings(b.admin, { stateCode: '21', roundInvoices: false })
+  await loadIndiaPreset(b.admin)
+  const made = (await createTaxTemplate(b.admin, {
+    name: 'GST 18% with cess',
+    components: [{ component: 'cgst', ratePercent: '9' }, { component: 'sgst', ratePercent: '9' }, { component: 'cess', ratePercent: '1' }],
+  })) as { id: string }
+  const customer = await party(b, 'isCustomer', { stateCode: '21' })
+  await saveInvoice(b.staff, { kind: 'sales', partyId: customer, postingDate: DAY, lines: [{ description: 'Slip', qty: '1', rate: '0.40', taxTemplateId: made.id }], submit: true })
+  const r = await gstr1(b.admin, { from: DAY, to: DAY })
+  assert.deepEqual(r.b2cs.map((x) => [x.ratePercent, x.taxablePaise, x.cessPaise]), [[18, 40, 0]])
 })
 
 test('a lecturer asks the stores, a storekeeper issues it, and nobody else may', async () => {

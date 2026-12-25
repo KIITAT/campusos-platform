@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { bigint, boolean, date, integer, jsonb, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import { bigint, boolean, date, integer, jsonb, index, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 import { idempotencyKeysTable, tenantPolicy } from '@campusos/db'
 
 // Generated from migrations/0000_restaurant_pos.sql; this file only names the columns queries touch.
@@ -30,6 +30,13 @@ export const posOutlets = pgTable('pos_outlets', {
   minRedeemPoints: integer('min_redeem_points').notNull().default(10),
   maxRedeemBp: integer('max_redeem_bp').notNull().default(5000),
   pointsExpiryDays: integer('points_expiry_days'),
+  pricesIncludeTax: boolean('prices_include_tax').notNull().default(false),
+  qrOrdering: boolean('qr_ordering').notNull().default(false),
+  offlineEnabled: boolean('offline_enabled').notNull().default(false),
+  cogsAccountId: uuid('cogs_account_id'),
+  wastageAccountId: uuid('wastage_account_id'),
+  kdsWarnMinutes: integer('kds_warn_minutes').notNull().default(10),
+  kdsLateMinutes: integer('kds_late_minutes').notNull().default(20),
   active: boolean('active').notNull().default(true),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, () => [tenantPolicy('pos_outlets')])
@@ -52,7 +59,7 @@ export const posStaff = pgTable('pos_staff', {
   capability: text('capability').notNull(),
   appointedBy: text('appointed_by'),
   appointedAt: timestamp('appointed_at', { withTimezone: true }).notNull().defaultNow(),
-}, () => [tenantPolicy('pos_staff')])
+}, (t) => [tenantPolicy('pos_staff'), index('pos_staff_user').on(t.institutionId, t.userId)])
 
 export const posFloors = pgTable('pos_floors', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -71,7 +78,76 @@ export const posTables = pgTable('pos_tables', {
   code: text('code').notNull(),
   seats: integer('seats').notNull().default(2),
   active: boolean('active').notNull().default(true),
+  qrTokenHash: text('qr_token_hash'),
+  qrRotatedAt: timestamp('qr_rotated_at', { withTimezone: true }),
 }, () => [tenantPolicy('pos_tables')])
+
+export const posRecipeLines = pgTable('pos_recipe_lines', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  institutionId: uuid('institution_id').notNull(),
+  outletId: uuid('outlet_id').notNull(),
+  targetKind: text('target_kind').notNull(),
+  targetId: uuid('target_id').notNull(),
+  financeItemId: uuid('finance_item_id').notNull(),
+  qtyMilli: bigint('qty_milli', { mode: 'number' }).notNull(),
+  createdBy: text('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, () => [tenantPolicy('pos_recipe_lines')])
+
+export const posBillConsumption = pgTable('pos_bill_consumption', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  institutionId: uuid('institution_id').notNull(),
+  billId: uuid('bill_id').notNull(),
+  orderLineId: uuid('order_line_id').notNull(),
+  financeItemId: uuid('finance_item_id').notNull(),
+  qtyMilli: bigint('qty_milli', { mode: 'number' }).notNull(),
+}, () => [tenantPolicy('pos_bill_consumption')])
+
+export const posWastage = pgTable('pos_wastage', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  institutionId: uuid('institution_id').notNull(),
+  outletId: uuid('outlet_id').notNull(),
+  financeItemId: uuid('finance_item_id').notNull(),
+  qtyMilli: bigint('qty_milli', { mode: 'number' }).notNull(),
+  reason: text('reason').notNull(),
+  businessDate: date('business_date').notNull(),
+  recordedBy: text('recorded_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, () => [tenantPolicy('pos_wastage')])
+
+export const posStockCounts = pgTable('pos_stock_counts', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  institutionId: uuid('institution_id').notNull(),
+  outletId: uuid('outlet_id').notNull(),
+  businessDate: date('business_date').notNull(),
+  countedBy: text('counted_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, () => [tenantPolicy('pos_stock_counts')])
+
+export const posStockCountLines = pgTable('pos_stock_count_lines', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  institutionId: uuid('institution_id').notNull(),
+  countId: uuid('count_id').notNull(),
+  financeItemId: uuid('finance_item_id').notNull(),
+  qtyMilli: bigint('qty_milli', { mode: 'number' }).notNull(),
+  diffMilli: bigint('diff_milli', { mode: 'number' }).notNull(),
+}, () => [tenantPolicy('pos_stock_count_lines')])
+
+export const posTableOrders = pgTable('pos_table_orders', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  institutionId: uuid('institution_id').notNull(),
+  outletId: uuid('outlet_id').notNull(),
+  tableId: uuid('table_id').notNull(),
+  status: text('status').notNull().default('pending'),
+  lines: jsonb('lines').notNull(),
+  guestName: text('guest_name'),
+  refHash: text('ref_hash').notNull(),
+  orderId: uuid('order_id'),
+  decidedBy: text('decided_by'),
+  decidedAt: timestamp('decided_at', { withTimezone: true }),
+  rejectReason: text('reject_reason'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, () => [tenantPolicy('pos_table_orders')])
 
 export const posStations = pgTable('pos_stations', {
   id: uuid('id').primaryKey().defaultRandom(),
@@ -94,6 +170,8 @@ export const posMenuItems = pgTable('pos_menu_items', {
   taxTemplateId: uuid('tax_template_id'),
   hsnSac: text('hsn_sac').notNull().default('9963'),
   financeItemId: uuid('finance_item_id'),
+  description: text('description'),
+  diet: text('diet'),
   active: boolean('active').notNull().default(true),
   position: integer('position').notNull().default(0),
   rev: integer('rev').notNull().default(1),
@@ -253,6 +331,9 @@ export const posOrders = pgTable('pos_orders', {
   discountKind: text('discount_kind'),
   discountApprovalId: uuid('discount_approval_id'),
   loyaltyPoints: integer('loyalty_points').notNull().default(0),
+  pricesIncludeTax: boolean('prices_include_tax').notNull().default(false),
+  discountAmountPaise: bigint('discount_amount_paise', { mode: 'number' }).notNull().default(0),
+  buyerPartyId: uuid('buyer_party_id'),
   cancelReason: text('cancel_reason'),
   cancelledBy: text('cancelled_by'),
   cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
@@ -283,6 +364,7 @@ export const posOrderLines = pgTable('pos_order_lines', {
   status: text('status').notNull().default('active'),
   kotSent: boolean('kot_sent').notNull().default(false),
   cancelSent: boolean('cancel_sent').notNull().default(false),
+  tableOrderId: uuid('table_order_id'),
   createdBy: text('created_by').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, () => [tenantPolicy('pos_order_lines')])
@@ -393,6 +475,10 @@ export const posBills = pgTable('pos_bills', {
   loyaltyPointsEarned: integer('loyalty_points_earned').notNull().default(0),
   loyaltyPointsRedeemed: integer('loyalty_points_redeemed').notNull().default(0),
   snapshotHash: text('snapshot_hash').notNull(),
+  leaseId: uuid('lease_id'),
+  offlineHash: text('offline_hash'),
+  offlineIssuedAt: timestamp('offline_issued_at', { withTimezone: true }),
+  offlineFlags: text('offline_flags').array().notNull().default(sql`'{}'`),
 }, () => [tenantPolicy('pos_bills')])
 
 export const posBillLines = pgTable('pos_bill_lines', {
@@ -543,3 +629,34 @@ export const posReceiptEmails = pgTable('pos_receipt_emails', {
 }, () => [tenantPolicy('pos_receipt_emails')])
 
 export const posIdempotencyKeys = idempotencyKeysTable('pos_idempotency_keys')
+
+export const posOfflineLeases = pgTable('pos_offline_leases', {
+  id: uuid('id').primaryKey(),
+  institutionId: uuid('institution_id').notNull(),
+  outletId: uuid('outlet_id').notNull(),
+  registerId: uuid('register_id').notNull(),
+  sessionId: uuid('session_id').notNull(),
+  holderId: text('holder_id').notNull(),
+  installId: uuid('install_id').notNull(),
+  seriesScope: text('series_scope').notNull(),
+  firstSeq: integer('first_seq').notNull(),
+  status: text('status').notNull().default('active'),
+  lastHash: text('last_hash').notNull(),
+  armedAt: timestamp('armed_at', { withTimezone: true }).notNull().defaultNow(),
+  renewedAt: timestamp('renewed_at', { withTimezone: true }).notNull().defaultNow(),
+  closedAt: timestamp('closed_at', { withTimezone: true }),
+  releasedBy: text('released_by'),
+  releaseReason: text('release_reason'),
+  releasedThrough: integer('released_through'),
+}, () => [tenantPolicy('pos_offline_leases')])
+
+export const posOfflineLost = pgTable('pos_offline_lost', {
+  institutionId: uuid('institution_id').notNull(),
+  leaseId: uuid('lease_id').notNull(),
+  registerId: uuid('register_id').notNull(),
+  seriesScope: text('series_scope').notNull(),
+  seq: integer('seq').notNull(),
+  declaredBy: text('declared_by').notNull(),
+  declaredAt: timestamp('declared_at', { withTimezone: true }).notNull().defaultNow(),
+  reason: text('reason').notNull(),
+}, () => [tenantPolicy('pos_offline_lost')])
