@@ -416,6 +416,17 @@ export const transferPages: PluginPage[] = [
             'Import the statement under Finance, Bank accounts. Matching receipts the payments that name a reported UPI or transfer reference, or the reference on our UPI QR, and marks them reconciled; ' +
             'everything else waits here for you. A line that is not a fee: set it aside on the finance bank page.',
         },
+        ...(data.gateway
+          ? [
+              {
+                kind: 'note' as const,
+                tone: 'warn' as const,
+                text:
+                  'Money from your payment gateway arrives as one sum for many payments. Those payments already have receipts. ' +
+                  'Do not receipt such a line to a student: record it under Pay online, Settlement.',
+              },
+            ]
+          : []),
         { kind: 'form', title: 'Match the statement', submit: 'Match', path: '/statement/match', fields: [] },
         {
           kind: 'table',

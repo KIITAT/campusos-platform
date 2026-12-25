@@ -18,6 +18,7 @@ import {
   chargePage,
   reconciliation,
   studentLedger,
+  gatewayReceiptIds,
   type Actor,
   qrSection,
   upiFor,
@@ -372,6 +373,7 @@ export const pages: PluginPage[] = [
       if (!term) return { lines: [], payments: [], pending: [], charges: [] }
 
       const l = await studentLedger(a, studentId, term.id)
+      const gateway = await gatewayReceiptIds(a, studentId, term.id)
       return {
         who: l.studentName ?? l.studentEmail,
         termCode: l.termCode,
@@ -410,6 +412,12 @@ export const pages: PluginPage[] = [
           })),
         receipts: l.payments
           .filter((p) => p.status === 'live')
+          .map((p) => ({
+            value: p.id,
+            label: `${p.receiptNo} - ${formatPaise(p.amountPaise)}`,
+          })),
+        voidable: l.payments
+          .filter((p) => p.status === 'live' && !gateway.has(p.id))
           .map((p) => ({
             value: p.id,
             label: `${p.receiptNo} - ${formatPaise(p.amountPaise)}`,
@@ -602,7 +610,7 @@ export const pages: PluginPage[] = [
         path: '/payments/void',
         roles: [...ADMIN],
         fields: [
-          { name: 'paymentId', label: 'Receipt', kind: 'select', options: 'receipts' },
+          { name: 'paymentId', label: 'Receipt', kind: 'select', options: 'voidable' },
           { name: 'reason', label: 'Reason', hint: 'At least five characters' },
         ],
       },

@@ -485,7 +485,7 @@ const FUTURE_SKEW_MS = 300_000
  * may take fees before issuing the term. A check, not a lock: two payments at
  * once may together go past it.
  */
-async function assertWithinDue(tx: Tx, studentId: string, termId: string, amountPaise: number) {
+export async function dueWithin(tx: Tx, studentId: string, termId: string): Promise<number> {
   const [row] = (await tx.execute(sql`select * from (${postedSql({ termId, studentId })}) p`)).rows
   const p = postedOf(row as Record<string, unknown> | undefined)
   const [l] = (
@@ -494,7 +494,11 @@ async function assertWithinDue(tx: Tx, studentId: string, termId: string, amount
         from (${priceListSql(termId, [studentId])}) l`)
   ).rows as { listed: string | number; unposted: string | number }[]
   const notYet = Math.max(0, Number(l?.listed ?? 0) - Number(l?.unposted ?? 0) - p.invoicedPaise)
-  const due = Math.max(0, p.balancePaise + notYet)
+  return Math.max(0, p.balancePaise + notYet)
+}
+
+async function assertWithinDue(tx: Tx, studentId: string, termId: string, amountPaise: number) {
+  const due = await dueWithin(tx, studentId, termId)
   if (amountPaise > due) {
     throw new FeeError(
       409,
@@ -580,13 +584,18 @@ export interface PaymentInput {
   /** The provisional slip and when the device saved it (P2-34). */
   offlineRef?: string | null
   offlineCapturedAt?: Date | null
+  /** A gateway's money: the account it sits in until settled. Never taken from a request body. */
+  clearingAccountId?: string | null
+  /** The day to post on, when the day it was received is closed (D2624). */
+  postingDay?: string
 }
 
 /**
  * Record money received, in the caller's transaction: the receipt number, the
  * audit row and the journal entry land together or not at all.
  */
-export async function recordPaymentWithin(tx: Tx, tenant: string, actor: Actor, data: PaymentInput) {
+/** `actor.id` is null when a gateway, not a person, confirms the money (NEW-1708). */
+export async function recordPaymentWithin(tx: Tx, tenant: string, actor: { id: string | null; email?: string | null }, data: PaymentInput) {
   // The student must be visible in this tenant, which RLS decides, and must
   // actually be a student.
   const [student] = await tx
@@ -657,7 +666,7 @@ export async function recordPaymentWithin(tx: Tx, tenant: string, actor: Actor, 
 
   // The accounting day, worked out once: the receipt's year, the day it prints and
   // the journal's posting day all come from it, whatever the zone does meanwhile.
-  const day = await localDayOf(tx, tenant, data.receivedAt)
+  const day = data.postingDay ?? (await localDayOf(tx, tenant, data.receivedAt))
   const receiptNo = await nextReceiptNo(tx, tenant, day)
 
   // The fee heads as they stand now, printed on the receipt and kept (ACC-30, D20).
@@ -689,10 +698,11 @@ export async function recordPaymentWithin(tx: Tx, tenant: string, actor: Actor, 
         breakup,
         offlineRef: data.offlineRef ?? null,
         offlineCapturedAt: data.offlineCapturedAt ?? null,
+        clearingAccountId: data.clearingAccountId ?? null,
       })
       .returning()
   } catch (e) {
-    if (constraintOf(e) === 'fee_payments_reference') {
+    if (constraintOf(e) === 'fee_payments_reference' || constraintOf(e) === 'fee_payments_clearing_reference') {
       throw new FeeError(409, 'duplicate_reference', `${reference} has just been receipted by another request`)
     }
     if (constraintOf(e) === 'fee_payments_offline_ref') {
@@ -723,6 +733,8 @@ export async function recordPaymentWithin(tx: Tx, tenant: string, actor: Actor, 
       reference,
       drawerIfsc: ifsc,
       drawerAccount: account,
+      ...(data.clearingAccountId && { clearingAccountId: data.clearingAccountId }),
+      ...(data.postingDay && { postingDay: data.postingDay }),
     },
   })
 
@@ -1062,6 +1074,25 @@ async function refundWithin(tx: Tx, tenant: string, actor: Actor, data: RefundIn
     throw new FeeError(403, 'separation_of_duties', 'you recorded this payment, so someone else must refund it')
   }
 
+  // A gateway's money goes back the way it came, under the gateway's own refund id, once.
+  const clearing = payment.clearingAccountId
+  if (clearing) {
+    if ((data.method ?? payment.method) !== payment.method) {
+      throw new FeeError(400, 'refund_method', `receipt ${payment.receiptNo} was paid by ${payment.method} through the gateway and is refunded the same way`)
+    }
+    if (!data.reference) throw new FeeError(400, 'refund_reference_required', "give the gateway's refund id as the reference")
+    // Printable ASCII without spaces (NEW-1877): an invisible or foreign character would make the same id count as new.
+    if (!/^[!-~]+$/.test(data.reference)) {
+      throw new FeeError(400, 'refund_reference_characters', "give the gateway's refund id as the gateway shows it: no spaces or other characters")
+    }
+    const [seenRefund] = await tx
+      .select({ receiptNo: feePayments.receiptNo })
+      .from(feeRefunds)
+      .innerJoin(feePayments, eq(feePayments.id, feeRefunds.paymentId))
+      .where(and(eq(feeRefunds.clearingAccountId, clearing), sql`upper(btrim(${feeRefunds.reference})) = upper(btrim(${data.reference}))`))
+    if (seenRefund) throw new FeeError(409, 'duplicate_refund_reference', `refund ${data.reference} is already recorded against receipt ${seenRefund.receiptNo}`)
+  }
+
   const [sums] = await tx
     .select({ back: sql<number>`coalesce(sum(${feeRefunds.amountPaise}), 0)::bigint` })
     .from(feeRefunds)
@@ -1080,7 +1111,8 @@ async function refundWithin(tx: Tx, tenant: string, actor: Actor, data: RefundIn
   // leaves an overpayment, and that overpayment is not refunded twice, whichever receipt it is refunded against. A refund of
   // a receipt in a term with no note keeps its old rule (the debt comes back on), which the office relies on.
   const [noted] = (await tx.execute(sql`select 1 from fee_charge_credit_notes where student_id = ${payment.studentId} and term_id = ${payment.termId}::uuid limit 1`)).rows
-  if (noted) {
+  // The gateway has already paid its refund out, so it is recorded whatever credit the term holds.
+  if (noted && !clearing) {
     const [posted] = (await tx.execute(sql`select * from (${postedSql({ termId: payment.termId, studentId: payment.studentId })}) p`)).rows
     const held = Math.max(0, -postedOf(posted as Record<string, unknown> | undefined).balancePaise)
     if (data.amount > held) {
@@ -1088,18 +1120,27 @@ async function refundWithin(tx: Tx, tenant: string, actor: Actor, data: RefundIn
     }
   }
 
-  const [row] = await tx
-    .insert(feeRefunds)
-    .values({
-      institutionId: tenant,
-      paymentId: payment.id,
-      amountPaise: data.amount,
-      method: data.method ?? payment.method,
-      reference: data.reference ?? null,
-      reason: data.reason,
-      refundedBy: actor.id,
-    })
-    .returning()
+  let row: typeof feeRefunds.$inferSelect | undefined
+  try {
+    ;[row] = await tx
+      .insert(feeRefunds)
+      .values({
+        institutionId: tenant,
+        paymentId: payment.id,
+        amountPaise: data.amount,
+        method: data.method ?? payment.method,
+        reference: data.reference ?? null,
+        reason: data.reason,
+        refundedBy: actor.id,
+      })
+      .returning()
+  } catch (e) {
+    // The same id against another receipt, at the same moment.
+    if (constraintOf(e) === 'fee_refunds_clearing_reference') {
+      throw new FeeError(409, 'duplicate_refund_reference', `refund ${data.reference} has just been recorded by another request`)
+    }
+    throw e
+  }
 
   await audit(tx, {
     institutionId: tenant,
@@ -1125,6 +1166,7 @@ async function refundWithin(tx: Tx, tenant: string, actor: Actor, data: RefundIn
     amountPaise: row!.amountPaise,
     method: row!.method,
     refundedAt: row!.refundedAt,
+    clearingAccountId: clearing,
   })
 
   return row!
@@ -1497,6 +1539,7 @@ export async function paymentForReceipt(actor: Actor, paymentId: string) {
         breakup: feePayments.breakup,
         offlineRef: feePayments.offlineRef,
         offlineCapturedAt: feePayments.offlineCapturedAt,
+        clearingAccountId: feePayments.clearingAccountId,
         studentId: feePayments.studentId,
         studentName: users.name,
         studentEmail: users.email,
@@ -1523,7 +1566,20 @@ export async function paymentForReceipt(actor: Actor, paymentId: string) {
     // The institution's identity for the receipt's head (ACC-30, D21).
     const s = await settingsWithin(tx, tenant)
     const slipDay = row.offlineCapturedAt ? await localDayOf(tx, tenant, row.offlineCapturedAt) : null
+    // A gateway receipt may be posted on a later day than the money came (D2624); it prints the day it came.
+    if (row.clearingAccountId) row.receivedOn = await localDayOf(tx, tenant, row.receivedAt)
     return { ...row, slipDay, legalName: s.legalName, address: s.address, pan: s.pan }
+  })
+}
+
+/** The receipts of a term that no one may void. The caller has already read the student's ledger. */
+export async function gatewayReceiptIds(actor: Actor, studentId: string, termId: string): Promise<Set<string>> {
+  return withTenant(tenantOf(actor), async (tx) => {
+    const rows = await tx
+      .select({ id: feePayments.id })
+      .from(feePayments)
+      .where(and(eq(feePayments.studentId, studentId), eq(feePayments.termId, termId), isNotNull(feePayments.clearingAccountId)))
+    return new Set(rows.map((r) => r.id))
   })
 }
 
