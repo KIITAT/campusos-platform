@@ -3,7 +3,7 @@ import { withTenant } from '@campusos/db'
 import { assertCanAccessStudent } from '@campusos/module-framework'
 import { sectionRosterOn } from '@campusos/module-academic/api'
 import { portalOn } from './alerts'
-import { extensionOf, latestWork, stateWords, type Work } from './submissions'
+import { attemptsOf, extensionOf, latestWork, stateWords, type Work } from './submissions'
 import { loadPost, noPost, notYourClass, parseTarget, teachesTarget, tenantOf, withdrawn, type Actor, type PostRow, type Tx } from './core'
 import { wallClock } from './time'
 
@@ -74,6 +74,8 @@ export interface PostView {
   works?: WorkRow[]
   /** The student's newest hand-in, or the guardian's child's. */
   work?: Work
+  /** The attempts before `work`, the newest first. */
+  earlier?: Work[]
   status?: string
   /** May the student who is reading write now? */
   canHandIn?: boolean
@@ -261,7 +263,9 @@ async function reader(tx: Tx, actor: Actor, post: PostRow, studentId?: string): 
 }
 
 /** The view of one student's own place in a post. */
-async function ownPart(tx: Tx, post: PostRow, child: Child, work: Work | undefined, mayWrite: boolean): Promise<Partial<PostView>> {
+async function ownPart(tx: Tx, post: PostRow, child: Child, mayWrite: boolean): Promise<Partial<PostView>> {
+  // Only this pupil's rows are read: nobody else's text leaves the database for this page.
+  const [work, ...earlier] = post.accepts === 'none' ? [] : await attemptsOf(tx, post, child.studentId)
   const [at] = (await tx.execute<{ joined_after: boolean }>(sql`select m.created_at > p.created_at as joined_after from learn_posts p
     join academic_section_members m on m.section_id = ${post.sectionId} and m.user_id = ${child.studentId} where p.id = ${post.id}`)).rows
   const own = await extensionOf(tx, post.id, child.studentId)
@@ -270,7 +274,7 @@ async function ownPart(tx: Tx, post: PostRow, child: Child, work: Work | undefin
   return {
     mine: child.state,
     studentId: child.studentId,
-    ...(work ? { work } : {}),
+    ...(work ? { work, earlier } : {}),
     ...(status ? { status } : {}),
     canHandIn: mayWrite && child.member && !post.withdrawnAt && post.accepts !== 'none' && open && (!work || !work.returned || work.again),
     ...(own && post.dueAt && own > post.dueAt ? due(own, post.timeZone) : {}),
@@ -299,8 +303,8 @@ export async function postView(actor: Actor, postId: string, studentId?: string)
       linkHost: post.linkUrl && !hidden ? new URL(post.linkUrl).host : null,
       accepts: post.accepts,
     }
-    const works = post.accepts === 'none' ? new Map<string, Work>() : await latestWork(tx, post)
     if (as.as === 'staff') {
+      const works = post.accepts === 'none' ? new Map<string, Work>() : await latestWork(tx, post)
       return {
         ...view,
         linkUrl: post.linkUrl,
@@ -324,9 +328,9 @@ export async function postView(actor: Actor, postId: string, studentId?: string)
             }),
       }
     }
-    if (as.as === 'student') return { ...view, ...(await ownPart(tx, post, as.pupil, works.get(as.pupil.studentId), true)) }
+    if (as.as === 'student') return { ...view, ...(await ownPart(tx, post, as.pupil, true)) }
     const child = studentId ? as.children.find((c) => c.studentId === studentId) : as.children.length === 1 ? as.children[0] : undefined
-    if (child) return { ...view, ...(await ownPart(tx, post, child, works.get(child.studentId), false)) }
+    if (child) return { ...view, ...(await ownPart(tx, post, child, false)) }
     return { ...view, chooseChild: true }
   })
 }
