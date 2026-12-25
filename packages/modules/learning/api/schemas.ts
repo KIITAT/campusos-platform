@@ -105,3 +105,12 @@ export const recordTrainingSchema = z.object({
   rows: z.array(z.object({ enrolmentId: z.uuid(), done: z.preprocess(ticked, z.boolean()).default(false) })).min(1).max(1000),
 })
 export const cancelEnrolmentsSchema = z.object({ ids: z.array(z.uuid()).min(1).max(500), reason: reasonText })
+
+/** The file itself is read and checked by `cleanFile`. */
+export const addFileSchema = z.object({ postId: z.uuid(), file: z.unknown() })
+export const removeFileSchema = z.object({ fileId: z.string().max(60) })
+export const switchesSchema = z.object({ teacherFiles: z.enum(['on', 'off']) })
+export const spaceSchema = z.object({
+  quotaMb: z.coerce.number().int().refine((n) => n === 0 || (n >= 100 && n <= 51_200), '0, or 100 to 51,200'),
+  backups: z.enum(['yes', 'no']).default('no'),
+})

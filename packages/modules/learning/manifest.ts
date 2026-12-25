@@ -8,7 +8,7 @@ export const manifest: ModuleManifest = {
   version: '0.4.0',
   alwaysEnabled: false,
   dependsOn: ['academic', 'notices'],
-  softDependsOn: ['hr'],
+  softDependsOn: ['hr', 'documents'],
   pricing: { model: 'not_priced_yet', priceINR: null },
 
   rolesWithAccess: ['super_admin', 'institution_admin', 'hod', 'faculty', 'accounts_staff', 'library_staff', 'hostel_staff', 'student', 'parent'],
