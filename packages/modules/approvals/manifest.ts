@@ -5,7 +5,7 @@ export const manifest: ModuleManifest = {
   id: 'approvals',
   name: 'Approvals',
   description: 'One inbox for every approval: steps, delegation, deadlines and escalation, for any module that asks.',
-  version: '0.3.0',
+  version: '0.4.0',
   // Reopening a fiscal year, paying a held-back payslip and the like need a
   // place where the second person decides, so this is always present.
   alwaysEnabled: true,

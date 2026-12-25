@@ -24,3 +24,8 @@ alter default privileges in schema public
   grant select, insert, update, delete on tables to campusos_app;
 alter default privileges in schema public
   grant usage, select on sequences to campusos_app;
+
+-- The assistant's worker (P2-31): reads a short list, adds proposals, nothing else. It gets no default privilege.
+-- Its rights come from campusos_ai_apply(), which the migrations call.
+create role campusos_ai with login password 'campusos_ai' noinherit;
+grant connect on database campusos to campusos_ai;

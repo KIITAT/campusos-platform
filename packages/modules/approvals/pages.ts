@@ -63,10 +63,16 @@ export const pages: PluginPage[] = [
             ...(row.onBehalfOf ? [{ label: 'You decide', value: 'on behalf of a colleague' }] : []),
           ],
         },
-        { kind: 'prose', title: row.title, text: 'Open the document to check it, then approve it here, or refuse it and say why.' },
+        { kind: 'prose', title: row.title, text: row.decideInModule
+          ? 'Open the document to check it.'
+          : 'Open the document to check it, then approve it here, or refuse it and say why.' },
         { kind: 'shortcuts', items: [{ label: 'Open the document', href: row.href }] },
-        form('Approve', '/decide', [hidden('requestId', row.requestId), hidden('step', String(row.step)), hidden('decision', 'approved'), field('note', 'Note', 'text', true)], STAFF),
-        form('Refuse', '/decide', [hidden('requestId', row.requestId), hidden('step', String(row.step)), hidden('decision', 'rejected'), field('note', 'Why it is refused', 'textarea')], STAFF),
+        ...(row.decideInModule
+          ? [{ kind: 'note' as const, text: 'Open the document to decide. It is carried out as soon as it is approved.' }]
+          : [
+            form('Approve', '/decide', [hidden('requestId', row.requestId), hidden('step', String(row.step)), hidden('decision', 'approved'), field('note', 'Note', 'text', true)], STAFF),
+            form('Refuse', '/decide', [hidden('requestId', row.requestId), hidden('step', String(row.step)), hidden('decision', 'rejected'), field('note', 'Why it is refused', 'textarea')], STAFF),
+          ]),
       ]
     },
   }),

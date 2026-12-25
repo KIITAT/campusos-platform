@@ -1,5 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { sql } from 'drizzle-orm'
+import { authDb, withTenant } from '@campusos/db'
+import * as wf from '@campusos/db/workflow'
 import { decide, delegate, delegations, inbox, removeRule, revokeDelegation, rules, setRule, staffChoices } from './api'
 import { draftJournal, institution } from './test-support.test'
 
@@ -91,4 +94,25 @@ test('delegation through the module', async () => {
   await revokeDelegation(c.teacher, { id: mine[0]!.id })
   assert.equal((await inbox(c.teacher)).length, 0)
   await refused(delegate(c.student, { delegateId: c.teacher.id, startsOn: day(0), endsOn: day(1), reason: 'not staff at all' }), 403, 'forbidden')
+})
+
+/** A request of a type that only its own module's page may decide, as the assistant's proposals are (P2-31). */
+async function proposed(c: Awaited<ReturnType<typeof institution>>) {
+  await authDb.execute(sql`
+    insert into workflow_doc_types (doc_type, module_id, label, mandatory, decide_in_module)
+    values ('ai_test_inbox', 'approvals', 'Test proposal', true, true) on conflict (doc_type) do nothing`)
+  return (await withTenant(c.admin.institutionId!, (tx) => wf.openRequest(tx, c.admin.institutionId!, {
+    docType: 'ai_test_inbox', docId: crypto.randomUUID(), fingerprint: 'x', amountPaise: 0, creatorId: c.clerk.id, title: 'A proposal', link: '/m/approvals',
+  })))!
+}
+
+test('a proposal of the assistant is not decided from the inbox', async () => {
+  const c = await institution()
+  const request = await proposed(c)
+  assert.ok((await inbox(c.admin)).some((r) => r.requestId === request.id), 'it is still listed')
+  for (const decision of ['approved', 'rejected']) {
+    await refused(decide(c.admin, { requestId: request.id, step: '1', decision, note: 'no, thank you' }), 409, 'decide_in_module')
+  }
+  const [row] = (await authDb.execute(sql`select count(*)::int as n from workflow_decisions where request_id = ${request.id}::uuid`)).rows
+  assert.equal(row!.n, 0)
 })

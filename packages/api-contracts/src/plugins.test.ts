@@ -195,7 +195,8 @@ test('the whole product still answers the same number of endpoints', () => {
   // P2-24c: +19 (pos: menu copy and rollup, kitchen screen and availability, guest table orders, recipes, stock and its reports)
   // P3-01, P3-02 (cuts e to h): +22 (examinations: outcomes, mapping and attainment 14; regulator: four returns, read and CSV, 8)
   // P2-34: +2 (fees: offline payer list, slip lookup)
-  assert.equal(total, 1134, `expected 1134 endpoints across all modules, found ${total}`)
+  // P2-31c: +3 (finance: look for bank matches, switch the assistant, decide a proposal)
+  assert.equal(total, 1137, `expected 1137 endpoints across all modules, found ${total}`)
 })
 
 test('a longer path is never swallowed by a shorter one', () => {
