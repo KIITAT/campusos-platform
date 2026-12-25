@@ -96,6 +96,7 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   offline_settings: 'exclude',
   offline_devices: { omit: ['data_key'] },
   offline_held: { omit: ['body', 'message', 'summary'] },
+  institution_profile: 'exclude',
   // A person's saved chart recipes: presentation choices and declared filters, never result rows (P2-27).
   charts_definitions: 'export',
   // The subject's own recorded choices (P1-08b).

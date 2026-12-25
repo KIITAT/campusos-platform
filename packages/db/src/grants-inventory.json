@@ -2294,6 +2294,11 @@
     "SELECT"
    ]
   },
+  "public.institution_profile": {
+   "campusos_app": [
+    "SELECT"
+   ]
+  },
   "public.institutions": {
    "campusos_app": [
     "SELECT"
