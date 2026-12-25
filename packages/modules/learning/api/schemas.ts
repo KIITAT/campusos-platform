@@ -7,8 +7,10 @@ const when = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?
 const oneLine = (s: string) => !/\p{Cc}/u.test(s)
 const lines = (s: string) => !/(?![\t\n\r])\p{Cc}/u.test(s)
 const title = z.string().trim().min(1).max(120).refine(oneLine)
+/** A form sends each line break as CR LF: it becomes one character before the length is counted (NEW-2228). */
+const typed = <T extends z.ZodType>(schema: T) => z.preprocess((v) => (typeof v === 'string' ? v.replaceAll('\r\n', '\n') : v), schema)
 /** An absent text means an empty one, and an absent link none: the host leaves empty values out (D2746). */
-const body = z.string().max(4000).refine(lines).default('')
+const body = typed(z.string().max(4000).refine(lines).default(''))
 const link = z.string().trim().max(2000).optional()
 
 export const postSchema = z.object({
@@ -48,13 +50,13 @@ export const postQuerySchema = z.object({ postId: z.uuid(), studentId: z.string(
 
 const reason = z.string().trim().min(5).max(300).refine(lines)
 
-export const handInSchema = z.object({ postId: z.uuid(), body: z.string().max(10_000).refine(lines).refine((s) => s.trim().length > 0, 'Write something first.') })
+export const handInSchema = z.object({ postId: z.uuid(), body: typed(z.string().max(10_000).refine(lines).refine((s) => s.trim().length > 0, 'Write something first.')) })
 
 export const returnSchema = z.object({
   submissionId: z.uuid(),
   /** The hand-in time the page showed, so a text nobody has read is never returned. */
   handedInAt: z.iso.datetime(),
-  feedback: z.string().trim().max(4000).refine(lines).optional(),
+  feedback: typed(z.string().trim().max(4000).refine(lines).optional()),
   again: z.preprocess(ticked, z.boolean()).default(false),
 })
 
