@@ -1,7 +1,10 @@
 -- P2-39 c: text hand-ins, extensions, feedback (D2727 to D2731).
--- Rollback (owner, dump first): DROP TABLE learn_submissions, learn_extensions; DROP FUNCTION learn_submission_guard(), learn_extension_guard();
---   ALTER TABLE learn_posts DROP CONSTRAINT learn_posts_accepts, DROP COLUMN accepts, DROP COLUMN cutoff_at;
---   re-run learn_post_guard(), erase_learning and purge_learning from 0000 as CREATE OR REPLACE, before the columns are dropped.
+-- Rollback (owner, dump first). All of it in ONE transaction, in this order, so clean-up and erasure never see a half state:
+--   1. learn_post_guard(), dpdp_subject.erase_learning(text) and dpdp_retention.purge_learning(uuid) as in 0000,
+--      each as CREATE OR REPLACE;
+--   2. DROP TABLE learn_submissions, learn_extensions;
+--   3. DROP FUNCTION learn_submission_guard(), learn_extension_guard();
+--   4. ALTER TABLE learn_posts DROP CONSTRAINT learn_posts_accepts, DROP COLUMN accepts, DROP COLUMN cutoff_at;
 SET LOCAL lock_timeout = '5s';
 --> statement-breakpoint
 DO $$ BEGIN
