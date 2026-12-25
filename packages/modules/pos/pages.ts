@@ -100,6 +100,7 @@ export const pages: PluginPage[] = [
           s('cashAccountId', 'Cash account', 'cashOptions', true), s('upiAccountId', 'UPI account', 'upiOptions', true), s('cardAccountId', 'Card account', 'cardOptions', true),
           s('cogsAccountId', 'Food cost account (blank: each item’s own expense account)', 'cogsOptions', true), s('wastageAccountId', 'Wastage account', 'wastageOptions', true),
           f('approvalThresholdPaise', 'Discount approval threshold (paise)', 'number', true), f('maxDiscountBp', 'Largest discount (basis points)', 'number', true), f('billFooter', 'Bill footer', 'text', true), ...(v('pricesIncludeTax') === 'true' ? [f('pricesIncludeTax', 'Prices include GST', 'checkbox', true)] : []), f('kdsWarnMinutes', 'Kitchen: warn after (minutes)', 'number', true), f('kdsLateMinutes', 'Kitchen: late after (minutes)', 'number', true), f('qrOrdering', 'Guests can order from table QR codes', 'checkbox', true),
+          { ...f('offlineEnabled', 'Allow offline billing on desktops', 'checkbox', true), hint: 'Ask your accountant first: a lost computer leaves a gap of 500 invoice numbers.' },
           f('loyaltyEnabled', 'Loyalty points on', 'checkbox', true), f('earnPointsPer100Rupees', 'Points per 100 rupees', 'number', true), f('redeemValuePaise', 'Paise per point', 'number', true),
           f('minRedeemPoints', 'Smallest redemption (points)', 'number', true), f('maxRedeemBp', 'Largest redemption (basis points of the bill)', 'number', true), f('pointsExpiryDays', 'Points expire after idle days', 'number', true),
         ], ADMIN),
@@ -266,6 +267,22 @@ export const pages: PluginPage[] = [
       table('Not yet in the books', 'postings', [{ key: 'number', label: 'Document', kind: 'code' }, { key: 'sourceKind', label: 'Kind' }, status(), { key: 'exceptionCode', label: 'Reason' }, { key: 'attempts', label: 'Tries' }, { key: 'nextTryAt', label: 'Next try', kind: 'when' }, { key: 'id', label: 'Id', kind: 'code' }]),
       form('Retry', '/posting/retry', [select('postingId', 'Document', 'postingOptions')]),
       form('Retry on a date', '/posting/retry-on-date', [select('postingId', 'Document', 'postingOptions'), field('date', 'Post on', 'date'), field('reason', 'Reason (10 to 300 characters)', 'textarea')], ADMIN),
+    ],
+  }),
+  screen({
+    path: '/offline', title: 'Offline billing', menu: 'Offline', roles: [...STAFF],
+    load: async (actor, request) => {
+      const here = await at(actor, request)
+      const leases = await api.listLeases(actor, { outletId: here.outletId })
+      return { ...here, leases, flagged: await api.listFlagged(actor, { outletId: here.outletId }),
+        leaseOptions: leases.filter((l) => l.releasable).map((l) => ({ value: String(l.id), label: `${l.register} · ${l.holder}${l.status === 'closed' ? ' (ended)' : ''}` })) }
+    },
+    sections: (data) => [
+      ...picker('/offline', data),
+      table('Leases', 'leases', [{ key: 'register', label: 'Register' }, { key: 'holder', label: 'Holder' }, status(), { key: 'armedAt', label: 'Armed', kind: 'when' }, { key: 'renewedAt', label: 'Renewed', kind: 'when' }, { key: 'bills', label: 'Bills' }, { key: 'lastSeq', label: 'Last number' }]),
+      table('Flagged offline bills', 'flagged', [{ key: 'number', label: 'Bill', kind: 'code', href: '/m/pos/bills?billId={id}' }, { key: 'businessDate', label: 'Date', kind: 'date' }, { key: 'totalPaise', label: 'Total', kind: 'money' }, { key: 'flags', label: 'Flags' }, { key: 'note', label: 'Note' }]),
+      form('Release a lost desktop', '/offline/release', [select('leaseId', 'Lease', 'leaseOptions'), field('lastPrintedSeq', 'Last bill number you know was printed', 'number', false,
+        'This sets aside the next 500 numbers of the emergency series. Bills the lost computer printed are still accepted if it comes back.'), field('reason', 'Reason (10 to 300 characters)', 'textarea')]),
     ],
   }),
   screen({

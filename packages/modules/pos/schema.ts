@@ -32,6 +32,7 @@ export const posOutlets = pgTable('pos_outlets', {
   pointsExpiryDays: integer('points_expiry_days'),
   pricesIncludeTax: boolean('prices_include_tax').notNull().default(false),
   qrOrdering: boolean('qr_ordering').notNull().default(false),
+  offlineEnabled: boolean('offline_enabled').notNull().default(false),
   cogsAccountId: uuid('cogs_account_id'),
   wastageAccountId: uuid('wastage_account_id'),
   kdsWarnMinutes: integer('kds_warn_minutes').notNull().default(10),
@@ -474,6 +475,10 @@ export const posBills = pgTable('pos_bills', {
   loyaltyPointsEarned: integer('loyalty_points_earned').notNull().default(0),
   loyaltyPointsRedeemed: integer('loyalty_points_redeemed').notNull().default(0),
   snapshotHash: text('snapshot_hash').notNull(),
+  leaseId: uuid('lease_id'),
+  offlineHash: text('offline_hash'),
+  offlineIssuedAt: timestamp('offline_issued_at', { withTimezone: true }),
+  offlineFlags: text('offline_flags').array().notNull().default(sql`'{}'`),
 }, () => [tenantPolicy('pos_bills')])
 
 export const posBillLines = pgTable('pos_bill_lines', {
@@ -624,3 +629,34 @@ export const posReceiptEmails = pgTable('pos_receipt_emails', {
 }, () => [tenantPolicy('pos_receipt_emails')])
 
 export const posIdempotencyKeys = idempotencyKeysTable('pos_idempotency_keys')
+
+export const posOfflineLeases = pgTable('pos_offline_leases', {
+  id: uuid('id').primaryKey(),
+  institutionId: uuid('institution_id').notNull(),
+  outletId: uuid('outlet_id').notNull(),
+  registerId: uuid('register_id').notNull(),
+  sessionId: uuid('session_id').notNull(),
+  holderId: text('holder_id').notNull(),
+  installId: uuid('install_id').notNull(),
+  seriesScope: text('series_scope').notNull(),
+  firstSeq: integer('first_seq').notNull(),
+  status: text('status').notNull().default('active'),
+  lastHash: text('last_hash').notNull(),
+  armedAt: timestamp('armed_at', { withTimezone: true }).notNull().defaultNow(),
+  renewedAt: timestamp('renewed_at', { withTimezone: true }).notNull().defaultNow(),
+  closedAt: timestamp('closed_at', { withTimezone: true }),
+  releasedBy: text('released_by'),
+  releaseReason: text('release_reason'),
+  releasedThrough: integer('released_through'),
+}, () => [tenantPolicy('pos_offline_leases')])
+
+export const posOfflineLost = pgTable('pos_offline_lost', {
+  institutionId: uuid('institution_id').notNull(),
+  leaseId: uuid('lease_id').notNull(),
+  registerId: uuid('register_id').notNull(),
+  seriesScope: text('series_scope').notNull(),
+  seq: integer('seq').notNull(),
+  declaredBy: text('declared_by').notNull(),
+  declaredAt: timestamp('declared_at', { withTimezone: true }).notNull().defaultNow(),
+  reason: text('reason').notNull(),
+}, () => [tenantPolicy('pos_offline_lost')])

@@ -103,7 +103,11 @@ export async function seriesReport(actor: Actor, input: unknown = {}) {
     const out = []
     for (const c of counters) {
       const gaps = await rows<{ g: number }>(tx, sql`select pos_series_gaps as g from pos_series_gaps(${c.outletId}::uuid, ${c.series}, ${c.scope}, ${c.registerId}::uuid)`)
-      out.push({ registerId: c.registerId, register: c.register, series: c.series, scope: c.scope, last: c.last, gaps: gaps.map((g) => Number(g.g)) })
+      // Numbers a release set aside (D2395) are explained: they are not gaps, and each leaves the list when its late bill arrives.
+      const lost = c.series !== 'bill' ? [] : (await rows<{ seq: number }>(tx, sql`select l.seq from pos_offline_lost l left join pos_bills b on b.register_id = l.register_id and b.series_scope = l.series_scope and b.seq = l.seq
+        where l.register_id = ${c.registerId} and l.series_scope = ${c.scope} and b.id is null order by l.seq`)).map((l) => Number(l.seq))
+      const explained = new Set(lost)
+      out.push({ registerId: c.registerId, register: c.register, series: c.series, scope: c.scope, last: c.last, gaps: gaps.map((g) => Number(g.g)).filter((g) => !explained.has(g)), lost })
     }
     return out
   })

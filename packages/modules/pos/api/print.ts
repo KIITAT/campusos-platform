@@ -27,9 +27,9 @@ const last4 = (r: string | null) => (r ? r.slice(-4) : null)
 export async function printReceipt(actor: Actor, input: unknown) {
   return run(actor, billIdSchema, input, async (tx, d, tenant) => {
     const { cap, outlet } = await needAt(tx, actor, 'cashier', 'pos_bills', d.billId)
-    const b = await one<Record<string, unknown>>(tx, sql`select b.id, b.number, b.issued_at as "issuedAt", b.channel, b.order_no as "orderNo", b.table_code as "tableCode", b.session_id as "sessionId", b.issuer_name as "issuerName",
+    const b = await one<Record<string, unknown>>(tx, sql`select b.id, b.number, coalesce(b.offline_issued_at, b.issued_at) as "issuedAt", b.channel, b.order_no as "orderNo", b.table_code as "tableCode", b.session_id as "sessionId", b.issuer_name as "issuerName",
         b.issuer_gstin as gstin, b.issuer_address as address, b.fssai_no as fssai, b.issuer_state_code as "stateCode", b.discount_paise::float8 as "discountPaise", b.rounding_paise::float8 as "roundingPaise",
-        b.total_paise::float8 as "totalPaise", b.bill_footer as footer, b.hash_version as "hashVersion", b.prices_include_tax as "pricesIncludeTax",
+        b.total_paise::float8 as "totalPaise", b.net_paise::float8 as "netPaise", b.lease_id as "leaseId", b.offline_hash as "offlineHash", b.bill_footer as footer, b.hash_version as "hashVersion", b.prices_include_tax as "pricesIncludeTax",
         b.buyer_name as "buyerName", b.buyer_gstin as "buyerGstin", b.buyer_address as "buyerAddress", b.order_id as "orderId" from pos_bills b where b.id = ${d.billId}`)
     if (!b) return fail('no_such_record')
     if (!isManager(cap) && (await sessionIdOf(tx, actor))?.id !== b.sessionId) fail('forbidden')
@@ -47,7 +47,9 @@ export async function printReceipt(actor: Actor, input: unknown) {
       issuer: { name: b.issuerName, gstin: b.gstin, fssai: b.fssai, stateCode: b.stateCode },
       address: b.address, number: b.number, issuedAt: new Date(b.issuedAt as string).toISOString(), timeZone: tz, channel: b.channel, tableCode: b.tableCode, orderNo: b.orderNo,
       lines, buyer, pricesIncludeTax: b.pricesIncludeTax,
-      taxes, discountPaise: b.discountPaise, roundingPaise: b.roundingPaise, totalPaise: b.totalPaise,
+      taxes, discountPaise: b.discountPaise, roundingPaise: b.roundingPaise, totalPaise: b.totalPaise, netPaise: b.netPaise,
+      // What the till printed under the total, so a reprint can be matched to the paper (D2401).
+      offline: b.leaseId ? { checkCode: String(b.offlineHash).slice(0, 8) } : null,
       tenders: tenders.map((t) => ({ method: t.method, amountPaise: t.amountPaise, changePaise: t.changePaise, referenceLast4: last4(t.reference) })),
       footer: b.footer,
     }

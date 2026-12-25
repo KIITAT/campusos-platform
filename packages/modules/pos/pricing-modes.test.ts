@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { sql } from 'drizzle-orm'
 import { authDb } from '@campusos/db'
-import { updateSettings } from '@campusos/module-finance/api'
+import { createTaxTemplate, updateSettings } from '@campusos/module-finance/api'
 import * as api from './api'
 import { snapshotHash } from './api/snapshot'
 import { menu, order, pos, sell, till, type Actor, type Pos } from './test-support.test'
@@ -140,4 +140,19 @@ test('points that replace a fixed discount are spent on the order discount only'
   const sold = await sell(o, o.cashierA, { id: ord.id, version })
   const [bill] = (await authDb.execute<{ points: number; discount: number }>(sql`select loyalty_points_redeemed as points, discount_paise::int as discount from pos_bills where id = ${sold.billId}`)).rows
   assert.deepEqual([bill!.points, bill!.discount], [2, 2199])
+})
+
+test('an exempt template that carries components charges the menu price on an inclusive outlet (NEW-2094)', async () => {
+  const o = await pos()
+  await updateSettings(o.admin, { roundInvoices: true })
+  await api.saveOutlet(o.admin, outletInput(o, { pricesIncludeTax: true }))
+  const exempt = (await createTaxTemplate(o.admin, { name: 'Exempt with parts', treatment: 'exempt', components: [
+    { component: 'cgst', applies: 'intra', ratePercent: '2.5' }, { component: 'sgst', applies: 'intra', ratePercent: '2.5' }] })) as { id: string }
+  const item = (await api.saveItem(o.admin, { code: 'BOOK', name: 'Recipe book', category: 'Shop', pricePaise: 21000, stationId: o.kit, taxTemplateId: exempt.id })) as { id: string }
+  await till(o, o.cashierA, o.regA)
+  const sold = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: item.id }]))
+  assert.equal(sold.totalPaise, 21000)
+  assert.equal(sold.postingState, 'posted')
+  const { bill, taxes } = await api.getBill(o.managerA, sold.billId)
+  assert.deepEqual([bill.netPaise, bill.taxPaise, taxes.length], [21000, 0, 0])
 })

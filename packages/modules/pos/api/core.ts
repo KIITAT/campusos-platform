@@ -4,11 +4,12 @@ import * as z from 'zod'
 import { audit, withIdempotencyKey, withTenant } from '@campusos/db'
 import { ADMIN, STAFF, hasRole, type PluginActor } from '@campusos/module-framework'
 import { localToday } from '@campusos/module-finance/api'
+import { looksLikeCard } from '@campusos/money/offline'
 import { posIdempotencyKeys } from '../schema'
 
 export type Actor = PluginActor
 export type Tx = Parameters<Parameters<typeof withTenant>[1]>[0]
-export { ADMIN, STAFF }
+export { ADMIN, STAFF, looksLikeCard }
 
 type Code = 400 | 403 | 404 | 409
 
@@ -72,6 +73,12 @@ export const MESSAGES = {
   tracked_item: [400, 'this item is kept by batch or serial number; it cannot be used here'],
   unit_mismatch: [400, "use the item's own unit, or g/Kg or ml/Ltr"],
   recipe_conflict: [409, 'this item is sold from stock; remove the stock item first, or the recipe'],
+  offline_disabled: [409, 'offline billing is off for this outlet'],
+  offline_lease: [409, 'a desktop holds offline billing for this register; end it there or ask a manager to release it'],
+  offline_out_of_order: [409, 'offline bills must arrive in number order'],
+  offline_unsynced: [409, 'some offline bills have not arrived yet'],
+  lease_closed: [409, 'that offline lease has ended'],
+  offline_journal: [409, 'the offline bills on this computer are older than those already received; ask a manager to release it'],
   choose_outlet: [409, 'choose an outlet first'],
   prefix_taken: [409, 'another outlet uses that bill prefix'],
   code_taken: [409, 'another outlet uses that code'],
@@ -88,20 +95,6 @@ export const fail = (code: PosCode): never => {
   throw new PosError(status, code, message)
 }
 
-/** Check for Luhn-valid card numbers, including numbers written in groups (D1513). */
-export function looksLikeCard(text: string): boolean {
-  for (const run of text.replace(/[-/_ ]/g, '').match(/\d{13,19}/g) ?? []) {
-    let sum = 0
-    for (let i = 0; i < run.length; i++) {
-      let d = Number(run[run.length - 1 - i])
-      if (i % 2 === 1) { d *= 2; if (d > 9) d -= 9 }
-      sum += d
-    }
-    if (sum % 10 === 0) return true
-  }
-  return false
-}
-
 export function rejectCardNumber(text: string | undefined) {
   if (text && looksLikeCard(text)) fail('reference_looks_like_card')
 }
@@ -112,10 +105,10 @@ export type Outlet = {
   taxTemplateId: string | null; walkinPartyId: string | null; warehouseId: string | null; costCenter: string | null
   cashAccountId: string | null; upiAccountId: string | null; cardAccountId: string | null
   approvalThresholdPaise: number; maxDiscountBp: number; billFooter: string | null
-  pricesIncludeTax: boolean; kdsWarnMinutes: number; kdsLateMinutes: number; loyaltyEnabled: boolean; earnPointsPer100Rupees: number; redeemValuePaise: number; minRedeemPoints: number; maxRedeemBp: number; pointsExpiryDays: number | null; qrOrdering: boolean; cogsAccountId: string | null; wastageAccountId: string | null
+  pricesIncludeTax: boolean; kdsWarnMinutes: number; kdsLateMinutes: number; loyaltyEnabled: boolean; earnPointsPer100Rupees: number; redeemValuePaise: number; minRedeemPoints: number; maxRedeemBp: number; pointsExpiryDays: number | null; qrOrdering: boolean; offlineEnabled: boolean; cogsAccountId: string | null; wastageAccountId: string | null
 }
 
-const OUTLET_COLUMNS = sql`cogs_account_id as "cogsAccountId", wastage_account_id as "wastageAccountId", qr_ordering as "qrOrdering", prices_include_tax as "pricesIncludeTax", kds_warn_minutes as "kdsWarnMinutes", kds_late_minutes as "kdsLateMinutes", active, id, code, name, address, fssai_no as "fssaiNo", series_prefix as "seriesPrefix", tax_profile as "taxProfile",
+const OUTLET_COLUMNS = sql`cogs_account_id as "cogsAccountId", wastage_account_id as "wastageAccountId", qr_ordering as "qrOrdering", offline_enabled as "offlineEnabled", prices_include_tax as "pricesIncludeTax", kds_warn_minutes as "kdsWarnMinutes", kds_late_minutes as "kdsLateMinutes", active, id, code, name, address, fssai_no as "fssaiNo", series_prefix as "seriesPrefix", tax_profile as "taxProfile",
   tax_template_id as "taxTemplateId", walkin_party_id as "walkinPartyId", warehouse_id as "warehouseId", cost_center as "costCenter",
   cash_account_id as "cashAccountId", upi_account_id as "upiAccountId", card_account_id as "cardAccountId",
   approval_threshold_paise::float8 as "approvalThresholdPaise", max_discount_bp as "maxDiscountBp", bill_footer as "billFooter",

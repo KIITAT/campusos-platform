@@ -1,0 +1,47 @@
+{
+  "orderKey": "golden-1",
+  "channel": "takeaway",
+  "tableId": null,
+  "discountBp": 1000,
+  "lines": [
+    {
+      "menuItemId": "00000000-0000-4000-8000-000000000004",
+      "variantId": null,
+      "comboId": null,
+      "modifierIds": [],
+      "qty": 7
+    },
+    {
+      "menuItemId": "00000000-0000-4000-8000-000000000005",
+      "variantId": "00000000-0000-4000-8000-000000000006",
+      "comboId": null,
+      "modifierIds": [
+        "00000000-0000-4000-8000-000000000008"
+      ],
+      "qty": 1
+    },
+    {
+      "menuItemId": null,
+      "variantId": null,
+      "comboId": "00000000-0000-4000-8000-000000000009",
+      "modifierIds": [],
+      "qty": 1
+    }
+  ],
+  "tenders": [
+    {
+      "method": "cash",
+      "amountPaise": 80000,
+      "changePaise": 10300,
+      "reference": null
+    }
+  ],
+  "billId": "00000000-0000-4000-8000-000000000100",
+  "comboGroupIds": [
+    "00000000-0000-4000-8000-000000000101"
+  ],
+  "issuedAt": "2026-12-24T06:30:00.000Z",
+  "localToken": 1,
+  "seq": 1,
+  "prevHash": "0000000000000000000000000000000000000000000000000000000000000000"
+}

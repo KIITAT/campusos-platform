@@ -5,6 +5,7 @@ import { authDb, withTenant } from '@campusos/db'
 import { addCurrency, setRate } from '@campusos/module-finance/api'
 import * as api from './api'
 import { receiptMailer } from './api/receipt-email'
+import { entry, ready as offlineDesk, upload } from './offline-support.test'
 import { menu, order, pos, sell, since, actions, till } from './test-support.test'
 
 const code = (e: unknown) => (e as { code?: string }).code
@@ -91,4 +92,16 @@ test('a bad address is refused', async () => {
   const { o, m } = await ready()
   const b = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea }]))
   await assert.rejects(api.queueReceiptEmail(o.cashierA, { billId: b.billId, address: 'not an address' }))
+})
+
+test('an offline bill prints its check code and net, and says duplicate at once (P2-24b)', async () => {
+  const { o, m, d } = await offlineDesk()
+  const e = entry(d, [{ itemId: m.tea }])
+  await upload(d, [e])
+  type Offline = Receipt & { offline: { checkCode: string } | null; netPaise: number }
+  const printed = (await api.printReceipt(o.cashierA, { billId: e.id })) as Offline
+  assert.deepEqual([printed.duplicate, printed.offline, printed.netPaise], [true, { checkCode: e.hash.slice(0, 8) }, e.totals.netPaise])
+  const online = await sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea }]))
+  const plain = (await api.printReceipt(o.cashierA, { billId: online.billId })) as Offline
+  assert.deepEqual([plain.offline, plain.netPaise], [null, 10000])
 })

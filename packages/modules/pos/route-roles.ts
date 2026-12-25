@@ -23,6 +23,8 @@ const staff = [
   'POST /session/cash', 'POST /session/count', 'POST /session/close', 'POST /tender/match', 'POST /posting/retry',
   'GET /table-orders', 'POST /table/qr-rotate', 'POST /table-order/accept', 'POST /table-order/reject',
   'GET /recipe', 'POST /recipe/save', 'POST /wastage/record', 'POST /stock/count', 'GET /stock/low', 'GET /reports/stock', 'GET /reports/food-cost', 'GET /reports/wastage',
+  // Offline billing: the capability (and, on the lease, the person and the PC) is checked inside.
+  'POST /offline/arm', 'GET /offline/pack', 'POST /offline/upload', 'POST /offline/end', 'POST /offline/release', 'GET /offline/leases', 'GET /offline/flagged',
 ]
 export const routeRoles: Record<string, readonly Role[]> = {
   ...Object.fromEntries(admin.map((k) => [k, ADMIN])),
