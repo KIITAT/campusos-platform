@@ -5,7 +5,7 @@ import { ADMIN, as, OFFICE } from './kit'
 import { chooseRecord, col, field, form, hidden, linkCol, moneyCols, object, page, rows, str, table } from './screen-kit'
 
 const WHO = 'Whoever starts a run, or switched on the nightly run, cannot approve its proposals. Someone else has to.'
-const LEFT_OUT = 'Bank accounts kept in a foreign currency are left out. A refused proposal is not made again as it was: match its good lines by hand.'
+const LEFT_OUT = 'Bank accounts kept in a foreign currency are left out. Lines set aside are not looked at. Lines with the same amount as another line or entry within 30 days are left for you. A refused proposal is not made again as it was: match its good lines by hand.'
 /** The page's own words. The reason stored with a proposal is written by the assistant's login, so it is not shown. */
 const why = (lines: number) => `${lines} bank line(s), each proposed because it fitted one entry in the books and nothing else did: same amount, same direction, at most 30 days apart. All of this is checked again at approval; if it no longer holds, nothing is matched.`
 const OFF = 'Bank match proposals are switched off. Proposals made earlier can still be read and refused, but not approved.'
