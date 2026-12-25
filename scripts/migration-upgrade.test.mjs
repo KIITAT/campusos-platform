@@ -682,6 +682,8 @@ test('the rollback text of the assistant\'s two core migrations runs, and migrat
       await c.query('grant usage on schema public to campusos_app')
       await migrateCore(c, Number.MAX_SAFE_INTEGER)
       const before = await there()
+      // Newest first: a core row left behind would keep migrate from applying the two again.
+      await c.query(rollbackOf('0030_institution_profile.sql'))
       await c.query(rollbackOf('0029_ai_proposals.sql'))
       await c.query(rollbackOf('0028_ai_actor.sql'))
       assert.deepEqual(await there(), { list: false, proposals: false, policies: 0 })
