@@ -511,3 +511,69 @@ export async function register(
     return { ...finishPage(found.rows, page, total!.n), counts }
   })
 }
+
+export type TrainingRow = { id: string; title: string; people: number; done: number; overdue: number; closed: boolean }
+
+/** Every training with how far it is, open ones first. */
+export async function listTrainings(actor: Actor): Promise<TrainingRow[]> {
+  const tenant = tenantOf(actor)
+  return withTenant(tenant, async (tx) => {
+    await requireAdmin(tx, actor)
+    return (await tx.execute<TrainingRow & Record<string, unknown>>(sql`
+      with people as (${await people(tx, tenant)}),
+      r as (select e.training_id, ${stateOf(await hrOn(tx, tenant))} as state from learn_enrolments e)
+      select t.space_id as id, s.title, count(r.state) filter (where r.state <> 'cancelled')::int as people,
+             count(r.state) filter (where r.state = 'done')::int as done, count(r.state) filter (where r.state = 'overdue')::int as overdue,
+             t.closed_at is not null as closed
+        from learn_trainings t join learn_spaces s on s.id = t.space_id left join r on r.training_id = t.space_id
+       group by t.space_id, s.title, t.closed_at, t.created_at
+       order by closed, t.created_at desc, id`)).rows
+  })
+}
+
+/** What a manager's page needs beside the register: the training, and the groups it was assigned to for later. */
+export async function manageView(actor: Actor, trainingId: string): Promise<Training & { today: string; groups: string[] }> {
+  return withTenant(tenantOf(actor), async (tx) => {
+    await requireAdmin(tx, actor)
+    if (!new RegExp(`^${UUID}$`, 'i').test(trainingId)) throw noTraining()
+    const training = await loadTraining(tx, trainingId)
+    const groups = (await tx.execute<Group & Record<string, unknown>>(sql`select kind, value from learn_training_groups where training_id = ${trainingId} order by kind, value`)).rows
+    const word = { department: 'Department', designation: 'Designation' }
+    return { ...training, today: await todayOf(tx), groups: groups.map((g) => (g.kind === 'all' ? 'Everybody' : `${word[g.kind]}: ${g.value}`)) }
+  })
+}
+
+export type OpenEntry = { enrolmentId: string; name: string; department: string }
+
+/** The entries nobody has finished or cancelled, by name, from the `from`th on. */
+export async function openEntries(actor: Actor, trainingId: string, from: number, limit = 200): Promise<{ rows: OpenEntry[]; total: number }> {
+  const tenant = tenantOf(actor)
+  return withTenant(tenant, async (tx) => {
+    await requireAdmin(tx, actor)
+    if (!new RegExp(`^${UUID}$`, 'i').test(trainingId)) throw noTraining()
+    await loadTraining(tx, trainingId)
+    const open = sql`e.training_id = ${trainingId} and e.completed_on is null and e.cancelled_at is null`
+    const rows = (await tx.execute<OpenEntry & Record<string, unknown>>(sql`
+      with people as (${await people(tx, tenant)})
+      select e.id as "enrolmentId", e.person_name as name,
+             coalesce((select p.department from people p where p.staff_id = e.staff_id or p.user_id = e.user_id limit 1), '') as department
+        from learn_enrolments e where ${open} order by e.person_name, e.id limit ${limit} offset ${from}`)).rows
+    const [total] = (await tx.execute<{ n: number }>(sql`select count(*)::int as n from learn_enrolments e where ${open}`)).rows
+    return { rows, total: total!.n }
+  })
+}
+
+export type Found = { id: string; name: string; department: string; designation: string }
+
+/** The first 100 people whose name holds `q`, to assign one by one. */
+export async function searchPeople(actor: Actor, q: string): Promise<Found[]> {
+  const tenant = tenantOf(actor)
+  return withTenant(tenant, async (tx) => {
+    await requireAdmin(tx, actor)
+    const all = await people(tx, tenant)
+    return (await tx.execute<Found & Record<string, unknown>>(sql`
+      select case when p.staff_id is null then 'user:' || p.user_id else 'staff:' || p.staff_id end as id, p.name, p.department, p.designation
+        from (${all}) p where ${searchAny(q.trim().slice(0, 100) || null, [sql`p.name`]) ?? sql`true`}
+       order by p.name, id limit 100`)).rows
+  })
+}

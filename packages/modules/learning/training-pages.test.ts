@@ -40,7 +40,10 @@ test('every page loads for each of its roles, in a company without any class', a
   assert.match(text(register), /Adds everyone who joined these groups since: Department: kitchen\./)
   assert.ok(register.some((s) => s.kind === 'table' && s.paging && s.bulk?.[0]?.path === '/training/cancel'))
   assert.match(text(await open(admin, '/training/record', `?trainingId=${t}`)), /Record as done/)
-  assert.match(text(await open(admin, '/training/people', `?trainingId=${t}&q=cl`)), /Cleaner/)
+  const { pages } = await import('./pages')
+  const people = pages.find((p) => p.path === '/training/people')!
+  const found = await people.load(admin, new Request(`http://x.example/m/learning/training/people?trainingId=${t}&q=cl`))
+  assert.deepEqual((found.found as { name: string; id: string }[]).map((f) => [f.name, f.id]), [['Cleaner', `staff:${c.staff.Cleaner}`]])
   assert.match(text(await open(admin, '/training/people', `?trainingId=${t}`)), /Due in 14 days from today\./)
 })
 
