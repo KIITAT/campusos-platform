@@ -10,7 +10,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Academic Core](#academic) | 0.26.0 | 8 | 51 | None |
 | [Admissions](#admissions) | 0.30.0 | 3 | 9 | academic |
 | [Alumni and events](#alumni) | 0.8.0 | 4 | 12 | None |
-| [Approvals](#approvals) | 0.4.0 | 4 | 8 | notices |
+| [Approvals](#approvals) | 0.5.0 | 4 | 8 | notices |
 | [Attendance & QR](#attendance) | 0.33.0 | 8 | 30 | academic, notices |
 | [Student Care](#care) | 0.24.0 | 7 | 24 | academic, notices |
 | [Ceremonies](#ceremonies) | 0.29.0 | 6 | 23 | academic |
@@ -22,7 +22,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Examinations & Grading](#examinations) | 0.55.0 | 12 | 58 | academic, notices |
 | [Feedback](#feedback) | 0.21.0 | 8 | 19 | academic |
 | [Fees & Finance](#fees) | 0.50.0 | 14 | 58 | academic, finance, notices |
-| [Finance & Books](#finance) | 0.34.0 | 94 | 212 | None |
+| [Finance & Books](#finance) | 0.35.0 | 94 | 212 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.7.0 | 2 | 7 | None |
 | [Hostel](#hostel) | 0.40.0 | 16 | 81 | academic, notices |
 | [HR & Payroll](#hr) | 0.43.0 | 18 | 134 | finance, notices |
