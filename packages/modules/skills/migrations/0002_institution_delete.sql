@@ -75,7 +75,7 @@ BEGIN
         USING ERRCODE = 'check_violation', CONSTRAINT = 'skill_assessment_assessor';
     END IF;
   END IF;
-  IF NEW.assessed_on > current_date THEN
+  IF NEW.assessed_on > current_date THEN -- locale-ok: repeats the line of 0000 and 0001
     RAISE EXCEPTION 'a judgement is not dated in the future'
       USING ERRCODE = 'check_violation', CONSTRAINT = 'skill_assessment_date';
   END IF;
