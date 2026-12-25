@@ -620,11 +620,14 @@ test('further typed words are replaced', async () => {
     await seed('hr_onboarding_template_activities', { institution_id: i, title: words, owner: words })
     await seed('hr_onboardings', { institution_id: i, template_name: words })
     await seed('hr_onboarding_activities', { institution_id: i, title: words, owner: words })
+    await seed('hr_salary_structure_lines', { institution_id: i, code: `'loan'`, label: words })
+    await seed('mentor_leave_types', { institution_id: i, name: words })
     await anonymise()
     const columns = [
       ['hr_job_applicants', 'source'], ['hr_pay_components', 'label'], ['parent_links', 'relation'], ['parent_guardian_invites', 'relation'], ['projects_projects', 'name'], ['projects_milestones', 'name'],
       ['crm_teams', 'name'], ['fee_bank_accounts', 'label'], ['academic_course_equivalences', 'note'], ['hr_gratuity_valuations', 'reference'], ['finance_journal_entries', 'source_ref'], ['hr_onboarding_templates', 'name'],
       ['hr_onboarding_templates', 'note'], ['hr_onboarding_template_activities', 'title'], ['hr_onboarding_template_activities', 'owner'], ['hr_onboardings', 'template_name'], ['hr_onboarding_activities', 'title'], ['hr_onboarding_activities', 'owner'],
+      ['hr_salary_structure_lines', 'label'], ['mentor_leave_types', 'name'],
     ]
     for (const [t, c] of columns) assert.deepEqual(await only(t!, `${c}`).then((r) => r.filter((x: Record<string, string>) => /Sharma/.test(x[c!]!))), [], `${t}.${c}`)
     assert.deepEqual(await only('hr_pay_components', 'label'), [{ label: 'Component loan' }])
