@@ -322,7 +322,7 @@ test('NEW-1877: a gateway refund id is plain printable text, without spaces', as
 
 test('the student statement holds a gateway receipt and its refund, and closes at the books balance', async () => {
   const c = await campus()
-  const p = await gateway(c, { amountPaise: 1_050_000, allowAdvance: true })
+  const p = await gateway(c, { amountPaise: 1_050_000 })
   await refundPayment(c.admin, { paymentId: p.id, amount: '500', reason: 'refunded at the gateway', reference: 'rfnd_s1' })
   const st = await feeLedgerStatement(c.admin, c.studentId, c.termId)
   assert.equal(st.reconciled, true)
