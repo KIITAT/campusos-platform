@@ -97,13 +97,19 @@ export async function handIn(actor: Actor, input: unknown): Promise<Result> {
         if (!member) throw newest ? new LearnError(409, 'left_class', 'You are no longer in this class.') : noPost()
         if (post.withdrawnAt) throw new LearnError(409, 'withdrawn', 'This was withdrawn and cannot be changed.')
         if (post.accepts === 'none') throw new LearnError(409, 'not_open', 'Nothing is handed in for this homework.')
+        if (newest && newest.returned_at !== null && !newest.again) throw new LearnError(409, 'already_returned', 'Your teacher has already returned this.')
+        // The page must have shown the hand-in that is here now, or an older tab would write over newer work.
+        const writes = newest ? newest.attempt + (newest.returned_at === null ? 0 : 1) : 1
+        const seen = data.handedInAt === undefined ? null : Date.parse(data.handedInAt)
+        if (data.attempt !== writes || seen !== (newest ? new Date(newest.handed_in_at).getTime() : null)) {
+          throw new LearnError(409, 'changed_since', 'Someone changed this since you opened it. Reload the page.')
+        }
         if (newest && newest.returned_at === null) {
           await tx.execute(sql`update learn_submissions set body = ${data.body} where id = ${newest.id}`)
           return done(newest.id)
         }
-        if (newest && !newest.again) throw new LearnError(409, 'already_returned', 'Your teacher has already returned this.')
         const made = await tx.execute<{ id: string }>(sql`insert into learn_submissions (institution_id, post_id, student_id, attempt, body)
-          values (${tenant}, ${post.id}, ${actor.id}, ${(newest?.attempt ?? 0) + 1}, ${data.body}) returning id`)
+          values (${tenant}, ${post.id}, ${actor.id}, ${writes}, ${data.body}) returning id`)
         return done(made.rows[0]!.id)
       },
       async (id) => done(id),

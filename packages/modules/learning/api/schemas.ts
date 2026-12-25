@@ -50,7 +50,14 @@ export const postQuerySchema = z.object({ postId: z.uuid(), studentId: z.string(
 
 const reason = z.string().trim().min(5).max(300).refine(lines)
 
-export const handInSchema = z.object({ postId: z.uuid(), body: typed(z.string().max(10_000).refine(lines).refine((s) => s.trim().length > 0, 'Write something first.')) })
+export const handInSchema = z.object({
+  postId: z.uuid(),
+  /** The newest hand-in's time as the page showed it; absent when it showed none (NEW-2229). */
+  handedInAt: z.iso.datetime().optional(),
+  /** The attempt the page's box writes: one more than a returned one, which the time alone does not tell apart. */
+  attempt: z.coerce.number().int().min(1).default(1),
+  body: typed(z.string().max(10_000).refine(lines).refine((s) => s.trim().length > 0, 'Write something first.')),
+})
 
 export const returnSchema = z.object({
   submissionId: z.uuid(),

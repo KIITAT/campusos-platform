@@ -243,6 +243,8 @@ function ownWork(post: PostView): PluginSection[] {
       placement: 'inline',
       fields: [
         hidden('postId', post.postId),
+        hidden('attempt', String(work ? work.attempt + (work.returned ? 1 : 0) : 1)),
+        hidden('handedInAt', work?.handedInAt ?? ''),
         { name: 'body', label: 'Your work', kind: 'textarea', rows: 8, value: work?.body ?? '', hint: 'At most 10,000 characters.' },
       ],
     })
