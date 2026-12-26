@@ -11,7 +11,7 @@ import { order, sell, till, type Actor, type Pos } from './test-support.test'
 
 /** A full credit note through a second person's approval. */
 async function credit(o: Pos, billId: string) {
-  const bill = (await api.getBill(o.cashierA, billId)) as { lines: { id: string; qtyMilli: number }[] }
+  const bill = (await api.getBill(o.cashierA, billId)) as unknown as { lines: { id: string; qtyMilli: number }[] }
   const lines = bill.lines.map((l) => ({ billLineId: l.id, qtyMilli: l.qtyMilli }))
   const a = (await api.requestApproval(o.cashierA, { kind: 'credit', targetId: billId, reason: 'guest complaint', lines })) as { approvalId: string }
   await api.decideApproval(o.managerA, { approvalId: a.approvalId, decision: 'approve' })

@@ -8,6 +8,8 @@ export const rangeSchema = z.object({ from: date, to: date, registerId: z.prepro
 const seriesSchema = z.object({ registerId: z.preprocess((v) => (v === '' ? undefined : v), z.uuid().optional()), ...scopeHint })
 type Range = z.infer<typeof rangeSchema>
 type Row = Record<string, unknown>
+/** The institution's clock, for the date of a timestamp. */
+const ZONE = sql`coalesce((select time_zone from finance_settings limit 1), 'Asia/Kolkata')`
 
 /** One outlet's rows, or every outlet's with its code, so a tenant total never mixes two outlets in one line. */
 async function scoped(tx: Tx, actor: Actor, outletId: string | undefined, fn: (outlet: string) => Promise<Row[]>): Promise<Row[]> {
@@ -109,7 +111,7 @@ export async function seriesReport(actor: Actor, input: unknown = {}) {
       const lost = c.series !== 'bill' ? [] : (await rows<{ seq: number }>(tx, sql`select l.seq from pos_offline_lost l left join pos_bills b on b.register_id = l.register_id and b.series_scope = l.series_scope and b.seq = l.seq
         where l.register_id = ${c.registerId} and l.series_scope = ${c.scope} and b.id is null order by l.seq`)).map((l) => Number(l.seq))
       // Who set them aside or passed them over, when and why, as ranges a person can read (NEW-2715).
-      const day = (at: ReturnType<typeof sql>) => sql`(${at} at time zone coalesce((select time_zone from finance_settings limit 1), 'Asia/Kolkata'))::date::text`
+      const day = (at: ReturnType<typeof sql>) => sql`(${at} at time zone ${ZONE})::date::text`
       const aside = c.series !== 'bill' ? [] : await rows<SeriesRange>(tx, sql`select min(x.seq) as "from", max(x.seq) as "to", 'set aside for offline billing' as what, ${day(sql`x.declared_at`)} as date, u.name as person, x.reason
         from (select l.seq, l.declared_at, l.declared_by, l.reason, l.seq - row_number() over (partition by l.declared_at, l.declared_by, l.reason order by l.seq) as run
           from pos_offline_lost l left join pos_bills b on b.register_id = l.register_id and b.series_scope = l.series_scope and b.seq = l.seq
@@ -138,7 +140,7 @@ export const loyaltyReport = (actor: Actor, input: unknown) => run(actor, rangeS
   await resolveScope(tx, actor, d.outletId)
   checkRange(d)
   const sums = await rows<{ kind: string; points: number }>(tx, sql`select kind, sum(points)::int as points from pos_loyalty_ledger
-    where (created_at at time zone coalesce((select time_zone from finance_settings limit 1), 'Asia/Kolkata'))::date
+    where (created_at at time zone ${ZONE})::date
       between ${d.from}::date and ${d.to}::date group by 1`)
   const by = (k: string) => Number(sums.find((s) => s.kind === k)?.points ?? 0)
   const tot = (await rows<{ outstanding: number; guests: number }>(tx, sql`select coalesce(sum(b), 0)::int as outstanding, count(*) filter (where b > 0)::int as guests from (select sum(points) as b from pos_loyalty_ledger group by guest_id) x`))[0]!
