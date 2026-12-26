@@ -7,3 +7,6 @@ allowBuilds:
 # every workspace package to zod 4.6.7 (P1-15g.1). The audit exception that waited for this is gone.
 overrides:
   zod: 4.6.7
+  # drizzle-kit's config loader still asks for esbuild 0.18, which has an open advisory (GHSA-67mh-4wv8-2f99). It gets the
+  # line drizzle-kit itself uses.
+  '@esbuild-kit/core-utils>esbuild': ^0.25.4
