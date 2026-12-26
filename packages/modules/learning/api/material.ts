@@ -57,6 +57,18 @@ async function forWrite(tx: Tx, actor: Actor, what: 'unit' | 'item', id: string)
 /** Behind the highest, never past 999. */
 const after = (from: SQL) => sql`(select least(coalesce(max(position), 0) + 1, 999) from ${from})`
 
+/**
+ * A place that is taken is made free: what stands on it, and whatever follows without a gap, moves one down
+ * (NEW-2536). The class is locked by the caller, so two moves at once follow each other.
+ */
+async function makeRoom(tx: Tx, table: 'learn_units' | 'learn_items', parent: 'space_id' | 'unit_id', parentId: string, id: string, place: number): Promise<void> {
+  const others = sql`${sql.raw(parent)} = ${parentId} and removed_at is null and id <> ${id}`
+  const [{ free }] = (await tx.execute<{ free: number }>(sql`select min(p)::int as free from generate_series(${place}::int, 1000) p
+    where not exists (select 1 from ${sql.raw(table)} where ${others} and position = p)`)).rows as [{ free: number }]
+  if (free > 999) throw fieldError('position', 'There is no room to move the others past place 999. Choose a smaller place.')
+  await tx.execute(sql`update ${sql.raw(table)} set position = position + 1 where ${others} and position >= ${place} and position < ${free}`)
+}
+
 type Result = { id: string; notice: string; next?: string }
 /** The class's material: where a removal leads, as the page of what was removed is gone. */
 const classPage = (space: SpaceRow) => `/m/learning/material?target=${encodeURIComponent(targetText(space.target!))}`
@@ -98,8 +110,9 @@ export async function changeUnit(actor: Actor, input: unknown): Promise<Result> 
   const data = changeUnitSchema.parse(input)
   const tenant = tenantOf(actor)
   return withTenant(tenant, async (tx) => {
-    const { unitId } = await forWrite(tx, actor, 'unit', data.unitId)
+    const { space, unitId } = await forWrite(tx, actor, 'unit', data.unitId)
     const [old] = (await tx.execute<{ title: string; position: number }>(sql`select title, position from learn_units where id = ${unitId}`)).rows
+    if (data.position !== old!.position) await makeRoom(tx, 'learn_units', 'space_id', space.id, unitId, data.position)
     await tx.execute(sql`update learn_units set title = ${data.title}, position = ${data.position} where id = ${unitId}`)
     await audit(tx, { ...who(actor, tenant), action: 'learning.material_changed', entity: 'learn_units', entityId: unitId, reason: 'unit changed', detail: { old, new: { title: data.title, position: data.position } } })
     return { id: unitId, notice: 'Saved.' }
@@ -149,12 +162,13 @@ export async function changeItem(actor: Actor, input: unknown): Promise<Result> 
   const data = changeItemSchema.parse(input)
   const tenant = tenantOf(actor)
   return withTenant(tenant, async (tx) => {
-    const { itemId } = await forWrite(tx, actor, 'item', data.itemId)
+    const { itemId, unitId } = await forWrite(tx, actor, 'item', data.itemId)
     const [old] = (await tx.execute<{ kind: string; revision: number; title: string; body: string; link: string | null; position: number }>(sql`
       select kind, revision, title, body, link_url as link, position from learn_items where id = ${itemId}`)).rows
     const { kind, revision, ...was } = old!
     if (revision !== data.revision) throw stale()
     const { body, link } = content(kind, data.body, data.link)
+    if (data.position !== was.position) await makeRoom(tx, 'learn_items', 'unit_id', unitId, itemId!, data.position)
     await tx.execute(sql`update learn_items set title = ${data.title}, body = ${body}, link_url = ${link}, position = ${data.position} where id = ${itemId}`)
     await audit(tx, { ...who(actor, tenant), action: 'learning.material_changed', entity: 'learn_items', entityId: itemId!, reason: `${kind} changed`, detail: { old: was, new: { title: data.title, body, link, position: data.position } } })
     return { id: itemId!, notice: 'Saved.' }

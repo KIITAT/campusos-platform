@@ -461,7 +461,9 @@ const materialPage: PluginPage = {
   roles: [...TEACHING, 'student', 'parent'],
   async load(actor, req) {
     const studentId = actor.role === 'parent' ? (param(req, 'studentId') ?? '') : ''
-    const classes = await materialClasses(actor, studentId || undefined)
+    // The staff's list is cut at 300 classes, and says so (NEW-2540).
+    const staff = actor.role !== 'student' && actor.role !== 'parent'
+    const { choices: classes, more } = staff ? await classList(actor) : { choices: await materialClasses(actor, studentId || undefined), more: false }
     const target = param(req, 'target') || (classes.length === 1 ? classes[0]!.value : '')
     const view = target ? await materialOf(actor, target, studentId || undefined) : null
     const units = view?.units ?? []
@@ -470,9 +472,10 @@ const materialPage: PluginPage = {
       : u.items.map((i) => ({ unit: u.title, itemHref: `/m/learning/material/item?itemId=${i.itemId}${childQuery(studentId)}`, title: i.title, kind: KIND_OF[i.kind], read: i.students === undefined ? '' : `${i.readBy} of ${i.students}`, state: i.state ?? '' })))
     return {
       classes,
+      more,
       target,
       studentId,
-      staff: actor.role !== 'student' && actor.role !== 'parent',
+      staff,
       parent: actor.role === 'parent',
       as: view?.as ?? null,
       units: units.map((u) => ({ unitId: u.unitId, title: u.title })),
@@ -485,13 +488,17 @@ const materialPage: PluginPage = {
     const studentId = data.studentId as string
     const staff = data.as === 'staff'
     if (data.parent && !studentId) return [{ kind: 'note', text: 'Open this from your child\u2019s page.' }]
-    if (classes.length === 0) return [{ kind: 'note', text: data.staff ? 'You have no class to post to.' : 'None of your classes has material yet.' }]
+    if (classes.length === 0) {
+      const none = data.parent ? 'Your child\u2019s classes have no material yet.' : 'None of your classes has material yet.'
+      return [{ kind: 'note', text: data.staff ? 'You have no class to post to.' : none }]
+    }
     const sections: PluginSection[] = [
       { kind: 'form', method: 'GET', path: '/material', submit: 'Show', fields: [
         ...(studentId ? [hidden('studentId', studentId)] : []),
         { name: 'target', label: 'Class', kind: 'select', options: 'classes', value: target || undefined },
       ] },
     ]
+    if (data.more) sections.push({ kind: 'note', text: 'Showing 300 classes. Open any other from its teacher\u2019s account.' })
     if (!target) return sections
     sections.push({
       kind: 'table',

@@ -43,7 +43,9 @@ CREATE TABLE public.learn_items (
   CONSTRAINT learn_items_shape CHECK (
     (kind = 'page' AND link_url IS NULL AND length(btrim(body)) > 0)
     -- IS NOT NULL: without it a link with no address makes the whole rule unknown, which a CHECK lets through (NEW-2505).
-    OR (kind = 'link' AND link_url IS NOT NULL AND link_url ~ '^https://' AND length(link_url) <= 2000 AND length(body) <= 1000)));
+    OR (kind = 'link' AND link_url IS NOT NULL AND link_url ~ '^https://' AND length(link_url) <= 2000 AND length(body) <= 1000)
+    -- Removed long ago: the clean-up keeps the line and empties it (NEW-2542).
+    OR (removed_at IS NOT NULL AND body = '' AND link_url IS NULL)));
 --> statement-breakpoint
 CREATE INDEX learn_items_order ON public.learn_items (unit_id, position, created_at) WHERE removed_at IS NULL;
 --> statement-breakpoint
@@ -98,6 +100,12 @@ BEGIN
     NEW.revision := 1;
     RETURN NEW;
   END IF;
+  -- The one change removed material takes: the clean-up, as the owner, empties it.
+  IF OLD.removed_at IS NOT NULL AND NEW.title = 'Removed' AND NEW.body = '' AND NEW.link_url IS NULL
+     AND to_jsonb(NEW) - 'title' - 'body' - 'link_url' = to_jsonb(OLD) - 'title' - 'body' - 'link_url'
+     AND pg_has_role(current_user, (SELECT c.relowner FROM pg_class c WHERE c.oid = TG_RELID), 'USAGE') THEN
+    RETURN NEW;
+  END IF;
   IF OLD.removed_at IS NOT NULL OR (NEW.id, NEW.institution_id, NEW.unit_id, NEW.kind, NEW.created_at)
      IS DISTINCT FROM (OLD.id, OLD.institution_id, OLD.unit_id, OLD.kind, OLD.created_at) THEN
     RAISE EXCEPTION 'material keeps its unit and kind, and removed material is final' USING ERRCODE = '23514', CONSTRAINT = 'learn_item_fixed';
@@ -143,11 +151,19 @@ GRANT EXECUTE ON FUNCTION dpdp_subject.erase_learning_material(text) TO campusos
 --> statement-breakpoint
 CREATE FUNCTION dpdp_retention.purge_learning_material(inst uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_temp AS $$
-DECLARE n integer;
+DECLARE n integer; m integer;
 BEGIN
   DELETE FROM learn_reads WHERE institution_id = inst AND read_at < now() - interval '400 days';
   GET DIAGNOSTICS n = ROW_COUNT;
-  RETURN jsonb_build_object('learn_reads', n);
+  -- What went with its unit long ago is removed too.
+  UPDATE learn_items i SET removed_at = u.removed_at FROM learn_units u
+   WHERE u.id = i.unit_id AND i.institution_id = inst AND i.removed_at IS NULL AND u.removed_at < now() - interval '400 days';
+  -- The words of removed pages and links go after 400 days, as the bytes of files do. The audit log keeps its own copy.
+  UPDATE learn_items SET title = 'Removed', body = '', link_url = NULL
+   WHERE institution_id = inst AND removed_at < now() - interval '400 days'
+     AND (title, body, link_url) IS DISTINCT FROM ('Removed', '', NULL);
+  GET DIAGNOSTICS m = ROW_COUNT;
+  RETURN jsonb_build_object('learn_reads', n, 'learn_items', m);
 END $$;
 --> statement-breakpoint
 REVOKE ALL ON FUNCTION dpdp_retention.purge_learning_material(uuid) FROM PUBLIC, campusos_app;
