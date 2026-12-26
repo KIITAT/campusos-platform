@@ -266,7 +266,7 @@ export const pages: PluginPage[] = [
       ...picker('/postings', data),
       table('Not yet in the books', 'postings', [{ key: 'number', label: 'Document', kind: 'code' }, { key: 'sourceKind', label: 'Kind' }, status(), { key: 'exceptionCode', label: 'Reason' }, { key: 'attempts', label: 'Tries' }, { key: 'nextTryAt', label: 'Next try', kind: 'when' }, { key: 'id', label: 'Id', kind: 'code' }]),
       form('Retry', '/posting/retry', [select('postingId', 'Document', 'postingOptions')]),
-      form('Retry on a date', '/posting/retry-on-date', [select('postingId', 'Document', 'postingOptions'), field('date', 'Post on', 'date'), field('manyNumbers', 'Skip more than 500 numbers', 'checkbox', true), field('reason', 'Reason (10 to 300 characters)', 'textarea')], ADMIN),
+      form('Retry on a date', '/posting/retry-on-date', [select('postingId', 'Document', 'postingOptions'), field('date', 'Post on', 'date'), field('reason', 'Reason (10 to 300 characters)', 'textarea')], ADMIN),
     ],
   }),
   screen({
@@ -342,7 +342,7 @@ export const pages: PluginPage[] = [
       table('Number series', 'series', [{ key: 'outlet', label: 'Outlet' }, { key: 'register', label: 'Register' }, { key: 'series', label: 'Series' }, { key: 'scope', label: 'Year' }, { key: 'last', label: 'Last number' }]),
       table('Set-aside numbers and gaps', 'seriesRanges', [{ key: 'outlet', label: 'Outlet' }, { key: 'register', label: 'Register' }, { key: 'series', label: 'Series' }, { key: 'scope', label: 'Year' }, { key: 'from', label: 'From' }, { key: 'to', label: 'To' }, { key: 'what', label: 'What' }, { key: 'date', label: 'Date', kind: 'date' }, { key: 'person', label: 'By' }, { key: 'reason', label: 'Reason' }]),
       form('Move a series forward after a restore', '/series/move', [select('registerId', 'Register', 'registerOptions'), select('series', 'Series', 'seriesOptions'), field('year', 'Year as on the paper, such as 2627'),
-        field('lastPrintedSeq', 'Last number on the paper', 'number', false, 'Only for online bills and credit notes (no E before the first dash), after a restore from a backup. The numbers passed stay unused for good.'), field('reason', 'Reason (10 to 300 characters)', 'textarea')], ADMIN),
+        field('lastPrintedSeq', 'Last number on the paper', 'number', false, 'Only for online bills and credit notes (no E before the first dash), after a restore from a backup. The numbers passed stay unused for good.'), field('manyNumbers', 'Skip more than 500 numbers', 'checkbox', true), field('reason', 'Reason (10 to 300 characters)', 'textarea')], ADMIN),
       table('Food cost', 'foodCost', [{ key: 'name', label: 'Item' }, { key: 'netSalesPaise', label: 'Net sales', kind: 'money' }, { key: 'consumptionPaise', label: 'Ingredients used', kind: 'money' }, { key: 'foodCostPct', label: 'Food cost %' }]),
       table('Stock in the store', 'stock', [{ key: 'name', label: 'Item' }, { key: 'qtyMilli', label: 'Quantity (thousandths)' }, { key: 'valuePaise', label: 'Value', kind: 'money' }, { key: 'low', label: 'Low', kind: 'bool' }]),
       table('Wastage', 'wastage', [{ key: 'date', label: 'Date', kind: 'date' }, { key: 'name', label: 'Item' }, { key: 'qtyMilli', label: 'Quantity (thousandths)' }, { key: 'valuePaise', label: 'Value', kind: 'money' }, { key: 'reason', label: 'Reason' }]),
