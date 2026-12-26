@@ -289,3 +289,175 @@ test('only the forms with written text ask the host to keep what was typed (NEW-
   assert.deepEqual(await kept('teacher', '/item', `?postId=${id}`), ['Correct'])
   assert.deepEqual(await kept('teacher', '/', `?target=offering:${r.offering}`), ['New homework', 'New diary entry'])
 })
+
+/** Files on: `documents`, space from the operator and the institution's switch. */
+async function filesOnFor(institutionId: string, teacher = true, quota = 2048) {
+  const owner = await ownerClient()
+  try {
+    await owner.query(`insert into institution_modules (institution_id, module_id, enabled) values ($1, 'documents', true) on conflict do nothing`, [institutionId])
+    await owner.query(`insert into learn_settings (institution_id, teacher_files, file_quota_mb) values ($1, $2, $3)
+      on conflict (institution_id) do update set teacher_files = excluded.teacher_files, file_quota_mb = excluded.file_quota_mb`, [institutionId, teacher, quota])
+  } finally {
+    await owner.end()
+  }
+}
+const sheet = { name: 'sheet.pdf', type: 'application/pdf', size: 9, base64: Buffer.from('%PDF-1.4\n').toString('base64') }
+const links = (sections: PluginSection[]) => sections.flatMap((s) => (s.kind === 'links' ? s.links.map((l) => l.label) : []))
+
+test('the file forms are there only when files are on; a student has the download and no form', async () => {
+  const { addFile, withdrawPost } = await import('./api')
+  const { r, id } = await posted()
+  const item = (who: 'teacher' | 'student' | 'parent' | 'admin') => open(r.actor(who), '/item', `?postId=${id}`)
+  assert.ok(!changing(await item('teacher')).includes('Add a file'))
+  await filesOnFor(r.id)
+  assert.ok(changing(await item('teacher')).includes('Add a file'))
+  const add = forms(await item('teacher')).find((f) => f.title === 'Add a file')!
+  assert.deepEqual([add.path, add.placement, add.fields.map((f) => f.kind)], ['/files', 'action', ['hidden', 'file']])
+  const { id: fileId } = await addFile(r.actor('teacher'), { postId: id, file: sheet })
+  assert.ok(changing(await item('teacher')).includes('Remove the file') && !changing(await item('teacher')).includes('Add a file'))
+  for (const who of ['student', 'parent'] as const) {
+    const seen = await item(who)
+    assert.ok(links(seen).includes('Download sheet.pdf'), who)
+    assert.ok(JSON.stringify(seen).includes(`/api/v1/modules/learning/file?fileId=${fileId}`), who)
+    assert.ok(!changing(seen).some((t) => /file/i.test(t)), who)
+  }
+  await filesOnFor(r.id, false)
+  assert.ok(links(await item('student')).includes('Download sheet.pdf'), 'switched off keeps what is there')
+  // Switched off or withdrawn, the teacher can still take the file away and can add none (NEW-2535).
+  const fileForms = async () => changing(await item('teacher')).filter((t) => /file/i.test(t))
+  assert.deepEqual(await fileForms(), ['Remove the file'])
+  await filesOnFor(r.id)
+  await withdrawPost(r.actor('teacher'), { postId: id, reason: 'Set by mistake' })
+  assert.deepEqual(await fileForms(), ['Remove the file'])
+  assert.ok(!links(await item('student').catch(() => [])).some((l) => l.startsWith('Download')))
+})
+
+test('the page Files loads for an administrator, and the space form is only for the operator', async () => {
+  const { addFile } = await import('./api')
+  const { r, id } = await posted()
+  const operator = { ...r.actor('admin'), role: 'super_admin' as const }
+  const text = async (actor: PluginActor) => JSON.stringify(await open(actor, '/files'))
+  assert.ok((await text(r.actor('admin'))).includes('Files need the Documents module.') && (await text(r.actor('admin'))).includes('no file space yet'))
+  assert.deepEqual(changing(await open(r.actor('admin'), '/files')), ['Teachers may add files'])
+  assert.deepEqual(changing(await open(operator, '/files')), ['Teachers may add files', 'Space'])
+  const space = forms(await open(operator, '/files')).find((f) => f.title === 'Space')!
+  assert.deepEqual(space.fields.map((f) => [f.name, f.value]), [['quotaMb', '2048'], ['backups', 'no']])
+  await filesOnFor(r.id, true, 100)
+  assert.ok((await text(r.actor('admin'))).includes('No files yet.'))
+  await addFile(r.actor('teacher'), { postId: id, file: sheet })
+  const page = await open(r.actor('admin'), '/files')
+  const figures = page.find((s) => s.kind === 'figures')!
+  assert.deepEqual(figures.kind === 'figures' && figures.figures.map((f) => f.value), ['100 MB', '1 MB', '1'])
+  const { pages } = await import('./pages')
+  const data = await pages.find((p) => p.path === '/files')!.load(r.actor('admin'), new Request('http://x.example/m/learning/files'))
+  assert.deepEqual((data.largest as { name: string }[]).map((f) => f.name), ['sheet.pdf'])
+  assert.ok(!(await text(r.actor('admin'))).includes('four fifths'))
+})
+
+/** A class with a unit, a page and a link, and an empty unit (P2-39 e). */
+async function material() {
+  const { addUnit, addItem } = await import('./api')
+  const r = await classroom()
+  await portalOn(r.id)
+  const target = `offering:${r.offering}`
+  const { id: unitId } = await addUnit(r.actor('teacher'), { target, title: 'Week 1' })
+  const { id: empty } = await addUnit(r.actor('teacher'), { target, title: 'Week 2' })
+  const { id: page } = await addItem(r.actor('teacher'), { unitId, kind: 'page', title: 'Notes', body: 'Halves and quarters' })
+  const { id: link } = await addItem(r.actor('teacher'), { unitId, kind: 'link', title: 'Video', link: 'https://a.example/v' })
+  return { r, target, unitId, empty, page, link, child: r.people.student.id }
+}
+const loaded = async (actor: PluginActor, path: string, query: string) => {
+  const { pages } = await import('./pages')
+  return pages.find((p) => p.path === path)!.load(actor, new Request(`http://x.example/m/learning${path}${query}`))
+}
+
+test('every material page loads for each of its roles', async () => {
+  const { r, target, unitId, empty, page, child } = await material()
+  const q = `?target=${target}`
+  for (const who of ['teacher', 'admin', 'classTeacher', 'head'] as const) {
+    assert.deepEqual(changing(await open(r.actor(who), '/material', q)), ['New unit', 'New page', 'New link'], who)
+    assert.deepEqual(changing(await open(r.actor(who), '/material/unit', `?unitId=${unitId}`)), ['Change', 'Remove'], who)
+    assert.deepEqual(changing(await open(r.actor(who), '/material/item', `?itemId=${page}`)), ['Change', 'Remove'], who)
+  }
+  const staff = await open(r.actor('teacher'), '/material', q)
+  assert.deepEqual(columns(staff), ['unit', 'title', 'kind', 'read'])
+  const rows = (await loaded(r.actor('teacher'), '/material', q)).rows as { unit: string; title: string; kind: string; read: string }[]
+  assert.deepEqual(rows.map((x) => [x.unit, x.title, x.kind, x.read]), [['Week 1', 'Notes', 'Page', '0 of 2'], ['Week 1', 'Video', 'Link', '0 of 2'], ['Week 2', '', '', '']])
+  assert.ok(JSON.stringify(staff).includes(`/m/learning/material/unit?unitId=${empty}`))
+  // An empty unit's row links nowhere.
+  const table = staff.find((x) => x.kind === 'table') as { columns: { href?: string }[] }
+  assert.equal(table.columns[1]!.href, '{itemHref}')
+  assert.equal(((await loaded(r.actor('teacher'), '/material', q)).rows as { itemHref: string }[]).at(-1)!.itemHref, '')
+  // The note on a unit and the hints of the plan.
+  assert.ok(JSON.stringify(await open(r.actor('teacher'), '/material/unit', `?unitId=${unitId}`)).includes('This cannot be undone.'))
+  for (const who of ['student', 'parent'] as const) {
+    const query = who === 'parent' ? `&studentId=${child}` : ''
+    const seen = await open(r.actor(who), '/material', q + query)
+    assert.deepEqual(columns(seen), ['unit', 'title', 'kind', 'state'], who)
+    assert.ok(!JSON.stringify(seen).includes('/material/unit'), who)
+  }
+  const { pages } = await import('./pages')
+  assert.deepEqual(pages.find((p) => p.path === '/material/unit')!.roles.includes('student'), false)
+  assert.ok((await open(r.actor('stranger'), '/material')).length > 0)
+})
+
+test('a guardian sees no form that changes anything, and the way out keeps the child', async () => {
+  const { r, target, page, link, child } = await material()
+  const list = await open(r.actor('parent'), '/material', `?studentId=${child}`)
+  assert.deepEqual(changing(list), [])
+  // One class only: it is chosen.
+  assert.deepEqual((await loaded(r.actor('parent'), '/material', `?studentId=${child}`)).target, target)
+  const rows = (await loaded(r.actor('parent'), '/material', `?studentId=${child}`)).rows as { itemHref: string }[]
+  assert.equal(rows[0]!.itemHref, `/m/learning/material/item?itemId=${page}&studentId=${child}`)
+  assert.deepEqual(changing(await open(r.actor('parent'), '/material/item', `?itemId=${page}&studentId=${child}`)), [])
+  const one = JSON.stringify(await open(r.actor('parent'), '/material/item', `?itemId=${link}&studentId=${child}`))
+  assert.ok(one.includes(`/api/v1/modules/learning/material/link?itemId=${link}&studentId=${child}`) && one.includes('Open a.example'), one)
+  // From the menu, with no child named: the way in is the child's page.
+  assert.ok(JSON.stringify(await open(r.actor('parent'), '/material')).includes('Open this from your child'))
+})
+
+test('a student sees one button and no names', async () => {
+  const { r, target, page } = await material()
+  const { confirmRead, changeItem } = await import('./api')
+  const item = () => open(r.actor('student'), '/material/item', `?itemId=${page}`)
+  const before = await item()
+  assert.deepEqual(changing(before), ['I have read this'])
+  assert.deepEqual(forms(before)[0]!.fields.map((f) => f.kind), ['hidden', 'hidden'])
+  assert.ok(!JSON.stringify(before).includes('classmate'))
+  await confirmRead(r.actor('student'), { itemId: page, revision: 1 })
+  assert.deepEqual(changing(await item()), [])
+  assert.ok(JSON.stringify(await item()).includes('"Read"'))
+  await changeItem(r.actor('teacher'), { itemId: page, revision: 1, title: 'Notes', body: 'Thirds', position: 1 })
+  const after = await item()
+  assert.deepEqual(changing(after), ['I have read this'])
+  assert.ok(JSON.stringify(after).includes('Read, changed since'))
+  assert.ok(!JSON.stringify(await open(r.actor('student'), '/material', `?target=${target}`)).includes('Week 2'), 'an empty unit is not shown')
+})
+
+test('a class with nothing says so to each reader', async () => {
+  const r = await classroom()
+  const q = `?target=offering:${r.offering}`
+  assert.ok(JSON.stringify(await open(r.actor('teacher'), '/material', q)).includes('Nothing here yet. Start with a unit.'))
+  assert.deepEqual(changing(await open(r.actor('teacher'), '/material', q)), ['New unit'], 'no unit to put a page in yet')
+  assert.ok(JSON.stringify(await open(r.actor('student'), '/material', q)).includes('None of your classes has material yet.'))
+  const { addUnit } = await import('./api')
+  await addUnit(r.actor('teacher'), { target: `offering:${r.offering}`, title: 'Week 1' })
+  assert.ok(JSON.stringify(await open(r.actor('student'), '/material', q)).includes('Your teacher has not put anything here yet.'))
+})
+
+test('an administrator is told that the list of classes is cut, and a guardian whose child it is about (NEW-2540)', async () => {
+  const r = await classroom()
+  await portalOn(r.id)
+  const note = async (actor: PluginActor, query = '') => (await open(actor, '/material', query)).flatMap((s) => (s.kind === 'note' ? [s.text] : []))
+  assert.deepEqual(await note(r.actor('parent'), `?studentId=${r.people.student.id}`), ['Your child\u2019s classes have no material yet.'])
+  assert.deepEqual(await note(r.actor('student')), ['None of your classes has material yet.'])
+  assert.deepEqual(await note(r.actor('admin')), [])
+  const owner = await ownerClient()
+  try {
+    await owner.query(`insert into academic_sections (institution_id, program_id, label, admission_year)
+      select $1, $2, 'S' || n, 2026 from generate_series(1, 320) n`, [r.id, r.program])
+  } finally {
+    await owner.end()
+  }
+  assert.deepEqual(await note(r.actor('admin')), ['Showing 300 classes. Open any other from its teacher\u2019s account.'])
+})

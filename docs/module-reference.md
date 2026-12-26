@@ -15,9 +15,9 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Student Care](#care) | 0.26.1 | 7 | 24 | academic, notices |
 | [Ceremonies](#ceremonies) | 0.30.0 | 6 | 23 | academic |
 | [Charts](#charts) | 0.2.0 | 2 | 0 | None |
-| [Chat](#chat) | 0.6.1 | 3 | 22 | notices |
+| [Chat](#chat) | 0.7.0 | 3 | 22 | notices |
 | [Sales CRM](#crm) | 0.27.0 | 4 | 32 | finance, notices |
-| [Documents](#documents) | 0.4.0 | 1 | 8 | None |
+| [Documents](#documents) | 0.5.0 | 1 | 8 | None |
 | [Enrollment](#enrollment) | 0.21.0 | 4 | 12 | academic |
 | [Examinations & Grading](#examinations) | 0.57.1 | 12 | 58 | academic, notices |
 | [Feedback](#feedback) | 0.22.0 | 8 | 19 | academic |
@@ -26,12 +26,12 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Helpdesk and grievance](#helpdesk) | 0.8.0 | 2 | 7 | None |
 | [Hostel](#hostel) | 0.44.0 | 16 | 81 | academic, notices |
 | [HR & Payroll](#hr) | 0.45.1 | 18 | 134 | finance, notices |
-| [Learning](#learning) | 0.3.0 | 4 | 13 | academic, notices |
+| [Learning](#learning) | 0.6.0 | 14 | 44 | academic, notices |
 | [Library](#library) | 0.44.0 | 7 | 26 | academic, notices |
 | [Meetings](#meetings) | 0.3.1 | 3 | 12 | academic, notices |
 | [Mentoring](#mentoring) | 0.63.0 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.29.1 | 4 | 14 | academic |
-| [Parent Portal](#parents) | 0.64.0 | 4 | 13 | academic |
+| [Parent Portal](#parents) | 0.67.0 | 4 | 13 | academic |
 | [Online payments](#payments) | 0.1.0 | 0 | 0 | finance, notices |
 | [Placement](#placement) | 0.26.1 | 8 | 15 | academic, notices |
 | [Restaurant POS](#pos) | 0.11.1 | 13 | 98 | finance |
@@ -1436,9 +1436,9 @@ Source: `campusos-platform/packages/modules/hr/`.
 <a id="learning"></a>
 ## Learning
 
-Homework and the class diary: a teacher posts, the class and its guardians see it, and the teacher ticks who did it. Marks stay in Examinations.
+Homework and the class diary for classes, and training for staff: who must do it, by when, and who did it. Marks stay in Examinations.
 
-Module roles: `super_admin`, `institution_admin`, `hod`, `faculty`, `student`, `parent`.
+Module roles: `super_admin`, `institution_admin`, `hod`, `faculty`, `accounts_staff`, `library_staff`, `hostel_staff`, `student`, `parent`.
 Source: `campusos-platform/packages/modules/learning/`.
 
 ### Screens
@@ -1449,6 +1449,16 @@ Source: `campusos-platform/packages/modules/learning/`.
 | `/m/learning/item` | Homework or diary entry | institution_admin, super_admin, hod, faculty, student, parent |
 | `/m/learning/me` | My homework | student |
 | `/m/learning/work` | Handed-in work | institution_admin, super_admin, hod, faculty |
+| `/m/learning/material` | Material | institution_admin, super_admin, hod, faculty, student, parent |
+| `/m/learning/material/unit` | Unit | institution_admin, super_admin, hod, faculty |
+| `/m/learning/material/item` | Material | institution_admin, super_admin, hod, faculty, student, parent |
+| `/m/learning/files` | Files | institution_admin, super_admin |
+| `/m/learning/training` | My training | institution_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
+| `/m/learning/training/item` | Training | institution_admin, super_admin, hod, faculty, accounts_staff, library_staff, hostel_staff |
+| `/m/learning/training/manage` | Training | institution_admin, super_admin |
+| `/m/learning/training/register` | Training register | institution_admin, super_admin |
+| `/m/learning/training/record` | Record as done | institution_admin, super_admin |
+| `/m/learning/training/people` | Choose single people | institution_admin, super_admin |
 
 ### Operations
 
@@ -1467,6 +1477,37 @@ Source: `campusos-platform/packages/modules/learning/`.
 | `GET /api/v1/modules/learning/me` | The signed-in student's homework and diary | See runtime OpenAPI schema |
 | `GET /api/v1/modules/learning/post` | One post, as this reader may see it | `postId` (query), `studentId` (query) |
 | `GET /api/v1/modules/learning/link` | Open the post's link (binary response) | `postId` (query) |
+| `POST /api/v1/modules/learning/files` | Add one file to homework or a diary entry | `postId`, `file` |
+| `POST /api/v1/modules/learning/files/remove` | Remove a file | `fileId` |
+| `GET /api/v1/modules/learning/file` | Download a file (binary response) | `fileId` (query) |
+| `GET /api/v1/modules/learning/settings` | The file space and switch | See runtime OpenAPI schema |
+| `POST /api/v1/modules/learning/settings` | Switch teachers’ files on or off | `teacherFiles` |
+| `POST /api/v1/modules/learning/settings/space` | Give file space; the operator of the server only | `quotaMb`, `backups` |
+| `GET /api/v1/modules/learning/material/classes` | Classes whose material this person can open | `studentId` (query) |
+| `GET /api/v1/modules/learning/material` | The material of a class, by unit | `target` (query), `studentId` (query) |
+| `GET /api/v1/modules/learning/material/item` | One page or link | `itemId` (query), `studentId` (query) |
+| `GET /api/v1/modules/learning/material/link` | Open a link (binary response) | `itemId` (query), `studentId` (query) |
+| `POST /api/v1/modules/learning/units` | Add a unit to a class | `target`, `title` |
+| `POST /api/v1/modules/learning/units/update` | Rename or move a unit | `unitId`, `title`, `position` |
+| `POST /api/v1/modules/learning/units/remove` | Remove a unit and what is in it | `unitId` |
+| `POST /api/v1/modules/learning/items` | Add a page or a link to a unit | `unitId`, `kind`, `title`, `body`, `link` |
+| `POST /api/v1/modules/learning/items/update` | Change a page or link | `itemId`, `revision`, `title`, `body`, `link`, `position` |
+| `POST /api/v1/modules/learning/items/remove` | Remove a page or link | `itemId` |
+| `POST /api/v1/modules/learning/reads` | Confirm having read a page or link | `itemId`, `revision` |
+| `GET /api/v1/modules/learning/training` | The signed-in person's training | See runtime OpenAPI schema |
+| `POST /api/v1/modules/learning/training/finish` | Say you have finished, on the version of the text you saw | `enrolmentId`, `revision` |
+| `GET /api/v1/modules/learning/training/one` | One training: whoever has an entry in it, or an administrator | `trainingId` (query) |
+| `GET /api/v1/modules/learning/training/link` | Open the training's link (binary response) | `trainingId` (query) |
+| `GET /api/v1/modules/learning/training/groups` | Everybody, each department and each designation, with numbers | See runtime OpenAPI schema |
+| `GET /api/v1/modules/learning/training/list` | Every training and how far it is | See runtime OpenAPI schema |
+| `GET /api/v1/modules/learning/training/register` | Who must do a training, by when, and who did it | `trainingId` (query), `state` (query), `after` (query), `q` (query), `n` (query) |
+| `POST /api/v1/modules/learning/training/add` | Add a training | `title`, `body`, `link`, `finish`, `days` |
+| `POST /api/v1/modules/learning/training/change` | Change a training | `trainingId`, `revision`, `wasFinish`, `wasDays`, `title`, `body`, `link`, `finish`, `days` |
+| `POST /api/v1/modules/learning/training/close` | Close a training, with a reason | `trainingId`, `reason` |
+| `POST /api/v1/modules/learning/training/assign` | Assign a group, or with group "new" add who joined the stored groups | `trainingId`, `group`, `dueOn`, `again`, `later` |
+| `POST /api/v1/modules/learning/training/assign-people` | Assign single people | `trainingId`, `ids` |
+| `POST /api/v1/modules/learning/training/record` | Record who did it | `trainingId`, `completedOn`, `note`, `rows` |
+| `POST /api/v1/modules/learning/training/cancel` | Cancel entries, with a reason | `ids`, `reason` |
 
 <a id="library"></a>
 ## Library

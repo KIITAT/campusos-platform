@@ -130,7 +130,7 @@ test('a promoted class has no diary to post to, and nobody of it is told', async
   const r = await classroom()
   const diaryChoice = async () => (await classChoices(r.actor('admin'))).some((c) => c.value === `section:${r.section}`)
   assert.ok(await diaryChoice())
-  await rows('update academic_sections set school_promoted_at = now() where id = $1', [r.section])
+  await rows("update academic_sections set school_promoted_at = now() - interval '2 days' where id = $1", [r.section])
   assert.ok(!(await diaryChoice()))
   await createPost(r.actor('teacher'), homework(r))
   assert.deepEqual(await rows(`select 1 from notifications where institution_id = $1 and module_id = 'learning'`, [r.id]), [])

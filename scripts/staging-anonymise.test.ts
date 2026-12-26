@@ -73,6 +73,15 @@ before(async () => {
   await client.query(`insert into learn_submissions (institution_id, post_id, student_id, attempt, body, feedback, returned_at)
     values ($1, $2, $3, 1, 'I am Asha Verma', 'Well done, Asha', now())`, [inst, homework, staffId])
   await client.query(`insert into learn_extensions (institution_id, post_id, student_id, due_at, reason) values ($1, $2, $3, now(), 'Asha was in hospital')`, [inst, homework, staffId])
+  // Staff training (P2-39 g): a closed training with its title, text, link and group, a finished record with its
+  // note and a cancelled one with its reason. Every one of these the guards would refuse to change.
+  await client.query(`insert into learn_trainings (space_id, institution_id, body, link_url, finish, days, closed_at)
+    values ($1, $2, 'Ask Asha Verma', 'https://a.example/asha', 'self', 14, now())`, [space, inst])
+  await client.query(`insert into learn_training_groups (institution_id, training_id, kind, value) values ($1, $2, 'department', 'asha verma team')`, [inst, space])
+  await client.query(`insert into learn_enrolments (institution_id, training_id, user_id, person_name, due_on, completed_on, source, completed_revision, note, recorded_by)
+    values ($1, $2, $3, 'Asha Verma', current_date, current_date, 'recorded', 1, 'Asha Verma held it', $3)`, [inst, space, userId])
+  await client.query(`insert into learn_enrolments (institution_id, training_id, staff_id, person_name, due_on, cancelled_at, cancel_reason)
+    values ($1, $2, gen_random_uuid(), 'Asha Verma', current_date, now(), 'Asha Verma asked for it')`, [inst, space])
   await client.query('set session_replication_role = origin')
 })
 
@@ -151,6 +160,11 @@ test('anonymises inside the transaction', async () => {
     const posts = (await client.query('select title, body, link_url, withdraw_reason from learn_posts where institution_id = $1 and kind = \'diary\' order by withdrawn_at nulls first', [inst])).rows
     const blank = { title: 'Removed for staging', body: '', link_url: null }
     assert.deepEqual(posts, [{ ...blank, withdraw_reason: null }, { ...blank, withdraw_reason: 'removed for staging' }])
+    assert.deepEqual((await client.query('select title from learn_spaces where institution_id = $1 and kind = \'training\'', [inst])).rows, [{ title: 'Training' }])
+    assert.deepEqual((await client.query('select body, link_url from learn_trainings where institution_id = $1', [inst])).rows, [{ body: '', link_url: null }])
+    assert.equal((await client.query('select count(*)::int as n from learn_training_groups where institution_id = $1', [inst])).rows[0].n, 0)
+    const trained = (await client.query('select person_name, note, cancel_reason from learn_enrolments where institution_id = $1 order by note nulls last', [inst])).rows
+    assert.deepEqual(trained, [{ person_name: 'Person', note: 'removed', cancel_reason: null }, { person_name: 'Person', note: null, cancel_reason: 'removed for staging' }])
     assert.equal(invited.length, 1)
     assert.match(invited[0].email, /@staging.invalid$/)
   } finally {
@@ -491,6 +505,56 @@ async function seed(t: string, set: Record<string, string>) {
   await client.query('SET LOCAL session_replication_role = origin')
 }
 const only = async (table: string, cols: string) => (await client.query(`select ${cols} from ${table} where institution_id = $1`, [inst])).rows
+
+/** A teacher's file on a diary entry (P2-39 d), written past the guards like the other rows here. */
+async function learningFile() {
+  await client.query('SET LOCAL session_replication_role = replica')
+  const sha = 'b'.repeat(64)
+  const doc = (await client.query(`insert into documents_files (institution_id, subject_user_id, kind, scope, title, media_type, body, sha256)
+    values ($1, $2, 'attachment', 'learning', 'Asha Verma.pdf', 'application/pdf', 'Asha Verma', $3) returning id`, [inst, userId, sha])).rows[0]!.id
+  await client.query(`insert into learn_files (institution_id, post_id, document_id, name, media_type, size_bytes, sha256)
+    values ($1, gen_random_uuid(), $2, 'Asha Verma.pdf', 'application/pdf', 10, $3)`, [inst, doc, sha])
+  await client.query('SET LOCAL session_replication_role = origin')
+}
+
+test('a staging copy holds no learning file and no file name (P2-39 d)', async () => {
+  await rolledBack(async () => {
+    await learningFile()
+    await anonymise()
+    assert.equal((await client.query(`select count(*)::int as n from documents_files where scope = 'learning'`)).rows[0].n, 0)
+    const [row] = await only('learn_files', 'name, document_id, freed_at, sha256')
+    assert.deepEqual([row.name, row.document_id, row.freed_at !== null], ['file', null, true])
+    assert.notEqual(row.sha256, 'b'.repeat(64))
+  })
+})
+
+test('the script also runs where documents is not installed (P2-39 d, NEW-2132)', async () => {
+  await rolledBack(async () => {
+    await learningFile()
+    await client.query('alter table documents_files rename to documents_files_gone')
+    await client.query('drop function dpdp_subject.erase_documents(text)')
+    await anonymise()
+    assert.equal((await only('learn_files', 'name'))[0].name, 'file')
+  })
+})
+
+test('a staging copy holds no words of material, also of removed material (P2-39 e)', async () => {
+  await rolledBack(async () => {
+    await client.query('SET LOCAL session_replication_role = replica')
+    const space = (await client.query(`insert into learn_spaces (institution_id, kind, title) values ($1, 'training', 'x') returning id`, [inst])).rows[0]!.id
+    for (const removed of [null, new Date()]) {
+      const unit = (await client.query(`insert into learn_units (institution_id, space_id, title, position, removed_at) values ($1, $2, 'Asha Verma', 1, $3) returning id`, [inst, space, removed])).rows[0]!.id
+      await client.query(`insert into learn_items (institution_id, unit_id, kind, title, body, position, removed_at) values ($1, $2, 'page', 'Asha Verma', 'Ask Asha Verma', 1, $3)`, [inst, unit, removed])
+      await client.query(`insert into learn_items (institution_id, unit_id, kind, title, body, link_url, position, removed_at) values ($1, $2, 'link', 'Asha Verma', 'By Asha', 'https://a.example/asha', 2, $3)`, [inst, unit, removed])
+    }
+    await client.query('SET LOCAL session_replication_role = origin')
+    await anonymise()
+    assert.deepEqual([...new Set((await only('learn_units', 'title')).map((r: { title: string }) => r.title))], ['Unit'])
+    const items = await only('learn_items', 'kind, title, body, link_url')
+    assert.deepEqual([...new Set(items.map((r: Record<string, string | null>) => [r.kind, r.title, r.body, r.link_url].join('|')))].sort(),
+      ['link|Removed for staging||https://example.com/', 'page|Removed for staging|Removed for staging|'])
+  })
+})
 
 test('the staging copy clears the salt with the content (NEW-2156)', async () => {
   await rolledBack(async () => {

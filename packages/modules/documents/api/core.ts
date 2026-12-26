@@ -35,7 +35,7 @@ export interface DocumentAccess {
   institutionId: string
   subjectUserId: string
   kind: 'record' | 'offer' | 'contract' | 'agreement' | 'attachment'
-  scope: 'office' | 'student_academic' | 'signer' | 'chat'
+  scope: 'office' | 'student_academic' | 'signer' | 'chat' | 'learning'
   title: string
   mediaType: string
   sha256: string
@@ -66,8 +66,8 @@ export async function requireDocument(tx: Tx, actor: Actor, id: string, write = 
   const me = (await tx.execute(sql`select role from users where id = ${actor.id} and institution_id = ${actor.institutionId} and erased_at is null`)).rows[0] as { role: Role } | undefined
   if (!me || me.role === 'pending') throw missing()
   const row = (await tx.execute(sql`select ${ACCESS_COLUMNS} from documents_files d left join documents_sign_requests r on (r.institution_id, r.document_id) = (d.institution_id, d.id) where d.id = ${id}`)).rows[0] as unknown as DocumentAccess | undefined
-  // A chat attachment is chat's to serve, for everyone including an administrator (decision 1961).
-  if (!row || row.scope === 'chat') throw missing()
+  // A chat attachment is chat's to serve, and a learning file learning's, for everyone including an administrator (decision 1961, D2921).
+  if (!row || row.scope === 'chat' || row.scope === 'learning') throw missing()
   const admin = hasRole(me.role, ADMIN)
   if (write && !admin) throw missing()
   const allowed = admin
@@ -90,22 +90,25 @@ export const ATTACHMENT_TYPES = [
 ]
 export const ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
 
+/** The modules that file attachments here and serve them themselves (decision 1961, D2921). */
+export type AttachmentScope = 'chat' | 'learning'
+
 /**
- * Chat's door into the store (P2-28b). The caller has already read the upload and decided who may attach; this only
- * files the bytes under the uploader, scope `chat`. No audit row: chat's own rows say who sent what, and a file's name
- * and size are not put in the audit log.
+ * The door into the store of chat (P2-28b) and learning (P2-39 d). The caller has already read the upload and decided who
+ * may attach; this only files the bytes under the uploader. No audit row here: the owning module's rows say who added
+ * what, and a file's name is not put in the audit log.
  */
-export async function storeAttachment(tx: Tx, a: { institutionId: string; uploaderId: string; title: string; file: { type: string; bytes: Buffer; sha256: string } }): Promise<{ id: string; sha256: string; size: number; mediaType: string }> {
+export async function storeAttachment(tx: Tx, a: { institutionId: string; uploaderId: string; title: string; file: { type: string; bytes: Buffer; sha256: string }; scope?: AttachmentScope }): Promise<{ id: string; sha256: string; size: number; mediaType: string }> {
   const title = a.title.trim().slice(0, 140) || 'file'
   const [row] = (await tx.execute(sql`insert into documents_files (institution_id, subject_user_id, kind, scope, title, media_type, body, sha256)
-    values (${a.institutionId}, ${a.uploaderId}, 'attachment', 'chat', ${title}, ${a.file.type}, ${a.file.bytes}, ${a.file.sha256}) returning id::text as id`)).rows as { id: string }[]
+    values (${a.institutionId}, ${a.uploaderId}, 'attachment', ${a.scope ?? 'chat'}, ${title}, ${a.file.type}, ${a.file.bytes}, ${a.file.sha256}) returning id::text as id`)).rows as { id: string }[]
   return { id: row!.id, sha256: a.file.sha256, size: a.file.bytes.length, mediaType: a.file.type }
 }
 
-/** The bytes of one chat attachment, hash recomputed by the database; a mismatch is an integrity failure. Chat has already decided who may read it. */
-export async function readAttachment(tx: Tx, id: string): Promise<{ title: string; mediaType: string; body: Buffer; sha256: string }> {
+/** The bytes of one attachment, hash recomputed by the database; a mismatch is an integrity failure. The owning module has already decided who may read it. */
+export async function readAttachment(tx: Tx, id: string, scope: AttachmentScope = 'chat'): Promise<{ title: string; mediaType: string; body: Buffer; sha256: string }> {
   if (!isUuid(id)) throw missing()
-  const row = (await tx.execute(sql`select title, media_type as "mediaType", body, sha256, encode(sha256(body), 'hex') as actual from documents_files where id = ${id} and scope = 'chat'`)).rows[0] as
+  const row = (await tx.execute(sql`select title, media_type as "mediaType", body, sha256, encode(sha256(body), 'hex') as actual from documents_files where id = ${id} and scope = ${scope}`)).rows[0] as
     { title: string; mediaType: string; body: Buffer; sha256: string; actual: string } | undefined
   if (!row) throw missing()
   if (row.actual !== row.sha256) throw integrity()

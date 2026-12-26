@@ -29,6 +29,7 @@ export const ERASED = 'This student\u2019s record has been erased. Nothing more 
 
 /** What the database's guards refuse with, and what the person reads. */
 const REFUSALS: Record<string, [code: string, message: string]> = {
+  learn_read_target: ['changed_since', 'Someone changed this since you opened it. Reload the page.'],
   learn_submission_closed: ['closed', 'The last time to hand in has passed.'],
   learn_submission_not_open: ['not_open', 'Nothing is handed in for this homework.'],
   learn_submission_returned: ['already_returned', 'Your teacher has already returned this.'],
@@ -57,7 +58,7 @@ export const who = (actor: Actor, institutionId: string) => ({ institutionId, ac
 
 export type Target = { kind: 'class'; offeringId: string } | { kind: 'section'; sectionId: string }
 
-const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+export const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 
 /** `offering:<uuid>` or `section:<uuid>`; anything else is 404 no_such_class. */
 export function parseTarget(value: string): Target {

@@ -63,6 +63,8 @@ export interface PostView {
   withdrawn: boolean
   /** The host of the stored link, for "Open <host>"; null when there is none. */
   linkHost: string | null
+  /** The teacher's file, when there is one this reader may open. */
+  file: { fileId: string; name: string; size: number } | null
   /** Staff who teach the class only. */
   linkUrl?: string | null
   roster?: Pupil[]
@@ -241,7 +243,7 @@ function together(roster: Pupil[], handed: Pupil[]): Child[] {
  * student's guardian; else 404. The last two are told when the post was withdrawn, unless they have work of their
  * own there, which they keep.
  */
-async function reader(tx: Tx, actor: Actor, post: PostRow, studentId?: string): Promise<Reader> {
+export async function reader(tx: Tx, actor: Actor, post: PostRow, studentId?: string): Promise<Reader> {
   if (await teachesTarget(tx, actor, post.target)) return { as: 'staff', roster: await rosterOn(tx, post) }
   const handed = await handedIn(tx, post)
   const has = new Set(handed.map((p) => p.studentId))
@@ -306,6 +308,8 @@ export async function postView(actor: Actor, postId: string, studentId?: string)
       revision: post.revision,
       withdrawn: post.withdrawnAt !== null,
       linkHost: post.linkUrl && !hidden ? new URL(post.linkUrl).host : null,
+      file: hidden ? null : ((await tx.execute<NonNullable<PostView['file']> & Record<string, unknown>>(sql`select id as "fileId", name, size_bytes as size from learn_files
+        where post_id = ${post.id} and removed_at is null and freed_at is null`)).rows[0] ?? null),
       accepts: post.accepts,
     }
     if (as.as === 'staff') {
