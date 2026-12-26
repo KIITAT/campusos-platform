@@ -14,7 +14,7 @@
     "./pages": "./pages.ts"
   },
   "scripts": {
-    "test": "node --import tsx --test \"**/*.test.ts\"",
+    "test": "node --import tsx --import ../../../scripts/test-pool-exit.mjs --test \"**/*.test.ts\"",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {

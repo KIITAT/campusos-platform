@@ -1,4 +1,4 @@
-import { after, test } from 'node:test'
+import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { like, sql } from 'drizzle-orm'
@@ -18,6 +18,30 @@ const SLUG = 'fees-plan-'
 
 after(async () => {
   await authDb.delete(institutions).where(like(institutions.slug, `${SLUG}%`))
+})
+
+// All three tests read this table. They plan on its statistics, so these are set here and not left to whatever the
+// files before this one deleted and to when autovacuum came by (TESTSPEED).
+let students: { id: string; institutionId: string | null }[] = []
+before(async () => {
+  const ids: string[] = []
+  for (let i = 0; i < 50; i++) {
+    const tag = `${SLUG}${i}`
+    const [inst] = await authDb.insert(institutions).values({ slug: tag, name: 'Hub College', allowedEmailDomains: [`${tag}.test`] }).returning({ id: institutions.id })
+    ids.push(inst!.id)
+  }
+  students = await authDb
+    .insert(users)
+    .values(ids.map((id, i) => ({ email: `s@${SLUG}${i}.test`, institutionId: id, role: 'student' as const, name: 'Pupil' })))
+    .returning({ id: users.id, institutionId: users.institutionId })
+  for (const s of students)
+    await withTenant(s.institutionId!, async (tx) => {
+      await tx.execute(sql`insert into academic_terms (id, institution_id, code, name, starts_on, ends_on) values (${s.institutionId}, ${s.institutionId}, 'T1', 'Term', '2026-01-01', '2026-06-01')`)
+      await tx.execute(sql`
+        insert into fee_payments (institution_id, student_id, term_id, amount_paise, method, receipt_no)
+        select ${s.institutionId}, ${s.id}, ${s.institutionId}, 1000 + g, 'cash', 'R-' || lpad(g::text, 6, '0') from generate_series(1, 3000) g`)
+    })
+  await authDb.execute(sql`analyze fee_payments`)
 })
 
 for (const q of ['R-049999', 'ab']) // a contains-search and an exact-only one
@@ -43,23 +67,6 @@ for (const q of ['R-049999', 'ab']) // a contains-search and an exact-only one
   })
 
 test('fifty tenants with receipts each: a lookup stays fast and tenant-bound', async () => {
-  const ids: string[] = []
-  for (let i = 0; i < 50; i++) {
-    const tag = `${SLUG}${i}`
-    const [inst] = await authDb.insert(institutions).values({ slug: tag, name: 'Hub College', allowedEmailDomains: [`${tag}.test`] }).returning({ id: institutions.id })
-    ids.push(inst!.id)
-  }
-  const students = await authDb
-    .insert(users)
-    .values(ids.map((id, i) => ({ email: `s@${SLUG}${i}.test`, institutionId: id, role: 'student' as const, name: 'Pupil' })))
-    .returning({ id: users.id, institutionId: users.institutionId })
-  for (const s of students)
-    await withTenant(s.institutionId!, async (tx) => {
-      await tx.execute(sql`insert into academic_terms (id, institution_id, code, name, starts_on, ends_on) values (${s.institutionId}, ${s.institutionId}, 'T1', 'Term', '2026-01-01', '2026-06-01')`)
-      await tx.execute(sql`
-        insert into fee_payments (institution_id, student_id, term_id, amount_paise, method, receipt_no)
-        select ${s.institutionId}, ${s.id}, ${s.institutionId}, 1000 + g, 'cash', 'R-' || lpad(g::text, 6, '0') from generate_series(1, 3000) g`)
-    })
   const first = students[0]!
   const actor = { id: first.id, role: 'institution_admin', institutionId: first.institutionId } as Actor
   const ask = (q: string) => searchFeeReceipts(actor, new Request(`http://x/r?q=${encodeURIComponent(q)}`))
