@@ -3,7 +3,7 @@ import { audit, withTenant } from '@campusos/db'
 import * as z from 'zod'
 import * as wf from '@campusos/db/workflow'
 import { ticked } from '@campusos/module-framework'
-import { accounts, entries, fiscalYears, lines, settings } from '../schema'
+import { accounts, budgets, entries, fiscalYears, lines, settings } from '../schema'
 import { FinanceError, named, requireConfigure, requireRead, type Actor, type Tx, withoutNestedLoops } from './core'
 import { parseDecimal } from './numbers'
 import { accountFor, postWithin, reverseWithin } from './operations'
@@ -217,7 +217,14 @@ export async function updateSettings(actor: Actor, input: unknown) {
           },
         })
       }
-      return { notice: 'Settings saved.' }
+      // NEW-2641: a budget is kept by the year it starts in, so a new start month moves the dates it covers.
+      const moved = values.fiscalYearStartMonth === current.fiscalYearStartMonth
+        ? []
+        : (await tx.selectDistinct({ year: budgets.year }).from(budgets).orderBy(budgets.year)).map(({ year }) => {
+            const b = fiscalBounds(values.fiscalYearStartMonth, `${year}-${String(values.fiscalYearStartMonth).padStart(2, '0')}-01`)
+            return `the budget for ${year} now covers ${b.startsOn} to ${b.endsOn}`
+          })
+      return { notice: moved.length > 0 ? `Settings saved. Check your budgets: ${moved.join('; ')}.` : 'Settings saved.' }
     }),
   )
 }
