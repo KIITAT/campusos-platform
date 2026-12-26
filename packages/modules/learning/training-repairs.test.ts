@@ -14,19 +14,22 @@ async function fire(c: Co, over: Record<string, unknown> = {}, group = 'all') {
   return id
 }
 
-test('the two manager pages stay quick with a few hundred people (NEW-2415)', async () => {
+test('the two manager pages stay quick with a few hundred people (NEW-2415)', async (ctx) => {
   const c = await company()
   await rows(`insert into hr_staff (institution_id, employee_code, name, designation, department, joined_on)
     select $1, 'Z' || g, 'Zed ' || lpad(g::text, 5, '0'), 'Helper', 'Kitchen', public.campusos_today() - 30 from generate_series(1, 300) g`, [c.id])
   let t = ''
   for (let i = 0; i < 5; i++) t = await fire(c)
   await rows('analyze hr_staff, users, learn_enrolments, learn_trainings')
+  await api.groupChoices(c.actor('admin')) // the connection and the plans' catalogue are warm, as on a running host
   const began = Date.now()
   const list = await api.listTrainings(c.actor('admin'))
   const open = await api.openEntries(c.actor('admin'), t, 0)
   const took = Date.now() - began
   assert.deepEqual([list.length, list[0]!.people, open.total], [5, 313, 313])
-  assert.ok(took < 6000, `${took} ms`)
+  ctx.diagnostic(`the two pages took ${took} ms`)
+  // Healthy: under 1 s. With the staff of today computed again for each entry (NEW-2415 undone): over 3 s (NEW-2476).
+  assert.ok(took < 1500, `${took} ms`)
 })
 
 test('a login without a name is never stored under its address, and can still be searched for by it (NEW-2416)', async () => {
@@ -268,4 +271,158 @@ test("the register's total follows its filter (NEW-2424)", async () => {
   await api.finishTraining(c.actor('chef'), { enrolmentId: mine!.enrolmentId, revision: 1 })
   const page = api.registerPage(new Request('http://x.example/m/learning/training/register'), '')
   assert.equal((await api.register(c.actor('admin'), t, 'done', page)).total, 1)
+})
+
+// NEW-2475: a staff record with no login any more still has the finished and cancelled entries of the login it had.
+
+/** A cleaner with a login: one training recorded with a note, one taken back with a reason, one still open. */
+async function history(c: Co) {
+  const a = c.actor('teacher')
+  await link(c, 'Cleaner', a.id)
+  const later = async (over: Record<string, unknown> = {}) => {
+    const { id } = await api.addTraining(c.actor('admin'), { title: 'Fire safety', body: 'Walk to the yard', finish: 'self', days: 14, ...over })
+    await api.assign(c.actor('admin'), { trainingId: id, group: 'department:kitchen', dueOn: await today(c, 14), later: 'yes' })
+    return id
+  }
+  const done = await later({ finish: 'recorded' })
+  const taken = await later()
+  const open = await later()
+  const ids = { done: (await entryOf(c, done, 'Cleaner')).id!, taken: (await entryOf(c, taken, 'Cleaner')).id!, open: (await entryOf(c, open, 'Cleaner')).id! }
+  await api.recordTraining(c.actor('admin'), { trainingId: done, completedOn: await today(c), note: 'had a bad back', rows: [{ enrolmentId: ids.done, done: true }] })
+  await api.cancelEnrolments(c.actor('admin'), { ids: [ids.taken], reason: 'is ill, cancer' })
+  return { a, done, taken, open, ids }
+}
+
+/** The old record ends and the same person gets a second one, which takes the login. */
+async function hiredAgain(c: Co, userId: string) {
+  await rows('update hr_staff set user_id = null, left_on = public.campusos_today() - 1 where id = $1', [c.staff.Cleaner])
+  await rows(`insert into hr_staff (institution_id, user_id, employee_code, name, designation, department, joined_on)
+    values ($1, $2, 'E-again', 'Cleaner', 'Helper', 'Kitchen', public.campusos_today())`, [c.id, userId])
+}
+
+const entriesIn = async (trainingId: string, userId: string) =>
+  (await rows('select count(*)::int as n from learn_enrolments where training_id = $1 and user_id = $2', [trainingId, userId]))[0]!.n as number
+
+for (const [how, lose] of [
+  ['the login is taken off the staff record', (c: Co) => link(c, 'Cleaner', null)],
+  ['the login moves to a second record of the person', (c: Co, userId: string) => hiredAgain(c, userId)],
+] as [string, (c: Co, userId: string) => Promise<unknown>][]) {
+  test(`when ${how}, finished and cancelled entries stay theirs and the open one does not (NEW-2475)`, async () => {
+    const c = await company()
+    const { a, done, taken, open, ids } = await history(c)
+    await lose(c, a.id)
+    const mine = await api.myTrainings(a)
+    assert.equal(mine.find((m) => m.enrolmentId === ids.done)?.state, 'done')
+    assert.ok(!mine.some((m) => m.enrolmentId === ids.open))
+    await assert.rejects(api.finishTraining(a, { enrolmentId: ids.open, revision: 1 }), code('no_such_training'))
+    const out = await exportOf(c, a.id)
+    assert.ok(out.includes('had a bad back'), 'the finished entry is in the export')
+    assert.ok(out.includes('is ill, cancer'), 'the cancelled entry is in the export')
+    assert.ok(!out.includes(ids.open), 'the open entry is not')
+    await erase(c, a.id)
+    assert.equal((await entryOf(c, done, 'Cleaner')).note, '[erased]')
+    assert.equal((await entryOf(c, taken, 'Cleaner')).cancel_reason, '[erased]')
+    assert.equal((await entryOf(c, open, 'Cleaner')).cancel_reason, null)
+  })
+
+  test(`when ${how}, assigning again leaves out a person who finished or was taken off (NEW-2475)`, async () => {
+    const c = await company()
+    const { a, done, taken } = await history(c)
+    await lose(c, a.id)
+    await api.assign(c.actor('admin'), { trainingId: done, group: 'all', dueOn: await today(c, 14) })
+    assert.equal(await entriesIn(done, a.id), 1, 'finished it before')
+    await api.addNewPeople(c.actor('admin'), { trainingId: taken })
+    assert.equal(await entriesIn(taken, a.id), 1, 'was taken off it')
+  })
+}
+
+// NEW-2477: a leaver is not employed any more, so the erasure of the account ends their open entry.
+
+const leaves = (c: Co, name: string, offset: number) => rows('update hr_staff set left_on = public.campusos_today() + $1::int where id = $2', [offset, c.staff[name]])
+
+test('erasing the account of a leaver ends the open entry from the leaving day on (NEW-2477)', async () => {
+  const c = await company()
+  const t = await fire(c)
+  for (const [name, offset] of [['Chef', -1], ['Porter', 0], ['Packer', 1]] as const) await leaves(c, name, offset)
+  for (const who of ['chef', 'porter', 'packer']) await erase(c, c.people[who]!.id)
+  const reasons = await Promise.all(['Chef', 'Porter', 'Packer'].map(async (n) => (await entryOf(c, t, n)).cancel_reason))
+  assert.deepEqual(reasons, ['account erased', 'account erased', null])
+})
+
+test("an erased leaver's cancelled entry goes after 400 days, also in an open training (NEW-2477)", async () => {
+  const c = await company()
+  const t = await fire(c)
+  await leaves(c, 'Chef', -1)
+  await leaves(c, 'Porter', -1)
+  await erase(c, c.people.chef!.id)
+  await erase(c, c.people.packer!.id)
+  await api.cancelEnrolments(c.actor('admin'), { ids: [(await entryOf(c, t, 'Porter')).id!, (await entryOf(c, t, 'Packer')).id!], reason: 'not needed there' })
+  await rows(`set session_replication_role = replica; update learn_enrolments set cancelled_at = now() - interval '401 days' where training_id = '${t}' and cancelled_at is not null`)
+  const [gone] = await rows('select dpdp_retention.purge_learning_training($1) as out', [c.id])
+  assert.deepEqual(gone!.out, { learn_enrolments: 1 })
+  assert.equal((await entryOf(c, t, 'Chef')), undefined, 'left and erased')
+  assert.ok((await entryOf(c, t, 'Porter')).id, 'left, account not erased')
+  assert.ok((await entryOf(c, t, 'Packer')).id, 'erased, still employed')
+})
+
+// NEW-2478: the office records one of two open entries of a person in one training.
+
+test('when the office records one of two open entries of a person, the other is finished too (NEW-2478)', async () => {
+  for (const pick of [0, 1]) {
+    const c = await company()
+    const login = c.actor('teacher')
+    const t = await fire(c, { finish: 'recorded' })
+    const other = await fire(c)
+    await link(c, 'Cleaner', login.id)
+    const two = (await rows('select id from learn_enrolments where training_id = $1 and (staff_id = $2 or user_id = $3) order by staff_id nulls first', [t, c.staff.Cleaner, login.id])).map((r) => r.id as string)
+    assert.equal(two.length, 2)
+    const said = await api.recordTraining(c.actor('admin'), { trainingId: t, completedOn: await today(c), note: 'on paper', rows: [{ enrolmentId: two[pick]!, done: true }] })
+    assert.equal(said.notice, 'Recorded for 1 person.')
+    const after = await rows('select note, completed_on is not null as done from learn_enrolments where id = any($1)', [two])
+    assert.deepEqual(after, [{ note: 'on paper', done: true }, { note: 'on paper', done: true }])
+    assert.equal((await rows('select 1 from learn_enrolments where training_id = $1 and completed_on is not null', [t])).length, 2, 'nobody else')
+    assert.equal((await rows('select 1 from learn_enrolments where training_id = $1 and completed_on is not null', [other])).length, 0, 'no other training')
+  }
+})
+
+// NEW-2476: rules of the last repair that had no test.
+
+test('a finished entry never takes another login (NEW-2476)', async () => {
+  const c = await company()
+  const { a, ids } = await history(c)
+  await link(c, 'Cleaner', null)
+  await link(c, 'Cleaner', c.people.head!.id)
+  const { withTenant } = await import('@campusos/db')
+  const { sql } = await import('drizzle-orm')
+  assert.notEqual(a.id, c.people.head!.id)
+  await assert.rejects(
+    withTenant(c.id, (tx) => tx.execute(sql`update learn_enrolments set user_id = ${c.people.head!.id} where id = ${ids.done}`)),
+    (e: { cause?: { constraint?: string } }) => e.cause?.constraint === 'learn_enrolment_fixed',
+  )
+})
+
+test('assigning asks for the present login of a record, not the one stored (NEW-2476)', async () => {
+  const c = await company()
+  const [a, b] = [c.actor('teacher'), c.actor('head')]
+  await link(c, 'Cleaner', a.id)
+  const t = await fire(c, { finish: 'recorded' }, 'department:kitchen')
+  await api.recordTraining(c.actor('admin'), { trainingId: t, completedOn: await today(c), rows: [{ enrolmentId: (await entryOf(c, t, 'Cleaner')).id!, done: true }] })
+  await link(c, 'Cleaner', b.id)
+  await api.assign(c.actor('admin'), { trainingId: t, group: 'all', dueOn: await today(c, 14) })
+  assert.equal(await entriesIn(t, a.id), 2, 'the old login is a person of its own, who has not done it')
+  assert.equal(await entriesIn(t, b.id), 0, 'the record did it, and it is theirs now')
+})
+
+test('a leaver is shown as left by the present login of the record, not the one stored (NEW-2476)', async () => {
+  const c = await company()
+  const [a, b] = [c.actor('teacher'), c.actor('head')]
+  await link(c, 'Cleaner', a.id)
+  const t = await fire(c, {}, 'department:kitchen')
+  const id = (await entryOf(c, t, 'Cleaner')).id!
+  await link(c, 'Cleaner', b.id)
+  await leaves(c, 'Cleaner', -1)
+  await rows('update hr_staff set user_id = null where id = $1', [c.staff.Cleaner])
+  const page = api.registerPage(new Request('http://x.example/m/learning/training/register'), '')
+  const left = await api.register(c.actor('admin'), t, 'left', page)
+  assert.ok(left.rows.some((r) => r.id === id), 'the old login is still staff, but the entry is not theirs')
 })
