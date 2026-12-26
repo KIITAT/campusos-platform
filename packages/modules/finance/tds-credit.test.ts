@@ -178,6 +178,18 @@ test('April start with a long first year by hand: the credit v0.16.0 took over 1
   assert.equal((await bill(b, '2026-07-10')).adv, 300_000)
 })
 
+test('a cancel stamped before its document, by a server clock set back, still counts as after it', async () => {
+  const b = await books(1)
+  const gone = await advance(b, '2026-05-10')
+  await cancel(b, gone)
+  await advance(b, '2026-05-11')
+  const { id } = await bill(b, '2026-06-10')
+  await patched.cancelInvoice(b.maker, { invoiceId: id, reason: 'entered wrongly' })
+  await force(sql`update finance_payments set cancelled_at = submitted_at - interval '1 hour' where id = ${gone}`)
+  await force(sql`update finance_invoices set cancelled_at = submitted_at - interval '1 hour' where id = ${id}`)
+  assert.equal((await bill(b, '2026-06-10')).adv, 300_000)
+})
+
 test('a bill for a supplier with 5,000 credited bills and as many advances is saved within two seconds', async () => {
   const b = await books(1)
   await force(sql`insert into finance_invoices (institution_id, kind, party_id, posting_date, currency, net_fc, total_fc, total_paise, tds_section_id, tds_advance_paise, number, docstatus, submitted_at)
