@@ -17,6 +17,8 @@ base="${CI_BASE_SHA:-}"
 if [ -z "$base" ] || [[ "$base" =~ ^0+$ ]]; then
   git fetch --no-tags $depth origin main
   base=$(git rev-parse FETCH_HEAD)
+  # A branch that does not contain main (a patch of a release) is compared with the last release before it (NEW-2777).
+  git merge-base --is-ancestor "$base" HEAD || base=$(git rev-parse "$(git describe --tags --match 'v*' --abbrev=0 HEAD^)^{commit}")
 fi
 [[ "$base" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::base is not a commit SHA"; exit 1; }
 git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --no-tags $depth origin "$base"
