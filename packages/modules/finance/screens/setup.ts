@@ -38,7 +38,7 @@ export const setupPages: PluginPage[] = [
   }),
   setup('/series', 'Document numbering', [col('docType'), col('prefix', 'code'), col('padding'), col('custom', 'bool'), col('issued')], () => [
     { kind: 'note', text: 'Use {FYS} for the four-digit fiscal year and {FY} for its name. The expanded prefix and padding must fit in 16 characters.' },
-    form('Set numbering', '/series', [select('docType', Object.keys(DEFAULT_SERIES), { optional: false }), field('prefix', 'text', { optional: false }), field('padding', 'number', { value: '4' })], {}, ADMIN),
+    form('Set numbering', '/series', [select('docType', Object.keys(DEFAULT_SERIES), { optional: false }), field('prefix', 'text', { optional: false, hint: 'Must contain {FYS} (2627) or {FY} (2026-27), and differ from every other kind.' }), field('padding', 'number', { value: '4' })], {}, ADMIN),
   ], ADMIN),
   setup('/approval-rules', 'Approval rules', [col('docType'), ...moneyCols('minAmountPaise'), col('approver')], () => [
     { kind: 'note', text: 'The highest rule at or below the document amount wins. Editing a draft invalidates its previous approval.' },
