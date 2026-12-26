@@ -2,7 +2,7 @@ import { sql, type SQL } from 'drizzle-orm'
 import { audit, withIdempotencyKey, withTenant } from '@campusos/db'
 import { sectionRosterOn } from '@campusos/module-academic/api'
 import { portalOn } from './alerts'
-import { classList, fieldError, LearnError, noClass, notYourClass, parseTarget, safeLink, sectionOf, spaceFor, targetText, teachesTarget, tenantOf, UUID, who, type Actor, type Choice, type Target, type Tx } from './core'
+import { classList, fieldError, LearnError, noClass, notYourClass, parseTarget, refusing, safeLink, sectionOf, spaceFor, targetText, teachesTarget, tenantOf, UUID, who, type Actor, type Choice, type Target, type Tx } from './core'
 import { addItemSchema, addUnitSchema, changeItemSchema, changeUnitSchema, confirmReadSchema, removeItemSchema, removeUnitSchema } from './schemas'
 import { learnKeys } from '../schema'
 
@@ -57,7 +57,9 @@ async function forWrite(tx: Tx, actor: Actor, what: 'unit' | 'item', id: string)
 /** Behind the highest, never past 999. */
 const after = (from: SQL) => sql`(select least(coalesce(max(position), 0) + 1, 999) from ${from})`
 
-type Result = { id: string; notice: string }
+type Result = { id: string; notice: string; next?: string }
+/** The class's material: where a removal leads, as the page of what was removed is gone. */
+const classPage = (space: SpaceRow) => `/m/learning/material?target=${encodeURIComponent(targetText(space.target!))}`
 
 /** A create that a repeated key does once. */
 function once(actor: Actor, operation: string, request: Record<string, unknown>, notice: string, make: (tx: Tx, tenant: string) => Promise<string>): Promise<Result> {
@@ -108,10 +110,10 @@ export async function removeUnit(actor: Actor, input: unknown): Promise<Result> 
   const data = removeUnitSchema.parse(input)
   const tenant = tenantOf(actor)
   return withTenant(tenant, async (tx) => {
-    const { unitId } = await forWrite(tx, actor, 'unit', data.unitId)
+    const { space, unitId } = await forWrite(tx, actor, 'unit', data.unitId)
     await tx.execute(sql`update learn_units set removed_at = now() where id = ${unitId}`)
     await audit(tx, { ...who(actor, tenant), action: 'learning.material_removed', entity: 'learn_units', entityId: unitId, reason: 'unit removed' })
-    return { id: unitId, notice: 'Unit removed.' }
+    return { id: unitId, notice: 'Unit removed.', next: classPage(space) }
   })
 }
 
@@ -138,7 +140,7 @@ export async function addItem(actor: Actor, input: unknown): Promise<Result> {
     const made = await tx.execute<{ id: string }>(sql`insert into learn_items (institution_id, unit_id, kind, title, body, link_url, position)
       values (${tenant}, ${unitId}, ${data.kind}, ${data.title}, ${body}, ${link}, ${after(sql`learn_items where unit_id = ${unitId} and removed_at is null`)}) returning id`)
     const id = made.rows[0]!.id
-    await audit(tx, { ...who(actor, tenant), action: 'learning.material_added', entity: 'learn_items', entityId: id, reason: `${data.kind} added`, detail: { unitId, title: data.title, body, link } })
+    await audit(tx, { ...who(actor, tenant), action: 'learning.material_added', entity: 'learn_items', entityId: id, reason: `${data.kind} added`, detail: { unitId, kind: data.kind } })
     return id
   })
 }
@@ -163,10 +165,10 @@ export async function removeItem(actor: Actor, input: unknown): Promise<Result> 
   const data = removeItemSchema.parse(input)
   const tenant = tenantOf(actor)
   return withTenant(tenant, async (tx) => {
-    const { itemId } = await forWrite(tx, actor, 'item', data.itemId)
+    const { space, itemId } = await forWrite(tx, actor, 'item', data.itemId)
     await tx.execute(sql`update learn_items set removed_at = now() where id = ${itemId}`)
     await audit(tx, { ...who(actor, tenant), action: 'learning.material_removed', entity: 'learn_items', entityId: itemId!, reason: 'removed' })
-    return { id: itemId!, notice: 'Removed.' }
+    return { id: itemId!, notice: 'Removed.', next: classPage(space) }
   })
 }
 
@@ -358,7 +360,8 @@ export async function confirmRead(actor: Actor, input: unknown): Promise<Result>
   const data = confirmReadSchema.parse(input)
   const tenant = tenantOf(actor)
   if (actor.role !== 'student') throw new LearnError(403, 'forbidden', 'Not permitted.')
-  return withTenant(tenant, async (tx) => {
+  // A unit removed while this was being sent is refused by the database's guard.
+  return refusing(() => withTenant(tenant, async (tx) => {
     const { item, reader } = await readItem(tx, actor, data.itemId, undefined, true)
     if (reader.as !== 'student') throw noMaterial()
     if (item.revision !== data.revision) throw stale()
@@ -366,5 +369,5 @@ export async function confirmRead(actor: Actor, input: unknown): Promise<Result>
       values (${tenant}, ${data.itemId}, ${actor.id}, ${data.revision})
       on conflict (item_id, user_id) do update set revision = excluded.revision`)
     return { id: data.itemId, notice: 'Noted.' }
-  })
+  }))
 }

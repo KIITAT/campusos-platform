@@ -462,8 +462,8 @@ const materialPage: PluginPage = {
     const view = target ? await materialOf(actor, target, studentId || undefined) : null
     const units = view?.units ?? []
     const rows = units.flatMap((u) => u.items.length === 0
-      ? [{ unit: u.title, itemId: '', title: '', kind: '', read: '', state: '' }]
-      : u.items.map((i) => ({ unit: u.title, itemId: i.itemId, title: i.title, kind: KIND_OF[i.kind], read: i.students === undefined ? '' : `${i.readBy} of ${i.students}`, state: i.state ?? '' })))
+      ? [{ unit: u.title, itemHref: '', title: '', kind: '', read: '', state: '' }]
+      : u.items.map((i) => ({ unit: u.title, itemHref: `/m/learning/material/item?itemId=${i.itemId}${childQuery(studentId)}`, title: i.title, kind: KIND_OF[i.kind], read: i.students === undefined ? '' : `${i.readBy} of ${i.students}`, state: i.state ?? '' })))
     return {
       classes,
       target,
@@ -497,7 +497,7 @@ const materialPage: PluginPage = {
       fixedOrder: true,
       columns: [
         { key: 'unit', label: 'Unit' },
-        { key: 'title', label: 'Title', href: `/m/learning/material/item?itemId={itemId}${childQuery(studentId)}` },
+        { key: 'title', label: 'Title', href: '{itemHref}' },
         { key: 'kind', label: 'Kind' },
         staff ? { key: 'read', label: 'Read' } : { key: 'state', label: 'State' },
       ],
