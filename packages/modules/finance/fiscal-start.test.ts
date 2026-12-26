@@ -15,7 +15,6 @@ import {
   savePayment,
   setBudget,
   submitJournal,
-  submitPayment,
   setSeries,
   updateSettings,
   closeFiscalYear,
