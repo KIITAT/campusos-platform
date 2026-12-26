@@ -62,6 +62,8 @@ export const markDaySchema = z
     capturedAt: z.iso.datetime().optional(),
   })
   .refine((d) => !d.marks || d.absent.length === 0, { path: ['marks'], message: 'send marks or absent, not both' })
+  // A save that arrives late, with nothing to compare, would overwrite whatever was marked in between (NEW-2568).
+  .refine((d) => !d.capturedAt || (d.marks !== undefined && d.marks.every((m) => m.wasStatus !== undefined)), { path: ['marks'], message: 'a register sent later says what each mark was when it was loaded: reload the register and mark it again' })
   .refine((d) => !d.marks || new Set(d.marks.map((m) => m.studentId)).size === d.marks.length, { path: ['marks'], message: 'a student is listed twice' })
   .meta({ id: 'AttendanceMarkDay' })
 
