@@ -274,6 +274,17 @@ export async function fiscalYearOf(tx: Tx, institutionId: string, isoDate: strin
   return made
 }
 
+/**
+ * For what does not post: a date no year can be made for is no error to it (NEW-2640). Today is such a date when a
+ * year put in by hand, or a wrong one, overlaps where its year would go without covering it.
+ */
+export async function ifThereIsAYear<T>(made: Promise<T>): Promise<T | undefined> {
+  return made.catch((e: unknown) => {
+    if (e instanceof FinanceError && e.code === 'no_fiscal_year') return undefined
+    throw e
+  })
+}
+
 /** For each month that holds entries no fiscal year covers: the first and the last such day. */
 async function daysWithoutYear(tx: Tx) {
   const res = await tx.execute(sql`
@@ -290,9 +301,7 @@ async function daysWithoutYear(tx: Tx) {
  */
 async function makeYearsOfEntries(tx: Tx, institutionId: string) {
   for (const { day } of await daysWithoutYear(tx)) {
-    await fiscalYearOf(tx, institutionId, day).catch((e: unknown) => {
-      if (!(e instanceof FinanceError && e.code === 'no_fiscal_year')) throw e
-    })
+    await ifThereIsAYear(fiscalYearOf(tx, institutionId, day))
   }
 }
 
@@ -338,7 +347,7 @@ export async function fiscalShort(tx: Tx, institutionId: string, isoDate: string
 export async function listFiscalYears(actor: Actor) {
   const tenant = requireRead(actor)
   return withTenant(tenant, async (tx) => {
-    await fiscalYearOf(tx, tenant, await localToday(tx, tenant))
+    await ifThereIsAYear(fiscalYearOf(tx, tenant, await localToday(tx, tenant)))
     const rows = await tx.select().from(fiscalYears)
     const { fiscalYearStartMonth } = await settingsWithin(tx, tenant)
     const missing = new Map<string, ReturnType<typeof fiscalBounds>>()

@@ -12,9 +12,9 @@ export const jobs: PluginJob[] = [
     run: async (actor, tx, payload) => {
       const tenant = requireOperate(actor)
       const on = z.iso.date().optional().parse(payload.on) ?? await localToday(tx, tenant)
-      const result = await runRecurringWithin(tx, actor, on)
-      await audit(tx, { institutionId: tenant, actorId: actor.id, moduleId: 'finance', action: 'job.recurring', entity: 'institution', entityId: tenant, reason: 'Scheduled recurring invoices', detail: { on } })
-      return result
+      const { raised, waiting } = await runRecurringWithin(tx, actor, on)
+      await audit(tx, { institutionId: tenant, actorId: actor.id, moduleId: 'finance', action: 'job.recurring', entity: 'institution', entityId: tenant, reason: 'Scheduled recurring invoices', detail: { on, raised, waiting } })
+      return raised
     },
   },
   { kind: 'finance.depreciation', roles: ['institution_admin', 'accounts_staff', 'super_admin'], daily: true,

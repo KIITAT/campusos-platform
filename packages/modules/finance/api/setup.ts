@@ -25,7 +25,7 @@ import {
   type Tx,
 } from './core'
 import { parseDecimal } from './numbers'
-import { fiscalShort, localToday, settingsWithin } from './years'
+import { fiscalBounds, fiscalShort, ifThereIsAYear, localToday, settingsWithin } from './years'
 import { treeOrder } from './operations'
 import { countsAsApproval, creatorOf, singleOfficerHere } from './sod'
 
@@ -352,7 +352,10 @@ export async function setSeries(actor: Actor, input: unknown) {
   const tenant = requireConfigure(actor)
   const data = seriesSchema.parse(input)
   return withTenant(tenant, async (tx) => {
-    const { label, short } = await fiscalShort(tx, tenant, await localToday(tx, tenant))
+    // Only the length and the in-use check need today's year; with none, nothing was numbered in it (NEW-2640).
+    const today = await localToday(tx, tenant)
+    const year = await ifThereIsAYear(fiscalShort(tx, tenant, today))
+    const { label, short } = year ?? fiscalBounds((await settingsWithin(tx, tenant)).fiscalYearStartMonth, today)
     if (RULE46.has(data.docType)) {
       if (!/^(?:[A-Za-z0-9/-]|{FYS?})*$/.test(data.prefix)) {
         throw new FinanceError(400, 'series_characters', 'Use letters, digits, / and - only')
@@ -364,7 +367,7 @@ export async function setSeries(actor: Actor, input: unknown) {
     }
     // Numbers already issued this fiscal year fix the series until the next year's first document.
     const issued = await tx.execute(sql`select 1 from finance_series_counters where doc_type = ${data.docType} and scope = ${label} and last_value > 0`)
-    if (issued.rows.length > 0) {
+    if (year && issued.rows.length > 0) {
       throw new FinanceError(409, 'series_in_use', "numbers have been issued this fiscal year; change the numbering before the next year's first document")
     }
     const [before] = await tx.select().from(series).where(eq(series.docType, data.docType))

@@ -5,7 +5,7 @@ import * as z from 'zod'
 import { gstr2bLines, gstr2bReturns } from '../schema'
 import { FinanceError, named, requireRead, type Actor } from './core'
 import { purchaseTaxByInvoice } from './gst'
-import { fiscalYearOf, settingsWithin } from './years'
+import { fiscalBounds, fiscalYearOf, ifThereIsAYear, settingsWithin } from './years'
 
 /**
  * GSTR-2B against the purchase bills (P1-05a, ACC-03).
@@ -205,7 +205,9 @@ export async function match2b(actor: Actor, input: unknown) {
   return withTenant(tenant, async (tx) => {
     const [ret] = await tx.select().from(gstr2bReturns).where(eq(gstr2bReturns.period, period))
     if (!ret) throw new FinanceError(404, 'no_2b', 'no 2B imported for that month')
-    const year = await fiscalYearOf(tx, tenant, `${period}-01`)
+    // Matching posts nothing, so a month with no year is read by the dates its year would have (NEW-2640).
+    const year = (await ifThereIsAYear(fiscalYearOf(tx, tenant, `${period}-01`)))
+      ?? fiscalBounds((await settingsWithin(tx, tenant)).fiscalYearStartMonth, `${period}-01`)
     const first = year.startsOn.slice(0, 7)
     const last = year.endsOn.slice(0, 7)
     const yearReturns = await tx.select({ id: gstr2bReturns.id }).from(gstr2bReturns).where(between(gstr2bReturns.period, first, last))

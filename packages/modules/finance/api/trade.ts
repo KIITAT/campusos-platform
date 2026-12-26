@@ -30,7 +30,7 @@ import { withdrawRequest } from '@campusos/db/workflow'
 import { syncApproval } from './approvals'
 import { batchFor, defaultWarehouse, moveStock, reverseStock, serialList, stockLines, type Movement } from './stock'
 import { computeTaxes, isIntraState, templatesWithin } from './tax'
-import { fiscalYearOf, localToday, settingsWithin } from './years'
+import { fiscalYearOf, ifThereIsAYear, localToday, settingsWithin } from './years'
 
 /**
  * Orders and the goods that move against them.
@@ -1181,38 +1181,47 @@ export async function runRecurringWithin(tx: Tx, actor: Actor, on: string) {
     .where(and(isNull(recurring.stoppedAt), lte(recurring.nextOn, on)))
     .for('update', { skipLocked: true })
   let raised = 0
+  let waiting = 0
   for (const r of due) {
     let next = r.nextOn
     while (next <= on && (!r.endsOn || next <= r.endsOn)) {
       const [pattern] = await tx.select().from(invoices).where(eq(invoices.id, r.templateInvoiceId))
       const ls = await tx.select().from(invoiceLines).where(eq(invoiceLines.invoiceId, r.templateInvoiceId)).orderBy(asc(invoiceLines.seq))
-      const id = await saveDraftWithin(tx, tenant, actor.id, {
-        kind: pattern!.kind,
-        partyId: pattern!.partyId,
-        postingDate: next,
-        currency: pattern!.currency,
-        placeOfSupply: pattern!.placeOfSupply,
-        tdsSectionId: pattern!.tdsSectionId,
-        costCenter: pattern!.costCenter,
-        fundId: pattern!.fundId,
-        memo: pattern!.memo,
-        terms: pattern!.terms,
-        sourceModule: 'finance-recurring',
-        sourceRef: `${r.id}:${next}`,
-        lines: ls.map((l) => ({
-          itemId: l.itemId,
-          description: l.description,
-          qtyMilli: l.qtyMilli,
-          rateFc: l.rateFc,
-          discountBp: l.discountBp,
-          taxTemplateId: l.taxTemplateId,
-          accountId: l.accountId,
-          costCenter: l.costCenter,
-          fundId: l.fundId,
-          itcEligible: l.itcEligible,
-        })),
-      })
-      if (r.autoSubmit) await submitWithin(tx, actor, id)
+      // Its own savepoint: a date with no fiscal year stops this repeating invoice there, not the others (NEW-2640).
+      const done = await ifThereIsAYear(tx.transaction(async (one) => {
+        const id = await saveDraftWithin(one, tenant, actor.id, {
+          kind: pattern!.kind,
+          partyId: pattern!.partyId,
+          postingDate: next,
+          currency: pattern!.currency,
+          placeOfSupply: pattern!.placeOfSupply,
+          tdsSectionId: pattern!.tdsSectionId,
+          costCenter: pattern!.costCenter,
+          fundId: pattern!.fundId,
+          memo: pattern!.memo,
+          terms: pattern!.terms,
+          sourceModule: 'finance-recurring',
+          sourceRef: `${r.id}:${next}`,
+          lines: ls.map((l) => ({
+            itemId: l.itemId,
+            description: l.description,
+            qtyMilli: l.qtyMilli,
+            rateFc: l.rateFc,
+            discountBp: l.discountBp,
+            taxTemplateId: l.taxTemplateId,
+            accountId: l.accountId,
+            costCenter: l.costCenter,
+            fundId: l.fundId,
+            itcEligible: l.itcEligible,
+          })),
+        })
+        if (r.autoSubmit) await submitWithin(one, actor, id)
+        return true
+      }))
+      if (!done) {
+        waiting++
+        break
+      }
       raised++
       next = addMonths(next, r.every === 'month' ? 1 : r.every === 'quarter' ? 3 : 12)
     }
@@ -1222,7 +1231,7 @@ export async function runRecurringWithin(tx: Tx, actor: Actor, on: string) {
       .set({ nextOn: finished ? r.endsOn! : next, ...(finished ? { stoppedAt: new Date() } : {}) })
       .where(eq(recurring.id, r.id))
   }
-  return raised
+  return { raised, waiting }
 }
 
 export async function runRecurring(actor: Actor, input: unknown = {}) {
@@ -1231,8 +1240,9 @@ export async function runRecurring(actor: Actor, input: unknown = {}) {
   return withTenant(tenant, (tx) =>
     named(async () => {
       const on = data.on ?? (await localToday(tx, tenant))
-      const raised = await runRecurringWithin(tx, actor, on)
-      return { raised, notice: raised ? `${raised} invoice(s) raised.` : 'Nothing was due.' }
+      const { raised, waiting } = await runRecurringWithin(tx, actor, on)
+      const made = raised ? `${raised} invoice(s) raised.` : waiting ? 'No invoice was raised.' : 'Nothing was due.'
+      return { raised, notice: waiting ? `${made} ${waiting} repeating invoice(s) wait: no fiscal year covers the next date.` : made }
     }),
   )
 }
