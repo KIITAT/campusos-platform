@@ -3,10 +3,20 @@ import assert from 'node:assert/strict'
 import { sql } from 'drizzle-orm'
 import { authDb, withTenant } from '@campusos/db'
 import * as api from './api'
+import { pages } from './pages'
 import { armDesk, entry, ready, release, upload } from './offline-support.test'
-import { till } from './test-support.test'
+import { order, sell, till, type Actor, type Pos } from './test-support.test'
 
 // The server side of a restore: what a till printed before it must still get in (P2-24b b1, second review).
+
+/** A full credit note through a second person's approval. */
+async function credit(o: Pos, billId: string) {
+  const bill = (await api.getBill(o.cashierA, billId)) as { lines: { id: string; qtyMilli: number }[] }
+  const lines = bill.lines.map((l) => ({ billLineId: l.id, qtyMilli: l.qtyMilli }))
+  const a = (await api.requestApproval(o.cashierA, { kind: 'credit', targetId: billId, reason: 'guest complaint', lines })) as { approvalId: string }
+  await api.decideApproval(o.managerA, { approvalId: a.approvalId, decision: 'approve' })
+  return (await api.createCredit(o.cashierA, { billId, lines, reason: 'guest complaint about the dish', approvalId: a.approvalId, refundMethod: 'cash', restock: false })) as { number: string }
+}
 
 const is = (want: string) => (e: unknown) => (e as { code?: string }).code === want
 const q = async <T = Record<string, unknown>>(query: ReturnType<typeof sql>) => (await authDb.execute(query)).rows as T[]
@@ -95,4 +105,54 @@ test('more than 500 past the counter needs the tick box for a restored server (N
   await assert.rejects(give(10001, true), is('bad_state'))
   await give(501, 'on')
   assert.equal((await till(o, o.cashierB, o.regB)).id.length, 36)
+})
+
+type Range = { from: number; to: number; what: string; date: string | null; person: string | null; reason: string | null }
+type Series = { series: string; scope: string; last: number; gaps: number[]; lost: number[]; ranges: Range[] }
+const series = async (o: Pos, name: string, emergency: boolean) =>
+  ((await api.seriesReport(o.admin, { registerId: o.regA })) as Series[]).find((r) => r.series === name && r.scope.startsWith('E') === emergency)!
+const today = async () => (await q<{ d: string }>(sql`select (now() at time zone 'Asia/Kolkata')::date::text as d`))[0]!.d
+
+test('the series report lists set-aside numbers as ranges with date, person and reason (NEW-2715)', async () => {
+  const { o, m, d } = await ready()
+  await upload(d, [entry(d, [{ itemId: m.tea }])])
+  await release(d, 3)
+  d.seq = 3
+  await upload(d, [entry(d, [{ itemId: m.tea }])])
+  const why = { what: 'set aside for offline billing', date: await today(), person: 'ManagerA', reason: 'the till computer was stolen' }
+  assert.deepEqual((await series(o, 'bill', true)).ranges, [{ from: 2, to: 2, ...why }, { from: 4, to: 503, ...why }])
+  const page = pages.find((p) => p.path === '/reports')!
+  const data = (await page.load(o.admin, { url: new URL('http://x/reports'), params: {} } as never)) as { seriesRanges: Record<string, unknown>[] }
+  assert.deepEqual(data.seriesRanges[0], { register: 'R1', series: 'bill', scope: d.pack.seriesScope, from: 2, to: 2, ...why })
+  assert.ok(page.sections(data as never).some((s) => (s as { rows?: string }).rows === 'seriesRanges' || (s as { key?: string }).key === 'seriesRanges'))
+})
+
+const move = (o: Pos, over: Record<string, unknown>, who: Actor = o.admin) =>
+  api.moveSeries(who, { registerId: o.regA, series: 'bill', lastPrintedSeq: 40, reason: 'the server was restored', ...over })
+
+test('an administrator moves an online series forward after a restore, never back (NEW-2185)', async () => {
+  const { o, m, d } = await ready()
+  const year = d.pack.fyShort
+  const sold = async () => sell(o, o.cashierA, await order(o, o.cashierA, [{ itemId: m.tea }]))
+  assert.match((await sold()).number, /-000001$/)
+  await assert.rejects(move(o, { year }, o.managerA), is('forbidden'))
+  await move(o, { year })
+  assert.match((await sold()).number, /-000041$/)
+  for (const lastPrintedSeq of [41, 7, 10_042]) await assert.rejects(move(o, { year, lastPrintedSeq }), is('series_move'))
+  // The offline series and a year nothing was billed in are not moved.
+  await assert.rejects(move(o, { year: d.pack.seriesScope }))
+  await assert.rejects(move(o, { year: '9899' }), is('series_move'))
+  const bills = await series(o, 'bill', false)
+  assert.deepEqual([bills.last, bills.gaps], [41, []])
+  assert.deepEqual(bills.ranges, [{ from: 2, to: 40, what: 'moved forward after a restore', date: await today(), person: 'Admin', reason: 'the server was restored' }])
+  const audit = (await q<{ detail: unknown }>(sql`select detail from audit_log where institution_id = ${o.id} and action = 'pos.series_moved'`))[0]!
+  assert.deepEqual(audit.detail, { series: 'bill', year, from: 2, to: 40 })
+})
+
+test('a credit note series moves too, also where the restore lost its counter (NEW-2185)', async () => {
+  const { o, m, d } = await ready()
+  await move(o, { series: 'credit', year: d.pack.fyShort, lastPrintedSeq: 5 })
+  const [a] = (await upload(d, [entry(d, [{ itemId: m.tea }])])).accepted
+  assert.equal((await credit(o, a!.id)).number, `PSAC-${d.pack.fyShort}-000006`)
+  assert.deepEqual((await series(o, 'credit', false)).ranges.map((r) => [r.from, r.to]), [[1, 5]])
 })
