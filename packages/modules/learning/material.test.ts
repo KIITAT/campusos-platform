@@ -138,3 +138,59 @@ test('a bad address is refused on the field, and each kind has its own text rule
   await assert.rejects(add({ kind: 'page', body: 'x'.repeat(20_001) }), onField('body'))
   await add({ kind: 'page', body: 'x'.repeat(20_000) })
 })
+
+/** The live titles of a class's units, or of a unit's items, in the order they are shown, with their places. */
+const order = async (table: 'learn_units' | 'learn_items', r: Room, unitId?: string) =>
+  (await rows(`select title, position from ${table} where institution_id = $1 and removed_at is null${unitId ? ' and unit_id = $2' : ''} order by position, created_at, id`, unitId ? [r.id, unitId] : [r.id]))
+    .map((x) => `${x.title} ${x.position}`)
+
+test('a unit or a page moved to a taken place goes there, and the others move down (NEW-2536)', async () => {
+  const { addUnit, changeUnit, addItem, changeItem } = await api()
+  const r = await classroom()
+  const units: string[] = []
+  for (const title of ['A', 'B', 'C']) units.push((await addUnit(r.actor('teacher'), { target: target(r), title })).id)
+  await changeUnit(r.actor('teacher'), { unitId: units[2]!, title: 'C', position: 1 })
+  assert.deepEqual(await order('learn_units', r), ['C 1', 'A 2', 'B 3'])
+  // Down to a taken place.
+  await changeUnit(r.actor('teacher'), { unitId: units[2]!, title: 'C', position: 2 })
+  assert.deepEqual(await order('learn_units', r), ['C 2', 'A 3', 'B 4'])
+  const unitId = units[0]!
+  const items: string[] = []
+  for (const title of ['1', '2', '3']) items.push((await addItem(r.actor('teacher'), { unitId, kind: 'page', title, body: 'x' })).id)
+  await changeItem(r.actor('teacher'), { itemId: items[2]!, revision: 1, title: '3', body: 'x', position: 1 })
+  assert.deepEqual(await order('learn_items', r, unitId), ['3 1', '1 2', '2 3'])
+  // Only the order moved: what a student confirmed is still the version there is.
+  assert.deepEqual((await rows('select distinct revision from learn_items where unit_id = $1', [unitId])).map((x) => x.revision), [1])
+  // The run ends at the first free place: what stands further down stays.
+  await changeItem(r.actor('teacher'), { itemId: items[1]!, revision: 1, title: '2', body: 'x', position: 9 })
+  await changeItem(r.actor('teacher'), { itemId: items[1]!, revision: 1, title: '2', body: 'x', position: 9 })
+  await changeItem(r.actor('teacher'), { itemId: items[0]!, revision: 1, title: '1', body: 'x', position: 1 })
+  assert.deepEqual(await order('learn_items', r, unitId), ['1 1', '3 2', '2 9'])
+})
+
+test('saving without a new place moves nothing, and the last place is not passed (NEW-2536)', async () => {
+  const { addUnit, changeUnit } = await api()
+  const r = await classroom()
+  const units: string[] = []
+  for (const title of ['A', 'B']) units.push((await addUnit(r.actor('teacher'), { target: target(r), title })).id)
+  await rows('update learn_units set position = 1 where institution_id = $1', [r.id])
+  await changeUnit(r.actor('teacher'), { unitId: units[1]!, title: 'B!', position: 1 })
+  assert.deepEqual(await order('learn_units', r), ['A 1', 'B! 1'])
+  await changeUnit(r.actor('teacher'), { unitId: units[0]!, title: 'A', position: 999 })
+  await assert.rejects(changeUnit(r.actor('teacher'), { unitId: units[1]!, title: 'B', position: 999 }), (e: { name?: string; message?: string }) => e.name === 'ZodError' && /999/.test(e.message ?? ''))
+  assert.deepEqual(await order('learn_units', r), ['B! 1', 'A 999'])
+})
+
+test('two people moving to the first place at once leave no two on one place (NEW-2536)', async () => {
+  const { addUnit, changeUnit } = await api()
+  const r = await classroom()
+  const units: string[] = []
+  for (const title of ['A', 'B', 'C', 'D']) units.push((await addUnit(r.actor('teacher'), { target: target(r), title })).id)
+  for (let round = 0; round < 5; round++) {
+    await Promise.all([[2, 'teacher'], [3, 'head']].map(([i, who]) => changeUnit(r.actor(who as 'teacher'), { unitId: units[i as number]!, title: 'CD'[(i as number) - 2]!, position: 1 })))
+    const places = (await order('learn_units', r)).map((x) => Number(x.split(' ')[1]))
+    assert.equal(new Set(places).size, 4, String(places))
+    assert.equal(places[0], 1)
+    await changeUnit(r.actor('teacher'), { unitId: units[0]!, title: 'A', position: 1 })
+  }
+})

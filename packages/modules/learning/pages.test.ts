@@ -444,3 +444,20 @@ test('a class with nothing says so to each reader', async () => {
   await addUnit(r.actor('teacher'), { target: `offering:${r.offering}`, title: 'Week 1' })
   assert.ok(JSON.stringify(await open(r.actor('student'), '/material', q)).includes('Your teacher has not put anything here yet.'))
 })
+
+test('an administrator is told that the list of classes is cut, and a guardian whose child it is about (NEW-2540)', async () => {
+  const r = await classroom()
+  await portalOn(r.id)
+  const note = async (actor: PluginActor, query = '') => (await open(actor, '/material', query)).flatMap((s) => (s.kind === 'note' ? [s.text] : []))
+  assert.deepEqual(await note(r.actor('parent'), `?studentId=${r.people.student.id}`), ['Your child\u2019s classes have no material yet.'])
+  assert.deepEqual(await note(r.actor('student')), ['None of your classes has material yet.'])
+  assert.deepEqual(await note(r.actor('admin')), [])
+  const owner = await ownerClient()
+  try {
+    await owner.query(`insert into academic_sections (institution_id, program_id, label, admission_year)
+      select $1, $2, 'S' || n, 2026 from generate_series(1, 320) n`, [r.id, r.program])
+  } finally {
+    await owner.end()
+  }
+  assert.deepEqual(await note(r.actor('admin')), ['Showing 300 classes. Open any other from its teacher\u2019s account.'])
+})

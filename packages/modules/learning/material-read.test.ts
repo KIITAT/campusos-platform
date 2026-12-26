@@ -74,6 +74,9 @@ test('a student reads from the day they join and not after they leave; a promote
   assert.equal((await itemView(r.actor('student'), page)).body, 'Halves and quarters')
   await rows('update academic_sections set school_promoted_at = now() where id = $1', [r.section])
   await assert.rejects(itemView(r.actor('student'), page), refused(404, 'no_such_material'))
+  // Nor is it in the list of classes (NEW-2541).
+  assert.deepEqual(await materialClasses(r.actor('student')), [])
+  assert.deepEqual(await materialClasses(r.actor('parent'), child(r)), [])
 })
 
 test('a diary class has its own material, and training is never listed or read here', async () => {
@@ -158,4 +161,14 @@ test('a full class of material opens quickly', async () => {
   assert.equal(view.units[0]!.items.length, 452)
   assert.deepEqual([view.units[0]!.items.at(-1)!.readBy, view.units[0]!.items.at(-1)!.students], [302, 302])
   assert.ok(took < 5000, `${Math.round(took)} ms`)
+})
+
+test('a verified guardian whose child is not in the class reads nothing of it (NEW-2541)', async () => {
+  const { materialOf, itemView, openItemLink, materialClasses } = await api()
+  const { r, target, page, link } = await filled()
+  await rows('delete from academic_section_members where section_id = $1 and user_id = $2', [r.section, child(r)])
+  await assert.rejects(materialOf(r.actor('parent'), target, child(r)), refused(404, 'no_such_class'))
+  await assert.rejects(itemView(r.actor('parent'), page, child(r)), refused(404, 'no_such_material'))
+  await assert.rejects(openItemLink(r.actor('parent'), link, child(r)), refused(404, 'no_such_material'))
+  assert.deepEqual(await materialClasses(r.actor('parent'), child(r)), [])
 })

@@ -122,7 +122,7 @@ test('erasure deletes the confirmations of one student only; the clean-up those 
     await s.owner.query(`update learn_reads set read_at = now() - interval '401 days' where item_id = $1 and user_id = $2`, [a, s.r.people.classmate.id])
     await s.owner.query(`update learn_reads set read_at = now() - interval '399 days' where item_id = $1 and user_id = $2`, [b, s.r.people.classmate.id])
     await s.owner.query('set session_replication_role = origin')
-    assert.deepEqual((await s.owner.query('select dpdp_retention.purge_learning_material($1) as r', [s.r.id])).rows[0]!.r, { learn_reads: 1 })
+    assert.deepEqual((await s.owner.query('select dpdp_retention.purge_learning_material($1) as r', [s.r.id])).rows[0]!.r, { learn_reads: 1, learn_items: 0 })
     assert.equal(await count(), 3)
     await s.owner.query('update users set erased_at = now() where id = $1', [s.r.people.student.id])
     assert.deepEqual((await s.owner.query('select dpdp_subject.erase_learning_material($1) as r', [s.r.people.student.id])).rows[0]!.r, { learn_reads: 2 })
@@ -154,6 +154,40 @@ test('deleting an institution works with removed material and a confirmation', a
     await s.owner.query('update learn_units set removed_at = now() where id = $1', [s.u])
     await s.owner.query('delete from institutions where id = $1', [s.r.id])
     for (const t of ['learn_units', 'learn_items', 'learn_reads']) assert.equal((await s.owner.query(`select count(*)::int as n from ${t} where institution_id = $1`, [s.r.id])).rows[0]!.n, 0, t)
+  } finally {
+    await s.owner.end()
+  }
+})
+
+test('pages and links removed 400 days ago lose their words, those of a removed unit too (NEW-2542)', async () => {
+  const s = await seed()
+  try {
+    const link = { kind: 'link', body: 'Ask Asha', link: 'https://a.example/asha' }
+    const old = await item(s.owner, s.r.id, s.u, { body: 'About Asha' })
+    const oldLink = await item(s.owner, s.r.id, s.u, link)
+    const fresh = await item(s.owner, s.r.id, s.u, { body: 'Removed lately' })
+    const kept = await item(s.owner, s.r.id, s.u, { body: 'Still there' })
+    const gone = await s.unit()
+    const inGone = await item(s.owner, s.r.id, gone, link)
+    await s.owner.query('set session_replication_role = replica')
+    await s.owner.query(`update learn_items set removed_at = now() - interval '401 days' where id = any($1)`, [[old, oldLink]])
+    await s.owner.query(`update learn_items set removed_at = now() - interval '399 days' where id = $1`, [fresh])
+    await s.owner.query(`update learn_items set created_at = now() - interval '900 days' where id = $1`, [kept])
+    await s.owner.query(`update learn_units set removed_at = now() - interval '401 days' where id = $1`, [gone])
+    await s.owner.query('set session_replication_role = origin')
+    const purge = async () => (await s.owner.query('select dpdp_retention.purge_learning_material($1) as r', [s.r.id])).rows[0]!.r
+    assert.deepEqual(await purge(), { learn_reads: 0, learn_items: 3 })
+    const left = async (id: string) => Object.values((await s.owner.query('select title, body, link_url from learn_items where id = $1', [id])).rows[0]!)
+    for (const id of [old, oldLink, inGone]) assert.deepEqual(await left(id), ['Removed', '', null])
+    assert.deepEqual(await left(fresh), ['Fractions', 'Removed lately', null])
+    assert.deepEqual(await left(kept), ['Fractions', 'Still there', null])
+    // Once is enough.
+    assert.deepEqual(await purge(), { learn_reads: 0, learn_items: 0 })
+    // Only the clean-up, and only to empty: the application cannot, and removed material takes no new words.
+    await assert.rejects(asApp(s.r.id, `update learn_items set body = '', title = 'Removed' where id = '${fresh}'`), constraint('learn_item_fixed'))
+    await assert.rejects(s.owner.query(`update learn_items set body = 'New words' where id = $1`, [old]), { constraint: 'learn_item_fixed' })
+    // Live material still needs its words.
+    await assert.rejects(asApp(s.r.id, `update learn_items set body = '' where id = '${kept}'`), constraint('learn_items_shape'))
   } finally {
     await s.owner.end()
   }
