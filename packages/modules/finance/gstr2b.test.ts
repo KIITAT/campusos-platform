@@ -1,6 +1,6 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { eq, like } from 'drizzle-orm'
+import { eq, like, sql } from 'drizzle-orm'
 import { authDb, institutions, users, withTenant } from '@campusos/db'
 import type { Role } from '@campusos/module-framework'
 import { ADMIN, OFFICE } from '@campusos/module-framework'
@@ -194,4 +194,12 @@ test('a clerk imports; a student cannot', async () => {
   void ADMIN
   const b = await books()
   await refused(import2b(b.teacher, { file: twoB('042026', [{ num: 'X-1' }]) }), 'forbidden', 403)
+})
+
+test('a month with no fiscal year can still be matched (NEW-2640)', async () => {
+  const b = await books()
+  await authDb.execute(sql`insert into finance_fiscal_years (institution_id, label, starts_on, ends_on) values (${b.id}, 'first', '2025-04-01', '2026-06-30')`)
+  await import2b(b.clerk, { file: twoB('072026', [{ num: 'INV-1', date: '05-07-2026' }]) })
+  const r = await match2b(b.clerk, { period: '2026-07' })
+  assert.equal(r.summary.notInBooks, 1)
 })

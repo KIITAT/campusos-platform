@@ -14,6 +14,13 @@ import {
   updateSettings,
   closeFiscalYear,
   nextNumber,
+  createItem,
+  createParty,
+  listInvoices,
+  listRecurring,
+  makeRecurring,
+  runRecurring,
+  saveInvoice,
   type Actor,
 } from './api'
 import { pages } from './pages'
@@ -233,4 +240,52 @@ test('the name a made year takes can go into an invoice number (GST Rule 46)', a
   await setSeries(c.admin, { docType: 'sales_invoice', prefix: '{FY}/' })
   const number = await withTenant(c.id, (tx) => nextNumber(tx, c.id, 'sales_invoice', '2024-06-15'))
   assert.match(number, /^[A-Za-z0-9/-]{1,16}$/)
+})
+
+// NEW-2640: today can have no year (a hand-made or wrong year overlaps where it would go without covering it). Only a
+// posting may be refused for that.
+
+const before = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10)
+
+/** Books whose year of today cannot be made: a year put in by hand overlaps it and ends yesterday, or begins tomorrow. */
+async function noYearToday() {
+  const c = await college()
+  await loadIndiaPreset(c.admin)
+  const past = c.today > c.april.startsOn
+  const hand = past
+    ? { startsOn: new Date(Date.parse(`${c.today}T00:00:00Z`) - 400 * 86_400_000).toISOString().slice(0, 10), endsOn: before(c.today) }
+    : { startsOn: dayAfter(c.today), endsOn: c.april.endsOn }
+  await authDb.execute(sql`insert into finance_fiscal_years (institution_id, label, starts_on, ends_on) values (${c.id}, 'first', ${hand.startsOn}, ${hand.endsOn})`)
+  return { ...c, hand: span(hand) }
+}
+
+test('the list of years and the Settings page open when today has no year (NEW-2640)', async () => {
+  const c = await noYearToday()
+  assert.deepEqual((await listFiscalYears(c.admin)).map(span), [c.hand])
+  await settingsScreen(c.admin)
+  // The control: a number dated today, which a posting takes, is still refused, and no year was made.
+  await assert.rejects(withTenant(c.id, (tx) => nextNumber(tx, c.id, 'journal', c.today)), /no fiscal year covers/)
+  assert.deepEqual(await rows(c.id), [c.hand])
+})
+
+test('the numbering of a series is saved when today has no year (NEW-2640)', async () => {
+  const c = await noYearToday()
+  await setSeries(c.admin, { docType: 'sales_invoice', prefix: 'S/{FYS}/' })
+  await assert.rejects(setSeries(c.admin, { docType: 'sales_invoice', prefix: 'SALES/{FY}/' }), /16 characters/)
+  assert.deepEqual(await rows(c.id), [c.hand])
+})
+
+test('one repeating invoice with no year does not hold back those that have one (NEW-2640)', async () => {
+  const c = await college()
+  await loadIndiaPreset(c.admin)
+  await authDb.execute(sql`insert into finance_fiscal_years (institution_id, label, starts_on, ends_on) values (${c.id}, 'first', '2025-04-01', '2026-06-30')`)
+  const party = await createParty(c.admin, { code: 'BUYER', name: 'Buyer', isCustomer: true })
+  const item = await createItem(c.admin, { code: 'SERVICE', name: 'Service', nature: 'service' })
+  const pattern = (await saveInvoice(c.admin, { kind: 'sales', partyId: party.id, postingDate: '2026-04-01', lines: [{ itemId: item.id, qty: '1', rate: '100' }], submit: true })) as { id: string }
+  await makeRecurring(c.admin, { invoiceId: pattern.id, every: 'month', nextOn: '2026-05-01', autoSubmit: true })
+  const out = await runRecurring(c.admin, { on: '2026-08-15' })
+  assert.equal(out.raised, 2)
+  assert.match(out.notice, /no fiscal year/)
+  assert.deepEqual((await listRecurring(c.admin)).map((r) => r.nextOn), ['2026-07-01'])
+  assert.equal((await listInvoices(c.admin, {})).rows.length, 3)
 })
