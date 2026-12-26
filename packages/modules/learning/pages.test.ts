@@ -351,3 +351,85 @@ test('the page Files loads for an administrator, and the space form is only for 
   assert.deepEqual((data.largest as { name: string }[]).map((f) => f.name), ['sheet.pdf'])
   assert.ok(!(await text(r.actor('admin'))).includes('four fifths'))
 })
+
+/** A class with a unit, a page and a link, and an empty unit (P2-39 e). */
+async function material() {
+  const { addUnit, addItem } = await import('./api')
+  const r = await classroom()
+  await portalOn(r.id)
+  const target = `offering:${r.offering}`
+  const { id: unitId } = await addUnit(r.actor('teacher'), { target, title: 'Week 1' })
+  const { id: empty } = await addUnit(r.actor('teacher'), { target, title: 'Week 2' })
+  const { id: page } = await addItem(r.actor('teacher'), { unitId, kind: 'page', title: 'Notes', body: 'Halves and quarters' })
+  const { id: link } = await addItem(r.actor('teacher'), { unitId, kind: 'link', title: 'Video', link: 'https://a.example/v' })
+  return { r, target, unitId, empty, page, link, child: r.people.student.id }
+}
+const loaded = async (actor: PluginActor, path: string, query: string) => {
+  const { pages } = await import('./pages')
+  return pages.find((p) => p.path === path)!.load(actor, new Request(`http://x.example/m/learning${path}${query}`))
+}
+
+test('every material page loads for each of its roles', async () => {
+  const { r, target, unitId, empty, page, child } = await material()
+  const q = `?target=${target}`
+  for (const who of ['teacher', 'admin', 'classTeacher', 'head'] as const) {
+    assert.deepEqual(changing(await open(r.actor(who), '/material', q)), ['New unit', 'New page', 'New link'], who)
+    assert.deepEqual(changing(await open(r.actor(who), '/material/unit', `?unitId=${unitId}`)), ['Change', 'Remove'], who)
+    assert.deepEqual(changing(await open(r.actor(who), '/material/item', `?itemId=${page}`)), ['Change', 'Remove'], who)
+  }
+  const staff = await open(r.actor('teacher'), '/material', q)
+  assert.deepEqual(columns(staff), ['unit', 'title', 'kind', 'read'])
+  const rows = (await loaded(r.actor('teacher'), '/material', q)).rows as { unit: string; title: string; kind: string; read: string }[]
+  assert.deepEqual(rows.map((x) => [x.unit, x.title, x.kind, x.read]), [['Week 1', 'Notes', 'Page', '0 of 2'], ['Week 1', 'Video', 'Link', '0 of 2'], ['Week 2', '', '', '']])
+  assert.ok(JSON.stringify(staff).includes(`/m/learning/material/unit?unitId=${empty}`))
+  // The note on a unit and the hints of the plan.
+  assert.ok(JSON.stringify(await open(r.actor('teacher'), '/material/unit', `?unitId=${unitId}`)).includes('This cannot be undone.'))
+  for (const who of ['student', 'parent'] as const) {
+    const query = who === 'parent' ? `&studentId=${child}` : ''
+    const seen = await open(r.actor(who), '/material', q + query)
+    assert.deepEqual(columns(seen), ['unit', 'title', 'kind', 'state'], who)
+    assert.ok(!JSON.stringify(seen).includes('/material/unit'), who)
+  }
+  const { pages } = await import('./pages')
+  assert.deepEqual(pages.find((p) => p.path === '/material/unit')!.roles.includes('student'), false)
+  assert.ok((await open(r.actor('stranger'), '/material')).length > 0)
+})
+
+test('a guardian sees no form that changes anything, and the way out keeps the child', async () => {
+  const { r, target, page, link, child } = await material()
+  const list = await open(r.actor('parent'), '/material', `?studentId=${child}`)
+  assert.deepEqual(changing(list), [])
+  // One class only: it is chosen.
+  assert.deepEqual((await loaded(r.actor('parent'), '/material', `?studentId=${child}`)).target, target)
+  assert.ok(JSON.stringify(list).includes(`/m/learning/material/item?itemId={itemId}&studentId=${child}`))
+  assert.deepEqual(changing(await open(r.actor('parent'), '/material/item', `?itemId=${page}&studentId=${child}`)), [])
+  const one = JSON.stringify(await open(r.actor('parent'), '/material/item', `?itemId=${link}&studentId=${child}`))
+  assert.ok(one.includes(`/api/v1/modules/learning/material/link?itemId=${link}&studentId=${child}`) && one.includes('Open a.example'), one)
+  assert.ok(JSON.stringify(await open(r.actor('parent'), '/material')).includes('None of your classes has material yet.'))
+})
+
+test('a student sees one button and no names', async () => {
+  const { r, target, page } = await material()
+  const { confirmRead, changeItem } = await import('./api')
+  const item = () => open(r.actor('student'), '/material/item', `?itemId=${page}`)
+  const before = await item()
+  assert.deepEqual(changing(before), ['I have read this'])
+  assert.deepEqual(forms(before)[0]!.fields.map((f) => f.kind), ['hidden', 'hidden'])
+  assert.ok(!JSON.stringify(before).includes('classmate'))
+  await confirmRead(r.actor('student'), { itemId: page, revision: 1 })
+  assert.deepEqual(changing(await item()), [])
+  assert.ok(JSON.stringify(await item()).includes('"Read"'))
+  await changeItem(r.actor('teacher'), { itemId: page, revision: 1, title: 'Notes', body: 'Thirds', position: 1 })
+  const after = await item()
+  assert.deepEqual(changing(after), ['I have read this'])
+  assert.ok(JSON.stringify(after).includes('Read, changed since'))
+  assert.ok(!JSON.stringify(await open(r.actor('student'), '/material', `?target=${target}`)).includes('Week 2'), 'an empty unit is not shown')
+})
+
+test('a class with nothing says so to each reader', async () => {
+  const r = await classroom()
+  const q = `?target=offering:${r.offering}`
+  assert.ok(JSON.stringify(await open(r.actor('teacher'), '/material', q)).includes('Nothing here yet. Start with a unit.'))
+  assert.deepEqual(changing(await open(r.actor('teacher'), '/material', q)), ['New unit'], 'no unit to put a page in yet')
+  assert.ok(JSON.stringify(await open(r.actor('student'), '/material', q)).includes('Your teacher has not put anything here yet.'))
+})
