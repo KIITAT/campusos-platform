@@ -91,5 +91,5 @@ export function seal(d: Desk, e: ChainEntry): Sent {
 export const upload = async (d: Desk, bills: Sent[], who: Actor = d.who, installId = d.installId) =>
   (await api.uploadOffline(who, { leaseId: d.leaseId, installId, bills })) as Uploaded
 
-export const release = (d: Desk, lastPrintedSeq: number) => api.releaseOffline(d.o.managerA, { leaseId: d.leaseId, lastPrintedSeq, reason: 'the till computer was stolen' })
+export const release = (d: Desk, lastPrintedSeq: number, restored = true) => api.releaseOffline(d.o.managerA, { leaseId: d.leaseId, lastPrintedSeq, restored, reason: 'the till computer was stolen' })
 
