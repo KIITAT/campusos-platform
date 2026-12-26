@@ -92,3 +92,12 @@ test('a prefix another kind of document has is refused on save (NEW-2778)', asyn
   await setSeries(c.admin, { docType: 'sales_invoice', prefix: 'INV/{FYS}/', padding: 5 })
   await setSeries(c.admin, { docType: 'sales_return', prefix: 'SI/{FYS}/' })
 })
+
+test('two saves at one moment do not give two kinds of document one prefix (NEW-2800)', async () => {
+  const c = await books()
+  for (const round of ['A', 'B', 'C', 'D', 'E']) {
+    const saves = await Promise.allSettled(['sales_invoice', 'sales_return', 'purchase_invoice'].map((docType) => setSeries(c.admin, { docType, prefix: `${round}/{FYS}/` })))
+    assert.equal(saves.filter((s) => s.status === 'fulfilled').length, 1, `round ${round}`)
+    for (const s of saves) if (s.status === 'rejected') assert.match(String(s.reason.message), /already the prefix/)
+  }
+})
