@@ -426,6 +426,10 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   // Only rows with a student_id belong to a person; a teacher's file is the class's material, like the post (D2720).
   learn_files: { only: ['id', 'name', 'media_type', 'size_bytes', 'created_at', 'removed_at'] },
   learn_idempotency_keys: 'exclude',
+  // Material (P2-39 e) names nobody; who made it is in the audit log. A confirmation is the student's own.
+  learn_items: 'exclude',
+  learn_reads: 'export',
+  learn_units: 'exclude',
   learn_posts: { only: ['id', 'kind', 'title', 'for_date', 'created_at'] },
   learn_spaces: 'exclude',
   learn_submissions: 'export',

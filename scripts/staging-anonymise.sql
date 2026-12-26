@@ -111,6 +111,8 @@ INSERT INTO staging_columns VALUES
   ('attendance_idempotency_keys', '*', 'delete'),
   ('fee_idempotency_keys', '*', 'delete'),
   ('learn_idempotency_keys', '*', 'delete'),
+  ('learn_units', 'title', 'handled'),
+  ('learn_items', 'title body link_url', 'handled'),
   ('learn_files', 'name', 'handled'),
   ('learn_files', 'sha256', 'sha0'),
   ('pos_idempotency_keys', '*', 'delete'),
@@ -541,6 +543,13 @@ BEGIN
   IF to_regclass('public.learn_files') IS NOT NULL THEN
     IF to_regclass('public.documents_files') IS NOT NULL THEN DELETE FROM public.documents_files WHERE scope = 'learning'; END IF;
     UPDATE public.learn_files SET name = 'file', document_id = NULL, freed_at = coalesce(freed_at, now());
+  END IF;
+  -- Material (P2-39 e). Removed material is final, and is rewritten all the same.
+  IF to_regclass('public.learn_items') IS NOT NULL THEN
+    UPDATE public.learn_units SET title = 'Unit';
+    UPDATE public.learn_items SET title = 'Removed for staging',
+      body = CASE kind WHEN 'page' THEN 'Removed for staging' ELSE '' END,
+      link_url = CASE kind WHEN 'link' THEN 'https://example.com/' END;
   END IF;
 END $$;
 -- Staff training (P2-39 g): titles, texts, links, groups, names, notes and reasons are all typed by people. A closed

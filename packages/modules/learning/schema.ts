@@ -228,4 +228,50 @@ export const files = pgTable(
   ],
 )
 
+/** Material (cut e): units of a class, their pages and links, and who said "I have read this". Removed, never deleted. */
+export const units = pgTable(
+  'learn_units',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    institutionId: tenantId(),
+    spaceId: uuid('space_id').notNull(),
+    title: text().notNull(),
+    position: smallint().notNull(),
+    createdAt: at('created_at').notNull().defaultNow(),
+    removedAt: at('removed_at'),
+  },
+  (t) => [unique('learn_units_tenant_id').on(t.institutionId, t.id), index('learn_units_order').on(t.spaceId, t.position, t.createdAt).where(sql`removed_at is null`), tenantPolicy('learn_units')],
+)
+
+export const items = pgTable(
+  'learn_items',
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    institutionId: tenantId(),
+    unitId: uuid('unit_id').notNull(),
+    kind: text().$type<'page' | 'link'>().notNull(),
+    title: text().notNull(),
+    body: text().notNull().default(''),
+    linkUrl: text('link_url'),
+    position: smallint().notNull(),
+    revision: integer().notNull().default(1),
+    createdAt: at('created_at').notNull().defaultNow(),
+    updatedAt: at('updated_at').notNull().defaultNow(),
+    removedAt: at('removed_at'),
+  },
+  (t) => [unique('learn_items_tenant_id').on(t.institutionId, t.id), index('learn_items_order').on(t.unitId, t.position, t.createdAt).where(sql`removed_at is null`), tenantPolicy('learn_items')],
+)
+
+export const reads = pgTable(
+  'learn_reads',
+  {
+    institutionId: tenantId(),
+    itemId: uuid('item_id').notNull(),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    revision: integer().notNull(),
+    readAt: at('read_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.itemId, t.userId] }), index('learn_reads_user').on(t.userId), tenantPolicy('learn_reads')],
+)
+
 export const learnKeys = idempotencyKeysTable('learn_idempotency_keys')
