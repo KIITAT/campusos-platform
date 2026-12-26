@@ -24,8 +24,8 @@ import {
   type Actor,
   type Tx,
 } from './core'
-import { parseDecimal } from './numbers'
-import { fiscalShort, localToday, settingsWithin } from './years'
+import { addDays, parseDecimal } from './numbers'
+import { fiscalShort, localToday, ownYearOf, settingsWithin } from './years'
 import { treeOrder } from './operations'
 import { countsAsApproval, creatorOf, singleOfficerHere } from './sod'
 
@@ -352,7 +352,8 @@ export async function setSeries(actor: Actor, input: unknown) {
   const tenant = requireConfigure(actor)
   const data = seriesSchema.parse(input)
   return withTenant(tenant, async (tx) => {
-    const { label, short } = await fiscalShort(tx, tenant, await localToday(tx, tenant))
+    const today = await localToday(tx, tenant)
+    const { label, short } = await fiscalShort(tx, tenant, today)
     // Numbers restart every year, so a prefix without the year gives the same number again (NEW-2700).
     if (!/\{FYS?\}/.test(data.prefix)) {
       throw new FinanceError(400, 'series_no_year', 'put {FYS} (2627) or {FY} (2026-27) in the prefix: numbers start again every fiscal year')
@@ -369,7 +370,17 @@ export async function setSeries(actor: Actor, input: unknown) {
     // Numbers already issued this fiscal year fix the series until the next year's first document.
     const issued = await tx.execute(sql`select 1 from finance_series_counters where doc_type = ${data.docType} and scope = ${label} and last_value > 0`)
     if (issued.rows.length > 0) {
-      throw new FinanceError(409, 'series_in_use', "numbers have been issued this fiscal year; change the numbering before the next year's first document")
+      const first = addDays((await ownYearOf(tx, tenant, today)).endsOn, 1)
+      throw new FinanceError(409, 'series_in_use', `numbers have been issued this fiscal year; the numbering can be changed from ${first}, the first day of the new fiscal year, before its first document`)
+    }
+    // Two kinds with one prefix give the same number twice (NEW-2739, NEW-2778).
+    const saved = await tx.select().from(series)
+    const filled = (prefix: string) => prefix.replaceAll('{FYS}', short).replaceAll('{FY}', label)
+    const clash = Object.entries(DEFAULT_SERIES).find(
+      ([kind, prefix]) => kind !== data.docType && filled(saved.find((s) => s.docType === kind)?.prefix ?? prefix) === filled(data.prefix),
+    )
+    if (clash) {
+      throw new FinanceError(409, 'series_shared', `${data.prefix} is already the prefix of ${clash[0].replaceAll('_', ' ')}; give each kind of document its own`)
     }
     const [before] = await tx.select().from(series).where(eq(series.docType, data.docType))
     await tx
