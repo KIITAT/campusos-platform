@@ -232,3 +232,14 @@ test('a move that skips more than 500 numbers needs its tick box (NEW-2784)', as
   // The box does not raise the furthest one move reaches.
   await assert.rejects(give(11_002, 'on'), is('series_move'))
 })
+
+test('a late bill needs a set-aside number of its own register', async () => {
+  const { o, m, d } = await ready()
+  await till(o, o.cashierB, o.regB)
+  const other = await armDesk(o, o.cashierB, o.regB)
+  await release(d, 3)
+  await release(other, 500)
+  // 600 is set aside on register B only.
+  d.seq = 600
+  await assert.rejects(upload(d, [entry(d, [{ itemId: m.tea }])]), is('lease_closed'))
+})
