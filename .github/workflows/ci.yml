@@ -37,14 +37,20 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm lint:migrations
+      - run: node --test scripts/test-parts.test.mjs
       # The committed OpenAPI document must match the Zod schemas.
       - run: pnpm openapi
       - name: fail if the OpenAPI document is stale
         run: git diff --exit-code -- packages/api-contracts/openapi.json
 
-  platform-tests:
+  # The test packages in parallel, each part on its own PostgreSQL; scripts/test-parts.mjs says which runs where.
+  platform-test-parts:
     runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
-    timeout-minutes: 100
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     services:
       postgres:
         image: postgres:18-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
@@ -83,17 +89,39 @@ jobs:
       - run: pnpm db:migrate
       - name: apply every module's migrations
         run: node scripts/apply-module-migrations.mjs
-      - run: pnpm test
+      # Fails every part while a package is in none, so it cannot be left untested.
+      - name: this part's packages
+        run: |
+          filters=$(node scripts/test-parts.mjs ${{ matrix.part }} ${{ strategy.job-total }})
+          echo "FILTERS=$filters" >> "$GITHUB_ENV"
+      - run: pnpm test $FILTERS
         env:
           NODE_ENV: test
       - run: node --import ./packages/db/node_modules/tsx/dist/loader.mjs --import ./scripts/test-pool-exit.mjs --test scripts/demo-finance.test.ts
+        if: matrix.part == 1
       # Who may call each route, and who may read each student (SEC-16, SEC-07).
       - run: node --import ./packages/db/node_modules/tsx/dist/loader.mjs --import ./scripts/test-pool-exit.mjs --test scripts/route-matrix.test.ts
+        if: matrix.part == 1
       - run: node --import ./packages/db/node_modules/tsx/dist/loader.mjs --test scripts/module-reference.test.ts
+        if: matrix.part == 1
       - run: node --import ./packages/db/node_modules/tsx/dist/loader.mjs --import ./scripts/test-pool-exit.mjs --test scripts/student-access.test.ts
+        if: matrix.part == 1
       - run: node --test scripts/apaar-isolation.test.mjs
+        if: matrix.part == 1
       - run: node --import ./packages/db/node_modules/tsx/dist/loader.mjs --import ./scripts/test-pool-exit.mjs --test scripts/admission-apaar.test.ts
+        if: matrix.part == 1
       - run: node --import ./packages/db/node_modules/tsx/dist/loader.mjs --import ./scripts/test-pool-exit.mjs --test scripts/staging-anonymise.test.ts
+        if: matrix.part == 1
+
+  # The one result a merge looks at. always(): a skipped job would count as passed, so this one runs and fails
+  # when any part failed, was cancelled or did not run.
+  platform-tests:
+    needs: platform-test-parts
+    if: always()
+    runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - run: '[ "${{ needs.platform-test-parts.result }}" = success ]'
 
   platform-migrations:
     runs-on: ${{ vars.RUNS_ON || 'ubuntu-latest' }}
