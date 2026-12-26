@@ -152,11 +152,11 @@ export async function changeItem(actor: Actor, input: unknown): Promise<Result> 
     const { itemId } = await forWrite(tx, actor, 'item', data.itemId)
     const [old] = (await tx.execute<{ kind: string; revision: number; title: string; body: string; link: string | null; position: number }>(sql`
       select kind, revision, title, body, link_url as link, position from learn_items where id = ${itemId}`)).rows
-    if (old!.revision !== data.revision) throw stale()
-    const { body, link } = content(old!.kind, data.body, data.link)
+    const { kind, revision, ...was } = old!
+    if (revision !== data.revision) throw stale()
+    const { body, link } = content(kind, data.body, data.link)
     await tx.execute(sql`update learn_items set title = ${data.title}, body = ${body}, link_url = ${link}, position = ${data.position} where id = ${itemId}`)
-    const { kind: _, revision: __, ...was } = old!
-    await audit(tx, { ...who(actor, tenant), action: 'learning.material_changed', entity: 'learn_items', entityId: itemId!, reason: `${old!.kind} changed`, detail: { old: was, new: { title: data.title, body, link, position: data.position } } })
+    await audit(tx, { ...who(actor, tenant), action: 'learning.material_changed', entity: 'learn_items', entityId: itemId!, reason: `${kind} changed`, detail: { old: was, new: { title: data.title, body, link, position: data.position } } })
     return { id: itemId!, notice: 'Saved.' }
   })
 }
