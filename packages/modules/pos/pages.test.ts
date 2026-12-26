@@ -5,6 +5,7 @@ import { authDb } from '@campusos/db'
 import { createItem, updateSettings } from '@campusos/module-finance/api'
 import * as api from './api'
 import { pages } from './pages'
+import { specs } from './routes'
 import { menu, order, pos, sell, till } from './test-support.test'
 
 const code = (e: unknown) => (e as { code?: string }).code
@@ -27,6 +28,26 @@ test('every page loads for an admin with the fixture data and returns sections',
       if (s.kind === 'form') for (const f of s.fields) if (typeof f.options === 'string') assert.ok(Array.isArray(data[f.options]), `${page.path}: ${f.options}`)
     }
   }
+})
+
+test('every form sends only fields its route takes, and a long move can be ticked (NEW-2817)', async () => {
+  const o = await pos()
+  const strangers: string[] = []
+  let checked = 0
+  for (const page of pages) {
+    for (const s of page.sections(await page.load(o.admin, req(page.path)))) {
+      if (s.kind !== 'form' || (s as { method?: string }).method === 'GET') continue
+      const body = specs.find((r) => r.method === 'POST' && r.path === s.path)?.body
+      assert.ok(body, `${page.path}: no route ${s.path}`)
+      const shape = (body as unknown as { shape?: Record<string, unknown> }).shape
+      if (!shape) continue
+      checked++
+      for (const f of s.fields) if (!(f.name in shape)) strangers.push(`${s.title}: ${f.name}`)
+      if (s.path === '/series/move') assert.deepEqual(Object.keys(shape).filter((k) => !s.fields.some((f) => f.name === k)), [], 'the move form lacks a field')
+    }
+  }
+  assert.ok(checked > 10, String(checked))
+  assert.deepEqual(strangers, [])
 })
 
 test('the bills page shows the credit form only when the bill is posted', async () => {
