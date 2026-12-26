@@ -93,6 +93,7 @@ INSERT INTO staging_columns VALUES
   ('offline_held', '*', 'handled'),
   ('pos_offline_leases', 'release_reason', 'handled'),
   ('pos_offline_lost', 'reason', 'handled'),
+  ('pos_series_skips', 'reason', 'handled'),
   ('invitations', 'email', 'handled'),
   ('payments_attempts', 'token checkout_url next_check_at', 'handled'),
   ('payments_captures', 'resolution', 'handled'),
@@ -524,6 +525,9 @@ BEGIN
   IF to_regclass('public.pos_offline_leases') IS NOT NULL THEN
     UPDATE public.pos_offline_leases SET release_reason = 'redacted for staging' WHERE release_reason IS NOT NULL;
     UPDATE public.pos_offline_lost SET reason = 'redacted for staging';
+  END IF;
+  IF to_regclass('public.pos_series_skips') IS NOT NULL THEN
+    UPDATE public.pos_series_skips SET reason = 'redacted for staging';
   END IF;
 END $$;
 -- The salt goes with the content it covered.

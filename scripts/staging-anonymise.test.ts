@@ -175,7 +175,7 @@ test('anonymises inside the transaction', async () => {
 // POS rows are seeded without their parents (replica role) and committed first: a foreign key is rechecked when the
 // transaction that inserted a row updates it. The anonymiser rolls back; the seed is deleted afterwards.
 test('anonymises the people the POS tables hold (NEW-1803)', async () => {
-  const seeded = ['pos_guests', 'pos_orders', 'pos_table_orders', 'pos_receipt_emails', 'pos_offline_lost', 'pos_offline_leases']
+  const seeded = ['pos_guests', 'pos_orders', 'pos_table_orders', 'pos_receipt_emails', 'pos_offline_lost', 'pos_offline_leases', 'pos_series_skips']
   await client.query('BEGIN')
   try {
     await client.query('SET LOCAL session_replication_role = replica')
@@ -197,6 +197,7 @@ test('anonymises the people the POS tables hold (NEW-1803)', async () => {
       [inst, userId],
     )
     await client.query(`insert into pos_offline_lost (institution_id, lease_id, register_id, series_scope, seq, declared_by, reason) values ($1, gen_random_uuid(), gen_random_uuid(), 'E2627', 1, $2, 'Meera took the till home')`, [inst, userId])
+    await client.query(`insert into pos_series_skips (institution_id, register_id, series, series_scope, from_seq, to_seq, declared_by, reason) values ($1, gen_random_uuid(), 'bill', '2627', 2, 9, $2, 'Meera restored the server')`, [inst, userId])
     await client.query('COMMIT')
     await client.query('BEGIN')
     await client.query(`SET LOCAL campusos.anonymise = 'staging'`)
@@ -208,6 +209,7 @@ test('anonymises the people the POS tables hold (NEW-1803)', async () => {
     assert.deepEqual(await one('pos_receipt_emails', 'address, status'), [{ address: null, status: 'failed' }])
     assert.deepEqual(await one('pos_offline_leases', 'release_reason'), [{ release_reason: 'redacted for staging' }])
     assert.deepEqual(await one('pos_offline_lost', 'reason'), [{ reason: 'redacted for staging' }])
+    assert.deepEqual(await one('pos_series_skips', 'reason'), [{ reason: 'redacted for staging' }])
   } finally {
     await client.query('ROLLBACK')
     await client.query('BEGIN')

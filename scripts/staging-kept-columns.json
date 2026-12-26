@@ -338,6 +338,7 @@
   "pos_modifiers": "name delta_paise active rev",
   "pos_offline_leases": "holder_id install_id series_scope first_seq status last_hash armed_at renewed_at closed_at released_by released_through",
   "pos_offline_lost": "series_scope seq declared_by declared_at",
+  "pos_series_skips": "series series_scope from_seq to_seq declared_by declared_at",
   "pos_order_lines": "seq name qty unit_rate_paise modifiers hsn_sac item_rev status kot_sent cancel_sent created_by discount_bp menu_item_id variant_id combo_id combo_group station_id tax_template_id finance_item_id",
   "pos_orders": "channel covers status version business_date order_no delivery_state discount_bp discount_kind loyalty_points cancelled_by created_by prices_include_tax discount_amount_paise promised_at discount_approval_id cancelled_at",
   "pos_outlets": "code name address fssai_no series_prefix tax_profile cost_center approval_threshold_paise max_discount_bp bill_footer loyalty_enabled earn_points_per_100_rupees redeem_value_paise min_redeem_points max_redeem_bp points_expiry_days active prices_include_tax kds_warn_minutes kds_late_minutes qr_ordering offline_enabled",
