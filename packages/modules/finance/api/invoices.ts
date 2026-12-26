@@ -59,7 +59,7 @@ import { computeTaxes, isIntraState, tdsFor, templatesWithin } from './tax'
 import { checkOtherPerson } from './sod'
 import { inFiledReturn } from './gst-filings'
 import { inChallan } from './tds-returns'
-import { fiscalBounds, localToday, settingsWithin } from './years'
+import { fiscalBounds, localToday, ownYearOf, settingsWithin } from './years'
 
 /**
  * Sales and purchase invoices, and the credit and debit notes that return
@@ -477,25 +477,44 @@ export async function computeInvoice(
       })
       // Tax already deducted on an advance to this supplier under the section, in the year, is not deducted twice (P1-05b D12).
       if (tdsPaise > 0 && !draft.isReturn) {
-        const [paid] = await tx
-          .select({ tds: sql<number>`coalesce(sum(${payments.tdsPaise}), 0)::bigint` })
-          .from(payments)
-          .where(and(eq(payments.partyId, party.id), eq(payments.kind, 'pay'), eq(payments.docstatus, 'submitted'), eq(payments.tdsSectionId, tdsSectionId), sql`${payments.postingDate} between ${fy.startsOn} and ${fy.endsOn}`))
-        const [absorbed] = await tx
-          .select({ tds: sql<number>`coalesce(sum(${invoices.tdsAdvancePaise}), 0)::bigint` })
-          .from(invoices)
-          .where(
-            and(
-              eq(invoices.partyId, party.id),
-              eq(invoices.kind, 'purchase'),
-              eq(invoices.isReturn, false),
-              eq(invoices.docstatus, 'submitted'),
-              eq(invoices.tdsSectionId, tdsSectionId),
-              sql`${invoices.postingDate} between ${fy.startsOn} and ${fy.endsOn}`,
-              invoiceId ? sql`${invoices.id} <> ${invoiceId}` : undefined,
-            ),
-          )
-        const spare = Math.max(Number(paid?.tds ?? 0) - Number(absorbed?.tds ?? 0), 0)
+        const section = tdsSectionId
+        const paid = async (from: string, to: string) => {
+          const [row] = await tx
+            .select({ tds: sql<number>`coalesce(sum(${payments.tdsPaise}), 0)::bigint` })
+            .from(payments)
+            .where(and(eq(payments.partyId, party.id), eq(payments.kind, 'pay'), eq(payments.docstatus, 'submitted'), eq(payments.tdsSectionId, section), sql`${payments.postingDate} between ${from} and ${to}`))
+          return Number(row?.tds ?? 0)
+        }
+        const absorbed = async (from: string, to: string) => {
+          const [row] = await tx
+            .select({ tds: sql<number>`coalesce(sum(${invoices.tdsAdvancePaise}), 0)::bigint` })
+            .from(invoices)
+            .where(
+              and(
+                eq(invoices.partyId, party.id),
+                eq(invoices.kind, 'purchase'),
+                eq(invoices.isReturn, false),
+                eq(invoices.docstatus, 'submitted'),
+                eq(invoices.tdsSectionId, section),
+                sql`${invoices.postingDate} between ${from} and ${to}`,
+                invoiceId ? sql`${invoices.id} <> ${invoiceId}` : undefined,
+              ),
+            )
+          return Number(row?.tds ?? 0)
+        }
+        let spare = (await paid(fy.startsOn, fy.endsOn)) - (await absorbed(fy.startsOn, fy.endsOn))
+        // v0.16.0 credited advances by the institution's year, so a bill on the far side of 1 April may have used
+        // this tax year's: what a neighbouring tax year's bills took beyond its own advances is not given again (NEW-2775).
+        for (const [edge, beyond] of [[fy.startsOn, addDays(fy.startsOn, -1)], [fy.endsOn, addDays(fy.endsOn, 1)]] as const) {
+          const own = await ownYearOf(tx, institutionId, edge)
+          const next = fiscalBounds(4, beyond)
+          const from = own.startsOn > next.startsOn ? own.startsOn : next.startsOn
+          const to = own.endsOn < next.endsOn ? own.endsOn : next.endsOn
+          if (from > to) continue
+          const excess = (await absorbed(next.startsOn, next.endsOn)) - (await paid(next.startsOn, next.endsOn))
+          if (excess > 0) spare -= Math.min(excess, await absorbed(from, to))
+        }
+        spare = Math.max(spare, 0)
         tdsAdvancePaise = Math.min(tdsPaise, spare)
         tdsPaise -= tdsAdvancePaise
       }
