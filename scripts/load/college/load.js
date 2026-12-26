@@ -10,7 +10,10 @@ import { SharedArray } from 'k6/data'
 import { Counter, Trend } from 'k6/metrics'
 import { sleep } from 'k6'
 
-const D = new SharedArray('college', () => [JSON.parse(open(__ENV.DATA || '/data/data.json'))])[0]
+// One shared copy of the long lists: a plain object would be copied into every person's own memory.
+const FILE = __ENV.DATA || '/data/data.json'
+const list = (name) => new SharedArray(name, () => JSON.parse(open(FILE))[name] || [])
+const D = { ids: list('ids'), devices: list('devices'), lessons: list('lessons'), quizzes: list('quizzes'), ...new SharedArray('rest', () => { const d = JSON.parse(open(FILE)); for (const k of ['ids', 'devices', 'lessons', 'quizzes', 'children', 'invoices']) delete d[k]; return [d] })[0] }
 const BASE = __ENV.BASE || 'https://college.pixan.test'
 const SCENE = __ENV.SCENE || 'weekday'
 const PEOPLE = Number(__ENV.PEOPLE || 100)
