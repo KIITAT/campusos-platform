@@ -356,6 +356,10 @@ export async function setSeries(actor: Actor, input: unknown) {
     const today = await localToday(tx, tenant)
     const year = await ifThereIsAYear(fiscalShort(tx, tenant, today))
     const { label, short } = year ?? fiscalBounds((await settingsWithin(tx, tenant)).fiscalYearStartMonth, today)
+    // Numbers restart every year, so a prefix without the year gives the same number again (NEW-2700).
+    if (!/\{FYS?\}/.test(data.prefix)) {
+      throw new FinanceError(400, 'series_no_year', 'put {FYS} (2627) or {FY} (2026-27) in the prefix: numbers start again every fiscal year')
+    }
     if (RULE46.has(data.docType)) {
       if (!/^(?:[A-Za-z0-9/-]|{FYS?})*$/.test(data.prefix)) {
         throw new FinanceError(400, 'series_characters', 'Use letters, digits, / and - only')

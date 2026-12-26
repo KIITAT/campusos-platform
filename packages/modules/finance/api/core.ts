@@ -283,6 +283,10 @@ export function refusal(e: unknown): unknown {
   const constraint = cause?.constraint ?? (e as { constraint?: string }).constraint
   const known = constraint ? REFUSALS[constraint] : undefined
   if (known) return new FinanceError(known[0], constraint!, known[1])
+  // The unique number of each kind of document: a prefix without the year, or one two kinds share (NEW-2700, NEW-2739).
+  if (constraint?.endsWith('_number') && constraint.startsWith('finance_')) {
+    return new FinanceError(409, constraint, 'that number is already taken: under Setup, Document numbering, put {FYS} or {FY} in the prefix for this kind of document, and give each kind a prefix of its own')
+  }
   // finance_kept() names its refusal after the table: <table>_kept.
   if (constraint?.endsWith('_kept')) return new FinanceError(409, constraint, 'that record is kept as it was written')
   // An unnamed foreign key refusal: the thing pointed at does not exist here.
