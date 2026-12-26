@@ -6,7 +6,7 @@ import { sql } from 'drizzle-orm'
 import { authDb, withTenant } from '@campusos/db'
 import { createItem, createWarehouse } from '@campusos/module-finance/api'
 import * as api from './api'
-import { entry, ready as offlineDesk, release, upload } from './offline-support.test'
+import { armDesk, entry, ready as offlineDesk, release, upload } from './offline-support.test'
 import { actions, menu, pos, since, till, waitingOn, type Actor, type Menu, type Pos } from './test-support.test'
 
 // P2-24b step a1: the lease, the pack, end and release (D2382 to D2396, D2380a to D2380k).
@@ -446,4 +446,36 @@ test('a released lease notes what is outside the cash count and what to count ag
   await api.countSession(o.cashierA, { sessionId: session, countedCashPaise: 0 })
   await upload(d, [entry(d, [{ itemId: m.tea }])])
   assert.deepEqual(((await api.listFlagged(o.managerA, {})) as Record<string, unknown>[]).map((b) => b.note), ['not in the cash count'])
+})
+
+const emergency = async (o: Pos) => ((await api.seriesReport(o.admin, { registerId: o.regA })) as { series: string; scope: string; last: number; gaps: number[]; lost: number[] }[]).find((r) => r.series === 'bill' && r.scope.startsWith('E'))!
+const span = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
+
+// NEW-2578. A restored server has lost a release (which set 500 numbers aside) and the lease that followed it. The till
+// still holds that lease's bills, numbered from 501, and the server's counter is at 0.
+test('a release sets numbers aside past the last printed one, so the bills of a lease a restore lost get in', async () => {
+  const { o, m, d } = await offlineDesk()
+  d.seq = 501
+  const bills = span(501, 510).map(() => entry(d, [{ itemId: m.tea }]))
+  await assert.rejects(upload(d, [bills[0]!]), is('offline_out_of_order'))
+  await release(d, 510)
+  for (const b of bills) assert.equal((await upload(d, [b])).accepted[0]!.number, `PSAE-${d.pack.seriesScope.slice(1)}-${String(b.seq).padStart(6, '0')}`)
+  assert.deepEqual(await detail(o, 'pos.offline_released'), { from: 1, to: 1010, counter: 0, lastPrintedSeq: 510 })
+  assert.equal((await lease(d.leaseId)).releasedThrough, 1010)
+  // Set aside and still not used: listed as such by the series report, not as gaps.
+  const report = await emergency(o)
+  assert.deepEqual([report.last, report.gaps, report.lost], [1010, [], [...span(1, 500), ...span(511, 1010)]])
+  assert.equal((await armDesk(o, o.cashierA, o.regA)).seq, 1011)
+})
+
+test('a release refuses a last number below the counter, or more than 10000 above it', async () => {
+  const { o, m, d } = await offlineDesk()
+  await upload(d, [entry(d, [{ itemId: m.tea }]), entry(d, [{ itemId: m.tea }])])
+  await assert.rejects(release(d, 1), is('bad_state'))
+  await assert.rejects(release(d, 10003), is('bad_state'))
+  assert.equal((await lease(d.leaseId)).status, 'active')
+  const started = Date.now()
+  await release(d, 10002)
+  console.log(`# release of 10500 numbers took ${Date.now() - started} ms`)
+  assert.deepEqual(await detail(o, 'pos.offline_released'), { from: 3, to: 10502, counter: 2, lastPrintedSeq: 10002 })
 })
