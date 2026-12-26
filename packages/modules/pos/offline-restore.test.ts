@@ -123,7 +123,7 @@ test('the series report lists set-aside numbers as ranges with date, person and 
   assert.deepEqual((await series(o, 'bill', true)).ranges, [{ from: 2, to: 2, ...why }, { from: 4, to: 503, ...why }])
   const page = pages.find((p) => p.path === '/reports')!
   const data = (await page.load(o.admin, { url: new URL('http://x/reports'), params: {} } as never)) as { seriesRanges: Record<string, unknown>[] }
-  assert.deepEqual(data.seriesRanges[0], { register: 'R1', series: 'bill', scope: d.pack.seriesScope, from: 2, to: 2, ...why })
+  assert.deepEqual(data.seriesRanges[0], { outlet: 'Test Cafe', register: 'R1', series: 'bill', scope: d.pack.seriesScope, from: 2, to: 2, ...why })
   assert.ok(page.sections(data as never).some((s) => (s as { rows?: string }).rows === 'seriesRanges' || (s as { key?: string }).key === 'seriesRanges'))
 })
 

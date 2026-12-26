@@ -101,9 +101,9 @@ type SeriesRange = { from: number; to: number; what: string; date: string | null
 export async function seriesReport(actor: Actor, input: unknown = {}) {
   return run(actor, seriesSchema, input ?? {}, async (tx, d) => {
     const { outlets } = await resolveScope(tx, actor, d.outletId)
-    const counters = await rows<{ outletId: string; registerId: string; register: string; series: string; scope: string; last: number }>(tx, sql`
-      select r.outlet_id as "outletId", c.counter_key as "registerId", r.code as register, c.series, c.scope, c.last_value as last from pos_series_counters c join pos_registers r on r.id = c.counter_key
-      where r.outlet_id in (${sql.join(outlets.map((o) => sql`${o.id}::uuid`), sql`, `)}) and c.series in ('bill', 'credit') and (${d.registerId ?? null}::uuid is null or c.counter_key = ${d.registerId ?? null}::uuid) order by r.code, c.series, c.scope`)
+    const counters = await rows<{ outletId: string; outlet: string; registerId: string; register: string; series: string; scope: string; last: number }>(tx, sql`
+      select r.outlet_id as "outletId", o.name as outlet, c.counter_key as "registerId", r.code as register, c.series, c.scope, c.last_value as last from pos_series_counters c join pos_registers r on r.id = c.counter_key join pos_outlets o on o.id = r.outlet_id
+      where r.outlet_id in (${sql.join(outlets.map((o) => sql`${o.id}::uuid`), sql`, `)}) and c.series in ('bill', 'credit') and (${d.registerId ?? null}::uuid is null or c.counter_key = ${d.registerId ?? null}::uuid) order by o.name, r.code, c.series, c.scope`)
     const out = []
     for (const c of counters) {
       const gaps = await rows<{ g: number }>(tx, sql`select pos_series_gaps as g from pos_series_gaps(${c.outletId}::uuid, ${c.series}, ${c.scope}, ${c.registerId}::uuid)`)
@@ -129,7 +129,7 @@ export async function seriesReport(actor: Actor, input: unknown = {}) {
         else ranges.push({ from: n, to: n, what: 'missing, not explained', date: null, person: null, reason: null })
       }
       ranges.sort((a, b) => a.from - b.from)
-      out.push({ registerId: c.registerId, register: c.register, series: c.series, scope: c.scope, last: c.last, gaps: unexplained, lost, ranges })
+      out.push({ outlet: c.outlet, registerId: c.registerId, register: c.register, series: c.series, scope: c.scope, last: c.last, gaps: unexplained, lost, ranges })
     }
     return out
   })

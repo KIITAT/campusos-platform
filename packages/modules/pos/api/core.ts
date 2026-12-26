@@ -79,6 +79,7 @@ export const MESSAGES = {
   offline_unsynced: [409, 'some offline bills have not arrived yet'],
   lease_closed: [409, 'that offline lease has ended'],
   series_move: [400, 'give the last number on paper: above the last one the server has, at most 10,000 above it, and in a year this register bills in'],
+  move_tick: [400, 'that skips more than 500 numbers for good: check the outlet, the register and the number, and tick "Skip more than 500 numbers"'],
   restored_tick: [400, 'that is more than 500 past the last number the server has: check it, and tick "The server was restored from a backup" if it was'],
   bill_not_held: [403, 'the server does not hold this bill; only the cashier who billed it or a manager can send it'],
   offline_journal: [409, 'the offline bills on this computer are older than those already received; ask a manager to release it'],
