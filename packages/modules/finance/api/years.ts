@@ -1,4 +1,4 @@
-import { and, eq, gte, lte, sql } from 'drizzle-orm'
+import { and, eq, gte, inArray, lte, sql } from 'drizzle-orm'
 import { audit, withTenant } from '@campusos/db'
 import * as z from 'zod'
 import * as wf from '@campusos/db/workflow'
@@ -50,6 +50,12 @@ export async function localToday(tx: Tx, institutionId: string): Promise<string>
   const res = await tx.execute(sql`select (now() at time zone ${s.timeZone})::date::text as day`)
   return String((res.rows[0] as { day: string }).day)
 }
+
+/**
+ * One lock per institution, held to the end of the transaction: whoever makes a year takes it shared, whoever saves
+ * the settings takes it alone. Without it a year made under the old start month outlives the change (NEW-2565).
+ */
+const yearsKey = (institutionId: string) => sql`hashtextextended(${'finance.years:' + institutionId}, 0)`
 
 const optional = (max: number) =>
   z
@@ -103,6 +109,8 @@ export async function updateSettings(actor: Actor, input: unknown) {
 
   return withTenant(tenant, (tx) =>
     named(async () => {
+      // Before the settings are read: a second save must not write back the month this one replaces.
+      await tx.execute(sql`select pg_advisory_xact_lock(${yearsKey(tenant)})`)
       const current = await settingsWithin(tx, tenant)
       const posted = (await tx.select({ id: entries.id }).from(entries).limit(1)).length > 0
       if (posted && data.baseCurrency && data.baseCurrency !== current.baseCurrency) {
@@ -159,6 +167,17 @@ export async function updateSettings(actor: Actor, input: unknown) {
         .insert(settings)
         .values({ institutionId: tenant, ...values })
         .onConflictDoUpdate({ target: settings.institutionId, set: values })
+      // NEW-2565: open years that are exactly years of the old month were made by the software, under a month the
+      // institution has now replaced; nothing is posted in them (checked above). Any other year was put in by hand.
+      let removedYears: string[] = []
+      if (values.fiscalYearStartMonth !== current.fiscalYearStartMonth) {
+        const stale = (await tx.select().from(fiscalYears).where(eq(fiscalYears.status, 'open'))).filter((y) => {
+          const b = fiscalBounds(current.fiscalYearStartMonth, y.startsOn)
+          return b.startsOn === y.startsOn && b.endsOn === y.endsOn
+        })
+        if (stale.length > 0) await tx.delete(fiscalYears).where(inArray(fiscalYears.id, stale.map((y) => y.id)))
+        removedYears = stale.map((y) => `${y.startsOn}..${y.endsOn}`)
+      }
       await audit(tx, {
         institutionId: tenant,
         actorId: actor.id,
@@ -168,7 +187,7 @@ export async function updateSettings(actor: Actor, input: unknown) {
         entity: 'finance_settings',
         entityId: tenant,
         reason: 'settings changed',
-        detail: data as Record<string, unknown>,
+        detail: (removedYears.length > 0 ? { ...data, removedYears } : data) as Record<string, unknown>,
       })
       if (gstScheme !== current.gstScheme || gstFiling !== current.gstFiling || compositionRateBp !== current.compositionRateBp) {
         await audit(tx, {
@@ -227,6 +246,10 @@ export async function fiscalYearOf(tx: Tx, institutionId: string, isoDate: strin
   }
   const found = await find()
   if (found) return found
+  // Waits for a save of the settings under way, then looks again and reads the month it left.
+  await tx.execute(sql`select pg_advisory_xact_lock_shared(${yearsKey(institutionId)})`)
+  const meanwhile = await find()
+  if (meanwhile) return meanwhile
   const s = await settingsWithin(tx, institutionId)
   const b = fiscalBounds(s.fiscalYearStartMonth, isoDate)
   await tx
