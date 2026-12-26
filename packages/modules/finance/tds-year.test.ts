@@ -126,6 +126,14 @@ for (const month of [1, 7, 10]) {
   })
 }
 
+test('a later advance that is still unused does not let the old credit be given again (NEW-2775)', async () => {
+  const b = await books(1)
+  await advance(b, '2026-03-10')
+  await oldBill(b, '2026-05-10')
+  await advance(b, '2026-06-10')
+  assert.deepEqual(await bill(b, '2026-03-20', '60000'), { tds: 600_000, adv: 0 })
+})
+
 test('a v0.16.0 bill from before the tax year of its advance has used that credit (NEW-2775)', async () => {
   const b = await books(1)
   await advance(b, '2026-05-10')
