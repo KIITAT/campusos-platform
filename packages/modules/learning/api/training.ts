@@ -331,12 +331,13 @@ async function staffTable(tx: Tx): Promise<boolean> {
 }
 
 /**
- * The entries with `login`, whose each one is today (NEW-2417, 2418; `learn_login` in the database): where there is a
- * staff record its present login decides alone, and `user_id` counts only without one.
+ * The entries with `login`, whose each one is today (NEW-2417, 2418; `learn_entries_of` in the database): where there
+ * is a staff record its present login decides, and `user_id` counts without one. A record that has no login any more
+ * leaves its finished and cancelled entries with `user_id`, but not an open one (NEW-2475).
  */
 async function entries(tx: Tx): Promise<SQL> {
   return (await staffTable(tx))
-    ? sql`(select e.*, case when s.id is null then e.user_id else s.user_id end as login from learn_enrolments e left join hr_staff s on s.id = e.staff_id)`
+    ? sql`(select e.*, case when s.id is null or (s.user_id is null and (e.completed_on is not null or e.cancelled_at is not null)) then e.user_id else s.user_id end as login from learn_enrolments e left join hr_staff s on s.id = e.staff_id)`
     : sql`(select e.*, e.user_id as login from learn_enrolments e)`
 }
 
@@ -357,7 +358,8 @@ const stateOf = (hr: boolean) => sql`case
 async function ownedBy(tx: Tx, userId: string): Promise<SQL> {
   return (await staffTable(tx))
     ? sql`(e.staff_id in (select s.id from hr_staff s where s.user_id = ${userId})
-        or (e.user_id = ${userId} and not exists (select 1 from hr_staff s where s.id = e.staff_id)))`
+        or (e.user_id = ${userId} and not exists (select 1 from hr_staff s where s.id = e.staff_id
+          and (s.user_id is not null or (e.completed_on is null and e.cancelled_at is null)))))`
     : sql`e.user_id = ${userId}`
 }
 
@@ -464,12 +466,18 @@ export async function recordTraining(actor: Actor, input: unknown): Done {
       if (data.completedOn > today || data.completedOn < dayFrom(today, -366)) throw fieldError('completedOn', 'Choose a day within the last year.')
       const ids = [...new Set(data.rows.filter((r) => r.done).map((r) => r.enrolmentId))]
       if (ids.length === 0) return { id: data.trainingId, notice: 'Nobody was ticked.' }
-      const open = await tx.execute(sql`select id from learn_enrolments
-        where id in ${byId(ids)} and training_id = ${data.trainingId} and completed_on is null and cancelled_at is null order by id for update`)
-      if (open.rows.length !== ids.length) throw notOpen()
+      // Every other open entry here of the people ticked is finished with theirs, as for the person (NEW-2478).
+      // One lock over both, in id order.
+      const others = (await tx.execute<{ id: string }>(sql`select o.id from ${await entries(tx)} c
+        join ${await entries(tx)} o on o.training_id = c.training_id and o.login = c.login
+        where c.id in ${byId(ids)} and c.training_id = ${data.trainingId} and o.completed_on is null and o.cancelled_at is null`)).rows
+      const locked = (await tx.execute<{ id: string }>(sql`select id from learn_enrolments
+        where id in ${byId([...ids, ...others.map((r) => r.id)])} and training_id = ${data.trainingId} and completed_on is null and cancelled_at is null
+        order by id for update`)).rows.map((r) => r.id)
+      if (ids.some((id) => !locked.includes(id.toLowerCase()))) throw notOpen()
       await tx.execute(sql`update learn_enrolments e set completed_on = ${data.completedOn}::date, source = 'recorded', completed_revision = t.revision,
-        note = ${data.note || null}, recorded_by = ${actor.id} from learn_trainings t where t.space_id = e.training_id and e.id in ${byId(ids)}`)
-      await audit(tx, { ...who(actor, tenant), action: 'learning.training_recorded', entity: 'learn_trainings', entityId: data.trainingId, reason: 'training recorded', detail: { count: ids.length, day: data.completedOn } })
+        note = ${data.note || null}, recorded_by = ${actor.id} from learn_trainings t where t.space_id = e.training_id and e.id in ${byId(locked)}`)
+      await audit(tx, { ...who(actor, tenant), action: 'learning.training_recorded', entity: 'learn_trainings', entityId: data.trainingId, reason: 'training recorded', detail: { count: ids.length, day: data.completedOn, entries: locked } })
       return { id: data.trainingId, notice: `Recorded for ${count(ids.length)}.` }
     })
   })
