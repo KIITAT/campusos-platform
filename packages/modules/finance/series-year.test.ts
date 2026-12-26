@@ -2,7 +2,8 @@ import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { like, sql } from 'drizzle-orm'
 import { authDb, institutions, users } from '@campusos/db'
-import { createParty, loadIndiaPreset, makeReturn, saveInvoice, setSeries, type Actor } from './api'
+import { createParty, fiscalBounds, loadIndiaPreset, localToday, makeReturn, saveInvoice, setSeries, updateSettings, type Actor } from './api'
+import { withTenant } from '@campusos/db'
 import { pages } from './pages'
 
 /**
@@ -52,8 +53,9 @@ test('a prefix already saved without a year is refused clearly on the first numb
 
 test('two kinds of document with one prefix are refused clearly, not with a database error (NEW-2739)', async () => {
   const c = await books()
+  // Saved by v0.16.0, which took it: a save refuses it now (NEW-2778).
   await setSeries(c.admin, { docType: 'sales_invoice', prefix: 'SI/{FYS}/' })
-  await setSeries(c.admin, { docType: 'sales_return', prefix: 'SI/{FYS}/' })
+  await authDb.execute(sql`insert into finance_series (institution_id, doc_type, prefix, padding) values (${c.id}, 'sales_return', 'SI/{FYS}/', 4)`)
   const invoice = await c.sell('2026-05-10')
   await assert.rejects(makeReturn(c.admin, { invoiceId: invoice.id, postingDate: '2026-05-11', submit: true }), taken)
 })
@@ -64,4 +66,29 @@ test('the numbering page says beside the box what the prefix must hold (NEW-2700
   const data = await page.load(c.admin, new Request('https://college.test/m/finance/series'))
   const fields = page.sections(data).flatMap((s) => (s.kind === 'form' ? (s.fields as { name?: string; hint?: string }[]) : []))
   assert.match(fields.find((f) => f.name === 'prefix')?.hint ?? '', /\{FYS\}.*\{FY\}|\{FY\}.*\{FYS\}/)
+})
+
+for (const month of [1, 4, 7, 10]) {
+  test(`start month ${month}: a change refused because numbers are out names the day it will be taken (NEW-2778)`, async () => {
+    const c = await books()
+    await updateSettings(c.admin, { fiscalYearStartMonth: month })
+    const today = await withTenant(c.id, (tx) => localToday(tx, c.id))
+    await c.sell(today)
+    const next = new Date(`${fiscalBounds(month, today).endsOn}T00:00:00Z`)
+    next.setUTCDate(next.getUTCDate() + 1)
+    const day = next.toISOString().slice(0, 10)
+    await assert.rejects(setSeries(c.admin, { docType: 'sales_invoice', prefix: 'INV/{FYS}/' }), (e: { status?: number; message: string }) => e.status === 409 && e.message.includes(`from ${day}, the first day of the new fiscal year`))
+  })
+}
+
+test('a prefix another kind of document has is refused on save (NEW-2778)', async () => {
+  const c = await books()
+  const shared = (e: { status?: number; message: string }) => e.status === 409 && /already the prefix/.test(e.message)
+  // Another kind's default, and another kind's own prefix.
+  await assert.rejects(setSeries(c.admin, { docType: 'sales_invoice', prefix: 'SCN/{FYS}/' }), shared)
+  await setSeries(c.admin, { docType: 'sales_invoice', prefix: 'INV/{FYS}/' })
+  await assert.rejects(setSeries(c.admin, { docType: 'sales_return', prefix: 'INV/{FYS}/' }), shared)
+  // A kind may be saved again with its own prefix, and take one that another kind has left.
+  await setSeries(c.admin, { docType: 'sales_invoice', prefix: 'INV/{FYS}/', padding: 5 })
+  await setSeries(c.admin, { docType: 'sales_return', prefix: 'SI/{FYS}/' })
 })
