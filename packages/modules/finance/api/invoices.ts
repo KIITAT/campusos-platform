@@ -59,7 +59,7 @@ import { computeTaxes, isIntraState, tdsFor, templatesWithin } from './tax'
 import { checkOtherPerson } from './sod'
 import { inFiledReturn } from './gst-filings'
 import { inChallan } from './tds-returns'
-import { fiscalYearOf, localToday, settingsWithin } from './years'
+import { fiscalBounds, localToday, settingsWithin } from './years'
 
 /**
  * Sales and purchase invoices, and the credit and debit notes that return
@@ -464,7 +464,8 @@ export async function computeInvoice(
       const origNet = orig ? toBase(orig.netFc, orig.exchangeRate, fcMinor, baseMinor) : 0
       tdsPaise = orig && origNet > 0 ? Math.min(mulDiv(orig.tdsPaise, netPaise, origNet), orig.tdsPaise) : 0
     } else if (tdsSectionId) {
-      const fy = await fiscalYearOf(tx, institutionId, postingDate)
+      // The yearly limit is the tax year's, from 1 April, whatever the institution's own year (NEW-2735).
+      const fy = fiscalBounds(4, postingDate)
       tdsPaise = await tdsFor(tx, {
         sectionId: tdsSectionId,
         partyId: party.id,
