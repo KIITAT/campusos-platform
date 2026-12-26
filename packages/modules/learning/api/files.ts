@@ -23,6 +23,9 @@ const EXTENSIONS: Record<string, string[]> = {
 }
 export const TEACHER_TYPES = Object.keys(EXTENSIONS)
 
+/** The first four bytes of a zip archive. */
+const ZIP = Buffer.from([0x50, 0x4b, 0x03, 0x04])
+
 export type CleanFile = { name: string; type: string; bytes: Buffer; sha256: string }
 
 const noFile = () => new LearnError(404, 'no_such_file', 'No such file.')
@@ -59,7 +62,7 @@ export function cleanFile(value: unknown, types: string[], maxBytes = ATTACHMENT
       throw e
     }
     // An Office file is a zip archive (NEW-1921).
-  } else if (file.type !== 'application/pdf' && bytes.readUInt32BE(0) !== 0x504b0304) throw damaged()
+  } else if (file.type !== 'application/pdf' && !bytes.subarray(0, 4).equals(ZIP)) throw damaged()
   return { name: fileName(file.name, file.type), type: file.type, bytes, sha256: createHash('sha256').update(bytes).digest('hex') }
 }
 
@@ -186,7 +189,7 @@ export interface SettingsView {
   usedBytes: number
   /** Files that are stored. */
   count: number
-  largest: { name: string; size: number; className: string; postId: string; addedOn: string }[]
+  largest: { name: string; size: number; className: string; postId: string; addedOn: string; removed: boolean }[]
 }
 
 export async function settingsView(actor: Actor): Promise<SettingsView> {
@@ -195,7 +198,7 @@ export async function settingsView(actor: Actor): Promise<SettingsView> {
     await requireAdmin(tx, actor)
     const [{ n } = { n: 0 }] = (await tx.execute<{ n: number }>(sql`select count(distinct document_id)::int as n from learn_files where institution_id = ${tenant} and document_id is not null`)).rows
     const largest = await tx.execute<SettingsView['largest'][number] & Record<string, unknown>>(sql`
-      select f.name, f.size_bytes as size, p.id as "postId", to_char(f.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "addedOn",
+      select f.name, f.size_bytes as size, f.removed_at is not null as removed, p.id as "postId", to_char(f.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as "addedOn",
              coalesce(c.code || ' ' || c.title || ', ', '') || pr.code || ' ' || sec.label as "className"
         from learn_files f
         join learn_posts p on p.id = f.post_id

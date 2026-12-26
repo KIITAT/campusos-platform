@@ -105,7 +105,8 @@ const item: PluginPage = {
       post,
       from,
       // Asked only for the staff of the class, who alone get a form for it.
-      filesOn: post.roster !== undefined && (await withTenant(tenantOf(actor), (tx) => filesOn(tx, tenantOf(actor)))),
+      // The operator may not add a file (D2932).
+      filesOn: post.roster !== undefined && actor.role !== 'super_admin' && (await withTenant(tenantOf(actor), (tx) => filesOn(tx, tenantOf(actor)))),
       tickRows: roster.slice(from, from + PAGE).map((p) => ({ studentId: p.studentId, wasState: p.state ?? '', studentName: p.studentName, state: p.state ?? '' })),
       students: roster.length,
       works: (post.works ?? []).map((w) => ({
@@ -155,8 +156,10 @@ const item: PluginPage = {
         ],
       })
     }
+    // Staff can always take a file away, also when files are off or the post is withdrawn (NEW-2535).
+    if (post.file) sections.push(removeFileForm(post.file.fileId))
     if (post.withdrawn) return sections
-    if (data.filesOn) sections.push(fileForm(post))
+    if (!post.file && data.filesOn) sections.push(addFileForm(post))
     const inClass = (post.works ?? []).filter((w) => !w.leftClass)
     const waiting = inClass.filter((w) => !w.closed)
     if (post.accepts !== 'none' && waiting.length > 0) {
@@ -249,11 +252,11 @@ const item: PluginPage = {
   },
 }
 
-/** Add the one file, or take it away (D2924). */
-function fileForm(post: PostView): PluginSection {
-  if (post.file) {
-    return { kind: 'form', title: 'Remove the file', submit: 'Remove', path: '/files/remove', placement: 'action', note: 'Students can no longer open it.', fields: [hidden('fileId', post.file.fileId)] }
-  }
+/** Take the file away, or add the one file (D2924). */
+const removeFileForm = (fileId: string): PluginSection =>
+  ({ kind: 'form', title: 'Remove the file', submit: 'Remove', path: '/files/remove', placement: 'action', note: 'Students can no longer open it.', fields: [hidden('fileId', fileId)] })
+
+function addFileForm(post: PostView): PluginSection {
   return {
     kind: 'form',
     title: 'Add a file',
@@ -387,7 +390,8 @@ const files: PluginPage = {
   roles: [...ADMIN],
   async load(actor) {
     const view = await settingsView(actor)
-    return { view, operator: actor.role === 'super_admin', largest: view.largest.map((f) => ({ ...f, mb: inMegabytes(f.size) })) }
+    const largest = view.largest.map((f) => ({ ...f, name: f.removed ? `${f.name} (removed, free after tonight)` : f.name, mb: inMegabytes(f.size) }))
+    return { view, operator: actor.role === 'super_admin', largest }
   },
   sections(data) {
     const view = data.view as SettingsView
@@ -412,7 +416,7 @@ const files: PluginPage = {
         submit: 'Save',
         path: '/settings',
         placement: 'inline',
-        note: 'Every file is also in every backup. Files are deleted after 400 days.',
+        note: 'Switching this off stops new files. Files already added stay open to the class until a teacher removes them. Every file is also in every backup. Files are deleted after 400 days.',
         fields: [{ name: 'teacherFiles', label: 'Teachers may add files', kind: 'select', options: [{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }], value: view.teacherFiles ? 'on' : 'off' }],
       },
     ]

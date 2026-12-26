@@ -494,6 +494,8 @@ export function retentionBasis(table: string): string {
     return 'an employment and payroll record, kept for the period labour and tax law requires'
   }
   if (table.startsWith('pos_')) return 'a sales and cash record, kept for the period tax and accounting law requires'
+  // Only the count of a teacher's files reaches a receipt this way; a pupil's own files are deleted (NEW-2538).
+  if (table === 'learn_files') return 'files given to a class, which are the material of the class like the post: each is deleted the night after it is removed, or 400 days after it was added'
   if (table.startsWith('documents_')) {
     return 'signed file evidence retained to its documented purpose or legal-obligation deadline'
   }
