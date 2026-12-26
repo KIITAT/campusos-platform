@@ -236,6 +236,30 @@ class Model {
     const last = this.unexplained()
     return (this.coins().filter((c) => !c.by && this.tax(c.of.day) === this.tax(day)).length - last.filter((c) => this.tax(c.of.day) === this.tax(day)).length) * this.coin
   }
+  /**
+   * The least and the most that can be left for a new bill of this day, for one who knows which version made each bill
+   * (nothing stored tells). Null when even that explains no credit: v0.16.0 had credited an advance twice.
+   */
+  range(day: string): [number, number] | null {
+    const coins = this.coins()
+    const mine = (c: Coin) => this.tax(c.of.day) === this.tax(day)
+    const wants = this.bills.filter((x) => !x.gone).flatMap((x) => Array.from({ length: x.adv / this.coin }, () => (c: Coin) => (x.old ? this.own(x.day) === this.own(c.of.day) : this.tax(x.day) === this.tax(c.of.day))))
+    const most = (asks: ((c: Coin) => boolean)[]) => {
+      const by = new Map<Coin, number>()
+      const place = (k: number, seen: Set<Coin>): boolean => coins.some((c) => {
+        if (seen.has(c) || !asks[k]!(c)) return false
+        seen.add(c)
+        if (by.has(c) && !place(by.get(c)!, seen)) return false
+        by.set(c, k)
+        return true
+      })
+      return asks.filter((_, k) => place(k, new Set())).length
+    }
+    if (most(wants) < wants.length) return null
+    const pool = coins.filter(mine).length
+    const least = pool - most(wants.map((w) => (c: Coin) => mine(c) && w(c)))
+    return [least * this.coin, (most([...wants, ...Array.from({ length: pool }, () => mine)]) - wants.length) * this.coin]
+  }
   /** Coins of a neighbouring tax year that stand for credit nothing explains. */
   unexplained() {
     const out: Coin[] = []
@@ -324,9 +348,15 @@ class Model {
     let kept = true
     const holders: Bill[] = []
     for (const c of a.coins) {
-      if (!c.by && !reserved.includes(c)) continue
-      if (!c.by) { kept = false; continue }
       const spare = () => this.coins().find((d) => !d.by && d.of !== a && !reserved.includes(d) && this.same(d.of.day, a.day))
+      if (!c.by) {
+        // Set aside for credit nothing explains: another of the same years does as well.
+        if (!reserved.includes(c)) continue
+        const twin = spare()
+        if (twin) reserved[reserved.indexOf(c)] = twin
+        else kept = false
+        continue
+      }
       const go = (strict: boolean) => {
         const twin = spare()
         if (twin) { twin.by = c.by; c.by = null; return true }
@@ -372,7 +402,7 @@ const random = (seed: number) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296
 }
 
-const tally = { bills: 0, credited: 0, oldBills: 0, crossed: 0, cancels: 0, refused: 0, notes: 0, corrected: 0, deposits: 0, unexplained: 0 }
+const tally = { bills: 0, credited: 0, oldBills: 0, crossed: 0, cancels: 0, refused: 0, notes: 0, corrected: 0, deposits: 0, unexplained: 0, certain: 0, choice: 0, less: 0, more: 0, doubled: 0 }
 let serial = 0
 
 const outcome = async (doing: Promise<unknown>) => {
@@ -381,9 +411,10 @@ const outcome = async (doing: Promise<unknown>) => {
 
 /** One supplier's book, 6 to 14 acts, some by v0.16.0. After each act the figures are those of the model. */
 async function sequence(b: Books, seed: number) {
-  const r = random(seed)
+  const r = random(seed * 16 + b.month)
   const pick = <T>(xs: readonly T[]) => xs[Math.floor(r() * xs.length)]!
-  const m = new Model(b.month, pick([100_000, 100_038, 73_402]))
+  const m = new Model(b.month, pick([25_000, 25_010, 18_351]))
+  const unit = m.coin * 4 // half a bill's tax, and half of that, are still whole coins
   const payee = { ...b, payee: await newPayee(b) }
   // For an April start v0.16.0 does everything a second time, for another supplier.
   const twin = b.month === 4 && v0160 ? { ...b, payee: await newPayee(b) } : null
@@ -405,6 +436,13 @@ async function sequence(b: Books, seed: number) {
     const span = old ? m.own : m.tax
     const due = m.due(on, net, span)
     const adv = Math.min(due, old ? m.oldSpare(on) : m.spare(on))
+    if (!old && process.env.TDS_MODEL_REPORT) {
+      const range = m.range(on)
+      const left = m.spare(on)
+      const kind = !range ? 'doubled' : left < range[0] ? 'less' : left > range[1] ? 'more' : range[0] === range[1] ? 'certain' : 'choice'
+      tally[kind]++
+      if (kind === 'less' || kind === 'more') console.log(`${kind}: ${fail(`bill ${on}, unused ${left}, by who made what ${range}`)}`)
+    }
     const run = async (who: Books, api: Api, from?: string) => {
       if (!from) return bill(who, on, net, api)
       const { id } = (await api.amendInvoice(who.maker, { invoiceId: from })) as { id: string }
@@ -436,13 +474,13 @@ async function sequence(b: Books, seed: number) {
     const what = r()
     const api = old && v0160 ? v0160 : patched
     if (what < 0.32 || act === 0) {
-      const [on, tds] = [day(), m.coin * (1 + Math.floor(r() * 4))]
+      const [on, tds] = [day(), unit * (1 + Math.floor(r() * 4))]
       const id = await advance(payee, on, tds, api)
       if (twin) twins.set(id, await advance(twin, on, tds, v0160!))
       m.pay(id, on, tds)
       log.push(`advance ${on} tax ${tds}`)
     } else if (what < 0.7) {
-      await enter(day(), m.coin * 10 * (3 + Math.floor(r() * 7)), old)
+      await enter(day(), unit * 10 * (3 + Math.floor(r() * 7)), old)
     } else if (what < 0.84) {
       const a = pick(m.advances.filter((x) => !x.gone).concat(m.advances.slice(0, 1)))
       if (a.gone) continue
@@ -465,7 +503,7 @@ async function sequence(b: Books, seed: number) {
       log.push(`cancel of bill ${x.day}`)
       if (r() < 0.6) { await enter(r() < 0.5 ? x.day : day(), x.net, old, x); tally.corrected++ }
     } else if (what < 0.97) {
-      const live = m.bills.filter((x) => !x.gone && x.noted < 2)
+      const live = m.bills.filter((x) => !x.gone && x.noted < 2 && x.tds % (2 * m.coin) === 0)
       if (!live.length) continue
       const x = pick(live)
       const on = r() < 0.5 ? x.day : day()
