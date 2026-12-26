@@ -352,6 +352,8 @@ export async function setSeries(actor: Actor, input: unknown) {
   const tenant = requireConfigure(actor)
   const data = seriesSchema.parse(input)
   return withTenant(tenant, async (tx) => {
+    // One save at a time: the second must see the prefix the first one took (NEW-2800).
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${'finance.series:' + tenant}, 0))`)
     const today = await localToday(tx, tenant)
     const { label, short } = await fiscalShort(tx, tenant, today)
     // Numbers restart every year, so a prefix without the year gives the same number again (NEW-2700).
