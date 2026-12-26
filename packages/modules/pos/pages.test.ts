@@ -119,5 +119,5 @@ test('the setup form offers offline billing and saving it unchanged keeps it on 
   const form = page.sections(await page.load(o.admin, req('/setup'))).find((s) => s.kind === 'form' && s.title === 'Save outlet') as { fields: { name: string; value?: string; hint?: string }[] }
   const box = form.fields.find((f) => f.name === 'offlineEnabled')!
   assert.equal(box.value, 'true')
-  assert.equal(box.hint, 'Ask your accountant first: a lost computer leaves a gap of 500 invoice numbers.')
+  assert.equal(box.hint, 'Ask your accountant first: a lost computer leaves a gap of 500 invoice numbers or more.')
 })

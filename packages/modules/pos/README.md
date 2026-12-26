@@ -22,7 +22,7 @@ The internal `__testHooks.afterInvoice` hook in `api/posting.ts` lets tests paus
 
 ## Offline billing
 
-Only the Windows desktop client bills without a connection. It is off until an administrator ticks **Allow offline billing on desktops** for the outlet. Ask your accountant first: a lost computer leaves a gap of 500 invoice numbers, and that needs their yes.
+Only the Windows desktop client bills without a connection. It is off until an administrator ticks **Allow offline billing on desktops** for the outlet. Ask your accountant first: a lost computer leaves a gap of 500 invoice numbers or more, and that needs their yes.
 
 **How it works.** While it is online, the desktop takes a **lease** on the register whose session the cashier has open, renews it every five minutes and keeps a copy of the menu and taxes. Offline bills take their own series (`PSAE-2627-000001`), numbered by the desktop. When the connection returns they are uploaded in number order, stored exactly as printed, posted and taken out of stock. A printed bill is never refused: a conflict is a flag on **Offline billing** (`/m/pos/offline`).
 
@@ -34,7 +34,7 @@ Only the Windows desktop client bills without a connection. It is off until an a
 
 **If a computer with offline billing is stolen,** change that cashier's password, or remove them from the outlet, at once: the old computer and their sign-in can otherwise send invented bills on the numbers set aside by a release, with no time limit. A person who is no longer appointed is refused.
 
-**A lost or reinstalled computer.** A manager who did not hold the lease (an administrator may release their own) chooses **Release a lost desktop** and says the last bill number they know was printed. The next 500 numbers of the emergency series are set aside, so none is ever used twice. Bills the computer did print are accepted if it comes back. The unused numbers are not reported as gaps: the number series report data (`GET /reports/series`) lists them under `lost`.
+**A lost or reinstalled computer.** A manager who did not hold the lease (an administrator may release their own) chooses **Release a lost desktop** and says the last bill number they know was printed on that lease. All numbers of the emergency series up to 500 past it are set aside, so none is ever used twice. The number may be up to 10,000 above the last one the server holds, which it can be after a restore from a backup. Bills the computer did print are accepted if it comes back. The unused numbers are not reported as gaps: the number series report data (`GET /reports/series`) lists them under `lost`.
 
 An ended lease can be released too, while the cashier's session is still open and no newer lease exists on the register: that is the way out when a computer ended its lease while bills were still on it. Those bills then arrive as `late`.
 

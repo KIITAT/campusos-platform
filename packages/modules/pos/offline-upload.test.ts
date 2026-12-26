@@ -196,12 +196,12 @@ test('after release every number the lost PC may hold is accepted', async () => 
   const got = await upload(d, old)
   assert.equal(got.leaseStatus, 'released')
   assert.deepEqual(got.accepted.map((a) => a.flags), [['late'], ['late'], ['late'], ['late']])
-  d.seq = 501
+  d.seq = 503
   await assert.rejects(upload(d, [entry(d, [{ itemId: m.tea }])]), is('lease_closed'))
   const next = await armDesk(o, o.cashierA, o.regA)
-  assert.equal(next.seq, 501)
+  assert.equal(next.seq, 503)
   const [a] = (await upload(next, [entry(next, [{ itemId: m.tea }])])).accepted
-  assert.equal(a!.number, numberOf(next, 501))
+  assert.equal(a!.number, numberOf(next, 503))
   assert.deepEqual(a!.flags, [])
 })
 
@@ -280,8 +280,9 @@ test('an upload and a release at once, in both orders', async () => {
     assert.deepEqual(sent.accepted.map((a) => a.flags), [uploadFirst ? [] : ['late']])
     assert.equal(sent.leaseStatus, uploadFirst ? 'active' : 'released')
     const lost = Number((await q<{ n: number }>(sql`select count(*)::int as n from pos_offline_lost where lease_id = ${d.leaseId}`))[0]!.n)
-    assert.equal(lost, 500)
-    assert.equal(await counter(o.regA), uploadFirst ? 501 : 500)
+    // Up to 500 past the last printed number, 1, whichever came first.
+    assert.equal(lost, uploadFirst ? 500 : 501)
+    assert.equal(await counter(o.regA), 501)
     assert.equal(await count('pos_bills', o.id), 1)
   }
 })

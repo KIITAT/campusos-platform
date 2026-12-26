@@ -229,7 +229,7 @@ test('end needs every bill', async () => {
   await count(holder, session, 21000)
 })
 
-test('release counts 500 numbers and needs a different person', async () => {
+test('release sets numbers aside to 500 past the last printed one and needs a different person', async () => {
   const { o, holder, session } = await ready((x) => x.managerA)
   const d = desktop()
   const armed = await arm(holder, o.regA, d)
@@ -239,14 +239,14 @@ test('release counts 500 numbers and needs a different person', async () => {
   await assert.rejects(api.releaseOffline(o.managerB, { leaseId: d.leaseId, lastPrintedSeq: 3, reason: 'card 4111111111111111 was lost' }), is('reference_looks_like_card'))
   await release(o.managerB)
   const l = await lease(d.leaseId)
-  assert.deepEqual([l.status, l.releasedThrough], ['released', 500])
-  assert.equal(await counter(o.regA, armed.seriesScope), 500)
+  assert.deepEqual([l.status, l.releasedThrough], ['released', 503])
+  assert.equal(await counter(o.regA, armed.seriesScope), 503)
   const lost = (await authDb.execute<{ n: number; lo: number; hi: number }>(sql`select count(*)::int as n, min(seq)::int as lo, max(seq)::int as hi from pos_offline_lost where lease_id = ${d.leaseId}`)).rows[0]!
-  assert.deepEqual([lost.n, lost.lo, lost.hi], [500, 1, 500])
-  assert.deepEqual(await detail(o, 'pos.offline_released'), { from: 1, to: 500, lastPrintedSeq: 3 })
+  assert.deepEqual([lost.n, lost.lo, lost.hi], [503, 1, 503])
+  assert.deepEqual(await detail(o, 'pos.offline_released'), { from: 1, to: 503, counter: 0, lastPrintedSeq: 3 })
   await assert.rejects(release(o.managerB), is('lease_closed'))
   const next = await arm(holder, o.regA, desktop())
-  assert.equal(next.nextSeq, 501)
+  assert.equal(next.nextSeq, 504)
   await assert.rejects(count(holder, session), is('offline_lease'))
 })
 
@@ -254,7 +254,7 @@ test('release refuses a statement outside the range', async () => {
   const { o, holder } = await ready()
   const d = desktop()
   const armed = await arm(holder, o.regA, d)
-  await assert.rejects(api.releaseOffline(o.managerA, { leaseId: d.leaseId, lastPrintedSeq: 501, reason: 'the till computer was stolen' }), is('bad_state'))
+  await assert.rejects(api.releaseOffline(o.managerA, { leaseId: d.leaseId, lastPrintedSeq: 10001, reason: 'the till computer was stolen' }), is('bad_state'))
   assert.equal((await lease(d.leaseId)).status, 'active')
   assert.equal(await counter(o.regA, armed.seriesScope), 0)
   assert.equal(Number((await authDb.execute<{ n: number }>(sql`select count(*)::int as n from pos_offline_lost where institution_id = ${o.id}`)).rows[0]!.n), 0)

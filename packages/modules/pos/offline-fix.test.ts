@@ -127,7 +127,7 @@ test('a lease ended with too low a number can be released while its session is o
   assert.deepEqual(await options(), [])
   assert.deepEqual(await flagsOf(d, bills[3]!), ['late'])
   await assert.rejects(release(d, 4), is('lease_closed'))
-  assert.equal((await armDesk(o, o.cashierA, o.regA)).seq, 504)
+  assert.equal((await armDesk(o, o.cashierA, o.regA)).seq, 505)
 })
 
 test('an ended lease is not released after a later lease, or after its session', async () => {

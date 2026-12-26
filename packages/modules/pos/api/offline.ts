@@ -196,8 +196,16 @@ const fromForm = (v: unknown) => (typeof v === 'string' && v.trim() !== '' ? Num
 export const releaseSchema = z.object({ leaseId: z.uuid(), lastPrintedSeq: z.preprocess(fromForm, z.number().int().min(0)), reason: z.string().trim().min(10).max(300) }).meta({ id: 'PosOfflineRelease' })
 
 /**
- * Give up on a lost desktop (D2395): the next MAX_UNSYNCED numbers are counted and set aside, so no later lease can
- * reuse one that the lost PC may still print. What it did print is accepted as `late`.
+ * How far above the server's counter a release may be told the last printed number is (NEW-2578). After a restore the
+ * counter can lie behind the paper by everything billed since the backup: twenty full leases of MAX_UNSYNCED bills
+ * cover many days. A number further off is taken for a typing mistake, which could never be undone.
+ */
+const MAX_AHEAD = 20 * MAX_UNSYNCED
+
+/**
+ * Give up on a lost desktop (D2395): the numbers up to MAX_UNSYNCED past the last one it printed are counted and set
+ * aside, so no later lease can reuse one that the lost PC has printed or may still print. What it did print is accepted
+ * as `late`. On a restored server the last printed number can be far above the counter (NEW-2578).
  */
 export async function releaseOffline(actor: Actor, input: unknown) {
   return run(actor, releaseSchema, input, async (tx, d, tenant) => {
@@ -217,15 +225,15 @@ export async function releaseOffline(actor: Actor, input: unknown) {
       if (!open || (await one(tx, sql`select 1 as x from pos_offline_leases a join pos_offline_leases b on b.register_id = a.register_id and b.armed_at > a.armed_at where a.id = ${lease.id} limit 1`))) fail('lease_closed')
     }
     const from = await lastNumber(tx, lease.registerId, lease.seriesScope)
-    const to = from + MAX_UNSYNCED
-    if (d.lastPrintedSeq < from || d.lastPrintedSeq > to) fail('bad_state')
+    if (d.lastPrintedSeq < from || d.lastPrintedSeq > from + MAX_AHEAD) fail('bad_state')
+    const to = d.lastPrintedSeq + MAX_UNSYNCED
     for (let seq = from + 1; seq <= to; seq++) {
       if ((await nextCounter(tx, tenant, 'bill', lease.registerId, lease.seriesScope)) !== seq) throw new Error('the emergency series moved during a release')
     }
     await tx.execute(sql`insert into pos_offline_lost (institution_id, lease_id, register_id, series_scope, seq, declared_by, reason)
       select ${tenant}, ${lease.id}, ${lease.registerId}, ${lease.seriesScope}, g, ${actor.id}, ${d.reason} from generate_series(${from + 1}::int, ${to}::int) g`)
     await tx.execute(sql`update pos_offline_leases set status = 'released', released_by = ${actor.id}, release_reason = ${d.reason}, released_through = ${to}, closed_at = coalesce(closed_at, now()) where id = ${lease.id}`)
-    await writeAudit(tx, actor, 'pos.offline_released', 'pos_offline_leases', lease.id, d.reason, { from: from + 1, to, lastPrintedSeq: d.lastPrintedSeq, ...(self ? { self: true } : {}) })
+    await writeAudit(tx, actor, 'pos.offline_released', 'pos_offline_leases', lease.id, d.reason, { from: from + 1, to, counter: from, lastPrintedSeq: d.lastPrintedSeq, ...(self ? { self: true } : {}) })
     return { id: lease.id, notice: 'Offline billing released.' }
   })
 }
