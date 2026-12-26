@@ -284,6 +284,20 @@ export async function eraseSubject(
       return parts[0] === 'about' ? parts[parts.length - 1]! : parts[0]!
     }
     retained = Object.fromEntries(Object.entries(retained).filter(([k]) => !(redacted[tableOf(k)]! > 0) || PARTLY_RETAINED.includes(tableOf(k))))
+
+    // Class files are stored as documents but are not signed evidence: counted as what is really left, under their
+    // own reason (NEW-2538). The bundle holds such a row only where the documents module is installed.
+    const key = 'documents_files.subject_user_id'
+    const classFiles = (bundle.records[key] ?? []).filter((row) => (row as { scope?: string }).scope === 'learning').length
+    if (classFiles > 0) {
+      const others = (retained[key] ?? 0) - classFiles
+      if (others > 0) retained[key] = others
+      else delete retained[key]
+      const [left] = (await tx.execute<{ n: number }>(
+        sql`select count(*)::int as n from documents_files where subject_user_id = ${userId} and scope = 'learning'`,
+      )).rows
+      if (left!.n > 0) retained.learn_files = left!.n
+    }
     retainedBecause = Object.fromEntries(Object.keys(retained).map((k) => [tableOf(k), retentionBasis(tableOf(k))]))
 
     // The audit row names the subject id, never the erased identity: it has to

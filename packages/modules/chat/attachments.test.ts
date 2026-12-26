@@ -205,7 +205,8 @@ test('erasure still deletes an erased person\'s unsafeguarded file as the applic
 test('documents enabled but its chat migration not applied: 409 files_unavailable, not a 500 (NEW-1015)', async () => {
   const { sendMessage } = await api()
   const s = await school()
-  const scope = `check (scope in ('office','student_academic','signer','chat'))`
+  // Put back what was there, so a later scope (learning, P2-39 d) stays for the tests after this one.
+  const scope = (await s.owner.query(`select pg_get_constraintdef(oid) as def from pg_constraint where conname = 'documents_files_scope'`)).rows[0]!.def
   try {
     // a hub that took chat 0.2.0 but left documents at 0.1.0: the old scope list
     await s.owner.query(`alter table documents_files drop constraint documents_files_scope, add constraint documents_files_scope check (scope in ('office','student_academic','signer')) not valid`)

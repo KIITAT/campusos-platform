@@ -1,4 +1,5 @@
 export * from './core'
+export * from './download'
 export * from './schemas'
 export * from './files'
 export * from './integrity'

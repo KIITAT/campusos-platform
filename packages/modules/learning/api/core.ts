@@ -29,6 +29,7 @@ export const ERASED = 'This student\u2019s record has been erased. Nothing more 
 
 /** What the database's guards refuse with, and what the person reads. */
 const REFUSALS: Record<string, [code: string, message: string]> = {
+  learn_read_target: ['changed_since', 'Someone changed this since you opened it. Reload the page.'],
   learn_submission_closed: ['closed', 'The last time to hand in has passed.'],
   learn_submission_not_open: ['not_open', 'Nothing is handed in for this homework.'],
   learn_submission_returned: ['already_returned', 'Your teacher has already returned this.'],

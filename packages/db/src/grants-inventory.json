@@ -2345,6 +2345,14 @@
     "UPDATE"
    ]
   },
+  "public.learn_files": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
   "public.learn_idempotency_keys": {
    "campusos_app": [
     "DELETE",
@@ -2353,7 +2361,31 @@
     "UPDATE"
    ]
   },
+  "public.learn_items": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
   "public.learn_posts": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.learn_reads": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.learn_settings": {
    "campusos_app": [
     "DELETE",
     "INSERT",
@@ -2394,6 +2426,14 @@
    ]
   },
   "public.learn_trainings": {
+   "campusos_app": [
+    "DELETE",
+    "INSERT",
+    "SELECT",
+    "UPDATE"
+   ]
+  },
+  "public.learn_units": {
    "campusos_app": [
     "DELETE",
     "INSERT",

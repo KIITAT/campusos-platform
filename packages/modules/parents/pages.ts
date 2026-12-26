@@ -108,6 +108,9 @@ export const pages: PluginPage[] = [
       ...(data.homeworkLeftOut
         ? [{ kind: 'note' as const, text: 'Older entries are not shown. Homework that is still due comes first.' }]
         : []),
+      ...(data.studentId && ((data.sections as string[]) ?? []).includes('learning')
+        ? [{ kind: 'links' as const, links: [{ label: 'Material', href: `/m/learning/material?studentId=${data.studentId}` }] }]
+        : []),
       ...(((data.sections as string[]) ?? []).includes('learning')
         ? [
             {

@@ -423,7 +423,13 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   learn_enrolments: { only: ['id', 'person_name', 'assigned_on', 'due_on', 'completed_on', 'source', 'note', 'cancelled_at', 'cancel_reason'] },
   // The reason is the teacher's note and may name others.
   learn_extensions: { only: ['post_id', 'due_at', 'created_at'] },
+  // Only rows with a student_id belong to a person; a teacher's file is the class's material, like the post (D2720).
+  learn_files: { only: ['id', 'name', 'media_type', 'size_bytes', 'created_at', 'removed_at'] },
   learn_idempotency_keys: 'exclude',
+  // Material (P2-39 e) names nobody; who made it is in the audit log. A confirmation is the student's own.
+  learn_items: 'exclude',
+  learn_reads: 'export',
+  learn_units: 'exclude',
   learn_posts: { only: ['id', 'kind', 'title', 'for_date', 'created_at'] },
   learn_spaces: 'exclude',
   learn_submissions: 'export',
@@ -488,6 +494,8 @@ export function retentionBasis(table: string): string {
     return 'an employment and payroll record, kept for the period labour and tax law requires'
   }
   if (table.startsWith('pos_')) return 'a sales and cash record, kept for the period tax and accounting law requires'
+  // Only the count of a teacher's files reaches a receipt this way; a pupil's own files are deleted (NEW-2538).
+  if (table === 'learn_files') return 'files given to a class, which are the material of the class like the post: each is deleted the night after it is removed, or 400 days after it was added'
   if (table.startsWith('documents_')) {
     return 'signed file evidence retained to its documented purpose or legal-obligation deadline'
   }

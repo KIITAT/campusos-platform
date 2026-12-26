@@ -54,8 +54,9 @@ test("a guardian sees today's homework and diary of the child", async () => {
   const rows = data[homework.rows] as { postId: string; studentId: string; state: string; due: string }[]
   assert.deepEqual(rows[0], { ...rows[0]!, postId: id, studentId: r.people.student.id, state: 'Not checked yet' })
   assert.equal(rows[1]!.due, `Diary, ${day(0)}`)
-  // Directly under the child's name, before anything else.
-  assert.equal(sections.findIndex((s) => s === homework), 1)
+  // Directly under the child's name: the way to the material, then the homework.
+  assert.equal(sections.findIndex((s) => s === homework), 2)
+  assert.deepEqual(sections[1], { kind: 'links', links: [{ label: 'Material', href: `/m/learning/material?studentId=${r.people.student.id}` }] })
 })
 
 test('with learning off the section is null and absent', async () => {
@@ -63,7 +64,9 @@ test('with learning off the section is null and absent', async () => {
   const overview = await childOverview(parent(r), r.people.student.id)
   assert.equal(overview.learning, null)
   assert.ok(!overview.sections.includes('learning'))
-  assert.equal(table((await open(r)).sections), undefined)
+  const { sections } = await open(r)
+  assert.equal(table(sections), undefined)
+  assert.ok(!JSON.stringify(sections).includes('/m/learning/material'), 'no link to material')
 })
 
 test("a guardian of two children sees each child's own class only", async () => {
