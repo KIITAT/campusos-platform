@@ -89,3 +89,70 @@ test('a draft bill with tax is saved on a date that no fiscal year can cover (NE
   await authDb.execute(sql`insert into finance_fiscal_years (institution_id, label, starts_on, ends_on) values (${b.id}, 'first', '2025-04-01', '2026-06-30')`)
   await draft(b, '2026-08-15', '60000')
 })
+
+/** An advance of 30,000 to the consultant with 3,000 deducted. */
+async function advance(b: Books, postingDate: string) {
+  const { id } = (await savePayment(b.maker, { kind: 'pay', partyId: b.payee, postingDate, accountId: b.bank, amount: '27000', tds: '3000', tdsSectionId: b.section })) as { id: string }
+  await submitPayment(b.checker, { paymentId: id })
+  return id
+}
+const cancel = (b: Books, paymentId: string) => cancelPayment(b.maker, { paymentId, reason: 'entered twice' })
+
+/**
+ * A bill as v0.16.0 left it: an advance of the same institution year was credited to it, whatever the tax year. The
+ * patched code cannot make one, so the two figures are written past the submitted-document guard.
+ */
+async function oldBill(b: Books, postingDate: string) {
+  await bill(b, postingDate, '60000')
+  await authDb.transaction(async (tx) => {
+    await tx.execute(sql`set local session_replication_role = replica`)
+    await tx.execute(sql`update finance_invoices set tds_paise = 300000, tds_advance_paise = 300000 where institution_id = ${b.id} and posting_date = ${postingDate}`)
+  })
+}
+
+for (const month of [1, 7, 10]) {
+  test(`start month ${month}: an advance a v0.16.0 bill took credit for is kept, and the credit is not given twice (NEW-2775)`, async () => {
+    const b = await books(month)
+    const paid = await advance(b, '2026-03-10')
+    await oldBill(b, '2026-05-10') // the same institution year, the next tax year
+    await assert.rejects(cancel(b, paid), /taken credit/)
+  })
+
+  test(`start month ${month}: a bill dated back into the old tax year does not get that credit a second time (NEW-2775)`, async () => {
+    const b = await books(month)
+    await advance(b, '2026-03-10')
+    await oldBill(b, '2026-05-10')
+    assert.deepEqual(await bill(b, '2026-03-20', '60000'), { tds: 600_000, adv: 0 })
+  })
+}
+
+test('a v0.16.0 bill from before the tax year of its advance has used that credit (NEW-2775)', async () => {
+  const b = await books(1)
+  await advance(b, '2026-05-10')
+  await oldBill(b, '2026-02-10')
+  assert.equal((await bill(b, '2026-06-10', '60000')).adv, 0)
+})
+
+test('April start: an advance of March and a bill of May are separate, as before (NEW-2775)', async () => {
+  const b = await books(4)
+  const paid = await advance(b, '2026-03-10')
+  assert.equal((await bill(b, '2026-05-10', '60000')).adv, 0)
+  assert.equal((await bill(b, '2026-03-20', '60000')).adv, 300_000)
+  await assert.rejects(cancel(b, paid), /taken credit/)
+})
+
+test('July start: each tax year keeps the credit of its own advance (NEW-2775)', async () => {
+  const b = await books(7)
+  await advance(b, '2026-05-10')
+  assert.equal((await bill(b, '2026-08-10', '60000')).adv, 300_000)
+  await advance(b, '2027-05-10')
+  assert.equal((await bill(b, '2027-08-10', '60000')).adv, 300_000)
+})
+
+test('January start: credit taken inside one tax year does not use up the next one’s (NEW-2775)', async () => {
+  const b = await books(1)
+  await advance(b, '2025-12-10')
+  assert.equal((await bill(b, '2026-01-10', '60000')).adv, 300_000)
+  await advance(b, '2026-05-10')
+  assert.equal((await bill(b, '2026-06-10', '60000')).adv, 300_000)
+})
