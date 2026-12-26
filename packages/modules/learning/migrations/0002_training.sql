@@ -116,8 +116,9 @@ END $$;
 --> statement-breakpoint
 CREATE TRIGGER learn_training_guard BEFORE INSERT OR UPDATE OR DELETE ON public.learn_trainings FOR EACH ROW EXECUTE FUNCTION public.learn_training_guard();
 --> statement-breakpoint
--- Whose entry it is (NEW-2417, NEW-2418): where there is a staff record, its present login decides alone, and
--- user_id counts only without one. hr may be absent, so its table is looked for when this runs.
+-- Whose entry it is (NEW-2417, NEW-2418): where there is a staff record, its present login decides, and user_id
+-- counts without one. A record that has no login any more leaves its finished and cancelled entries with user_id,
+-- but not an open one (NEW-2475). hr may be absent, so its table is looked for when this runs.
 CREATE FUNCTION public.learn_login(staff uuid, own text) RETURNS text
 LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = public, pg_temp AS $$
 DECLARE theirs text;
@@ -139,7 +140,8 @@ BEGIN
     RETURN QUERY
       SELECT e.id FROM learn_enrolments e WHERE e.staff_id IN (SELECT s.id FROM hr_staff s WHERE s.user_id = who)
       UNION ALL
-      SELECT e.id FROM learn_enrolments e WHERE e.user_id = who AND NOT EXISTS (SELECT 1 FROM hr_staff s WHERE s.id = e.staff_id);
+      SELECT e.id FROM learn_enrolments e WHERE e.user_id = who AND NOT EXISTS (SELECT 1 FROM hr_staff s WHERE s.id = e.staff_id
+        AND (s.user_id IS NOT NULL OR (e.completed_on IS NULL AND e.cancelled_at IS NULL)));
   END IF;
 END $$;
 --> statement-breakpoint
@@ -181,7 +183,8 @@ BEGIN
   -- A deleted user only empties the reference. While the user exists nobody may, or the record could be given to somebody else.
   IF OLD.user_id IS NOT NULL AND NEW.user_id IS NULL AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = OLD.user_id) AND (to_jsonb(NEW) - 'user_id') = (to_jsonb(OLD) - 'user_id') THEN RETURN NEW; END IF;
   -- The erasure of the person's account blanks free text and may end an open entry.
-  IF public.campusos_erasure_allows(public.learn_login(OLD.staff_id, OLD.user_id), to_jsonb(OLD), to_jsonb(NEW), ARRAY['note','cancel_reason','cancelled_at']) THEN RETURN NEW; END IF;
+  IF public.campusos_erasure_allows(coalesce(public.learn_login(OLD.staff_id, OLD.user_id),
+      CASE WHEN OLD.completed_on IS NOT NULL OR OLD.cancelled_at IS NOT NULL THEN OLD.user_id END), to_jsonb(OLD), to_jsonb(NEW), ARRAY['note','cancel_reason','cancelled_at']) THEN RETURN NEW; END IF;
   -- An open entry lets go of a login its staff record no longer has, or takes the record's present one.
   present := public.learn_login(OLD.staff_id, OLD.user_id);
   IF (NEW.id, NEW.institution_id, NEW.training_id, NEW.staff_id, NEW.person_name, NEW.assigned_on, NEW.due_on, NEW.assigned_by, NEW.created_at)
@@ -203,6 +206,11 @@ BEGIN
     END IF;
     NEW.completed_revision := (SELECT t.revision FROM learn_trainings t WHERE t.space_id = NEW.training_id);
   END IF;
+  -- An entry that ends keeps the login it ends under, so that it stays theirs if the record loses it (NEW-2475).
+  IF NEW.user_id IS NULL AND OLD.completed_on IS NULL AND (NEW.completed_on IS NOT NULL OR NEW.cancelled_at IS NOT NULL) THEN
+    NEW.user_id := (SELECT u.id FROM users u WHERE u.id = public.learn_login(NEW.staff_id, NULL) AND u.institution_id = NEW.institution_id
+      AND u.erased_at IS NULL AND u.role NOT IN ('student','parent','pending'));
+  END IF;
   RETURN NEW;
 END $$;
 --> statement-breakpoint
@@ -210,18 +218,25 @@ CREATE TRIGGER learn_enrolment_guard BEFORE INSERT OR UPDATE OR DELETE ON public
 --> statement-breakpoint
 CREATE FUNCTION dpdp_subject.erase_learning_training(who text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_temp AS $$
-DECLARE n integer; m integer;
+DECLARE n integer; m integer; k integer := 0;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM users u WHERE u.id = who AND u.erased_at IS NOT NULL) THEN RETURN '{}'::jsonb; END IF;
-  -- An open entry of a person known only by the account ends with it. A person with a staff record is still employed.
+  -- An open entry of a person who is not employed ends with the account: one known only by the account, and one of
+  -- a leaver, from the leaving day on (NEW-2477).
   UPDATE learn_enrolments SET cancelled_at = now(), cancel_reason = 'account erased'
    WHERE user_id = who AND staff_id IS NULL AND completed_on IS NULL AND cancelled_at IS NULL;
   GET DIAGNOSTICS m = ROW_COUNT;
+  IF to_regclass('public.hr_staff') IS NOT NULL THEN
+    UPDATE learn_enrolments e SET cancelled_at = now(), cancel_reason = 'account erased'
+     WHERE e.completed_on IS NULL AND e.cancelled_at IS NULL AND EXISTS (SELECT 1 FROM hr_staff s
+       WHERE s.id = e.staff_id AND s.user_id = who AND s.left_on <= public.campusos_today());
+    GET DIAGNOSTICS k = ROW_COUNT;
+  END IF;
   UPDATE learn_enrolments SET note = CASE WHEN note IS NULL THEN NULL ELSE '[erased]' END,
          cancel_reason = CASE WHEN cancel_reason IS NULL OR cancel_reason = 'account erased' THEN cancel_reason ELSE '[erased]' END
    WHERE id IN (SELECT public.learn_entries_of(who)) AND (note <> '[erased]' OR cancel_reason NOT IN ('[erased]', 'account erased'));
   GET DIAGNOSTICS n = ROW_COUNT;
-  RETURN jsonb_build_object('learn_enrolments', n + m);
+  RETURN jsonb_build_object('learn_enrolments', n + m + k);
 END $$;
 --> statement-breakpoint
 REVOKE ALL ON FUNCTION dpdp_subject.erase_learning_training(text) FROM PUBLIC;
@@ -238,7 +253,7 @@ GRANT SELECT ON dpdp_subject.learning_about TO campusos_app;
 --> statement-breakpoint
 CREATE FUNCTION dpdp_retention.purge_learning_training(inst uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = public, pg_temp AS $$
-DECLARE n integer;
+DECLARE n integer; k integer := 0;
 BEGIN
   -- Only what proves nothing: cancelled without ever being finished. In an open training the row keeps the daily job
   -- from adding the person again, so it goes there only when nobody could: a login without a staff record that is
@@ -247,7 +262,14 @@ BEGIN
      AND (EXISTS (SELECT 1 FROM learn_trainings t WHERE t.space_id = e.training_id AND t.closed_at IS NOT NULL)
           OR (e.staff_id IS NULL AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = e.user_id AND u.erased_at IS NULL)));
   GET DIAGNOSTICS n = ROW_COUNT;
-  RETURN jsonb_build_object('learn_enrolments', n);
+  -- Nor can a leaver be added again: the name goes when their login is erased (NEW-2477).
+  IF to_regclass('public.hr_staff') IS NOT NULL THEN
+    DELETE FROM learn_enrolments e WHERE e.institution_id = inst AND e.completed_on IS NULL AND e.cancelled_at < now() - interval '400 days'
+       AND EXISTS (SELECT 1 FROM hr_staff s JOIN users u ON u.id = coalesce(s.user_id, e.user_id)
+         WHERE s.id = e.staff_id AND s.left_on <= public.campusos_today() AND u.erased_at IS NOT NULL);
+    GET DIAGNOSTICS k = ROW_COUNT;
+  END IF;
+  RETURN jsonb_build_object('learn_enrolments', n + k);
 END $$;
 --> statement-breakpoint
 REVOKE ALL ON FUNCTION dpdp_retention.purge_learning_training(uuid) FROM PUBLIC, campusos_app;
