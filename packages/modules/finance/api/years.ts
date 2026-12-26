@@ -230,11 +230,11 @@ export function fiscalBounds(startMonth: number, isoDate: string) {
 
 export type FiscalYear = typeof fiscalYears.$inferSelect
 
-/** A year's name is unique, and one put in by hand may have taken it for other dates (NEW-2567). */
+/** A year's name is unique, and a hand-made one may hold it (NEW-2567). It is printed in {FY} numbers, so GST Rule 46 characters only. */
 function freeLabel(label: string, rows: { label: string }[]) {
   const taken = new Set(rows.map((r) => r.label))
   let free = label
-  for (let n = 2; taken.has(free); n++) free = `${label} (${n})`
+  for (let n = 2; taken.has(free); n++) free = `${label}-${n}`
   return free
 }
 
