@@ -502,7 +502,8 @@ export async function uploadOffline(actor: Actor, input: unknown) {
         continue
       }
       // Any cashier of the outlet may ask about a bill the server holds; only the holder or a manager adds one (NEW-2710).
-      if (lease.holderId !== actor.id && !isManager(cap)) fail('forbidden')
+      // Its own answer: a till takes it, and no plain refusal of the person, as the bill being lost.
+      if (lease.holderId !== actor.id && !isManager(cap)) fail('bill_not_held')
       const problem = entryProblem(e)
       if (problem) fail(problem)
       const once = () => tx.transaction((sp) => storeBill({ ...u, tx: sp }, e))
