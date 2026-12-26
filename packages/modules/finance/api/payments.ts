@@ -32,7 +32,7 @@ import { withdrawRequest } from '@campusos/db/workflow'
 import { syncApproval } from './approvals'
 import { inChallan } from './tds-returns'
 import { checkOtherPerson } from './sod'
-import { fiscalYearOf, holdSettings, localToday, settingsWithin } from './years'
+import { fiscalBounds, holdSettings, localToday, settingsWithin } from './years'
 
 /**
  * Money in, money out, and money moved between the institution's own
@@ -456,7 +456,7 @@ export async function cancelPayment(actor: Actor, input: unknown) {
       // A bill that took credit for the tax deducted here would be left with no deduction at all (P1-05b review finding 2). The supplier lock is the one billing takes.
       if (p.kind === 'pay' && p.tdsPaise > 0 && p.tdsSectionId && p.partyId) {
         await tx.select({ id: parties.id }).from(parties).where(eq(parties.id, p.partyId)).for('update')
-        const fy = await fiscalYearOf(tx, tenant, p.postingDate)
+        const fy = fiscalBounds(4, p.postingDate) // the tax year, as the bill that took the credit counted it (NEW-2735)
         const [row] = await tx.execute(sql`
           select
             (select coalesce(sum(tds_advance_paise), 0) from finance_invoices
