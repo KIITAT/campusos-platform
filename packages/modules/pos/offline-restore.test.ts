@@ -192,3 +192,43 @@ test('a release given again and an arm on a new session at once never share a nu
   assert.equal(next.seq, aside!.top + 1)
   assert.equal((await upload(next, [entry(next, [{ itemId: m.tea }])])).accepted.length, 1)
 })
+
+test('a move names the outlet and the register and says what it skips (NEW-2784)', async () => {
+  const { o, d } = await ready()
+  const year = d.pack.fyShort
+  assert.equal((await move(o, { year }) as { notice: string }).notice,
+    `Test Cafe, register R1 Till 1, online bills of ${year}: from 1 to 40, 40 numbers skipped. The next number is 41.`)
+  assert.equal((await series(o, 'bill', false) as Series & { outlet: string }).outlet, 'Test Cafe')
+  const page = pages.find((p) => p.path === '/reports')!
+  const data = (await page.load(o.admin, { url: new URL('http://x/reports'), params: {} } as never)) as { registerOptions: { value: string; label: string }[]; series: { outlet: string }[]; seriesRanges: { outlet: string }[] }
+  assert.equal(data.registerOptions.find((r) => r.value === o.regA)!.label, 'Test Cafe · R1 Till 1')
+  assert.equal(data.seriesRanges[0]!.outlet, 'Test Cafe')
+  for (const rows of ['series', 'seriesRanges']) {
+    const table = page.sections(data as never).find((s) => (s as { rows?: string }).rows === rows) as { columns: { key: string }[] }
+    assert.equal(table.columns[0]!.key, 'outlet')
+  }
+})
+
+test('with all outlets chosen the move form lists the registers of every outlet (NEW-2784)', async () => {
+  const { o } = await ready()
+  await api.saveOutlet(o.admin, { name: 'Second Cafe', code: 'CAF2', seriesPrefix: 'SB', taxTemplateId: o.templateId, fsaiNo: '12345678901234', address: '2 Test Road' })
+  const page = pages.find((p) => p.path === '/reports')!
+  const data = (await page.load(o.admin, { url: new URL('http://x/reports?outletId=all'), params: {} } as never)) as { registerOptions: { label: string }[] }
+  const labels = data.registerOptions.map((r) => r.label)
+  assert.ok(labels.includes('Test Cafe · R1 Till 1'), labels.join())
+  assert.ok(labels.includes('Second Cafe · R1 Till 1'), labels.join())
+})
+
+test('a move that skips more than 500 numbers needs its tick box (NEW-2784)', async () => {
+  const { o, d } = await ready()
+  const year = d.pack.fyShort
+  const give = (lastPrintedSeq: number, manyNumbers?: string) => move(o, { year, lastPrintedSeq, manyNumbers })
+  await assert.rejects(give(501), is('move_tick'))
+  await assert.rejects(give(501, ''), is('move_tick'))
+  await assert.rejects(give(501, 'false'), is('move_tick'))
+  await give(500)
+  await give(1001, 'on')
+  assert.deepEqual((await series(o, 'bill', false)).ranges.map((r) => [r.from, r.to]), [[1, 500], [501, 1001]])
+  // The box does not raise the furthest one move reaches.
+  await assert.rejects(give(11_002, 'on'), is('series_move'))
+})
