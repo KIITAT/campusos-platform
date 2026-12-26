@@ -5,6 +5,10 @@ create or replace function load_seed.uid(kind text, i bigint) returns uuid langu
 create or replace function load_seed.person(i bigint) returns text language sql immutable parallel safe as $$
   select (array['Aarav','Aditi','Akash','Ananya','Arjun','Bhavna','Chetan','Deepa','Dev','Divya','Farhan','Gauri','Harsh','Isha','Ishaan','Jaya','Karan','Kavya','Lakshmi','Manish','Meera','Mohit','Nandini','Neha','Nikhil','Pooja','Pranav','Priya','Rahul','Rhea','Riya','Rohan','Sahil','Sana','Shreya','Siddharth','Sneha','Tanvi','Varun','Vikram'])[1 + (i * 7) % 40]
     || ' ' || (array['Agarwal','Banerjee','Bose','Chauhan','Das','Desai','Dubey','Fernandes','Ghosh','Gupta','Iyer','Jain','Joshi','Kapoor','Khan','Kulkarni','Kumar','Mehta','Menon','Mishra','Mukherjee','Nair','Patel','Patil','Pillai','Rao','Reddy','Roy','Saxena','Sen','Sharma','Shetty','Singh','Sinha','Thomas','Tiwari','Tripathi','Varma','Verma','Yadav'])[1 + (i / 40 + i * 3) % 40] $$;
+create or replace function load_seed.acc(code text) returns uuid language sql immutable parallel safe as $$ select md5('acc:' || code)::uuid $$;
+-- Module files leave their audit rows, sensitive reads and journal entries' lines to 90-finish.sql, which seals them in time order as the product's triggers would.
+create unlogged table load_seed.audit (at timestamptz not null, actor text, module text not null, action text not null, entity text not null, entity_id text not null, reason text not null, detail jsonb);
+create unlogged table load_seed.reads (at timestamptz not null, reader text, subject text, module text not null, kind text not null, entity text not null, entity_id text not null, purpose text not null);
 -- Teaching days: 90 a semester, Monday to Saturday, the holidays spread evenly; the second semester is taught up to today.
 create table load_seed.days as
   select t, row_number() over (partition by t order by d)::int as n, d

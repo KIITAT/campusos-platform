@@ -28,10 +28,10 @@ export function settings(env: Record<string, string | undefined>) {
   }
 }
 
-/** `10-attendance.sql` belongs to attendance; `00-base.sql` and `90-…` files always run. A file may need more than one module: `40-hostel+library.sql`. */
+/** `10-attendance.sql` belongs to attendance; `00-base.sql`, core and finish files always run. A file may need more than one module: `40-hostel+library.sql`. */
 export function wanted(file: string, modules: string): boolean {
   const names = file.replace(/^\d+-|\.sql$/g, '').split('+')
-  return modules === 'all' || ['base', 'finish'].includes(names[0]!) || names.every((m) => modules.split(',').includes(m))
+  return modules === 'all' || ['base', 'core', 'finish'].includes(names[0]!) || names.every((m) => modules.split(',').includes(m))
 }
 
 export const fill = (sql: string, s: ReturnType<typeof settings>) =>
@@ -46,7 +46,8 @@ async function main() {
   try {
     const { rows } = await client.query(`select to_regclass('load_seed.days') is not null as done`)
     if (rows[0].done && !only) throw new Error('The college is already here; drop and recreate the database to fill it again.')
-    await client.query("set time zone 'Asia/Kolkata'")
+    // Triggers off: a year of rows is written with its own dates, and 90-finish.sql rebuilds what triggers derive. verify.ts then checks every foreign key.
+    await client.query("set time zone 'Asia/Kolkata'; set session_replication_role = replica; set work_mem = '256MB'")
     for (const file of readdirSync(HERE).filter((f) => f.endsWith('.sql')).sort()) {
       if (!wanted(file, s.modules) || (only && !only.includes(file))) continue
       const at = Date.now()
