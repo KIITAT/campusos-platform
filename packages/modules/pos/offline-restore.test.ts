@@ -243,3 +243,9 @@ test('a late bill needs a set-aside number of its own register', async () => {
   d.seq = 600
   await assert.rejects(upload(d, [entry(d, [{ itemId: m.tea }])]), is('lease_closed'))
 })
+
+test('an arm names the register and its outlet, for the till to show beside its alert (NEW-2781)', async () => {
+  const { o, d } = await ready()
+  const a = (await api.armOffline(o.cashierA, { registerId: o.regA, installId: d.installId, leaseId: d.leaseId, lastSeq: 0 })) as { registerName?: string }
+  assert.equal(a.registerName, 'Test Cafe · R1 Till 1')
+})
