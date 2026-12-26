@@ -296,6 +296,16 @@ export function refusal(e: unknown): unknown {
   return e
 }
 
+/**
+ * A draft made before the base currency changed keeps its currency at a rate of 1, and would post one of the old
+ * currency as one of the new (NEW-2740). Asked on submit, under the settings lock.
+ */
+export function needsRate(currency: string, base: string, rate: string) {
+  if (currency !== base && Number(rate) === 1) {
+    throw new FinanceError(400, 'rate_one', `${currency} is not the base currency (${base}), and its rate is 1: open the draft and set the rate`)
+  }
+}
+
 /** A uuid from a form or query, or a 400. */
 export function uuidOf(value: unknown, what: string): string {
   if (typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) {

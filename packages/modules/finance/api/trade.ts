@@ -18,7 +18,7 @@ import {
   supplierQuotationLines,
   supplierQuotations,
 } from '../schema'
-import { FinanceError, named, requireOperate, requireRead, without, type Actor, type Tx } from './core'
+import { FinanceError, named, requireOperate, requireRead, without, type Actor, type Tx, needsRate } from './core'
 import { saveDraftWithin, submitWithin, type DraftLine } from './invoices'
 import { cleanRate, addMonths, bpOf, extend, formatDecimal, formatQty, mulDiv, parseDecimal, parseQty, toBase } from './numbers'
 import { committedWithin } from './encumbrance'
@@ -292,7 +292,8 @@ async function submitOrderWithin(tx: Tx, actor: Actor, orderId: string) {
   const ls = await tx.select().from(orderLines).where(eq(orderLines.orderId, orderId)).orderBy(asc(orderLines.seq))
   if (o.kind === 'purchase_order') await assertApproved(tx, 'purchase_order', orderId, approvalViewOfOrder(o, ls), o.totalPaise)
   if (o.kind === 'purchase_order') await assertPurchaseWithinBudget(tx, tenant, o)
-  const number = await nextNumber(tx, tenant, o.kind, o.postingDate)
+  const number = await nextNumber(tx, tenant, o.kind, o.postingDate) // holds the settings, so the base below is current
+  needsRate(o.currency, (await settingsWithin(tx, tenant)).baseCurrency, o.exchangeRate)
   await tx.update(orders).set({ number }).where(eq(orders.id, orderId))
   await submitDocument(tx, orders, orderId, { institutionId: tenant, actorId: actor.id, actorEmail: actor.email, moduleId: MODULE })
   return { id: orderId, number, notice: `${number} submitted.`, next: `/m/finance/order?id=${orderId}` }
@@ -659,8 +660,10 @@ async function saveReceiptWithin(tx: Tx, actor: Actor, input: z.input<typeof rec
     throw new FinanceError(400, 'bad_order', 'that order is not a submitted order of this party')
   }
   const currency = order?.currency ?? data.currency ?? party.currency ?? settings.baseCurrency
+  // An order made before the base currency changed says 1 for what is now foreign: that is no rate (NEW-2740).
+  const ordered = order && !(currency !== settings.baseCurrency && Number(order.exchangeRate) === 1) ? order.exchangeRate : undefined
   const exchangeRate =
-    order?.exchangeRate ?? (currency === settings.baseCurrency ? '1' : (data.exchangeRate ? cleanRate(data.exchangeRate) : await rateOn(tx, tenant, currency, postingDate)))
+    ordered ?? (currency === settings.baseCurrency ? '1' : (data.exchangeRate ? cleanRate(data.exchangeRate) : await rateOn(tx, tenant, currency, postingDate)))
   const fcMinor = await minorUnitsOf(tx, tenant, currency)
   const orderLineRows = order ? await tx.select().from(orderLines).where(eq(orderLines.orderId, order.id)) : []
   const fallback = await defaultWarehouse(tx, tenant)
@@ -744,6 +747,7 @@ async function submitReceiptWithin(tx: Tx, actor: Actor, receiptId: string) {
   if (r.docstatus !== 'draft') throw new FinanceError(409, 'not_a_draft', 'that receipt is not a draft')
   const ls = await tx.select().from(receiptLines).where(eq(receiptLines.receiptId, receiptId)).orderBy(asc(receiptLines.seq))
   const settings = await settingsWithin(tx, tenant)
+  if (!r.isReturn) needsRate(r.currency, settings.baseCurrency, r.exchangeRate)
   const fcMinor = await minorUnitsOf(tx, tenant, r.currency)
   const baseMinor = await minorUnitsOf(tx, tenant, settings.baseCurrency)
   const base = (fc: number) => (r.currency === settings.baseCurrency ? fc : toBase(fc, r.exchangeRate, fcMinor, baseMinor))

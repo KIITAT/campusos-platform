@@ -37,6 +37,7 @@ import {
   without,
   type Actor,
   type Tx,
+  needsRate,
 } from './core'
 import { cleanRate, addDays, bpOf, divRound, extend, formatQty, mulDiv, parseDecimal, parseQty, toBase } from './numbers'
 import { accountFor, postWithin, reverseWithin } from './operations'
@@ -735,6 +736,7 @@ export async function submitWithin(tx: Tx, actor: Actor, invoiceId: string, over
   if (opts.expect && (c.header.totalPaise !== opts.expect.totalPaise || c.taxes.reduce((n, t) => n + t.taxPaise, 0) !== opts.expect.taxPaise)) {
     throw new FinanceError(409, 'snapshot_mismatch', 'the books would show different tax from the bill')
   }
+  if (!c.header.isReturn) needsRate(c.header.currency!, (await settingsWithin(tx, tenant)).baseCurrency, c.header.exchangeRate!)
   await tx.update(invoices).set(c.header).where(eq(invoices.id, invoiceId))
   await writeComputed(tx, tenant, invoiceId, c)
   const [inv] = await tx.select().from(invoices).where(eq(invoices.id, invoiceId))

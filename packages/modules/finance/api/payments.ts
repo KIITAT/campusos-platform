@@ -22,7 +22,7 @@ import {
   payments,
   tdsSections,
 } from '../schema'
-import { FinanceError, named, requireOperate, requireRead, without, type Actor, type Tx } from './core'
+import { FinanceError, named, requireOperate, requireRead, without, type Actor, type Tx, needsRate } from './core'
 import { outstandingOf, partyAccountOf } from './invoices'
 import { cleanRate, parseDecimal, toBase } from './numbers'
 import { accountFor, postWithin, reverseWithin } from './operations'
@@ -302,6 +302,7 @@ export async function submitPaymentWithin(tx: Tx, actor: Actor, paymentId: strin
   const fcMinor = await minorUnitsOf(tx, tenant, p.currency)
   const baseMinor = await minorUnitsOf(tx, tenant, settings.baseCurrency)
   const foreign = p.currency !== settings.baseCurrency
+  needsRate(p.currency, settings.baseCurrency, p.exchangeRate)
   const number = await nextNumber(tx, tenant, seriesOf(p.kind), p.postingDate)
   const [bank] = await tx.select().from(accounts).where(eq(accounts.id, p.accountId))
   const bankFc = bank?.currency ? { currency: p.currency, exchangeRate: p.exchangeRate } : {}
