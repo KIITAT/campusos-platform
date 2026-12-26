@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import * as z from 'zod'
+import { ticked } from '@campusos/module-framework'
 import { fiscalShort, settingsWithin, templatesWithin } from '@campusos/module-finance/api'
 import { billTotals, expandCombo, priceLine } from '@campusos/money/bill'
 import { chainHash, entryProblem, GENESIS, looksLikeCard, MAX_OFFLINE_MS, MAX_UNSYNCED, type ChainEntry } from '@campusos/money/offline'
@@ -193,7 +194,7 @@ export async function endOffline(actor: Actor, input: unknown) {
 }
 
 const fromForm = (v: unknown) => (typeof v === 'string' && v.trim() !== '' ? Number(v) : v)
-export const releaseSchema = z.object({ leaseId: z.uuid(), lastPrintedSeq: z.preprocess(fromForm, z.number().int().min(0)), reason: z.string().trim().min(10).max(300) }).meta({ id: 'PosOfflineRelease' })
+export const releaseSchema = z.object({ leaseId: z.uuid(), lastPrintedSeq: z.preprocess(fromForm, z.number().int().min(0)), restored: z.preprocess(ticked, z.boolean()).default(false), reason: z.string().trim().min(10).max(300) }).meta({ id: 'PosOfflineRelease' })
 
 /**
  * How far above the server's counter a release may be told the last printed number is (NEW-2578). After a restore the
@@ -205,7 +206,9 @@ const MAX_AHEAD = 20 * MAX_UNSYNCED
 /**
  * Give up on a lost desktop (D2395): the numbers up to MAX_UNSYNCED past the last one it printed are counted and set
  * aside, so no later lease can reuse one that the lost PC has printed or may still print. What it did print is accepted
- * as `late`. On a restored server the last printed number can be far above the counter (NEW-2578).
+ * as `late`. On a restored server the last printed number can be far above the counter (NEW-2578), or below it where
+ * another release of the register has already passed it (NEW-2711). A server that was not restored is never more than
+ * MAX_UNSYNCED behind a till, so more than that needs the person to say it was restored (NEW-2713).
  */
 export async function releaseOffline(actor: Actor, input: unknown) {
   return run(actor, releaseSchema, input, async (tx, d, tenant) => {
@@ -218,22 +221,28 @@ export async function releaseOffline(actor: Actor, input: unknown) {
     // An administrator may release their own, or a one-person shop could never count its register again (NEW-2093).
     const self = lease.holderId === actor.id
     if (self && cap !== 'admin') fail('same_person')
-    if (lease.status !== 'active') {
+    const newest = async () => !(await one(tx, sql`select 1 as x from pos_offline_leases a join pos_offline_leases b on b.register_id = a.register_id and b.armed_at > a.armed_at where a.id = ${lease.id} limit 1`))
+    const from = await lastNumber(tx, lease.registerId, lease.seriesScope)
+    // A number given too low can be raised while no later lease exists (NEW-2714). The lease row keeps the first release.
+    const again = lease.status === 'released'
+    if (again) {
+      if (d.lastPrintedSeq <= from || !(await newest())) fail('lease_closed')
+    } else if (lease.status !== 'active') {
       // A desktop that ended with too low a number still holds bills (NEW-2178). The session is locked as arm locks it, so
       // no later lease can start beside this release, and with none the series counter is still this lease's.
       const open = lease.status === 'closed' && session.status === 'open'
-      if (!open || (await one(tx, sql`select 1 as x from pos_offline_leases a join pos_offline_leases b on b.register_id = a.register_id and b.armed_at > a.armed_at where a.id = ${lease.id} limit 1`))) fail('lease_closed')
+      if (!open || !(await newest())) fail('lease_closed')
     }
-    const from = await lastNumber(tx, lease.registerId, lease.seriesScope)
-    if (d.lastPrintedSeq < from || d.lastPrintedSeq > from + MAX_AHEAD) fail('bad_state')
-    const to = d.lastPrintedSeq + MAX_UNSYNCED
+    if (d.lastPrintedSeq > from + MAX_AHEAD) fail('bad_state')
+    if (d.lastPrintedSeq > from + MAX_UNSYNCED && !d.restored) fail('restored_tick')
+    const to = Math.max(from, d.lastPrintedSeq) + MAX_UNSYNCED
     for (let seq = from + 1; seq <= to; seq++) {
       if ((await nextCounter(tx, tenant, 'bill', lease.registerId, lease.seriesScope)) !== seq) throw new Error('the emergency series moved during a release')
     }
     await tx.execute(sql`insert into pos_offline_lost (institution_id, lease_id, register_id, series_scope, seq, declared_by, reason)
       select ${tenant}, ${lease.id}, ${lease.registerId}, ${lease.seriesScope}, g, ${actor.id}, ${d.reason} from generate_series(${from + 1}::int, ${to}::int) g`)
-    await tx.execute(sql`update pos_offline_leases set status = 'released', released_by = ${actor.id}, release_reason = ${d.reason}, released_through = ${to}, closed_at = coalesce(closed_at, now()) where id = ${lease.id}`)
-    await writeAudit(tx, actor, 'pos.offline_released', 'pos_offline_leases', lease.id, d.reason, { from: from + 1, to, counter: from, lastPrintedSeq: d.lastPrintedSeq, ...(self ? { self: true } : {}) })
+    if (!again) await tx.execute(sql`update pos_offline_leases set status = 'released', released_by = ${actor.id}, release_reason = ${d.reason}, released_through = ${to}, closed_at = coalesce(closed_at, now()) where id = ${lease.id}`)
+    await writeAudit(tx, actor, 'pos.offline_released', 'pos_offline_leases', lease.id, d.reason, { from: from + 1, to, counter: from, lastPrintedSeq: d.lastPrintedSeq, ...(d.restored ? { restored: true } : {}), ...(again ? { again: true } : {}), ...(self ? { self: true } : {}) })
     return { id: lease.id, notice: 'Offline billing released.' }
   })
 }
@@ -354,7 +363,7 @@ async function storeBill(u: Upload, e: Sent): Promise<{ accepted: Accepted; post
     if (e.seq !== (await lastNumber(tx, lease.registerId, lease.seriesScope)) + 1) fail('offline_out_of_order')
     await nextCounter(tx, tenant, 'bill', lease.registerId, lease.seriesScope)
   } else {
-    if (lease.status !== 'released' || !(await one(tx, sql`select 1 as x from pos_offline_lost where lease_id = ${lease.id} and seq = ${e.seq}`))) fail('lease_closed')
+    if (lease.status !== 'released' || !(await one(tx, sql`select 1 as x from pos_offline_lost where register_id = ${lease.registerId} and series_scope = ${lease.seriesScope} and seq = ${e.seq}`))) fail('lease_closed')
     // Already filled by a late bill: an older copy of the journal is giving its number to another one (NEW-2093).
     if (await one(tx, sql`select 1 as x from pos_bills where register_id = ${lease.registerId} and series_scope = ${lease.seriesScope} and seq = ${e.seq}`)) fail('bad_state')
     flags.push('late')
@@ -476,7 +485,7 @@ export async function uploadOffline(actor: Actor, input: unknown) {
   const out = await run(actor, uploadSchema, input, async (tx, d, tenant) => {
     const { cap, outlet } = await needAt(tx, actor, 'cashier', 'pos_offline_leases', d.leaseId)
     const lease = await lockLease(tx, d.leaseId)
-    if (lease.installId !== d.installId || (lease.holderId !== actor.id && !isManager(cap))) fail('forbidden')
+    if (lease.installId !== d.installId) fail('forbidden')
     const issuer = await issuerOf(tx, tenant, outlet)
     if (!issuer.issuer.gstin || !issuer.issuer.stateCode || !issuer.issuer.fssai) fail('outlet_not_ready')
     const pack = await packOf(tx, tenant, outlet.id, lease)
@@ -492,6 +501,8 @@ export async function uploadOffline(actor: Actor, input: unknown) {
         accepted.push({ id: e.id, number: stored.number, flags: stored.flags, replayed: true })
         continue
       }
+      // Any cashier of the outlet may ask about a bill the server holds; only the holder or a manager adds one (NEW-2710).
+      if (lease.holderId !== actor.id && !isManager(cap)) fail('forbidden')
       const problem = entryProblem(e)
       if (problem) fail(problem)
       const once = () => tx.transaction((sp) => storeBill({ ...u, tx: sp }, e))
@@ -503,8 +514,8 @@ export async function uploadOffline(actor: Actor, input: unknown) {
           throw err
         })
       } catch (err) {
-        // The id belongs to a bill this institution cannot see (D2397).
-        if (pgError(err)?.constraint === 'pos_bills_pkey') fail('bad_state')
+        // The id belongs to a bill this institution cannot see (D2397), or two released PCs brought one number at once (NEW-2711).
+        if (['pos_bills_pkey', 'pos_bills_institution_id_register_id_series_scope_seq_key', 'pos_bills_institution_id_number_key'].includes(pgError(err)?.constraint ?? '')) fail('bad_state')
         throw err
       }
       accepted.push(made!.accepted)
@@ -534,7 +545,7 @@ export async function listLeases(actor: Actor, input: unknown = {}) {
   return run(actor, leasesSchema, input ?? {}, async (tx, d) => {
     const { outlet } = await need(tx, actor, 'read', d.outletId)
     return rows(tx, sql`select l.id, r.code as register, u.name as holder, l.status, l.armed_at as "armedAt", l.renewed_at as "renewedAt",
-        (l.status = 'active' or (l.status = 'closed' and exists (select 1 from pos_sessions s where s.id = l.session_id and s.status = 'open')
+        (l.status = 'active' or ((l.status = 'released' or (l.status = 'closed' and exists (select 1 from pos_sessions s where s.id = l.session_id and s.status = 'open')))
           and not exists (select 1 from pos_offline_leases n where n.register_id = l.register_id and n.armed_at > l.armed_at))) as releasable,
         (select count(*) from pos_bills b where b.lease_id = l.id)::int as bills, (select max(seq) from pos_bills b where b.lease_id = l.id) as "lastSeq"
       from pos_offline_leases l join pos_registers r on r.id = l.register_id join users u on u.id = l.holder_id

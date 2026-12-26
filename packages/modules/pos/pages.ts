@@ -275,14 +275,15 @@ export const pages: PluginPage[] = [
       const here = await at(actor, request)
       const leases = await api.listLeases(actor, { outletId: here.outletId })
       return { ...here, leases, flagged: await api.listFlagged(actor, { outletId: here.outletId }),
-        leaseOptions: leases.filter((l) => l.releasable).map((l) => ({ value: String(l.id), label: `${l.register} · ${l.holder}${l.status === 'closed' ? ' (ended): release only if its computer still shows unsent bills' : ''}` })) }
+        leaseOptions: leases.filter((l) => l.releasable).map((l) => ({ value: String(l.id), label: `${l.register} · ${l.holder}${l.status === 'closed' ? ' (ended): release only if its computer still shows unsent bills' : l.status === 'released' ? ' (released): again only if the number given was too low' : ''}` })) }
     },
     sections: (data) => [
       ...picker('/offline', data),
       table('Leases', 'leases', [{ key: 'register', label: 'Register' }, { key: 'holder', label: 'Holder' }, status(), { key: 'armedAt', label: 'Armed', kind: 'when' }, { key: 'renewedAt', label: 'Renewed', kind: 'when' }, { key: 'bills', label: 'Bills' }, { key: 'lastSeq', label: 'Last number' }]),
       table('Flagged offline bills', 'flagged', [{ key: 'number', label: 'Bill', kind: 'code', href: '/m/pos/bills?billId={id}' }, { key: 'businessDate', label: 'Date', kind: 'date' }, { key: 'totalPaise', label: 'Total', kind: 'money' }, { key: 'flags', label: 'Flags' }, { key: 'note', label: 'Note' }]),
       form('Release a lost desktop', '/offline/release', [select('leaseId', 'Lease', 'leaseOptions'), field('lastPrintedSeq', 'Last bill number you know was printed', 'number', false,
-        'The last number printed on this lease, not on a later one. All numbers up to 500 past it are set aside. Bills the lost computer printed are still accepted if it comes back.'), field('reason', 'Reason (10 to 300 characters)', 'textarea')]),
+        'The highest number on the paper of this register with E before the first dash. All numbers up to 500 past it are set aside, for good. Bills a computer printed before are still accepted if it comes back.'),
+        field('restored', 'The server was restored from a backup', 'checkbox', true), field('reason', 'Reason (10 to 300 characters)', 'textarea')]),
     ],
   }),
   screen({

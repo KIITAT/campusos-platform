@@ -460,7 +460,7 @@ test('a release sets numbers aside past the last printed one, so the bills of a 
   await assert.rejects(upload(d, [bills[0]!]), is('offline_out_of_order'))
   await release(d, 510)
   for (const b of bills) assert.equal((await upload(d, [b])).accepted[0]!.number, `PSAE-${d.pack.seriesScope.slice(1)}-${String(b.seq).padStart(6, '0')}`)
-  assert.deepEqual(await detail(o, 'pos.offline_released'), { from: 1, to: 1010, counter: 0, lastPrintedSeq: 510 })
+  assert.deepEqual(await detail(o, 'pos.offline_released'), { from: 1, to: 1010, counter: 0, lastPrintedSeq: 510, restored: true })
   assert.equal((await lease(d.leaseId)).releasedThrough, 1010)
   // Set aside and still not used: listed as such by the series report, not as gaps.
   const report = await emergency(o)
@@ -468,14 +468,13 @@ test('a release sets numbers aside past the last printed one, so the bills of a 
   assert.equal((await armDesk(o, o.cashierA, o.regA)).seq, 1011)
 })
 
-test('a release refuses a last number below the counter, or more than 10000 above it', async () => {
+test('a release refuses a last number more than 10000 above the counter', async () => {
   const { o, m, d } = await offlineDesk()
   await upload(d, [entry(d, [{ itemId: m.tea }]), entry(d, [{ itemId: m.tea }])])
-  await assert.rejects(release(d, 1), is('bad_state'))
   await assert.rejects(release(d, 10003), is('bad_state'))
   assert.equal((await lease(d.leaseId)).status, 'active')
   const started = Date.now()
   await release(d, 10002)
   console.log(`# release of 10500 numbers took ${Date.now() - started} ms`)
-  assert.deepEqual(await detail(o, 'pos.offline_released'), { from: 3, to: 10502, counter: 2, lastPrintedSeq: 10002 })
+  assert.deepEqual(await detail(o, 'pos.offline_released'), { from: 3, to: 10502, counter: 2, lastPrintedSeq: 10002, restored: true })
 })

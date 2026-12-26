@@ -124,7 +124,8 @@ test('a lease ended with too low a number can be released while its session is o
   const options = async () => ((await page.load(o.managerA, { url: new URL('http://x/offline'), params: {} } as never)) as { leaseOptions: { value: string }[] }).leaseOptions.map((x) => x.value)
   assert.deepEqual(await options(), [d.leaseId])
   await release(d, 4)
-  assert.deepEqual(await options(), [])
+  // Still offered while it is the register's newest lease, for a number that was given too low (NEW-2714).
+  assert.deepEqual(await options(), [d.leaseId])
   assert.deepEqual(await flagsOf(d, bills[3]!), ['late'])
   await assert.rejects(release(d, 4), is('lease_closed'))
   assert.equal((await armDesk(o, o.cashierA, o.regA)).seq, 505)
