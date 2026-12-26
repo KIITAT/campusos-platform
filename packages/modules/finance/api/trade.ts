@@ -30,7 +30,7 @@ import { withdrawRequest } from '@campusos/db/workflow'
 import { syncApproval } from './approvals'
 import { batchFor, defaultWarehouse, moveStock, reverseStock, serialList, stockLines, type Movement } from './stock'
 import { computeTaxes, isIntraState, templatesWithin } from './tax'
-import { fiscalYearOf, ifThereIsAYear, localToday, settingsWithin } from './years'
+import { fiscalYearOf, holdSettings, ifThereIsAYear, localToday, settingsWithin } from './years'
 
 /**
  * Orders and the goods that move against them.
@@ -111,6 +111,7 @@ export const orderSchema = z
 type OrderInput = z.infer<typeof orderSchema>
 
 async function computeOrder(tx: Tx, institutionId: string, data: OrderInput) {
+  await holdSettings(tx, institutionId) // before the base currency is read (NEW-2737)
   const settings = await settingsWithin(tx, institutionId)
   const party = await partyWithin(tx, data.partyId)
   const side = sideOf(data.kind)
@@ -649,6 +650,7 @@ export async function saveReceipt(actor: Actor, input: unknown) {
 async function saveReceiptWithin(tx: Tx, actor: Actor, input: z.input<typeof receiptSchema>, isReturn?: { against: string }) {
   const tenant = actor.institutionId!
   const data = receiptSchema.parse(input)
+  await holdSettings(tx, tenant)
   const settings = await settingsWithin(tx, tenant)
   const party = await partyWithin(tx, data.partyId)
   const postingDate = data.postingDate ?? (await localToday(tx, tenant))
@@ -736,6 +738,7 @@ export async function submitReceipt(actor: Actor, input: unknown) {
 
 async function submitReceiptWithin(tx: Tx, actor: Actor, receiptId: string) {
   const tenant = actor.institutionId!
+  await holdSettings(tx, tenant)
   const [r] = await tx.select().from(receipts).where(eq(receipts.id, receiptId)).for('update')
   if (!r) throw new FinanceError(404, 'no_such_receipt', 'no such receipt')
   if (r.docstatus !== 'draft') throw new FinanceError(409, 'not_a_draft', 'that receipt is not a draft')
