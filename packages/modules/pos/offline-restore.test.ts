@@ -94,7 +94,7 @@ test('another cashier may ask again about a bill the server holds, but not add o
   const e = entry(d, [{ itemId: m.tea }])
   await upload(d, [e])
   assert.equal((await upload(d, [e], o.cashierB)).accepted[0]!.replayed, true)
-  await assert.rejects(upload(d, [entry(d, [{ itemId: m.tea }])], o.cashierB), is('forbidden'))
+  await assert.rejects(upload(d, [entry(d, [{ itemId: m.tea }])], o.cashierB), is('bill_not_held'))
 })
 
 test('more than 500 past the counter needs the tick box for a restored server (NEW-2713)', async () => {

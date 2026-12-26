@@ -218,7 +218,7 @@ test('a late bill after the count is marked, and the count does not move', async
 test('only the holder or a manager, from the same install', async () => {
   const { o, m, d } = await ready()
   const e = entry(d, [{ itemId: m.tea }])
-  await assert.rejects(upload(d, [e], o.cashierB), is('forbidden'))
+  await assert.rejects(upload(d, [e], o.cashierB), is('bill_not_held'))
   await assert.rejects(upload(d, [e], o.cashierA, randomUUID()), is('forbidden'))
   const [a] = (await upload(d, [e], o.managerA)).accepted
   assert.equal((await billRow(a!.id)).issued_by, o.cashierA.id)
