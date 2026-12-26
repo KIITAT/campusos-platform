@@ -504,6 +504,22 @@ export async function computeInvoice(
             )
           return Number(row?.tds ?? 0)
         }
+        // The most that a tax year's bills dated from `from` to `to` had taken beyond that year's advances, each counted as
+        // it stood when the bill was submitted: an advance entered afterwards cannot have been what it took.
+        const beyondOwn = async (yearStart: string, yearEnd: string, from: string, to: string) => {
+          const [row] = await tx.execute(sql`
+            select coalesce(max(
+              (select coalesce(sum(a.tds_advance_paise), 0) from finance_invoices a
+                where a.party_id = b.party_id and a.kind = 'purchase' and a.is_return = false and a.docstatus = 'submitted'
+                  and a.tds_section_id = b.tds_section_id and a.posting_date between ${yearStart} and ${yearEnd} and a.submitted_at <= b.submitted_at)
+              - (select coalesce(sum(p.tds_paise), 0) from finance_payments p
+                  where p.party_id = b.party_id and p.kind = 'pay' and p.docstatus = 'submitted'
+                    and p.tds_section_id = b.tds_section_id and p.posting_date between ${yearStart} and ${yearEnd} and p.submitted_at <= b.submitted_at)), 0)::bigint as beyond
+              from finance_invoices b
+             where b.party_id = ${party.id} and b.kind = 'purchase' and b.is_return = false and b.docstatus = 'submitted'
+               and b.tds_section_id = ${section} and b.tds_advance_paise > 0 and b.posting_date between ${from} and ${to}`).then((r) => r.rows as { beyond: string }[])
+          return Math.max(Number(row!.beyond), 0)
+        }
         let spare = (await paid(fy.startsOn, fy.endsOn)) - (await absorbed(fy.startsOn, fy.endsOn))
         // v0.16.0 credited advances by the institution's year, so a bill on the far side of 1 April may have used
         // this tax year's: what a neighbouring tax year's bills took beyond its own advances is not given again (NEW-2775).
@@ -513,8 +529,8 @@ export async function computeInvoice(
           const from = own.startsOn > next.startsOn ? own.startsOn : next.startsOn
           const to = own.endsOn < next.endsOn ? own.endsOn : next.endsOn
           if (from > to) continue
-          const excess = (await absorbed(next.startsOn, next.endsOn)) - (await paid(next.startsOn, next.endsOn))
-          if (excess > 0) spare -= Math.min(excess, await absorbed(from, to))
+          const used = await absorbed(from, to)
+          if (used) spare -= Math.min(used, await beyondOwn(next.startsOn, next.endsOn, from, to))
         }
         spare = Math.max(spare, 0)
         tdsAdvancePaise = Math.min(tdsPaise, spare)
