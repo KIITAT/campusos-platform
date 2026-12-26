@@ -107,3 +107,35 @@ test('an order saved beside a save of the base currency is totalled in the new o
   assert.equal((await one<{ v: number }>(sql`select total_paise::int as v from finance_orders where id = ${id}`)).v, FILS)
 })
 
+const sale = (c: Awaited<ReturnType<typeof books>>) =>
+  ({ kind: 'sales' as const, partyId: c.party, postingDate: c.today, ...dollars, lines: [{ description: 'Fee', qty: '1', rate: '10' }] })
+const totalOf = async (id: string) => (await one<{ v: number }>(sql`select total_paise::int as v from finance_invoices where id = ${id}`)).v
+
+test('an invoice submitted beside a save of the base currency is posted in the new one (NEW-2738)', async () => {
+  const c = await books()
+  const { id } = (await saveInvoice(c.admin, sale(c))) as { id: string }
+  await beside(c.admin, { baseCurrency: 'KWD' }, () => submitInvoice(c.admin, { invoiceId: id }))
+  assert.equal(await totalOf(id), FILS)
+})
+
+test('an invoice drafted beside a save of the base currency is totalled in the new one (NEW-2738)', async () => {
+  const c = await books()
+  const { id } = (await beside(c.admin, { baseCurrency: 'KWD' }, () => saveInvoice(c.admin, sale(c)))) as { id: string }
+  assert.equal(await totalOf(id), FILS)
+})
+
+test('a payment entered beside a save of the base currency is posted in the new one (NEW-2738)', async () => {
+  const c = await books()
+  const { id } = (await beside(c.admin, { baseCurrency: 'KWD' }, () =>
+    savePayment(c.admin, { kind: 'receive', partyId: c.party, postingDate: c.today, accountId: c.bank, amount: '10', ...dollars, submit: true }))) as { id: string }
+  assert.equal((await one<{ v: number }>(sql`select amount_paise::int as v from finance_payments where id = ${id}`)).v, FILS)
+})
+
+test('an order numbered beside a save of the start month takes the year of the new one (NEW-2738)', async () => {
+  const c = await books()
+  const { id } = (await saveOrder(c.admin, { kind: 'purchase_order', partyId: c.party, postingDate: c.today, lines: [{ itemId: c.item, qty: '1', rate: '10' }] })) as { id: string }
+  // The April year is there already, so that nothing but the numbering has a reason to wait.
+  await listFiscalYears(c.admin)
+  const out = (await beside(c.admin, { fiscalYearStartMonth: 1 }, () => submitOrder(c.admin, { orderId: id }))) as { number: string }
+  assert.ok(out.number.startsWith(`PO/${fiscalBounds(1, c.today).short}/`), out.number)
+})
