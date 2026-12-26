@@ -114,3 +114,14 @@ export const spaceSchema = z.object({
   quotaMb: z.coerce.number().int().refine((n) => n === 0 || (n >= 100 && n <= 51_200), '0, or 100 to 51,200'),
   backups: z.enum(['yes', 'no']).default('no'),
 })
+
+const position = z.coerce.number().int().min(1).max(999)
+/** A page's text, or a link's short note; which of the two it is decides the length (P2-39 e). */
+const material = typed(z.string().max(20_000).refine(lines).default(''))
+export const addUnitSchema = z.object({ target: z.string().max(60), title })
+export const changeUnitSchema = z.object({ unitId: z.uuid(), title, position })
+export const removeUnitSchema = z.object({ unitId: z.uuid() })
+export const addItemSchema = z.object({ unitId: z.uuid(), kind: z.enum(['page', 'link']), title, body: material, link })
+export const changeItemSchema = z.object({ itemId: z.uuid(), revision: z.coerce.number().int().min(1), title, body: material, link, position })
+export const removeItemSchema = z.object({ itemId: z.uuid() })
+export const confirmReadSchema = z.object({ itemId: z.uuid(), revision: z.coerce.number().int().min(1) })

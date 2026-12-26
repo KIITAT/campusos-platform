@@ -39,7 +39,7 @@ test('a stranger to the class gets 404 for the class, the item and its link, and
   const { r, target, page, link } = await filled()
   const { authDb, users, institutionModules } = await import('@campusos/db')
   const [outsider] = await authDb.insert(users).values({ institutionId: r.id, role: 'student', email: `out@${r.slug}.test` }).returning()
-  const no = async (actor: Room['actor'] extends (w: never) => infer A ? A : never, studentId?: string) => {
+  const no = async (actor: ReturnType<Room['actor']>, studentId?: string) => {
     await assert.rejects(materialOf(actor, target, studentId), refused(404, 'no_such_class'))
     for (const id of [page, randomUUID(), 'x']) await assert.rejects(itemView(actor, id, studentId), { code: 'no_such_material', message: 'No such material.' })
     await assert.rejects(openItemLink(actor, link, studentId), refused(404, 'no_such_material'))
