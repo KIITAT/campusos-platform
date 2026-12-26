@@ -12,8 +12,10 @@ import {
   postEntry,
   setSeries,
   updateSettings,
+  closeFiscalYear,
   type Actor,
 } from './api'
+import { pages } from './pages'
 
 /**
  * NEW-2565: a year made under the April default, before the institution chose its own start month, must not stay
@@ -167,4 +169,60 @@ test('two people change the month at once: what is left agrees with the month th
   const [s] = (await authDb.execute<{ m: number }>(sql`select fiscal_year_start_month as m from finance_settings where institution_id = ${c.id}`)).rows
   await listFiscalYears(c.admin)
   assert.deepEqual(await rows(c.id), [span(fiscalBounds(Number(s!.m), c.today))])
+})
+
+// NEW-2566, NEW-2567: what the years list and the close do beside a year put in by hand.
+
+/** Books with a year put in by hand and one bank charge on `entry`. */
+async function handMade(label: string, startsOn: string, endsOn: string, entry: string) {
+  const c = await college()
+  await loadIndiaPreset(c.admin)
+  const [bank, charges] = await withTenant(c.id, async (tx) => [await accountFor(tx, c.id, 'bank'), await accountFor(tx, c.id, 'bank_charges')])
+  await authDb.execute(sql`insert into finance_fiscal_years (institution_id, label, starts_on, ends_on) values (${c.id}, ${label}, ${startsOn}, ${endsOn})`)
+  await postEntry(c.admin, {
+    postingDate: entry, memo: 'Bank charges', sourceModule: 'finance', sourceRef: 'test:hand',
+    lines: [{ accountId: charges, debitPaise: 100, creditPaise: 0 }, { accountId: bank, debitPaise: 0, creditPaise: 100 }],
+  })
+  return c
+}
+
+const settingsScreen = async (actor: Actor) => {
+  const page = pages.find((p) => p.path === '/settings')!
+  const data = await page.load(actor, new Request('https://college.test/m/finance/settings'))
+  return { data, sections: page.sections(data) }
+}
+const statuses = async (id: string) =>
+  (await authDb.execute<{ year: string }>(sql`select starts_on::text || ' ' || status as year from finance_fiscal_years where institution_id = ${id} and starts_on < '2026-04-01' order by starts_on`))
+    .rows.map((r) => r.year)
+
+test('a year that would overlap a hand-made one is not offered (NEW-2566)', async () => {
+  const c = await handMade('first', '2024-02-01', '2025-03-31', '2023-06-15')
+  const years = await listFiscalYears(c.admin)
+  assert.deepEqual(years.filter((y) => y.startsOn < '2026-04-01').map(span), ['2024-02-01..2025-03-31'])
+})
+
+test('a hand-made year with the name of another does not take its place (NEW-2567)', async () => {
+  const c = await handMade('2024-25', '2025-04-01', '2026-03-31', '2024-06-15')
+  const listed = await listFiscalYears(c.admin)
+  const offered = listed.find((y) => y.startsOn === '2024-04-01')!
+  assert.notEqual(offered.label, '2024-25')
+  assert.equal(new Set(listed.map((y) => y.label)).size, listed.length)
+  const { data } = await settingsScreen(c.admin)
+  assert.ok((data.openYears as { value: string; label: string }[]).some((o) => o.value === '2024-04-01' && o.label === offered.label))
+  await closeFiscalYear(c.admin, { startsOn: '2024-04-01' })
+  assert.deepEqual(await statuses(c.id), ['2024-04-01 closed', '2025-04-01 open'])
+  // The name alone still closes, for a caller that sends only that.
+  await closeFiscalYear(c.admin, { label: '2024-25' })
+  assert.deepEqual(await statuses(c.id), ['2024-04-01 closed', '2025-04-01 closed'])
+  await assert.rejects(closeFiscalYear(c.admin, {}), /label|startsOn/)
+})
+
+test('entries that no fiscal year can cover are named on the Settings page (NEW-2567)', async () => {
+  const note = (sections: { kind: string; text?: string }[]) => sections.filter((s) => s.kind === 'note' && s.text!.includes('outside every fiscal year')).map((s) => s.text!)
+  const c = await handMade('first', '2024-02-01', '2025-03-31', '2023-06-15')
+  const { sections } = await settingsScreen(c.admin)
+  assert.equal(note(sections).length, 1)
+  assert.match(note(sections)[0]!, /2023-06-15/)
+  const clean = await handMade('first', '2024-04-01', '2025-03-31', '2024-06-15')
+  assert.deepEqual(note((await settingsScreen(clean.admin)).sections), [])
 })
