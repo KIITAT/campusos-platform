@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import pg from 'pg'
@@ -48,6 +49,10 @@ async function main() {
     if (rows[0].done && !only) throw new Error('The college is already here; drop and recreate the database to fill it again.')
     // Triggers off: a year of rows is written with its own dates, and 90-finish.sql rebuilds what triggers derive. verify.ts then checks every foreign key.
     await client.query("set time zone 'Asia/Kolkata'; set session_replication_role = replica; set work_mem = '256MB'")
+    // One throwaway signing key for every student's phone: the load scripts read the private half from this table and sign scans with it.
+    const pair = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+    if (!only || !rows[0].done) await client.query('create schema if not exists load_seed; create table load_seed.device_key (public_key text not null, private_jwk jsonb not null)')
+    await client.query('insert into load_seed.device_key select $1, $2 where not exists (select 1 from load_seed.device_key)', [pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'), JSON.stringify(pair.privateKey.export({ format: 'jwk' }))])
     for (const file of readdirSync(HERE).filter((f) => f.endsWith('.sql')).sort()) {
       if (!wanted(file, s.modules) || (only && !only.includes(file))) continue
       const at = Date.now()
