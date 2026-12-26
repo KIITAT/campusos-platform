@@ -197,4 +197,4 @@ jobs:
       - name: archive version gate against main
         if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')
         run: git fetch --no-tags origin main && node scripts/archive-version-gate.mjs --baseline-ref FETCH_HEAD
-      - run: node --test scripts/archive-security.test.mjs scripts/archive-version-gate.test.mjs
+      - run: node --test scripts/archive-security.test.mjs scripts/archive-version-gate.test.mjs scripts/ci-verify-archives.test.mjs
