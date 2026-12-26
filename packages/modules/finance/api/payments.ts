@@ -32,7 +32,7 @@ import { withdrawRequest } from '@campusos/db/workflow'
 import { syncApproval } from './approvals'
 import { inChallan } from './tds-returns'
 import { checkOtherPerson } from './sod'
-import { fiscalYearOf, localToday, settingsWithin } from './years'
+import { fiscalYearOf, holdSettings, localToday, settingsWithin } from './years'
 
 /**
  * Money in, money out, and money moved between the institution's own
@@ -165,6 +165,7 @@ export async function savePayment(actor: Actor, input: unknown) {
 /** A receipt, payment or transfer inside a transaction somebody else opened (P2-24). No role check: the caller has done its own. */
 export async function savePaymentWithin(tx: Tx, actor: Actor, data: z.infer<typeof paymentSchema>) {
   const tenant = actor.institutionId!
+  await holdSettings(tx, tenant)
   const settings = await settingsWithin(tx, tenant)
   const postingDate = data.postingDate ?? (await localToday(tx, tenant))
   const bank = await bankAccountWithin(tx, data.accountId, 'the payment')
@@ -296,6 +297,7 @@ export async function submitPaymentWithin(tx: Tx, actor: Actor, paymentId: strin
   if (p.kind === 'pay') {
     await assertApproved(tx, 'payment_pay', paymentId, approvalViewOfPayment(p, allocs), p.amountPaise)
   }
+  await holdSettings(tx, tenant)
   const settings = await settingsWithin(tx, tenant)
   const fcMinor = await minorUnitsOf(tx, tenant, p.currency)
   const baseMinor = await minorUnitsOf(tx, tenant, settings.baseCurrency)

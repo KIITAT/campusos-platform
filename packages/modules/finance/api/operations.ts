@@ -4,7 +4,7 @@ import { accounts, budgets, entries, lines } from '../schema'
 import { DEFAULT_CHART, normalSide } from './chart'
 import { spentSoFar } from './periods'
 import { refuseControlAccounts } from './subledgers'
-import { fiscalYearStart, localToday } from './years'
+import { fiscalYearStart, holdSettings, localToday } from './years'
 import {
   FinanceError,
   canConfigure,
@@ -392,6 +392,7 @@ export async function postWithin(tx: Tx, institutionId: string, postedBy: string
     throw new FinanceError(400, 'empty_entry', 'an entry of nothing is not an entry')
   }
 
+  await holdSettings(tx, institutionId)
   const ids = await resolveAccounts(tx, institutionId, data.lines)
 
   // A document posts on its posting date: at noon UTC, which is the same

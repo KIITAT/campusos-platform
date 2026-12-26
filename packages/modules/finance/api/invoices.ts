@@ -59,7 +59,7 @@ import { computeTaxes, isIntraState, tdsFor, templatesWithin } from './tax'
 import { checkOtherPerson } from './sod'
 import { inFiledReturn } from './gst-filings'
 import { inChallan } from './tds-returns'
-import { fiscalYearOf, localToday, settingsWithin } from './years'
+import { fiscalYearOf, holdSettings, localToday, settingsWithin } from './years'
 
 /**
  * Sales and purchase invoices, and the credit and debit notes that return
@@ -218,6 +218,7 @@ async function draftFromInput(tx: Tx, institutionId: string, data: z.infer<typeo
   if (typed.length === 0) throw new FinanceError(400, 'no_lines', 'an invoice needs at least one line')
   // A rate is typed in the invoice's currency, to as many places as it has.
   const party = await partyWithin(tx, data.partyId)
+  await holdSettings(tx, institutionId)
   const currency = data.currency ?? party.currency ?? (await settingsWithin(tx, institutionId)).baseCurrency
   const minor = await minorUnitsOf(tx, institutionId, currency)
   const lines: DraftLine[] = []
@@ -690,6 +691,7 @@ export async function submitWithin(tx: Tx, actor: Actor, invoiceId: string, over
   if (opts.number !== undefined && !/^[A-Z0-9/-]{1,16}$/.test(opts.number)) {
     throw new FinanceError(400, 'bad_number', 'a document number is up to 16 letters, digits, / and -')
   }
+  await holdSettings(tx, tenant)
   const [draftRow] = await tx.select().from(invoices).where(eq(invoices.id, invoiceId)).for('update')
   if (!draftRow) throw new FinanceError(404, 'no_such_invoice', 'no such invoice')
   if (draftRow.docstatus !== 'draft') throw new FinanceError(409, 'not_a_draft', 'that invoice is not a draft')

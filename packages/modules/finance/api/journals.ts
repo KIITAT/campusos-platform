@@ -22,7 +22,7 @@ import { withdrawRequest } from '@campusos/db/workflow'
 import { syncApproval } from './approvals'
 import { checkOtherPerson } from './sod'
 import { refuseControlAccounts } from './subledgers'
-import { localToday, settingsWithin } from './years'
+import { holdSettings, localToday, settingsWithin } from './years'
 
 /**
  * Journal vouchers: the accounts office's own entries, as documents.
@@ -93,6 +93,7 @@ export async function saveJournal(actor: Actor, input: unknown) {
   const data = journalSchema.parse(input)
   return withTenant(tenant, (tx) =>
     named(async () => {
+      await holdSettings(tx, tenant)
       const settings = await settingsWithin(tx, tenant)
       const baseMinor = await minorUnitsOf(tx, tenant, settings.baseCurrency)
       const typed = data.lines.filter((l) => l.accountId && (l.debit || l.credit))

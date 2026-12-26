@@ -57,6 +57,18 @@ export async function localToday(tx: Tx, institutionId: string): Promise<string>
  */
 const yearsKey = (institutionId: string) => sql`hashtextextended(${'finance.years:' + institutionId}, 0)`
 
+/**
+ * The base currency and the start month may still change until something is posted (NEW-2642). Whatever numbers a
+ * document, turns it into the base currency or posts it then holds the settings to the end of its transaction: a save
+ * cannot pass "nothing is posted" beside it, and it reads what a save under way left. After the first entry both are
+ * fixed and nothing is locked. Waiting cannot deadlock on the audit chain: its lock is taken at commit.
+ */
+export async function holdSettings(tx: Tx, institutionId: string) {
+  await tx.execute(sql`
+    select case when not exists (select 1 from finance_journal_entries where institution_id = ${institutionId})
+                then pg_advisory_xact_lock_shared(${yearsKey(institutionId)}) end`)
+}
+
 const optional = (max: number) =>
   z
     .string()
@@ -329,6 +341,7 @@ export async function fiscalYearStart(tx: Tx, institutionId: string, isoDate: st
 
 /** The short form of a year's name, for document numbers: 2627. */
 export async function fiscalShort(tx: Tx, institutionId: string, isoDate: string) {
+  await holdSettings(tx, institutionId)
   const fy = await fiscalYearOf(tx, institutionId, isoDate)
   const startYear = Number(fy.startsOn.slice(0, 4))
   const endYear = Number(fy.endsOn.slice(0, 4))
