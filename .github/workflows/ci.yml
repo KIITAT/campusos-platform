@@ -162,4 +162,4 @@ jobs:
       # higher version. The baseline SHA is printed so the run records what it compared against.
       - name: archive version gate
         run: node scripts/archive-version-gate.mjs --latest-release
-      - run: node --test scripts/archive-security.test.mjs scripts/archive-version-gate.test.mjs
+      - run: node --test scripts/archive-security.test.mjs scripts/archive-version-gate.test.mjs scripts/ci-verify-archives.test.mjs
