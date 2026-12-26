@@ -20,7 +20,8 @@ test('the two manager pages stay quick with a few hundred people (NEW-2415)', as
     select $1, 'Z' || g, 'Zed ' || lpad(g::text, 5, '0'), 'Helper', 'Kitchen', public.campusos_today() - 30 from generate_series(1, 300) g`, [c.id])
   let t = ''
   for (let i = 0; i < 5; i++) t = await fire(c)
-  await rows('analyze hr_staff, users, learn_enrolments, learn_trainings')
+  // Every table the two pages read: with some left unanalysed the plan, and with it the time, changes from run to run.
+  await rows('analyze hr_staff, users, learn_enrolments, learn_trainings, learn_spaces, institution_modules, institutions')
   await api.groupChoices(c.actor('admin')) // the connection and the plans' catalogue are warm, as on a running host
   const began = Date.now()
   const list = await api.listTrainings(c.actor('admin'))
@@ -28,7 +29,7 @@ test('the two manager pages stay quick with a few hundred people (NEW-2415)', as
   const took = Date.now() - began
   assert.deepEqual([list.length, list[0]!.people, open.total], [5, 313, 313])
   ctx.diagnostic(`the two pages took ${took} ms`)
-  // Healthy: under 1 s. With the staff of today computed again for each entry (NEW-2415 undone): over 3 s (NEW-2476).
+  // Healthy: about 0.2 s. With NEW-2415 undone (the staff of today computed again for each entry): 20 s (NEW-2476).
   assert.ok(took < 1500, `${took} ms`)
 })
 
