@@ -43,8 +43,8 @@ export async function advanceCredit(tx: Tx, institutionId: string, partyId: stri
     select act, id, posting_date::text as day, paise from (
       select 1 as turn, 'advance' as act, id, posting_date, paise, submitted_at as at from advances
       union all select 2, 'bill', id, posting_date, paise, submitted_at from bills
-      union all select 3, 'unbill', id, posting_date, paise, cancelled_at from bills where docstatus = 'cancelled'
-      union all select 4, 'unadvance', id, posting_date, paise, cancelled_at from advances where docstatus = 'cancelled'
+      union all select 3, 'unbill', id, posting_date, paise, greatest(cancelled_at, submitted_at) from bills where docstatus = 'cancelled'
+      union all select 4, 'unadvance', id, posting_date, paise, greatest(cancelled_at, submitted_at) from advances where docstatus = 'cancelled'
     ) acts order by at, turn, id`)
   const years = await tx.select({ startsOn: fiscalYears.startsOn, endsOn: fiscalYears.endsOn }).from(fiscalYears)
   const { fiscalYearStartMonth } = await settingsWithin(tx, institutionId)
@@ -97,7 +97,7 @@ export async function advanceCredit(tx: Tx, institutionId: string, partyId: stri
    */
   const makeRoom = (at: Span, paise: number, strict: boolean) => {
     let left = paise
-    while (left > 0) {
+    while (left > 0 && ordered.some((s) => s.free > 0)) {
       const holders = [...bills.values()].reverse()
       const cameBy = new Map<Span, { bill: Bill; from: Span } | null>([[at, null]])
       const queue = [at]
