@@ -17,10 +17,10 @@
   "dependencies": {
     "@campusos/db": "workspace:*",
     "@campusos/module-framework": "workspace:*",
-    "drizzle-orm": "^0.45.2"
+    "drizzle-orm": "^0.45.4"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",
-    "tsx": "^4.23.12"
+    "tsx": "^4.23.16"
   }
 }
