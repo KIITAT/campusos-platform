@@ -1,0 +1,8 @@
+-- A sheet of 100 kB with one homework in 36, so that a year is about 100 MB at 20,000 students; a real college adds one to four of ten, some 400 kB each. Students hand in text only: the product stores no file of theirs.
+create temp table sheet on commit drop as
+  select p.*, load_seed.uid('sheet', p.rn) doc, b.body from load_seed.post p, lateral (select string_agg(uuid_send(gen_random_uuid()), ''::bytea) body from generate_series(1, 6000 + p.rn % 800)) b where p.homework and not p.withdrawn and p.rn % 36 = 7;
+insert into documents_files (id, institution_id, subject_user_id, kind, scope, title, media_type, body, sha256, created_at)
+  select doc, :inst, load_seed.uid('teacher', teacher)::text, 'attachment', 'learning', 'exercise-' || k || '.pdf', 'application/pdf', body, encode(sha256(body), 'hex'), at + interval '1 minute' from sheet order by at;
+insert into learn_files (institution_id, post_id, document_id, name, media_type, size_bytes, sha256, created_at) select :inst, id, doc, 'exercise-' || k || '.pdf', 'application/pdf', octet_length(body), encode(sha256(body), 'hex'), at + interval '1 minute' from sheet order by at;
+insert into load_seed.audit select f.created_at, p.created_by, 'learning', 'learning.file_added', 'learn_files', f.id::text, 'file added', jsonb_build_object('type', media_type, 'size', size_bytes) from learn_files f join learn_posts p on p.id = f.post_id;
+insert into learn_idempotency_keys (institution_id, actor_id, operation, key, request_hash, result_id, created_at) select :inst, p.created_by, 'file', gen_random_uuid()::text, f.sha256, f.id, f.created_at from learn_files f join learn_posts p on p.id = f.post_id;

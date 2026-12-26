@@ -48,7 +48,7 @@ async function main() {
     const { rows } = await client.query(`select to_regclass('load_seed.days') is not null as done`)
     if (rows[0].done && !only) throw new Error('The college is already here; drop and recreate the database to fill it again.')
     // Triggers off: a year of rows is written with its own dates, and 90-finish.sql rebuilds what triggers derive. verify.ts then checks every foreign key.
-    await client.query("set time zone 'Asia/Kolkata'; set session_replication_role = replica; set work_mem = '256MB'")
+    await client.query("set time zone 'Asia/Kolkata'; set session_replication_role = replica; set work_mem = '256MB'; set max_parallel_workers_per_gather = 0; set synchronous_commit = off")
     // One throwaway signing key for every student's phone: the load scripts read the private half from this table and sign scans with it.
     const pair = generateKeyPairSync('ec', { namedCurve: 'P-256' })
     if (!only || !rows[0].done) await client.query('create schema if not exists load_seed; create table load_seed.device_key (public_key text not null, private_jwk jsonb not null)')

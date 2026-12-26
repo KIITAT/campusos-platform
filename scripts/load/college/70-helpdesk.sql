@@ -1,0 +1,13 @@
+-- Helpdesk: one case a year for every seventh student and every third teacher, one in twelve a grievance, three messages each; nineteen of twenty are resolved.
+create temp table tkt on commit drop as
+  select row_number() over (order by at)::int rn, * from (select date ':today' - 355 + (i * 31) % 354 + time '11:00' + (i % 400) * interval '1 minute' as at, id who, i from load_seed.stu where i % 7 = 2 union all select date ':today' - 355 + (k * 47) % 354 + time '12:00' + (k % 200) * interval '1 minute', load_seed.uid('teacher', k)::text, k + 3 from generate_series(3, :teachers, 3) k) x;
+create temp table cas on commit drop as select t.*, load_seed.uid('case', rn) id, load_seed.uid('staff', 1 + rn % 34)::text officer, rn % 12 = 0 as grievance, case when at + interval '2 days' >= timestamptz ':today' then 'open' when rn % 20 = 0 or at + interval '6 days' >= timestamptz ':today' then 'assigned' else 'resolved' end as state from tkt t;
+insert into helpdesk_cases (id, institution_id, reporter_id, assignee_id, subject, description, kind, confidential, status, resolution, created_at, updated_at)
+  select c.id, :inst, who, case when state <> 'open' then officer end, left(l.body, 70), l.body || ' ' || e.body, case when grievance then 'grievance' else 'helpdesk' end, grievance or rn % 9 = 0, state, case when state = 'resolved' then left(e.body, 140) end, at, case state when 'open' then at when 'assigned' then at + interval '1 day' else at + interval '5 days' end
+    from cas c join load_seed.line l on l.k = 1 + rn * 3 % 20000 join load_seed.line e on e.k = 1 + rn * 7 % 20000 order by at;
+insert into helpdesk_messages (institution_id, case_id, author_id, body, created_at)
+  select :inst, c.id, case when j = 2 then who else officer end, l.body, at + interval '1 day' + j * interval '9 hours' as said from cas c cross join generate_series(1, 3) j join load_seed.line l on l.k = 1 + (rn * 11 + j * 977) % 20000 where state <> 'open' and at + interval '3 days' < timestamptz ':today' order by said;
+insert into load_seed.audit select created_at, reporter_id, 'helpdesk', 'case.created', 'helpdesk', id::text, 'New support case submitted', null::jsonb from helpdesk_cases
+  union all select created_at + interval '1 day', load_seed.uid('staff', 1)::text, 'helpdesk', 'case.assigned', 'helpdesk', id::text, 'Case assigned to a staff member', null from helpdesk_cases where status <> 'open'
+  union all select created_at, author_id, 'helpdesk', 'case.message', 'helpdesk', case_id::text, 'A case participant added a message', null from helpdesk_messages
+  union all select updated_at, assignee_id, 'helpdesk', 'case.resolved', 'helpdesk', id::text, 'Assigned officer recorded a resolution', null from helpdesk_cases where status = 'resolved';

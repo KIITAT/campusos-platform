@@ -1,0 +1,3 @@
+-- Which accounts count as which head of the returns.
+insert into regulator_account_heads (account_id, institution_id, head) select load_seed.acc(a), :inst, h from (values ('1500', 'capex_lab_equipment'), ('1590', 'capex_other'), ('5100', 'opex_salaries'), ('5110', 'opex_salaries'), ('5400', 'opex_maintenance'), ('5300', 'opex_seminars')) v(a, h);
+insert into load_seed.audit select '2026-07-03 11:00+05:30'::timestamptz + row_number() over (order by account_id) * interval '1 minute', load_seed.uid('staff', 1)::text, 'regulator', 'account_head.saved', 'regulator_account_heads', account_id::text, 'Mapped a finance account to a return head', jsonb_build_object('head', head, 'accountId', account_id) from regulator_account_heads where institution_id = :inst;

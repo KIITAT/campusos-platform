@@ -1,0 +1,31 @@
+-- Online meetings: one online lesson per course and semester, two parent evenings per section, and one staff meeting per department and week. Links go a day after the end; who joined is kept for ninety days.
+insert into meetings_settings (institution_id, time_zone, updated_at, updated_by) values (:inst, 'Asia/Kolkata', '2025-12-27 10:00', load_seed.uid('staff', 1)::text);
+create temp table meet on commit drop as
+  select row_number() over (order by starts, kind, k)::int as rn, * from (
+    select 'section' kind, o.g * 100 + o.t * 10 + o.c as k, o.g, 0 dept, load_seed.uid('teacher', o.teacher)::text host, 'Online class: course ' || o.c title, d.d + time '17:00' + (o.c % 3) * interval '1 hour' starts, interval '1 hour' len from load_seed.off o join load_seed.days d on d.t = o.t and d.n = 1 + (o.g * 7 + o.c * 13) % 90
+    union all select 'section_parents', g * 10 + t, g, 0, load_seed.uid('teacher', 1 + (g * 2) % :teachers)::text, 'Parents'' evening', case t when 1 then date '2026-03-07' else date '2026-09-19' end + g % 14 + time '18:30', interval '90 minutes' from load_seed.sec, generate_series(1, 2) t
+    union all select 'user', d * 100 + w, null, d, load_seed.uid('teacher', d)::text, 'Weekly meeting of the department', date ':today' - 362 + w * 7 + time '16:15', interval '45 minutes' from generate_series(1, :depts) d, generate_series(0, 51) w) x where starts < date ':today' + 7;
+create temp table held on commit drop as select m.*, load_seed.uid('meeting', rn) id, u.name host_name, starts - interval '3 days' - (rn % 300) * interval '1 minute' as made, rn % 30 = 7 as off, starts < timestamptz ':today' as past from meet m join users u on u.id = m.host;
+insert into meetings (id, institution_id, title, note, host_id, provider, url, starts_at, ends_at, status, safeguarded, reminded_at, created_at, updated_at)
+  select id, :inst, title, case when rn % 3 = 0 then 'Please join five minutes early.' end, host, (array['google_meet','zoom','teams'])[1 + rn % 3], case when not off and starts + len + interval '1 day' > timestamptz ':today' then (array['https://meet.google.com/abc-defg-hij','https://us02web.zoom.us/j/8123456789','https://teams.microsoft.com/meet/2345678901'])[1 + rn % 3] end, starts, starts + len,
+         case when off then 'cancelled' else 'scheduled' end, kind <> 'user', case when past and not off then starts - interval '14 minutes' end, made, case when off then made + interval '1 day' else made end from held where made < timestamptz ':today' order by held.made;
+insert into load_seed.audit select created_at, host_id, 'meetings', 'meeting.created', 'meeting', id::text, 'meeting.created', jsonb_build_object('provider', provider, 'invites', 1) from meetings union all select updated_at, host_id, 'meetings', 'meeting.cancelled', 'meeting', id::text, 'meeting.cancelled', null::jsonb from meetings where status = 'cancelled';
+insert into meetings_invites (institution_id, meeting_id, kind, user_id, section_id, added_by, added_at)
+  select :inst, h.id, kind, null, load_seed.uid('sec', g), host, made from held h where kind <> 'user' and made < timestamptz ':today'
+  union all select :inst, h.id, kind, load_seed.uid('teacher', t)::text, null, host, made from held h join generate_series(1, :teachers) t on 1 + (t - 1) % :depts = h.dept and t <> h.dept where kind = 'user' and made < timestamptz ':today' order by 7;
+create temp table guest on commit drop as
+  select h.id, h.rn, h.starts, h.made, h.off, h.past, h.host_name, w.who, w.n from held h join lateral (select s.id who, s.i n from load_seed.stu s where h.kind = 'section' and s.g = h.g
+    union all select l.parent_id, s.i from load_seed.stu s join parent_links l on l.student_id = s.id and l.adult_confirmed_at is not null where h.kind = 'section_parents' and s.g = h.g
+    union all select user_id, 1 from meetings_invites i where i.meeting_id = h.id and i.kind = 'user') w on true where h.made < timestamptz ':today';
+insert into notifications (institution_id, user_id, module_id, title, body, link, read_at, created_at)
+  select :inst, who, 'meetings', title, body, '/m/meetings/meeting?id=' || id, case when random() < 0.7 then least(at + random() * interval '10 hours', timestamptz ':today') end, at from (
+    select id, who, 'Online meeting on ' || to_char(starts, 'YYYY-MM-DD HH24:MI') || ' (Asia/Kolkata)' title, host_name || ' invites you. Open it in Pixan to join.' body, made at from guest
+    union all select id, who, 'Online meeting at ' || to_char(starts, 'HH24:MI') || ' (Asia/Kolkata)', 'It starts soon. Open it in Pixan to join.', starts - interval '14 minutes' from guest where past and not off
+    union all select id, host, 'Online meeting at ' || to_char(starts, 'HH24:MI') || ' (Asia/Kolkata)', 'It starts soon. Open it in Pixan to join.', starts - interval '14 minutes' from held where past and not off
+    union all select id, who, 'Online meeting cancelled: ' || to_char(starts, 'YYYY-MM-DD HH24:MI') || ' (Asia/Kolkata)', host_name || ' cancelled it.', made + interval '1 day' from guest where off and made + interval '1 day' < timestamptz ':today') x order by at;
+insert into meetings_opens (institution_id, meeting_id, user_id, first_at, last_at, times)
+  select :inst, id, who, starts + (n * 37 % 600) * interval '1 second', starts + (n * 37 % 600) * interval '1 second' + case when n % 6 = 0 then interval '9 minutes' else interval '0' end, case when n % 6 = 0 then 2 else 1 end from guest where past and not off and starts > date ':today' - 89 and (n * 13 + rn) % 4 < 3
+  union all select :inst, id, host, starts - interval '6 minutes', starts - interval '6 minutes', 1 from held where past and not off and starts > date ':today' - 89 order by 4;
+-- The job runs every five minutes; what has succeeded is kept for seven days.
+insert into background_jobs (institution_id, actor_id, kind, dedupe_key, payload, result, status, attempts, run_after, created_at, completed_at)
+  select :inst, load_seed.uid('staff', 1)::text, 'meetings.tick', 'meetings.tick:m' || floor(extract(epoch from at) / 300)::bigint, '{}', '{"reminded": 0, "cleared": 0}', 'succeeded', 1, at, at, at + interval '2 seconds' from generate_series(timestamptz ':today' - interval '6 days', timestamptz ':today' - interval '5 minutes', interval '5 minutes') g(at);
