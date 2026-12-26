@@ -135,7 +135,7 @@ export const armSchema = z.object({ registerId: z.uuid(), installId: z.uuid(), l
 export async function armOffline(actor: Actor, input: unknown) {
   return run(actor, armSchema, input, async (tx, d, tenant) => {
     const { outlet } = await needAt(tx, actor, 'cashier', 'pos_registers', d.registerId)
-    const reg = (await one<{ active: boolean }>(tx, sql`select active from pos_registers where id = ${d.registerId}`))!
+    const reg = (await one<{ active: boolean; code: string; name: string }>(tx, sql`select active, code, name from pos_registers where id = ${d.registerId}`))!
     if (!outlet.active || !reg.active) fail('bad_state')
     if (!outlet.offlineEnabled) fail('offline_disabled')
     const session = await sessionAt(tx, actor, outlet.id)
@@ -166,7 +166,9 @@ export async function armOffline(actor: Actor, input: unknown) {
     // Hashed after the lease exists: from here the prefix and the series code cannot change (D2380g).
     const packHash = hashOf(await packOf(tx, tenant, outlet.id, lease))
     const serverTime = (await one<{ t: string }>(tx, sql`select now() as t`))!.t
-    return { id: lease.id, leaseId: lease.id, seriesScope: lease.seriesScope, nextSeq: last + 1, chainHead: lease.lastHash, packHash, serverTime: new Date(serverTime).toISOString() }
+    return { id: lease.id, leaseId: lease.id, seriesScope: lease.seriesScope, nextSeq: last + 1, chainHead: lease.lastHash, packHash, serverTime: new Date(serverTime).toISOString(),
+      // For the till to show beside an alert (NEW-2781). Not in the pack, so that a new name flags no bill.
+      registerName: `${outlet.name} · ${reg.code} ${reg.name}` }
   })
 }
 
