@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { after, test } from 'node:test'
+import type { PluginActor, PluginSection } from '@campusos/module-framework'
 import { classroom, cleanup, ownerClient, portalOn } from './fixtures.test'
 
 /** P2-39 d3: the teacher's file. The right people, within the space. */
@@ -136,6 +137,9 @@ test('what is not one of the six types, damaged or not what it says is refused',
   await assert.rejects(add(upload(pdf(10 * MB + 1))), refused(400, 'too_large'))
   await assert.rejects(add(undefined), refused(400, 'no_file'))
   assert.equal(await stored(r), 0)
+  // NEW-2537: fewer bytes than the mark of a zip archive.
+  const short = await homework(r)
+  for (const size of [1, 2, 3]) await assert.rejects(addFile(r.actor('teacher'), { postId: short, file: upload(Buffer.from([0x50, 0x4b, 0x03].slice(0, size)), 'a.docx', DOCX) }), refused(400, 'wrong_type'), String(size))
   await add(upload(Buffer.from([0x50, 0x4b, 0x03, 0x04, 1]), 'a.docx', DOCX))
 })
 
@@ -232,4 +236,117 @@ test('the trail holds no file name', async () => {
   const trail = await rows(`select action, reason, detail from audit_log where institution_id = $1 and entity = 'learn_files' order by at, id`, [r.id])
   assert.deepEqual(trail.map((t) => t.action), ['learning.file_added', 'learning.file_removed'])
   assert.ok(!JSON.stringify(trail).includes('Asha'))
+})
+
+async function open(actor: PluginActor, path: string, query = '') {
+  const { pages } = await import('./pages')
+  const page = pages.find((p) => p.path === path)!
+  return page.sections(await page.load(actor, new Request(`http://x.example/m/learning${path}${query}`)))
+}
+const fileForms = (sections: PluginSection[]) => sections.flatMap((s) => (s.kind === 'form' && s.path?.startsWith('/files') ? [s.title] : []))
+
+test('staff can remove a file when files are switched off and after the post is withdrawn (NEW-2535)', async () => {
+  const { addFile, removeFile, withdrawPost } = await api()
+  const offs: [string, (r: Room, postId: string) => Promise<unknown>][] = [
+    ['switch', (r) => rows('update learn_settings set teacher_files = false where institution_id = $1', [r.id])],
+    ['space', (r) => rows('update learn_settings set file_quota_mb = 0 where institution_id = $1', [r.id])],
+    ['documents', (r) => rows(`update institution_modules set enabled = false where institution_id = $1 and module_id = 'documents'`, [r.id])],
+    ['withdrawn', (r, postId) => withdrawPost(r.actor('teacher'), { postId, reason: 'Set by mistake' })],
+  ]
+  for (const [name, off] of offs) {
+    const r = await room()
+    const postId = await homework(r)
+    const { id } = await addFile(r.actor('teacher'), { postId, file: upload(pdf()) })
+    await off(r, postId)
+    for (const who of ['teacher', 'admin'] as const) assert.deepEqual(fileForms(await open(r.actor(who), '/item', `?postId=${postId}`)), ['Remove the file'], `${name} ${who}`)
+    if (name !== 'withdrawn') assert.deepEqual(fileForms(await open(r.actor('student'), '/item', `?postId=${postId}`)), [], name)
+    await removeFile(r.actor('teacher'), { fileId: id })
+    assert.deepEqual(fileForms(await open(r.actor('teacher'), '/item', `?postId=${postId}`)), [], `${name}: nothing to add while off`)
+  }
+  const r = await room()
+  assert.match(JSON.stringify(await open(r.actor('admin'), '/files')), /Files already added stay open/)
+})
+
+test('the operator is offered no form that always refuses, and can remove (NEW-2539)', async () => {
+  const { addFile } = await api()
+  const r = await room()
+  const postId = await homework(r)
+  assert.deepEqual(fileForms(await open(operator(r), '/item', `?postId=${postId}`)), [])
+  assert.deepEqual(fileForms(await open(r.actor('teacher'), '/item', `?postId=${postId}`)), ['Add a file'])
+  await addFile(r.actor('teacher'), { postId, file: upload(pdf()) })
+  assert.deepEqual(fileForms(await open(operator(r), '/item', `?postId=${postId}`)), ['Remove the file'])
+})
+
+test('the largest files say which are removed (NEW-2539)', async () => {
+  const { addFile, removeFile } = await api()
+  const r = await room()
+  const [a, b] = [await homework(r), await homework(r)]
+  const { id } = await addFile(r.actor('teacher'), { postId: a, file: upload(pdf(300), 'gone.pdf') })
+  await addFile(r.actor('teacher'), { postId: b, file: upload(pdf(200), 'kept.pdf') })
+  await removeFile(r.actor('teacher'), { fileId: id })
+  const { pages } = await import('./pages')
+  const data = await pages.find((p) => p.path === '/files')!.load(r.actor('admin'), new Request('http://x.example/m/learning/files'))
+  assert.deepEqual((data.largest as { name: string }[]).map((l) => l.name), ['gone.pdf (removed, free after tonight)', 'kept.pdf'])
+})
+
+test("the receipt of a teacher's erasure says why class files stay (NEW-2538)", async () => {
+  const { addFile } = await api()
+  const { eraseSubject } = await import('@campusos/db')
+  for (const ordinary of [false, true]) {
+    const r = await room()
+    await addFile(r.actor('teacher'), { postId: await homework(r), file: upload(pdf()) })
+    if (ordinary) {
+      await rows(`insert into documents_files (institution_id, subject_user_id, kind, scope, title, media_type, body, sha256)
+        values ($1, $2, 'record', 'office', 'Letter', $3, $4, $5)`, [r.id, r.people.teacher.id, PDF, pdf(32), createHash('sha256').update(pdf(32)).digest('hex')])
+    }
+    const receipt = await eraseSubject(r.id, r.people.teacher.id, { actorId: r.people.admin.id, reason: 'They asked to be erased' })
+    assert.equal(receipt.retained.learn_files, 1, String(ordinary))
+    assert.match(receipt.retainedBecause.learn_files!, /class/)
+    // Neither counted as signed evidence nor lost with the deleted letter.
+    assert.equal(receipt.retained['documents_files.subject_user_id'], undefined, String(ordinary))
+    assert.equal(await stored(r), 64)
+  }
+})
+
+test('the clean-up takes the lock of the uploads (NEW-2541)', async () => {
+  const r = await room()
+  await owner(async (holder) => {
+    await holder.query('begin')
+    await holder.query(`select pg_advisory_xact_lock(hashtextextended('learning:files:' || $1::text, 0))`, [r.id])
+    await owner(async (c) => {
+      await c.query(`set lock_timeout = '500ms'`)
+      await assert.rejects(c.query('select dpdp_retention.purge_learning_files($1)', [r.id]), { code: '55P03' })
+    })
+    await holder.query('rollback')
+  })
+})
+
+test('an upload waits for whoever holds the space, and then counts what they stored (NEW-2541)', async () => {
+  const { addFile } = await api()
+  const r = await room()
+  const [mine, other] = [await homework(r), await homework(r)]
+  let upload1!: Promise<string>
+  await owner(async (holder) => {
+    await holder.query('begin')
+    await holder.query(`select pg_advisory_xact_lock(hashtextextended('learning:files:' || $1::text, 0))`, [r.id])
+    // The whole space is taken, not yet committed.
+    for (let i = 0; i < 10; i++) {
+      const body = pdf(10 * MB, String(i))
+      const sha = createHash('sha256').update(body).digest('hex')
+      const doc = (await holder.query(`insert into documents_files (institution_id, subject_user_id, kind, scope, title, media_type, body, sha256)
+        values ($1, $2, 'attachment', 'learning', 'o.pdf', $3, $4, $5) returning id`, [r.id, r.people.teacher.id, PDF, body, sha])).rows[0]!.id
+      await holder.query(`insert into learn_files (institution_id, post_id, document_id, name, media_type, size_bytes, sha256, removed_at)
+        values ($1, $2, $3, 'o.pdf', $4, $5, $6, now())`, [r.id, other, doc, PDF, body.length, sha])
+    }
+    let settled = false
+    upload1 = addFile(r.actor('teacher'), { postId: mine, file: upload(pdf()) }).then(() => 'stored', (e: { code?: string }) => e.code ?? String(e)).finally(() => { settled = true })
+    for (let i = 0; i < 200 && !settled; i++) {
+      const waiting = await rows(`select 1 from pg_locks where locktype = 'advisory' and not granted`)
+      if (waiting.length > 0) break
+      await new Promise((done) => setTimeout(done, 50))
+    }
+    assert.equal(settled, false, 'the upload did not wait')
+    await holder.query('commit')
+  })
+  assert.equal(await upload1, 'quota_full')
 })

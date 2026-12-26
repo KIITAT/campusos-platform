@@ -323,10 +323,12 @@ test('the file forms are there only when files are on; a student has the downloa
   }
   await filesOnFor(r.id, false)
   assert.ok(links(await item('student')).includes('Download sheet.pdf'), 'switched off keeps what is there')
-  assert.ok(!changing(await item('teacher')).some((t) => /file/i.test(t)))
+  // Switched off or withdrawn, the teacher can still take the file away and can add none (NEW-2535).
+  const fileForms = async () => changing(await item('teacher')).filter((t) => /file/i.test(t))
+  assert.deepEqual(await fileForms(), ['Remove the file'])
   await filesOnFor(r.id)
   await withdrawPost(r.actor('teacher'), { postId: id, reason: 'Set by mistake' })
-  assert.ok(!changing(await item('teacher')).some((t) => /file/i.test(t)))
+  assert.deepEqual(await fileForms(), ['Remove the file'])
   assert.ok(!links(await item('student').catch(() => [])).some((l) => l.startsWith('Download')))
 })
 
