@@ -16,10 +16,10 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Ceremonies](#ceremonies) | 0.25.0 | 6 | 23 | academic |
 | [Charts](#charts) | 0.2.0 | 2 | 0 | None |
 | [Chat](#chat) | 0.2.0 | 3 | 22 | notices |
-| [Sales CRM](#crm) | 0.21.0 | 4 | 32 | finance, notices |
+| [Sales CRM](#crm) | 0.21.1 | 4 | 32 | finance, notices |
 | [Documents](#documents) | 0.2.0 | 1 | 8 | None |
 | [Enrollment](#enrollment) | 0.17.0 | 3 | 9 | academic |
-| [Examinations & Grading](#examinations) | 0.50.0 | 11 | 44 | academic, notices |
+| [Examinations & Grading](#examinations) | 0.50.1 | 11 | 44 | academic, notices |
 | [Feedback](#feedback) | 0.19.0 | 8 | 19 | academic |
 | [Fees & Finance](#fees) | 0.46.1 | 14 | 56 | academic, finance, notices |
 | [Finance & Books](#finance) | 0.30.1 | 92 | 209 | None |
@@ -27,9 +27,9 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Hostel](#hostel) | 0.35.1 | 16 | 81 | academic, notices |
 | [HR & Payroll](#hr) | 0.40.1 | 18 | 134 | finance, notices |
 | [Library](#library) | 0.35.1 | 7 | 26 | academic, notices |
-| [Mentoring](#mentoring) | 0.53.0 | 6 | 19 | academic, notices |
+| [Mentoring](#mentoring) | 0.53.1 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.25.0 | 4 | 14 | academic |
-| [Parent Portal](#parents) | 0.53.0 | 4 | 13 | academic |
+| [Parent Portal](#parents) | 0.53.1 | 4 | 13 | academic |
 | [Placement](#placement) | 0.22.0 | 8 | 15 | academic, notices |
 | [Restaurant POS](#pos) | 0.1.2 | 10 | 72 | finance |
 | [Projects and timesheets](#projects) | 0.10.1 | 6 | 27 | finance |
@@ -37,7 +37,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Reports](#reports) | 0.13.0 | 5 | 10 | notices |
 | [Skills](#skills) | 0.7.0 | 5 | 12 | None |
 | [Timetable](#timetable) | 0.22.0 | 12 | 42 | academic |
-| [Transport](#transport) | 0.21.0 | 4 | 14 | None |
+| [Transport](#transport) | 0.21.1 | 4 | 14 | None |
 
 <a id="academic"></a>
 ## Academic Core
