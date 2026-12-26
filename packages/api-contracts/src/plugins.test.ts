@@ -209,7 +209,8 @@ test('the whole product still answers the same number of endpoints', () => {
   // P2-39 c: +4 (learning: hand in, return, more time, one hand-in)
   // P2-39 g part A: +14 (learning: staff training)
   // P2-39 d part A: +6 (learning: add a file, remove it, download it, the settings, the switch, the space)
-  assert.equal(total, 1189, `expected 1189 endpoints across all modules, found ${total}`)
+  // P2-39 e part A: +11 (learning: material classes, the material, one item, its link, three writes each of units and items, confirm)
+  assert.equal(total, 1200, `expected 1200 endpoints across all modules, found ${total}`)
 })
 
 test('a longer path is never swallowed by a shorter one', () => {
@@ -267,6 +268,7 @@ test('only the document routes return bytes instead of JSON', () => {
     'hr/payroll/tds-quarter',
     'learning/file',
     'learning/link',
+    'learning/material/link',
     'learning/training/link',
     'library/imports/template',
     'meetings/join',

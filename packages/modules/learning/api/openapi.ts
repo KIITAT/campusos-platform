@@ -1,6 +1,6 @@
 import * as z from 'zod'
 import { manifest } from '../manifest'
-import { addFileSchema, removeFileSchema, spaceSchema, switchesSchema, addTrainingSchema, assignPeopleSchema, assignSchema, cancelEnrolmentsSchema, changeTrainingSchema, closeTrainingSchema, finishTrainingSchema, recordTrainingSchema, extensionSchema, handInSchema, postSchema, returnSchema, ticksSchema, updatePostSchema, withdrawSchema } from './schemas'
+import { addItemSchema, addUnitSchema, changeItemSchema, changeUnitSchema, confirmReadSchema, removeItemSchema, removeUnitSchema, addFileSchema, removeFileSchema, spaceSchema, switchesSchema, addTrainingSchema, assignPeopleSchema, assignSchema, cancelEnrolmentsSchema, changeTrainingSchema, closeTrainingSchema, finishTrainingSchema, recordTrainingSchema, extensionSchema, handInSchema, postSchema, returnSchema, ticksSchema, updatePostSchema, withdrawSchema } from './schemas'
 
 const base = manifest.apiBasePath
 const err = z.object({ error: z.string(), message: z.string() })
@@ -59,6 +59,24 @@ export const paths = {
       responses: { '200': { description: 'The file, always as a download' }, '404': { description: 'No such file for this reader', content: json(err) }, '410': { description: 'Removed or withdrawn', content: json(err) } },
     },
   },
+  [`${base}/material/classes`]: get('Classes whose material this person can open', [], ['studentId']),
+  [`${base}/material`]: get('The material of a class, by unit', ['target'], ['studentId']),
+  [`${base}/material/item`]: get('One page or link', ['itemId'], ['studentId']),
+  [`${base}/material/link`]: {
+    get: {
+      summary: 'Open a link',
+      tags: ['learning'],
+      parameters: [{ name: 'itemId', in: 'query', required: true, schema: { type: 'string' } }, { name: 'studentId', in: 'query', required: false, schema: { type: 'string' } }],
+      responses: { '303': { description: 'To the stored address, without a referrer' }, '404': { description: 'No such material for this reader', content: json(err) } },
+    },
+  },
+  [`${base}/units`]: post('Add a unit to a class', addUnitSchema),
+  [`${base}/units/update`]: post('Rename or move a unit', changeUnitSchema),
+  [`${base}/units/remove`]: post('Remove a unit and what is in it', removeUnitSchema),
+  [`${base}/items`]: post('Add a page or a link to a unit', addItemSchema),
+  [`${base}/items/update`]: post('Change a page or link', changeItemSchema, 'Sends the version the page showed. A change of title, text or address is a new version.'),
+  [`${base}/items/remove`]: post('Remove a page or link', removeItemSchema),
+  [`${base}/reads`]: post('Confirm having read a page or link', confirmReadSchema, 'Students only, for the version they saw.'),
   [`${base}/settings`]: { ...get('The file space and switch'), ...post('Switch teachers\u2019 files on or off', switchesSchema) },
   [`${base}/settings/space`]: post('Give file space; the operator of the server only', spaceSchema),
   [`${base}/training`]: get("The signed-in person's training"),

@@ -1,6 +1,6 @@
 import { ADMIN, param, requiredParam, TEACHING, type PluginActor, type PluginField, type PluginPage, type PluginSection } from '@campusos/module-framework'
 import { withTenant } from '@campusos/db'
-import { classList, classPosts, filesOn, isAdmin, settingsView, TEACHER_TYPES, type SettingsView, postView, studentPosts, tenantOf, zoneChoices, zoneFor, listRow, tickWord, WORDS, submissionView, type Choice, type PostView, type StaffPost, type SubmissionView, type Work } from './api'
+import { classList, classPosts, filesOn, isAdmin, itemView, materialClasses, materialOf, unitView, type ItemView, settingsView, TEACHER_TYPES, type SettingsView, postView, studentPosts, tenantOf, zoneChoices, zoneFor, listRow, tickWord, WORDS, submissionView, type Choice, type PostView, type StaffPost, type SubmissionView, type Work } from './api'
 import { localInput } from './api/time'
 import { sql } from 'drizzle-orm'
 import { trainingPages } from './training-pages'
@@ -446,4 +446,148 @@ const files: PluginPage = {
   },
 }
 
-export const pages: PluginPage[] = [home, item, mine, work, files, ...trainingPages]
+const KIND_OF = { page: 'Page', link: 'Link', file: 'File' }
+const PLACE = { label: 'Place in the order', kind: 'number' as const, hint: '1 comes first.' }
+const childQuery = (studentId: string) => (studentId ? `&studentId=${studentId}` : '')
+
+const materialPage: PluginPage = {
+  path: '/material',
+  title: 'Material',
+  menu: 'Material',
+  roles: [...TEACHING, 'student', 'parent'],
+  async load(actor, req) {
+    const studentId = actor.role === 'parent' ? (param(req, 'studentId') ?? '') : ''
+    const classes = await materialClasses(actor, studentId || undefined)
+    const target = param(req, 'target') || (classes.length === 1 ? classes[0]!.value : '')
+    const view = target ? await materialOf(actor, target, studentId || undefined) : null
+    const units = view?.units ?? []
+    const rows = units.flatMap((u) => u.items.length === 0
+      ? [{ unit: u.title, itemId: '', title: '', kind: '', read: '', state: '' }]
+      : u.items.map((i) => ({ unit: u.title, itemId: i.itemId, title: i.title, kind: KIND_OF[i.kind], read: i.students === undefined ? '' : `${i.readBy} of ${i.students}`, state: i.state ?? '' })))
+    return {
+      classes,
+      target,
+      studentId,
+      staff: actor.role !== 'student' && actor.role !== 'parent',
+      parent: actor.role === 'parent',
+      as: view?.as ?? null,
+      units: units.map((u) => ({ unitId: u.unitId, title: u.title })),
+      rows,
+    }
+  },
+  sections(data) {
+    const classes = data.classes as Choice[]
+    const target = data.target as string
+    const studentId = data.studentId as string
+    const staff = data.as === 'staff'
+    if (data.parent && !studentId) return [{ kind: 'note', text: 'Open this from your child\u2019s page.' }]
+    if (classes.length === 0) return [{ kind: 'note', text: data.staff ? 'You have no class to post to.' : 'None of your classes has material yet.' }]
+    const sections: PluginSection[] = [
+      { kind: 'form', method: 'GET', path: '/material', submit: 'Show', fields: [
+        ...(studentId ? [hidden('studentId', studentId)] : []),
+        { name: 'target', label: 'Class', kind: 'select', options: 'classes', value: target || undefined },
+      ] },
+    ]
+    if (!target) return sections
+    sections.push({
+      kind: 'table',
+      title: 'Units',
+      rows: 'rows',
+      empty: staff ? 'Nothing here yet. Start with a unit.' : 'Your teacher has not put anything here yet.',
+      fixedOrder: true,
+      columns: [
+        { key: 'unit', label: 'Unit' },
+        { key: 'title', label: 'Title', href: `/m/learning/material/item?itemId={itemId}${childQuery(studentId)}` },
+        { key: 'kind', label: 'Kind' },
+        staff ? { key: 'read', label: 'Read' } : { key: 'state', label: 'State' },
+      ],
+    })
+    if (!staff) return sections
+    const units = data.units as { unitId: string; title: string }[]
+    if (units.length > 0) sections.push({ kind: 'links', title: 'Change a unit', links: units.map((u) => ({ label: u.title, href: `/m/learning/material/unit?unitId=${u.unitId}` })) })
+    sections.push({ kind: 'form', title: 'New unit', submit: 'Add unit', path: '/units', placement: 'action', fields: [
+      hidden('target', target),
+      { name: 'title', label: 'Title', hint: 'A topic or a week, such as Week 3: Fractions' },
+    ] })
+    if (units.length === 0) return sections
+    const unit: PluginField = { name: 'unitId', label: 'Unit', kind: 'select', options: units.map((u) => ({ value: u.unitId, label: u.title })) }
+    sections.push({ kind: 'form', title: 'New page', submit: 'Add page', path: '/items', placement: 'action', keepTyped: true, fields: [
+      hidden('kind', 'page'), unit,
+      { name: 'title', label: 'Title' },
+      { name: 'body', label: 'Text', kind: 'textarea', rows: 10, hint: 'Plain text, at most 20,000 characters.' },
+    ] })
+    sections.push({ kind: 'form', title: 'New link', submit: 'Add link', path: '/items', placement: 'action', fields: [
+      hidden('kind', 'link'), unit,
+      { name: 'title', label: 'Title' },
+      { name: 'link', label: 'Link', hint: 'Starts with https://' },
+      { name: 'body', label: 'Note', kind: 'textarea', rows: 3, optional: true },
+    ] })
+    return sections
+  },
+}
+
+const materialUnit: PluginPage = {
+  path: '/material/unit',
+  title: 'Unit',
+  roles: [...TEACHING],
+  async load(actor, req) {
+    return { unit: await unitView(actor, requiredParam(req, 'unitId')) }
+  },
+  sections(data) {
+    const u = data.unit as { unitId: string; title: string; position: number }
+    return [
+      { kind: 'form', title: 'Change', submit: 'Save', path: '/units/update', placement: 'inline', fields: [
+        hidden('unitId', u.unitId),
+        { name: 'title', label: 'Title', value: u.title },
+        { name: 'position', value: String(u.position), ...PLACE },
+      ] },
+      { kind: 'form', title: 'Remove', submit: 'Remove', path: '/units/remove', placement: 'action', note: 'Everything in this unit disappears for students. This cannot be undone.', fields: [hidden('unitId', u.unitId)] },
+    ]
+  },
+}
+
+const materialItem: PluginPage = {
+  path: '/material/item',
+  title: 'Material',
+  roles: [...TEACHING, 'student', 'parent'],
+  async load(actor, req) {
+    const studentId = actor.role === 'parent' ? (param(req, 'studentId') ?? '') : ''
+    const item = await itemView(actor, requiredParam(req, 'itemId'), studentId || undefined)
+    return { studentId, item, readers: (item.readers ?? []).map((r) => ({ name: r.name, state: r.state || 'Not yet' })) }
+  },
+  sections(data) {
+    const i = data.item as ItemView
+    const sections: PluginSection[] = [{ kind: 'prose', title: i.title, text: i.body }]
+    if (i.linkHost) sections.push({ kind: 'links', links: [{ label: `Open ${i.linkHost}`, href: `/api/v1/modules/learning/material/link?itemId=${i.itemId}${childQuery(data.studentId as string)}` }] })
+    if (i.as !== 'staff') {
+      if (i.state) sections.push({ kind: 'note', text: i.state })
+      if (i.as === 'student' && i.state !== 'Read') {
+        sections.push({ kind: 'form', submit: 'I have read this', path: '/reads', placement: 'inline', fields: [hidden('itemId', i.itemId), hidden('revision', String(i.revision))] })
+      }
+      return sections
+    }
+    sections.push({
+      kind: 'table',
+      title: 'Who has read it',
+      rows: 'readers',
+      empty: 'No pupil is in this class.',
+      columns: [{ key: 'name', label: 'Student' }, { key: 'state', label: 'State' }],
+    })
+    sections.push({ kind: 'form', title: 'Change', submit: 'Save', path: '/items/update', placement: 'action', keepTyped: true, fields: [
+      hidden('itemId', i.itemId),
+      hidden('revision', String(i.revision)),
+      { name: 'title', label: 'Title', value: i.title },
+      ...(i.kind === 'link'
+        ? [
+            { name: 'link', label: 'Link', value: i.linkUrl ?? '', hint: 'Starts with https://' },
+            { name: 'body', label: 'Note', kind: 'textarea' as const, rows: 3, optional: true, value: i.body },
+          ]
+        : [{ name: 'body', label: 'Text', kind: 'textarea' as const, rows: 10, value: i.body, hint: 'Plain text, at most 20,000 characters.' }]),
+      { name: 'position', value: String(i.position), ...PLACE },
+    ] })
+    sections.push({ kind: 'form', title: 'Remove', submit: 'Remove', path: '/items/remove', placement: 'action', note: 'It disappears for students. This cannot be undone.', fields: [hidden('itemId', i.itemId)] })
+    return sections
+  },
+}
+
+export const pages: PluginPage[] = [home, item, mine, work, materialPage, materialUnit, materialItem, files, ...trainingPages]

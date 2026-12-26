@@ -73,8 +73,8 @@ test('who sees what: an accountant has My training and nothing of homework; pupi
     assert.deepEqual(menu(role), ['/m/learning/training'])
     assert.ok(!pages.find((p) => p.path === '/')!.roles.includes(role))
   }
-  assert.deepEqual(menu('institution_admin'), ['/m/learning', '/m/learning/files', '/m/learning/training/manage', '/m/learning/training'])
-  assert.deepEqual(menu('super_admin'), ['/m/learning', '/m/learning/files', '/m/learning/training/manage'])
+  assert.deepEqual(menu('institution_admin'), ['/m/learning', '/m/learning/material', '/m/learning/files', '/m/learning/training/manage', '/m/learning/training'])
+  assert.deepEqual(menu('super_admin'), ['/m/learning', '/m/learning/material', '/m/learning/files', '/m/learning/training/manage'])
   const training = pages.filter((p) => p.path.startsWith('/training'))
   assert.equal(training.length, 6)
   for (const page of training) for (const role of ['student', 'parent'] as const) assert.ok(!page.roles.includes(role), `${role} ${page.path}`)

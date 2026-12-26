@@ -250,11 +250,12 @@ export async function materialOf(actor: Actor, target: string, studentId?: strin
     if (!made) return { as: reader.as, units: [] }
     const found = await tx.execute<Record<string, string | number | null>>(sql`
       with roster as materialized (${inSection(sectionId)}),
-      items as (
+      items as materialized (
         select i.id, i.unit_id, i.kind, i.title, i.position, i.revision, i.created_at from learn_items i
           join learn_units n on n.id = i.unit_id
          where n.space_id = ${made.id} and n.removed_at is null and i.removed_at is null),
-      counted as (${reader.as === 'staff'
+      -- Once: joined row by row, each of these would be worked out again for every item.
+      counted as materialized (${reader.as === 'staff'
         ? sql`select r.item_id, count(*)::int as n from learn_reads r join items i on i.id = r.item_id and i.revision = r.revision
                 join roster p on p.user_id = r.user_id group by r.item_id`
         : sql`select r.item_id, r.revision as n from learn_reads r join items i on i.id = r.item_id where r.user_id = ${reader.studentId}`})
@@ -281,6 +282,16 @@ export async function materialOf(actor: Actor, target: string, studentId?: strin
     }
     // An empty unit is the teacher's work in hand.
     return { as: reader.as, units: reader.as === 'staff' ? units : units.filter((u) => u.items.length > 0) }
+  })
+}
+
+/** One unit, for those who change it. */
+export async function unitView(actor: Actor, unitId: string): Promise<{ unitId: string; title: string; position: number }> {
+  return withTenant(tenantOf(actor), async (tx) => {
+    const { space } = await find(tx, 'unit', unitId)
+    if (!(await mayWrite(tx, actor, space))) throw notYourClass()
+    const [unit] = (await tx.execute<{ title: string; position: number }>(sql`select title, position from learn_units where id = ${unitId}`)).rows
+    return { unitId, ...unit! }
   })
 }
 

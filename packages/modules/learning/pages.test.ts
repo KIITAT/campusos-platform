@@ -405,7 +405,8 @@ test('a guardian sees no form that changes anything, and the way out keeps the c
   assert.deepEqual(changing(await open(r.actor('parent'), '/material/item', `?itemId=${page}&studentId=${child}`)), [])
   const one = JSON.stringify(await open(r.actor('parent'), '/material/item', `?itemId=${link}&studentId=${child}`))
   assert.ok(one.includes(`/api/v1/modules/learning/material/link?itemId=${link}&studentId=${child}`) && one.includes('Open a.example'), one)
-  assert.ok(JSON.stringify(await open(r.actor('parent'), '/material')).includes('None of your classes has material yet.'))
+  // From the menu, with no child named: the way in is the child's page.
+  assert.ok(JSON.stringify(await open(r.actor('parent'), '/material')).includes('Open this from your child'))
 })
 
 test('a student sees one button and no names', async () => {
@@ -431,5 +432,8 @@ test('a class with nothing says so to each reader', async () => {
   const q = `?target=offering:${r.offering}`
   assert.ok(JSON.stringify(await open(r.actor('teacher'), '/material', q)).includes('Nothing here yet. Start with a unit.'))
   assert.deepEqual(changing(await open(r.actor('teacher'), '/material', q)), ['New unit'], 'no unit to put a page in yet')
+  assert.ok(JSON.stringify(await open(r.actor('student'), '/material', q)).includes('None of your classes has material yet.'))
+  const { addUnit } = await import('./api')
+  await addUnit(r.actor('teacher'), { target: `offering:${r.offering}`, title: 'Week 1' })
   assert.ok(JSON.stringify(await open(r.actor('student'), '/material', q)).includes('Your teacher has not put anything here yet.'))
 })
