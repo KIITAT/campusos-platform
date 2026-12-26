@@ -163,4 +163,9 @@ jobs:
       # higher version. The baseline SHA is printed so the run records what it compared against.
       - name: archive version gate
         run: node scripts/archive-version-gate.mjs --latest-release
+      # And against main (NEW-2569): two branches can give one new number to different content, and git joins that
+      # without a conflict. Not on main itself, nor on a tag, which may be behind it.
+      - name: archive version gate against main
+        if: github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')
+        run: git fetch --no-tags origin main && node scripts/archive-version-gate.mjs --baseline-ref FETCH_HEAD
       - run: node --test scripts/archive-security.test.mjs scripts/archive-version-gate.test.mjs
