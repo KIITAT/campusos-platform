@@ -32,7 +32,7 @@ import { withdrawRequest } from '@campusos/db/workflow'
 import { syncApproval } from './approvals'
 import { inChallan } from './tds-returns'
 import { checkOtherPerson } from './sod'
-import { fiscalBounds, holdSettings, localToday, settingsWithin } from './years'
+import { fiscalBounds, holdSettings, localToday, ownYearOf, settingsWithin } from './years'
 
 /**
  * Money in, money out, and money moved between the institution's own
@@ -457,17 +457,19 @@ export async function cancelPayment(actor: Actor, input: unknown) {
       // A bill that took credit for the tax deducted here would be left with no deduction at all (P1-05b review finding 2). The supplier lock is the one billing takes.
       if (p.kind === 'pay' && p.tdsPaise > 0 && p.tdsSectionId && p.partyId) {
         await tx.select({ id: parties.id }).from(parties).where(eq(parties.id, p.partyId)).for('update')
-        const fy = fiscalBounds(4, p.postingDate) // the tax year, as the bill that took the credit counted it (NEW-2735)
-        const [row] = await tx.execute(sql`
-          select
-            (select coalesce(sum(tds_advance_paise), 0) from finance_invoices
-              where party_id = ${p.partyId} and kind = 'purchase' and is_return = false and docstatus = 'submitted'
-                and tds_section_id = ${p.tdsSectionId} and posting_date between ${fy.startsOn} and ${fy.endsOn})::bigint as absorbed,
-            (select coalesce(sum(tds_paise), 0) from finance_payments
-              where party_id = ${p.partyId} and kind = 'pay' and docstatus = 'submitted' and id <> ${p.id}
-                and tds_section_id = ${p.tdsSectionId} and posting_date between ${fy.startsOn} and ${fy.endsOn})::bigint as remaining`).then((r) => r.rows as { absorbed: string; remaining: string }[])
-        if (Number(row!.absorbed) > Number(row!.remaining)) {
-          throw new FinanceError(409, 'tds_absorbed', 'a bill has taken credit for the tax deducted on this payment; cancel that bill first')
+        // The tax year, as a bill counts the credit now (NEW-2735), and the institution's own year, as v0.16.0 did (NEW-2775).
+        for (const fy of [fiscalBounds(4, p.postingDate), await ownYearOf(tx, tenant, p.postingDate)]) {
+          const [row] = await tx.execute(sql`
+            select
+              (select coalesce(sum(tds_advance_paise), 0) from finance_invoices
+                where party_id = ${p.partyId} and kind = 'purchase' and is_return = false and docstatus = 'submitted'
+                  and tds_section_id = ${p.tdsSectionId} and posting_date between ${fy.startsOn} and ${fy.endsOn})::bigint as absorbed,
+              (select coalesce(sum(tds_paise), 0) from finance_payments
+                where party_id = ${p.partyId} and kind = 'pay' and docstatus = 'submitted' and id <> ${p.id}
+                  and tds_section_id = ${p.tdsSectionId} and posting_date between ${fy.startsOn} and ${fy.endsOn})::bigint as remaining`).then((r) => r.rows as { absorbed: string; remaining: string }[])
+          if (Number(row!.absorbed) > Number(row!.remaining)) {
+            throw new FinanceError(409, 'tds_absorbed', 'a bill has taken credit for the tax deducted on this payment; cancel that bill first')
+          }
         }
       }
       // What its advance was set against is opened again first.

@@ -258,6 +258,15 @@ function freeLabel(label: string, rows: { label: string }[]) {
 }
 
 /**
+ * The institution's year a date falls in, as its row has it, or as the start month would make it. Reads only: a date
+ * that no year can cover is no error here.
+ */
+export async function ownYearOf(tx: Tx, institutionId: string, isoDate: string): Promise<{ startsOn: string; endsOn: string }> {
+  const [row] = await tx.select().from(fiscalYears).where(and(lte(fiscalYears.startsOn, isoDate), gte(fiscalYears.endsOn, isoDate)))
+  return row ?? fiscalBounds((await settingsWithin(tx, institutionId)).fiscalYearStartMonth, isoDate)
+}
+
+/**
  * The fiscal year a date falls in, made if it does not exist yet.
  *
  * A year the institution set up by hand -- a long first year, say -- is
