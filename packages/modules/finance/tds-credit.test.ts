@@ -139,6 +139,27 @@ test('a later v0.16.0 bill shows which advance an earlier one had used', async (
   await assert.rejects(cancel(b, may), /taken credit/)
 })
 
+test('the earlier bill makes way, so an advance entered since is free for its own tax year (rule 7)', async () => {
+  const b = await books(1)
+  await advance(b, '2025-11-10')
+  await advance(b, '2026-05-10')
+  await oldBill(b, '2026-02-10', 300_000, 300_000)
+  await oldBill(b, '2025-12-10', 300_000, 300_000)
+  await advance(b, '2026-03-10')
+  assert.equal((await bill(b, '2026-06-10')).adv, 0)
+  assert.equal((await bill(b, '2026-03-20')).adv, 300_000)
+})
+
+test('a used advance can be cancelled when its tax year has another, also across the own new year (rule 8)', async () => {
+  const b = await books(1)
+  const june = await advance(b, '2026-06-10')
+  assert.equal((await bill(b, '2026-07-10')).adv, 300_000)
+  const february = await advance(b, '2027-02-10')
+  await cancel(b, june)
+  await assert.rejects(cancel(b, february), /taken credit/)
+  assert.equal((await bill(b, '2026-08-10')).adv, 0)
+})
+
 test('a cancel by v0.16.0 moved the credit to the other tax year of the same own year', async () => {
   const b = await books(1)
   const march = await advance(b, '2026-03-10')
