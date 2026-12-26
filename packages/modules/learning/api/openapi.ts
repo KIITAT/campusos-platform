@@ -1,6 +1,6 @@
 import * as z from 'zod'
 import { manifest } from '../manifest'
-import { extensionSchema, handInSchema, postSchema, returnSchema, ticksSchema, updatePostSchema, withdrawSchema } from './schemas'
+import { addTrainingSchema, assignPeopleSchema, assignSchema, cancelEnrolmentsSchema, changeTrainingSchema, closeTrainingSchema, finishTrainingSchema, recordTrainingSchema, extensionSchema, handInSchema, postSchema, returnSchema, ticksSchema, updatePostSchema, withdrawSchema } from './schemas'
 
 const base = manifest.apiBasePath
 const err = z.object({ error: z.string(), message: z.string() })
@@ -49,4 +49,25 @@ export const paths = {
       responses: { '303': { description: 'To the stored address' }, '404': { description: 'No such post for this reader', content: json(err) } },
     },
   },
+  [`${base}/training`]: get("The signed-in person's training"),
+  [`${base}/training/finish`]: post('Say you have finished, on the version of the text you saw', finishTrainingSchema),
+  [`${base}/training/one`]: get('One training: whoever has an entry in it, or an administrator', ['trainingId']),
+  [`${base}/training/link`]: {
+    get: {
+      summary: "Open the training's link",
+      tags: ['learning'],
+      parameters: [{ name: 'trainingId', in: 'query', required: true, schema: { type: 'string' } }],
+      responses: { '303': { description: 'To the stored address' }, '404': { description: 'No such training for this reader', content: json(err) } },
+    },
+  },
+  [`${base}/training/groups`]: get('Everybody, each department and each designation, with numbers'),
+  [`${base}/training/list`]: get('Every training and how far it is'),
+  [`${base}/training/register`]: get('Who must do a training, by when, and who did it', ['trainingId'], ['state', 'after', 'q', 'n']),
+  [`${base}/training/add`]: post('Add a training', addTrainingSchema),
+  [`${base}/training/change`]: post('Change a training', changeTrainingSchema, 'The version rises with title, text or link; nobody is reopened.'),
+  [`${base}/training/close`]: post('Close a training, with a reason', closeTrainingSchema, 'Open entries are cancelled. Finished ones stay.'),
+  [`${base}/training/assign`]: post('Assign a group, or with group "new" add who joined the stored groups', assignSchema),
+  [`${base}/training/assign-people`]: post('Assign single people', assignPeopleSchema),
+  [`${base}/training/record`]: post('Record who did it', recordTrainingSchema, 'One row that is not open refuses the whole save.'),
+  [`${base}/training/cancel`]: post('Cancel entries, with a reason', cancelEnrolmentsSchema),
 }

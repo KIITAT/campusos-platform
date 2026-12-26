@@ -72,3 +72,46 @@ export async function classroom() {
     await owner.end()
   }
 }
+
+/**
+ * A company: no class, `hr` on. Seven people work in the kitchen (its name typed three ways), three of them with a
+ * login, one has left and one begins tomorrow; two drive, without a login. `teacher`, `head` and `accounts` are
+ * staff logins with no staff record.
+ */
+export async function company() {
+  const { authDb, institutions, institutionModules, users } = await import('@campusos/db')
+  const slug = `learn-co-${randomUUID()}`
+  const [institution] = await authDb.insert(institutions).values({ name: 'Test company', slug }).returning()
+  const id = institution!.id
+  tenants.push(id)
+  const login: Record<string, Role> = {
+    admin: 'institution_admin', chef: 'faculty', porter: 'hostel_staff', packer: 'library_staff',
+    teacher: 'faculty', head: 'hod', accounts: 'accounts_staff', student: 'student', parent: 'parent',
+  }
+  const names = Object.keys(login)
+  const rows = await authDb.insert(users).values(names.map((n) => ({ institutionId: id, role: login[n]!, email: `${n}@${slug}.test`, name: `Person ${n}` }))).returning()
+  const people = Object.fromEntries(names.map((n, i) => [n, rows[i]!])) as Record<string, (typeof rows)[number]>
+  await authDb.insert(institutionModules).values({ institutionId: id, moduleId: 'hr', enabled: true })
+  const actor = (who: string): PluginActor => ({ ...people[who]!, institutionId: id })
+  const owner = await ownerClient()
+  const staff: Record<string, string> = {}
+  try {
+    const add = async (name: string, department: string, designation: string, user: string | null = null, joined = -400, left: number | null = null) => {
+      const found = await owner.query(`insert into hr_staff (institution_id, user_id, employee_code, name, designation, department, joined_on, left_on)
+        values ($1, $2, $3, $4, $5, $6, public.campusos_today() + $7::int, public.campusos_today() + $8::int) returning id`,
+        [id, user, `E${Object.keys(staff).length}`, name, designation, department, joined, left])
+      staff[name] = found.rows[0]!.id as string
+    }
+    await add('Chef', 'Kitchen', 'Cook', people.chef!.id)
+    await add('Porter', 'kitchen', 'Helper', people.porter!.id)
+    await add('Packer', ' KITCHEN ', 'Helper', people.packer!.id)
+    for (const n of ['Cleaner', 'Washer', 'Baker', 'Server']) await add(n, 'Kitchen', 'Helper')
+    await add('Gone', 'Kitchen', 'Cook', null, -400, -1)
+    await add('Coming', 'Kitchen', 'Cook', null, 1)
+    await add('Driver one', 'Transport', 'Driver')
+    await add('Driver two', 'Transport', 'Driver')
+  } finally {
+    await owner.end()
+  }
+  return { id, slug, actor, people, staff }
+}

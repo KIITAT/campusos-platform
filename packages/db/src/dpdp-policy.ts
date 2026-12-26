@@ -419,6 +419,8 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
 
   // learning (P2-39)
   learn_alerts: 'exclude',
+  // Staff training (P2-39 g): the person's own record; not who assigned or recorded it.
+  learn_enrolments: { only: ['id', 'person_name', 'assigned_on', 'due_on', 'completed_on', 'source', 'note', 'cancelled_at', 'cancel_reason'] },
   // The reason is the teacher's note and may name others.
   learn_extensions: { only: ['post_id', 'due_at', 'created_at'] },
   learn_idempotency_keys: 'exclude',
@@ -426,6 +428,8 @@ export const EXPORT_POLICY: Readonly<Record<string, ExportRule>> = {
   learn_spaces: 'exclude',
   learn_submissions: 'export',
   learn_ticks: 'export',
+  learn_training_groups: 'exclude',
+  learn_trainings: 'exclude',
 
   // quiz
   quiz_attempts: 'export',
@@ -464,12 +468,13 @@ export function exportableRow(table: string, row: Record<string, unknown>): Reco
  * texts, so a receipt can say what was kept and on what footing.
  */
 /** Tables erasure only partly clears: their found counts stay on the receipt (NEW-996). */
-export const PARTLY_RETAINED: readonly string[] = ['chat_messages', 'offline_held', 'offline_devices', 'payments_attempts']
+export const PARTLY_RETAINED: readonly string[] = ['chat_messages', 'learn_enrolments', 'offline_held', 'offline_devices', 'payments_attempts']
 
 export function retentionBasis(table: string): string {
   if (table.startsWith('chat_')) return 'a parent or student conversation, kept for child safeguarding until its retention ends (at least 365 days)'
   if (table === 'sensitive_reads') return 'the record of who opened sensitive records, kept as evidence of access'
   if (table === 'offline_held') return 'a record of offline work the server refused, which may be the only record of money taken: while open it keeps the identifiers, amounts and payment details sent (such as a cheque number, IFSC and account number), with the summary and notes cleared where it names the person; once settled it keeps who settled it, when and the note'
+  if (table === 'learn_enrolments') return 'an employment record that proves training, kept with the name'
   if (table === 'offline_devices') return 'a device used for offline work: its code and encryption key are kept so that entries still waiting on it can be handed to the office; its label is erased'
   if (table === 'audit_log') return 'the audit trail, kept under the law that requires it (decision 181)'
   if (table === 'guardian_consents') return 'consent records are evidence the institution must produce (DPDP Act s.6(10))'

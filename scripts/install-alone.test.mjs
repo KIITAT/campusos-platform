@@ -6,6 +6,9 @@ import { join, resolve } from 'node:path'
 import { after, before, test } from 'node:test'
 import { URL } from 'node:url'
 
+// The module suites spawned below end as their `pnpm test` does (TESTSPEED).
+const POOL_EXIT = new URL('./test-pool-exit.mjs', import.meta.url).href
+
 /**
  * Every module installs on a fresh database holding core and its declared
  * dependencies -- and nothing else.
@@ -214,7 +217,7 @@ test('POS 0000 rolls back completely and can be reapplied on a fresh database', 
       delete env.NODE_TEST_CONTEXT
       const files = readdirSync(cwd).filter((file) => file.endsWith('.test.ts'))
       const run = spawnSync(process.execPath, [
-        '--import', 'tsx', '--test', '--test-concurrency=1', '--test-reporter=tap', ...files,
+        '--import', 'tsx', '--import', POOL_EXIT, '--test', '--test-concurrency=1', '--test-reporter=tap', ...files,
       ], {
         cwd, env, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024,
       })
@@ -281,7 +284,7 @@ test('meetings 0000 rolls back completely, refuses parked tables and can be reap
         delete env.AUTH_DATABASE_URL
         delete env.NODE_TEST_CONTEXT
         const files = readdirSync(cwd).filter((file) => file.endsWith('.test.ts'))
-        const run = spawnSync(process.execPath, ['--import', 'tsx', '--test', '--test-concurrency=1', '--test-reporter=tap', ...files], { cwd, env, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 })
+        const run = spawnSync(process.execPath, ['--import', 'tsx', '--import', POOL_EXIT, '--test', '--test-concurrency=1', '--test-reporter=tap', ...files], { cwd, env, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 })
         assert.ifError(run.error)
         assert.equal(run.status, 0, run.stdout + run.stderr)
         const passed = run.stdout.match(/^# pass ([1-9]\d*)$/m)

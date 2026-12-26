@@ -1,7 +1,9 @@
 import { param, requiredParam, TEACHING, type PluginActor, type PluginField, type PluginPage, type PluginSection } from '@campusos/module-framework'
 import { withTenant } from '@campusos/db'
-import { classList, classPosts, postView, studentPosts, tenantOf, zoneChoices, zoneFor, listRow, tickWord, WORDS, submissionView, type Choice, type PostView, type StaffPost, type SubmissionView, type Work } from './api'
+import { classList, classPosts, isAdmin, postView, studentPosts, tenantOf, zoneChoices, zoneFor, listRow, tickWord, WORDS, submissionView, type Choice, type PostView, type StaffPost, type SubmissionView, type Work } from './api'
 import { localInput } from './api/time'
+import { sql } from 'drizzle-orm'
+import { trainingPages } from './training-pages'
 
 const PAGE = 200
 const KIND_WORDS = { homework: 'Homework', diary: 'Diary' }
@@ -38,8 +40,14 @@ const home: PluginPage = {
     const { choices, more } = await classList(actor)
     const target = param(req, 'target') || (choices.length === 1 ? choices[0]!.value : '')
     const posts = target ? await classPosts(actor, target) : []
-    const { zones, zone } = await withTenant(tenantOf(actor), async (tx) => ({ zones: await zoneChoices(tx), zone: (await zoneFor(tx, actor)) ?? '' }))
+    const { zones, zone, classes } = await withTenant(tenantOf(actor), async (tx) => ({
+      zones: await zoneChoices(tx),
+      zone: (await zoneFor(tx, actor)) ?? '',
+      classes: choices.length > 0 || (await tx.execute(sql`select 1 from academic_sections limit 1`)).rows.length > 0,
+    }))
     return {
+      noClass: !classes,
+      admin: isAdmin(actor.role),
       classes: choices,
       more,
       target,
@@ -51,6 +59,12 @@ const home: PluginPage = {
   sections(data) {
     const choices = data.classes as Choice[]
     const target = data.target as string
+    if (data.noClass) {
+      return [
+        { kind: 'note', text: 'There is no class here. Staff training is under Training.' },
+        { kind: 'links', links: [{ label: 'Training', href: data.admin ? '/m/learning/training/manage' : '/m/learning/training' }] },
+      ]
+    }
     if (choices.length === 0) return [{ kind: 'note', text: 'You have no class to post to.' }]
     const sections: PluginSection[] = [
       { kind: 'form', method: 'GET', path: '/', submit: 'Show', fields: [{ name: 'target', label: 'Class', kind: 'select', options: 'classes', value: target || undefined }] },
@@ -340,4 +354,4 @@ const mine: PluginPage = {
   },
 }
 
-export const pages: PluginPage[] = [home, item, mine, work]
+export const pages: PluginPage[] = [home, item, mine, work, ...trainingPages]

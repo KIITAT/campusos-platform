@@ -70,3 +70,38 @@ export const returnSchema = z.object({
 export const extensionSchema = z.object({ postId: z.uuid(), studentId: z.string().min(1).max(200), dueAt: when, reason })
 
 export const submissionQuerySchema = z.object({ submissionId: z.uuid() })
+
+const reasonText = z.string().trim().min(5).max(300).refine(lines)
+const trainingFields = {
+  title,
+  body,
+  link,
+  finish: z.enum(['self', 'recorded']),
+  days: z.coerce.number().int().min(1).max(365),
+}
+export const addTrainingSchema = z.object(trainingFields)
+/** `wasFinish` and `wasDays` are what the form showed: the two fields that do not raise the version (NEW-2421). */
+export const changeTrainingSchema = z.object({ trainingId: z.uuid(), revision: z.coerce.number().int().min(1), wasFinish: trainingFields.finish, wasDays: trainingFields.days, ...trainingFields })
+export const closeTrainingSchema = z.object({ trainingId: z.uuid(), reason: reasonText })
+export const trainingIdSchema = z.object({ trainingId: z.uuid() })
+
+const yesNo = z.enum(['yes', 'no'])
+export const assignSchema = z.object({
+  trainingId: z.uuid(),
+  /** `all`, `department:<name>`, `designation:<name>`, or `new` for the stored groups. */
+  group: z.string().max(220),
+  dueOn: z.iso.date().optional(),
+  again: yesNo.default('no'),
+  later: yesNo.default('yes'),
+})
+const personId = z.string().regex(/^(staff:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|user:[^\s]{1,200})$/i)
+export const assignPeopleSchema = z.object({ trainingId: z.uuid(), ids: z.array(personId).min(1).max(500) })
+
+export const finishTrainingSchema = z.object({ enrolmentId: z.uuid(), revision: z.coerce.number().int().min(1) })
+export const recordTrainingSchema = z.object({
+  trainingId: z.uuid(),
+  completedOn: z.iso.date(),
+  note: typed(z.string().trim().max(300).refine(lines).optional()),
+  rows: z.array(z.object({ enrolmentId: z.uuid(), done: z.preprocess(ticked, z.boolean()).default(false) })).min(1).max(1000),
+})
+export const cancelEnrolmentsSchema = z.object({ ids: z.array(z.uuid()).min(1).max(500), reason: reasonText })

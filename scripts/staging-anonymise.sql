@@ -104,6 +104,9 @@ INSERT INTO staging_columns VALUES
   ('learn_submissions', 'body feedback', 'handled'),
   ('learn_spaces', 'title', 'text'),
   ('learn_extensions', 'reason', 'text'),
+  ('learn_trainings', 'body link_url', 'handled'),
+  ('learn_training_groups', '*', 'handled'),
+  ('learn_enrolments', 'person_name note cancel_reason', 'handled'),
   -- The keys of repeated requests only serve a repeat.
   ('attendance_idempotency_keys', '*', 'delete'),
   ('fee_idempotency_keys', '*', 'delete'),
@@ -531,6 +534,18 @@ BEGIN
   END IF;
   IF to_regclass('public.learn_submissions') IS NOT NULL THEN
     UPDATE public.learn_submissions SET body = 'Removed for staging', feedback = CASE WHEN feedback IS NOT NULL THEN 'Removed for staging' END;
+  END IF;
+END $$;
+-- Staff training (P2-39 g): titles, texts, links, groups, names, notes and reasons are all typed by people. A closed
+-- training and a finished record are final, so this runs with the triggers off too.
+DO $$
+BEGIN
+  IF to_regclass('public.learn_enrolments') IS NOT NULL THEN
+    UPDATE public.learn_spaces SET title = 'Training' WHERE kind = 'training';
+    UPDATE public.learn_trainings SET body = '', link_url = NULL;
+    DELETE FROM public.learn_training_groups;
+    UPDATE public.learn_enrolments SET person_name = 'Person', note = CASE WHEN note IS NOT NULL THEN 'removed' END,
+      cancel_reason = CASE WHEN cancel_reason IS NOT NULL THEN 'removed for staging' END;
   END IF;
 END $$;
 -- Who asked for counselling or took a questionnaire is not copied, nor the trace of it (NEW-2158). Children first:
