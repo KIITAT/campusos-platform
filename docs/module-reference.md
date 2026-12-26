@@ -8,7 +8,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | Module | Version | Pages | API routes | Dependencies |
 |---|---|---:|---:|---|
 | [Academic Core](#academic) | 0.24.0 | 8 | 47 | None |
-| [Admissions](#admissions) | 0.26.0 | 3 | 9 | academic |
+| [Admissions](#admissions) | 0.26.1 | 3 | 9 | academic |
 | [Alumni and events](#alumni) | 0.6.0 | 4 | 12 | None |
 | [Approvals](#approvals) | 0.1.0 | 4 | 8 | notices |
 | [Attendance & QR](#attendance) | 0.31.0 | 8 | 30 | academic, notices |
@@ -21,18 +21,18 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Enrollment](#enrollment) | 0.17.0 | 3 | 9 | academic |
 | [Examinations & Grading](#examinations) | 0.50.0 | 11 | 44 | academic, notices |
 | [Feedback](#feedback) | 0.19.0 | 8 | 19 | academic |
-| [Fees & Finance](#fees) | 0.46.0 | 14 | 56 | academic, finance, notices |
-| [Finance & Books](#finance) | 0.30.0 | 92 | 209 | None |
+| [Fees & Finance](#fees) | 0.46.1 | 14 | 56 | academic, finance, notices |
+| [Finance & Books](#finance) | 0.30.1 | 92 | 209 | None |
 | [Helpdesk and grievance](#helpdesk) | 0.6.0 | 2 | 7 | None |
-| [Hostel](#hostel) | 0.35.0 | 16 | 81 | academic, notices |
-| [HR & Payroll](#hr) | 0.40.0 | 18 | 134 | finance, notices |
-| [Library](#library) | 0.35.0 | 7 | 26 | academic, notices |
+| [Hostel](#hostel) | 0.35.1 | 16 | 81 | academic, notices |
+| [HR & Payroll](#hr) | 0.40.1 | 18 | 134 | finance, notices |
+| [Library](#library) | 0.35.1 | 7 | 26 | academic, notices |
 | [Mentoring](#mentoring) | 0.53.0 | 6 | 19 | academic, notices |
 | [Communication & Notices](#notices) | 0.25.0 | 4 | 14 | academic |
 | [Parent Portal](#parents) | 0.53.0 | 4 | 13 | academic |
 | [Placement](#placement) | 0.22.0 | 8 | 15 | academic, notices |
-| [Restaurant POS](#pos) | 0.1.1 | 10 | 72 | finance |
-| [Projects and timesheets](#projects) | 0.10.0 | 6 | 27 | finance |
+| [Restaurant POS](#pos) | 0.1.2 | 10 | 72 | finance |
+| [Projects and timesheets](#projects) | 0.10.1 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.19.0 | 7 | 22 | academic |
 | [Reports](#reports) | 0.13.0 | 5 | 10 | notices |
 | [Skills](#skills) | 0.7.0 | 5 | 12 | None |
