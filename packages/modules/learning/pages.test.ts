@@ -382,6 +382,10 @@ test('every material page loads for each of its roles', async () => {
   const rows = (await loaded(r.actor('teacher'), '/material', q)).rows as { unit: string; title: string; kind: string; read: string }[]
   assert.deepEqual(rows.map((x) => [x.unit, x.title, x.kind, x.read]), [['Week 1', 'Notes', 'Page', '0 of 2'], ['Week 1', 'Video', 'Link', '0 of 2'], ['Week 2', '', '', '']])
   assert.ok(JSON.stringify(staff).includes(`/m/learning/material/unit?unitId=${empty}`))
+  // An empty unit's row links nowhere.
+  const table = staff.find((x) => x.kind === 'table') as { columns: { href?: string }[] }
+  assert.equal(table.columns[1]!.href, '{itemHref}')
+  assert.equal(((await loaded(r.actor('teacher'), '/material', q)).rows as { itemHref: string }[]).at(-1)!.itemHref, '')
   // The note on a unit and the hints of the plan.
   assert.ok(JSON.stringify(await open(r.actor('teacher'), '/material/unit', `?unitId=${unitId}`)).includes('This cannot be undone.'))
   for (const who of ['student', 'parent'] as const) {
@@ -401,7 +405,8 @@ test('a guardian sees no form that changes anything, and the way out keeps the c
   assert.deepEqual(changing(list), [])
   // One class only: it is chosen.
   assert.deepEqual((await loaded(r.actor('parent'), '/material', `?studentId=${child}`)).target, target)
-  assert.ok(JSON.stringify(list).includes(`/m/learning/material/item?itemId={itemId}&studentId=${child}`))
+  const rows = (await loaded(r.actor('parent'), '/material', `?studentId=${child}`)).rows as { itemHref: string }[]
+  assert.equal(rows[0]!.itemHref, `/m/learning/material/item?itemId=${page}&studentId=${child}`)
   assert.deepEqual(changing(await open(r.actor('parent'), '/material/item', `?itemId=${page}&studentId=${child}`)), [])
   const one = JSON.stringify(await open(r.actor('parent'), '/material/item', `?itemId=${link}&studentId=${child}`))
   assert.ok(one.includes(`/api/v1/modules/learning/material/link?itemId=${link}&studentId=${child}`) && one.includes('Open a.example'), one)

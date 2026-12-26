@@ -69,6 +69,28 @@ test('nothing of a training can be written here', async () => {
   }
 })
 
+test('after a removal the teacher goes back to the class, not to what is gone', async () => {
+  const { addUnit, addItem, removeUnit, removeItem } = await api()
+  const r = await classroom()
+  const next = `/m/learning/material?target=${encodeURIComponent(target(r))}`
+  const { id: unitId } = await addUnit(r.actor('teacher'), { target: target(r), title: 'Week 1' })
+  const { id: itemId } = await addItem(r.actor('teacher'), { unitId, kind: 'page', title: 'Notes', body: 'a' })
+  assert.equal((await removeItem(r.actor('teacher'), { itemId })).next, next)
+  assert.equal((await removeUnit(r.actor('teacher'), { unitId })).next, next)
+})
+
+test('one unit is shown to those who change it and to nobody else', async () => {
+  const { addUnit, unitView } = await api()
+  const r = await classroom()
+  const { id: unitId } = await addUnit(r.actor('teacher'), { target: target(r), title: 'Week 1' })
+  assert.deepEqual(await unitView(r.actor('head'), unitId), { unitId, title: 'Week 1', position: 1 })
+  for (const who of ['stranger', 'otherHead', 'student', 'parent'] as const) await assert.rejects(unitView(r.actor(who), unitId), refused(403, 'not_your_class'), who)
+  await assert.rejects(unitView((await classroom()).actor('admin'), unitId), refused(404, 'no_such_material'))
+  const space = (await rows(`insert into learn_spaces (institution_id, kind, title) values ($1, 'training', 'Fire drill') returning id`, [r.id]))[0]!.id as string
+  const training = (await rows(`insert into learn_units (institution_id, space_id, title, position) values ($1, $2, 'x', 1) returning id`, [r.id, space]))[0]!.id as string
+  await assert.rejects(unitView(r.actor('admin'), training), refused(403, 'not_your_class'))
+})
+
 test('the same key adds one unit', async () => {
   const { addUnit } = await api()
   const r = await classroom()
