@@ -3,6 +3,7 @@
 // early and nothing is forced to exit, so a client never released, an open server or a timer still hangs, and work
 // still in flight is still waited for and still fails. The product's own pool settings are untouched.
 import { createRequire } from 'node:module'
+import { URL } from 'node:url'
 
 const db = createRequire(new URL('../packages/db/package.json', import.meta.url))
 const Pool = createRequire(db.resolve('pg'))('pg-pool')
