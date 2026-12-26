@@ -4,8 +4,8 @@ import { sql } from 'drizzle-orm'
 import { authDb, withTenant } from '@campusos/db'
 import * as api from './api'
 import { pages } from './pages'
-import { armDesk, entry, ready, release, upload } from './offline-support.test'
-import { order, sell, till, type Actor, type Pos } from './test-support.test'
+import { armDesk, entry, ready, release, upload, type Desk } from './offline-support.test'
+import { order, sell, till, waitingOn, type Actor, type Pos } from './test-support.test'
 
 // The server side of a restore: what a till printed before it must still get in (P2-24b b1, second review).
 
@@ -155,4 +155,40 @@ test('a credit note series moves too, also where the restore lost its counter (N
   const [a] = (await upload(d, [entry(d, [{ itemId: m.tea }])])).accepted
   assert.equal((await credit(o, a!.id)).number, `PSAC-${d.pack.fyShort}-000006`)
   assert.deepEqual((await series(o, 'credit', false)).ranges.map((r) => [r.from, r.to]), [[1, 5]])
+})
+
+test('a release given again and an arm on a new session at once never share a number (NEW-2780)', async () => {
+  const { o, m, d, session } = await ready()
+  await release(d, 3)
+  // The old session is closed and another is open, so the release and the arm lock different sessions.
+  await api.countSession(o.cashierA, { sessionId: session, countedCashPaise: 0 })
+  await api.closeSession(o.cashierA, { sessionId: session })
+  await till(o, o.cashierA, o.regA)
+  let go = () => {}
+  const held = new Promise<void>((resolve) => { go = resolve })
+  let locked = () => {}
+  const isLocked = new Promise<void>((resolve) => { locked = resolve })
+  // Stop the release at its first number, so that the arm runs while the release has not committed.
+  const holder = withTenant(o.id, async (tx) => {
+    await tx.execute(sql`select 1 from pos_series_counters where series = 'bill' and counter_key = ${o.regA} and scope = ${d.pack.seriesScope} for update`)
+    locked()
+    await held
+  })
+  await isLocked
+  const made: [Promise<unknown>?, Promise<Desk>?] = []
+  try {
+    made[0] = release(d, 600)
+    await waitingOn('%pos_series_counters%', 1)
+    made[1] = armDesk(o, o.cashierA, o.regA)
+    // Repaired, the arm waits for the release; before the repair it finished here with a number already set aside.
+    await Promise.race([made[1], new Promise((resolve) => setTimeout(resolve, 3000))])
+  } finally {
+    go()
+    await holder
+  }
+  await made[0]
+  const next = await made[1]!
+  const [aside] = await q<{ top: number }>(sql`select max(seq)::int as top from pos_offline_lost where register_id = ${o.regA}`)
+  assert.equal(next.seq, aside!.top + 1)
+  assert.equal((await upload(next, [entry(next, [{ itemId: m.tea }])])).accepted.length, 1)
 })
