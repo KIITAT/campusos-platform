@@ -10,6 +10,11 @@ import {
   loadIndiaPreset,
   localToday,
   postEntry,
+  postWithin,
+  saveJournal,
+  savePayment,
+  submitJournal,
+  submitPayment,
   setSeries,
   updateSettings,
   closeFiscalYear,
@@ -288,4 +293,110 @@ test('one repeating invoice with no year does not hold back those that have one 
   assert.match(out.notice, /no fiscal year/)
   assert.deepEqual((await listRecurring(c.admin)).map((r) => r.nextOn), ['2026-07-01'])
   assert.equal((await listInvoices(c.admin, {})).rows.length, 3)
+})
+
+// NEW-2642: a first posting at the same moment as a save of the start month or the base currency.
+
+/** Books with a chart and nothing posted, and one way to post into them. */
+async function unposted() {
+  const c = await college()
+  await loadIndiaPreset(c.admin)
+  const [bank, charges] = await withTenant(c.id, async (tx) => [await accountFor(tx, c.id, 'bank'), await accountFor(tx, c.id, 'bank_charges')])
+  const entry = (ref: string) => ({
+    postingDate: c.today, memo: 'Bank charges', sourceModule: 'finance', sourceRef: ref,
+    lines: [{ accountId: charges, debitPaise: 100, creditPaise: 0 }, { accountId: bank, debitPaise: 0, creditPaise: 100 }],
+  })
+  // A voucher is submitted by someone other than its maker.
+  const [u] = await authDb.insert(users).values({ email: `two@${c.id}.test`, institutionId: c.id, role: 'institution_admin', name: 'Two' }).returning({ id: users.id })
+  const other: Actor = { ...c.admin, id: u!.id, email: `two@${c.id}.test` }
+  return { ...c, other, bank, charges, entry }
+}
+
+/** Holds a save of the settings just before it commits, and gives back the way to let it go. */
+async function heldSave(admin: Actor, change: object) {
+  let release!: () => void
+  const held = new Promise<void>((r) => (release = r))
+  let taken!: () => void
+  const locked = new Promise<void>((r) => (taken = r))
+  // The save writes the audit log after everything else.
+  const blocker = authDb.transaction(async (tx) => {
+    await tx.execute(sql`lock table audit_log in exclusive mode`)
+    taken()
+    await held
+  })
+  await locked
+  const saver = updateSettings(admin, change)
+  await pause()
+  return async () => {
+    release()
+    await Promise.all([blocker, saver])
+  }
+}
+
+test('a save does not pass "nothing is posted" beside a first posting (NEW-2642)', async () => {
+  const c = await unposted()
+  let release!: () => void
+  const held = new Promise<void>((r) => (release = r))
+  let done!: () => void
+  const written = new Promise<void>((r) => (done = r))
+  const poster = withTenant(c.id, async (tx) => {
+    await postWithin(tx, c.id, c.admin.id, c.entry('test:first'))
+    done()
+    await held
+  })
+  await written
+  const saver = assert.rejects(updateSettings(c.admin, { fiscalYearStartMonth: 1 }), /fixed once anything is posted/)
+  await pause()
+  release()
+  await poster
+  await saver
+})
+
+for (const change of [{ baseCurrency: 'USD' }, { fiscalYearStartMonth: 1 }]) {
+  test(`a first document waits for a save of ${Object.keys(change)[0]} and is made under what it left (NEW-2642)`, async () => {
+    const c = await unposted()
+    const voucher = (await saveJournal(c.admin, { postingDate: c.today, memo: 'Cash', lines: [{ accountId: c.bank, debit: '1' }, { accountId: c.charges, credit: '1' }] })) as { id: string }
+    const finish = await heldSave(c.admin, change)
+    let posted = 0
+    const waiting = [postEntry(c.admin, c.entry('test:during')), submitJournal(c.other, { journalId: voucher.id })].map((p) => p.then((r) => (posted++, r)))
+    try {
+      await pause()
+      assert.equal(posted, 0, 'posted beside the save, under what it was about to replace')
+    } finally {
+      await finish()
+    }
+    const [, journal] = (await Promise.all(waiting)) as { number?: string }[]
+    const month = 'fiscalYearStartMonth' in change ? 1 : 4
+    assert.ok(journal!.number!.startsWith(`JV/${fiscalBounds(month, c.today).short}/`), journal!.number)
+  })
+}
+
+test('first postings and a save at the same moment: no deadlock, and the two agree (NEW-2642)', async () => {
+  for (let round = 0; round < 5; round++) {
+    const c = await unposted()
+    const cash = await withTenant(c.id, (tx) => accountFor(tx, c.id, 'cash'))
+    const posts = Array.from({ length: 4 }, async (_, i) => {
+      const voucher = (await saveJournal(c.admin, { postingDate: c.today, memo: 'Cash', lines: [{ accountId: c.bank, debit: '1' }, { accountId: c.charges, credit: '1' }] })) as { id: string }
+      await submitJournal(c.other, { journalId: voucher.id })
+      await savePayment(c.admin, { kind: 'transfer', postingDate: c.today, accountId: c.bank, toAccountId: cash, amount: '1', submit: true })
+      await postEntry(c.admin, c.entry(`test:${round}:${i}`))
+    })
+    const save = updateSettings(c.admin, { fiscalYearStartMonth: 1 }).then(() => 1, (e: { code?: string }) => {
+      assert.equal(e.code, 'fiscal_year_fixed')
+      return 4
+    })
+    const [month] = await Promise.all([save, ...posts])
+    assert.deepEqual(await rows(c.id), [span(fiscalBounds(month, c.today))])
+  }
+})
+
+test('once something is posted, a save never stands in the way of a posting (NEW-2642)', async () => {
+  const c = await unposted()
+  await postEntry(c.admin, c.entry('test:first'))
+  const finish = await heldSave(c.admin, { legalName: 'Start College Trust' })
+  try {
+    await postEntry(c.admin, c.entry('test:second'))
+  } finally {
+    await finish()
+  }
 })
