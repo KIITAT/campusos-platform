@@ -24,6 +24,7 @@ const SLUG = 'fin-tdscredit-'
 let n = 0
 
 after(async () => {
+  if (process.env.TDS_MODEL_KEEP) return // the whole database goes
   await authDb.delete(institutions).where(like(institutions.slug, `${SLUG}%`))
 })
 
@@ -537,7 +538,8 @@ async function sequence(b: Books, seed: number) {
   if (m.coins().some((c) => c.by && m.tax(c.by.day) !== m.tax(c.of.day))) tally.crossed++
 }
 
-// TDS_MODEL_BOOKS: how many random books for each start month; TDS_MODEL_FROM: the first seed; TDS_MODEL_MONTHS: which.
+// TDS_MODEL_BOOKS: how many random books for each start month; TDS_MODEL_FROM: the first seed; TDS_MODEL_MONTHS: which;
+// TDS_MODEL_REPORT: print what they held; TDS_MODEL_KEEP: leave them in a database that is thrown away.
 const COUNT = Number(process.env.TDS_MODEL_BOOKS ?? 40)
 const FROM = Number(process.env.TDS_MODEL_FROM ?? 1)
 for (const month of (process.env.TDS_MODEL_MONTHS ?? '1,4,7,10').split(',').map(Number)) {
