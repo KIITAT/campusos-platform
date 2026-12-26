@@ -34,7 +34,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Parent Portal](#parents) | 0.64.0 | 4 | 13 | academic |
 | [Online payments](#payments) | 0.1.0 | 0 | 0 | finance, notices |
 | [Placement](#placement) | 0.26.1 | 8 | 15 | academic, notices |
-| [Restaurant POS](#pos) | 0.11.0 | 13 | 98 | finance |
+| [Restaurant POS](#pos) | 0.11.1 | 13 | 98 | finance |
 | [Projects and timesheets](#projects) | 0.14.0 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.22.0 | 7 | 22 | academic |
 | [Government returns](#regulator) | 0.6.0 | 10 | 32 | academic |
