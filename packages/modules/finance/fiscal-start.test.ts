@@ -13,6 +13,7 @@ import {
   setSeries,
   updateSettings,
   closeFiscalYear,
+  nextNumber,
   type Actor,
 } from './api'
 import { pages } from './pages'
@@ -225,4 +226,11 @@ test('entries that no fiscal year can cover are named on the Settings page (NEW-
   assert.match(note(sections)[0]!, /2023-06-15/)
   const clean = await handMade('first', '2024-04-01', '2025-03-31', '2024-06-15')
   assert.deepEqual(note((await settingsScreen(clean.admin)).sections), [])
+})
+
+test('the name a made year takes can go into an invoice number (GST Rule 46)', async () => {
+  const c = await handMade('2024-25', '2025-04-01', '2026-03-31', '2024-06-15')
+  await setSeries(c.admin, { docType: 'sales_invoice', prefix: '{FY}/' })
+  const number = await withTenant(c.id, (tx) => nextNumber(tx, c.id, 'sales_invoice', '2024-06-15'))
+  assert.match(number, /^[A-Za-z0-9/-]{1,16}$/)
 })
