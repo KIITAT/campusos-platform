@@ -18,6 +18,12 @@ import { nextCounter, seriesNumber } from './counters'
 
 type Lease = { id: string; registerId: string; sessionId: string; holderId: string; installId: string; seriesScope: string; firstSeq: number; status: 'active' | 'closed' | 'released'; lastHash: string }
 const LEASE = sql`id, register_id as "registerId", session_id as "sessionId", holder_id as "holderId", install_id as "installId", series_scope as "seriesScope", first_seq as "firstSeq", status, last_hash as "lastHash"`
+/**
+ * A release and an arm of one register take turns here, after their session lock: they can hold different sessions
+ * (NEW-2780). `no key update` leaves the foreign-key locks of sales and uploads alone.
+ */
+const lockRegister = (tx: Tx, registerId: string) => tx.execute(sql`select 1 from pos_registers where id = ${registerId} for no key update`)
+
 const lockLease = async (tx: Tx, id: string) => (await one<Lease>(tx, sql`select ${LEASE} from pos_offline_leases where id = ${id} for update`)) ?? fail('no_such_record')
 
 /** The last number given out of a series, 0 before the first. */
@@ -135,9 +141,10 @@ export async function armOffline(actor: Actor, input: unknown) {
     const session = await sessionAt(tx, actor, outlet.id)
     if (!session || session.registerId !== d.registerId) return fail('no_session')
     // The row a count locks, so a lease never starts on a session being counted (NEW-1487). `no key update` leaves an
-    // upload's foreign-key locks alone. It also lines up two arms of one register, which has one open session.
+    // upload's foreign-key locks alone.
     const locked = await one<{ status: string }>(tx, sql`select status from pos_sessions where id = ${session.id} for no key update`)
     if (locked?.status !== 'open') fail('no_session')
+    await lockRegister(tx, d.registerId)
     if (await one(tx, sql`select 1 as x from pos_registers where series_code = 'E' limit 1`)) fail('bad_state')
 
     let lease = await one<Lease>(tx, sql`select ${LEASE} from pos_offline_leases where register_id = ${d.registerId} and status = 'active' for update`)
@@ -217,6 +224,7 @@ export async function releaseOffline(actor: Actor, input: unknown) {
     // The session before the lease, as arm takes them, or an end, a release and an arm at once can deadlock (NEW-2281).
     // A lease never changes its session, so it is read before either lock.
     const session = (await one<{ status: string }>(tx, sql`select status from pos_sessions where id = (select session_id from pos_offline_leases where id = ${d.leaseId}) for no key update`))!
+    await lockRegister(tx, (await one<{ registerId: string }>(tx, sql`select register_id as "registerId" from pos_offline_leases where id = ${d.leaseId}`))!.registerId)
     const lease = await lockLease(tx, d.leaseId)
     // An administrator may release their own, or a one-person shop could never count its register again (NEW-2093).
     const self = lease.holderId === actor.id
