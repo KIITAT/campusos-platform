@@ -13,6 +13,7 @@ import {
   postWithin,
   saveJournal,
   savePayment,
+  setBudget,
   submitJournal,
   submitPayment,
   setSeries,
@@ -399,4 +400,17 @@ test('once something is posted, a save never stands in the way of a posting (NEW
   } finally {
     await finish()
   }
+})
+
+test('a save that moves the dates of a budget says so, and keeps the budget (NEW-2641)', async () => {
+  const c = await college()
+  const year = c.april.startYear
+  await setBudget(c.admin, { year, costCenter: 'Computing', accountCode: '5100', amountPaise: 100_000 })
+  assert.equal((await updateSettings(c.admin, { fiscalYearStartMonth: 4, legalName: 'Start College' })).notice, 'Settings saved.')
+  const { notice } = await updateSettings(c.admin, { fiscalYearStartMonth: 1 })
+  assert.match(notice, new RegExp(`budget for ${year} .*${year}-01-01 to ${year}-12-31`))
+  const [left] = (await authDb.execute<{ n: number }>(sql`select count(*)::int as n from finance_budgets where institution_id = ${c.id}`)).rows
+  assert.equal(Number(left!.n), 1)
+  const bare = await college()
+  assert.equal((await updateSettings(bare.admin, { fiscalYearStartMonth: 1 })).notice, 'Settings saved.')
 })
