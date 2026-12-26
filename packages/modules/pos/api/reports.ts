@@ -94,6 +94,8 @@ export async function pendingPostingReport(actor: Actor, input: unknown = {}) {
     scoped(tx, actor, d.outletId, (outlet) => rows(tx, sql`select id, source_kind as "sourceKind", status, exception_code as "exceptionCode", attempts, extract(epoch from now() - created_at)::int as "ageSeconds" from pos_postings where outlet_id = ${outlet} and status <> 'posted' order by created_at, id`)))
 }
 
+type SeriesRange = { from: number; to: number; what: string; date: string | null; person: string | null; reason: string | null }
+
 export async function seriesReport(actor: Actor, input: unknown = {}) {
   return run(actor, seriesSchema, input ?? {}, async (tx, d) => {
     const { outlets } = await resolveScope(tx, actor, d.outletId)
@@ -106,8 +108,26 @@ export async function seriesReport(actor: Actor, input: unknown = {}) {
       // Numbers a release set aside (D2395) are explained: they are not gaps, and each leaves the list when its late bill arrives.
       const lost = c.series !== 'bill' ? [] : (await rows<{ seq: number }>(tx, sql`select l.seq from pos_offline_lost l left join pos_bills b on b.register_id = l.register_id and b.series_scope = l.series_scope and b.seq = l.seq
         where l.register_id = ${c.registerId} and l.series_scope = ${c.scope} and b.id is null order by l.seq`)).map((l) => Number(l.seq))
+      // Who set them aside or passed them over, when and why, as ranges a person can read (NEW-2715).
+      const day = (at: ReturnType<typeof sql>) => sql`(${at} at time zone coalesce((select time_zone from finance_settings limit 1), 'Asia/Kolkata'))::date::text`
+      const aside = c.series !== 'bill' ? [] : await rows<SeriesRange>(tx, sql`select min(x.seq) as "from", max(x.seq) as "to", 'set aside for offline billing' as what, ${day(sql`x.declared_at`)} as date, u.name as person, x.reason
+        from (select l.seq, l.declared_at, l.declared_by, l.reason, l.seq - row_number() over (partition by l.declared_at, l.declared_by, l.reason order by l.seq) as run
+          from pos_offline_lost l left join pos_bills b on b.register_id = l.register_id and b.series_scope = l.series_scope and b.seq = l.seq
+          where l.register_id = ${c.registerId} and l.series_scope = ${c.scope} and b.id is null) x
+        join users u on u.id = x.declared_by group by x.declared_at, u.name, x.reason, x.run`)
+      const skipped = await rows<SeriesRange>(tx, sql`select s.from_seq as "from", s.to_seq as "to", 'moved forward after a restore' as what, ${day(sql`s.declared_at`)} as date, u.name as person, s.reason
+        from pos_series_skips s join users u on u.id = s.declared_by where s.register_id = ${c.registerId} and s.series = ${c.series} and s.series_scope = ${c.scope}`)
       const explained = new Set(lost)
-      out.push({ registerId: c.registerId, register: c.register, series: c.series, scope: c.scope, last: c.last, gaps: gaps.map((g) => Number(g.g)).filter((g) => !explained.has(g)), lost })
+      for (const s of skipped) for (let n = s.from; n <= s.to; n++) explained.add(n)
+      const unexplained = gaps.map((g) => Number(g.g)).filter((g) => !explained.has(g))
+      const ranges = [...aside, ...skipped]
+      for (const n of unexplained) {
+        const at = ranges.at(-1)
+        if (at?.what === 'missing, not explained' && at.to === n - 1) at.to = n
+        else ranges.push({ from: n, to: n, what: 'missing, not explained', date: null, person: null, reason: null })
+      }
+      ranges.sort((a, b) => a.from - b.from)
+      out.push({ registerId: c.registerId, register: c.register, series: c.series, scope: c.scope, last: c.last, gaps: unexplained, lost, ranges })
     }
     return out
   })

@@ -49,10 +49,10 @@ test('a second PC is released with a number below the counter, and its bills get
 })
 
 test('two released leases that bring the same number at once: the loser is told bad_state (NEW-2711)', async () => {
-  const { o, second, early, d } = await twoPcs()
+  const { o, m, second, early, d } = await twoPcs()
   await release(second, 9)
   d.seq = 6
-  const other = entry(d, [{ itemId: (await q<{ id: string }>(sql`select id from pos_menu_items where institution_id = ${o.id} limit 1`))[0]!.id }])
+  const other = entry(d, [{ itemId: m.tea }])
   // Hold the token counter both uploads need after they have found the number free.
   let go = () => {}
   const held = new Promise<void>((resolve) => { go = resolve })

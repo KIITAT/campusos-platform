@@ -14,4 +14,4 @@ The till (`/m/pos/till`) and the print page (`/m/pos/print`) are host pages in t
 - `/postings` Posting queue: exceptions, retry, retry on a date
 - `/stock` Recipes and stock: low stock, recipes, wastage, stock count
 - `/offline` Offline billing: the desktops' leases, offline bills with flags, and releasing a lost desktop
-- `/reports` POS reports: sales, items, tenders, tax, number series, food cost, stock, wastage, loyalty
+- `/reports` POS reports: sales, items, tenders, tax, number series with its set-aside numbers and gaps (and moving a series forward after a restore), food cost, stock, wastage, loyalty

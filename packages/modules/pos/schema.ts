@@ -660,3 +660,16 @@ export const posOfflineLost = pgTable('pos_offline_lost', {
   declaredAt: timestamp('declared_at', { withTimezone: true }).notNull().defaultNow(),
   reason: text('reason').notNull(),
 }, () => [tenantPolicy('pos_offline_lost')])
+
+export const posSeriesSkips = pgTable('pos_series_skips', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  institutionId: uuid('institution_id').notNull(),
+  registerId: uuid('register_id').notNull(),
+  series: text('series').notNull(),
+  seriesScope: text('series_scope').notNull(),
+  fromSeq: integer('from_seq').notNull(),
+  toSeq: integer('to_seq').notNull(),
+  declaredBy: text('declared_by').notNull(),
+  declaredAt: timestamp('declared_at', { withTimezone: true }).notNull().defaultNow(),
+  reason: text('reason').notNull(),
+}, () => [tenantPolicy('pos_series_skips')])

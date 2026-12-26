@@ -9,7 +9,7 @@ import { ADMIN, STAFF, type Role } from '@campusos/module-framework'
 const admin = [
   'GET /menu/history', 'GET /staff', 'POST /outlet/save', 'POST /register/save', 'POST /staff/appoint', 'POST /staff/remove',
   'POST /floor/save', 'POST /table/save', 'POST /station/save', 'POST /item/save', 'POST /variant/save', 'POST /group/save',
-  'POST /modifier/save', 'POST /item/groups', 'POST /combo/save', 'POST /posting/retry-on-date', 'POST /menu/copy',
+  'POST /modifier/save', 'POST /item/groups', 'POST /combo/save', 'POST /posting/retry-on-date', 'POST /series/move', 'POST /menu/copy',
 ]
 const staff = [
   'GET /outlets', 'GET /outlet', 'GET /layout', 'GET /menu', 'GET /orders', 'GET /order', 'GET /kots', 'GET /kds', 'GET /bills', 'GET /bill', 'GET /approvals', 'GET /credits',

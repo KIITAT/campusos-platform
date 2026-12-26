@@ -11,7 +11,7 @@ const SIU = ['pos_outlets', 'pos_registers', 'pos_floors', 'pos_tables', 'pos_st
 const SIUD = ['pos_table_orders', 'pos_order_lines', 'pos_tenders', 'pos_refunds', 'pos_guests', 'pos_staff']
 const SID = ['pos_recipe_lines', 'pos_item_groups', 'pos_combo_components', 'pos_loyalty_ledger']
 const SI = ['pos_bill_consumption', 'pos_wastage', 'pos_stock_counts', 'pos_stock_count_lines', 'pos_menu_history', 'pos_kot_lines', 'pos_cash_movements', 'pos_bills', 'pos_bill_lines', 'pos_bill_taxes', 'pos_credit_notes',
-  'pos_credit_lines', 'pos_credit_taxes', 'pos_prints', 'pos_offline_lost']
+  'pos_credit_lines', 'pos_credit_taxes', 'pos_prints', 'pos_offline_lost', 'pos_series_skips']
 
 const groups: [string[], string[]][] = [[SIU, ['SELECT', 'INSERT', 'UPDATE']], [SIUD, ['SELECT', 'INSERT', 'UPDATE', 'DELETE']], [SID, ['SELECT', 'INSERT', 'DELETE']], [SI, ['SELECT', 'INSERT']]]
 type Db = Pick<typeof authDb, 'execute'>
@@ -42,7 +42,7 @@ test('migration 0001 narrows a database where the host granted everything first'
   const rollback = new Error('rollback')
   await assert.rejects(authDb.transaction(async (tx) => {
     // Tables a later migration creates are narrowed there, which this replay does not run.
-    const all = groups.flatMap(([tables]) => tables).filter((t) => !/^pos_(recipe_lines|bill_consumption|wastage|stock_count|offline_)/.test(t)).map((t) => 'public.' + t).join(', ')
+    const all = groups.flatMap(([tables]) => tables).filter((t) => !/^pos_(recipe_lines|bill_consumption|wastage|stock_count|offline_|series_skips)/.test(t)).map((t) => 'public.' + t).join(', ')
     await tx.execute(sql.raw(`grant select, insert, update, delete on ${all} to campusos_app`))
     for (const s of statements) if (s.trim()) await tx.execute(sql.raw(s))
     await check(tx)

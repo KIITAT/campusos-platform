@@ -78,6 +78,7 @@ export const MESSAGES = {
   offline_out_of_order: [409, 'offline bills must arrive in number order'],
   offline_unsynced: [409, 'some offline bills have not arrived yet'],
   lease_closed: [409, 'that offline lease has ended'],
+  series_move: [400, 'give the last number on paper: above the last one the server has, at most 10,000 above it, and in a year this register bills in'],
   restored_tick: [400, 'that is more than 500 past the last number the server has: check it, and tick "The server was restored from a backup" if it was'],
   offline_journal: [409, 'the offline bills on this computer are older than those already received; ask a manager to release it'],
   choose_outlet: [409, 'choose an outlet first'],

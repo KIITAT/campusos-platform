@@ -34,7 +34,7 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Parent Portal](#parents) | 0.67.0 | 4 | 13 | academic |
 | [Online payments](#payments) | 0.1.0 | 0 | 0 | finance, notices |
 | [Placement](#placement) | 0.26.1 | 8 | 15 | academic, notices |
-| [Restaurant POS](#pos) | 0.11.1 | 13 | 98 | finance |
+| [Restaurant POS](#pos) | 0.12.0 | 13 | 99 | finance |
 | [Projects and timesheets](#projects) | 0.14.0 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.22.0 | 7 | 22 | academic |
 | [Government returns](#regulator) | 0.6.0 | 10 | 32 | academic |
@@ -1840,7 +1840,8 @@ Source: `campusos-platform/packages/modules/pos/`.
 | `POST /api/v1/modules/pos/offline/arm` | Take or renew offline billing for a register | `registerId`, `installId`, `leaseId`, `lastSeq` |
 | `POST /api/v1/modules/pos/offline/upload` | Upload offline bills in number order | `leaseId`, `installId`, `bills` |
 | `POST /api/v1/modules/pos/offline/end` | End offline billing after a full sync | `leaseId`, `installId`, `lastSeq` |
-| `POST /api/v1/modules/pos/offline/release` | Release a lost desktop's offline series | `leaseId`, `lastPrintedSeq`, `reason` |
+| `POST /api/v1/modules/pos/offline/release` | Release a lost desktop's offline series | `leaseId`, `lastPrintedSeq`, `restored`, `reason` |
+| `POST /api/v1/modules/pos/series/move` | Move an online series forward after a restore | `registerId`, `series`, `year`, `lastPrintedSeq`, `reason` |
 | `GET /api/v1/modules/pos/print/kot` | Print data for a kitchen ticket | `kotId` (query) |
 | `GET /api/v1/modules/pos/print/receipt` | Print data for a receipt, marked DUPLICATE after the first | `billId` (query) |
 | `GET /api/v1/modules/pos/print/estimate` | Print data for an order estimate (not a tax invoice) | `orderId` (query) |

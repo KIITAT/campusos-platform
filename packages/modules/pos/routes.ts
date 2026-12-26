@@ -48,6 +48,7 @@ export const specs: RouteSpec[] = [
   post('/offline/upload', 'Upload offline bills in number order', api.uploadSchema, api.uploadOffline),
   post('/offline/end', 'End offline billing after a full sync', api.endSchema, api.endOffline),
   post('/offline/release', 'Release a lost desktop\'s offline series', api.releaseSchema, api.releaseOffline),
+  post('/series/move', 'Move an online series forward after a restore', api.moveSeriesSchema, api.moveSeries),
   listed('/print/kot', 'Print data for a kitchen ticket', api.printKot, 'kotId'),
   listed('/print/receipt', 'Print data for a receipt, marked DUPLICATE after the first', api.printReceipt, 'billId'),
   listed('/print/estimate', 'Print data for an order estimate (not a tax invoice)', api.printEstimate, 'orderId'),
