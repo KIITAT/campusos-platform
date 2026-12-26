@@ -230,6 +230,14 @@ export function fiscalBounds(startMonth: number, isoDate: string) {
 
 export type FiscalYear = typeof fiscalYears.$inferSelect
 
+/** A year's name is unique, and one put in by hand may have taken it for other dates (NEW-2567). */
+function freeLabel(label: string, rows: { label: string }[]) {
+  const taken = new Set(rows.map((r) => r.label))
+  let free = label
+  for (let n = 2; taken.has(free); n++) free = `${label} (${n})`
+  return free
+}
+
 /**
  * The fiscal year a date falls in, made if it does not exist yet.
  *
@@ -252,9 +260,10 @@ export async function fiscalYearOf(tx: Tx, institutionId: string, isoDate: strin
   if (meanwhile) return meanwhile
   const s = await settingsWithin(tx, institutionId)
   const b = fiscalBounds(s.fiscalYearStartMonth, isoDate)
+  const label = freeLabel(b.label, await tx.select({ label: fiscalYears.label }).from(fiscalYears))
   await tx
     .insert(fiscalYears)
-    .values({ institutionId, label: b.label, startsOn: b.startsOn, endsOn: b.endsOn })
+    .values({ institutionId, label, startsOn: b.startsOn, endsOn: b.endsOn })
     .onConflictDoNothing()
   const made = await find()
   if (!made) {
@@ -265,13 +274,13 @@ export async function fiscalYearOf(tx: Tx, institutionId: string, isoDate: strin
   return made
 }
 
-/** One day of each month that holds entries no fiscal year covers. */
+/** For each month that holds entries no fiscal year covers: the first and the last such day. */
 async function daysWithoutYear(tx: Tx) {
   const res = await tx.execute(sql`
-    select min(b.posting_date)::text as day from finance_daily_balances b
+    select min(b.posting_date)::text as day, max(b.posting_date)::text as last from finance_daily_balances b
      where not exists (select 1 from finance_fiscal_years y where b.posting_date between y.starts_on and y.ends_on)
      group by date_trunc('month', b.posting_date) order by 1`)
-  return (res.rows as { day: string }[]).map((r) => r.day)
+  return res.rows as { day: string; last: string }[]
 }
 
 /**
@@ -280,7 +289,7 @@ async function daysWithoutYear(tx: Tx) {
  * between hand-made years stays without one.
  */
 async function makeYearsOfEntries(tx: Tx, institutionId: string) {
-  for (const day of await daysWithoutYear(tx)) {
+  for (const { day } of await daysWithoutYear(tx)) {
     await fiscalYearOf(tx, institutionId, day).catch((e: unknown) => {
       if (!(e instanceof FinanceError && e.code === 'no_fiscal_year')) throw e
     })
@@ -333,19 +342,36 @@ export async function listFiscalYears(actor: Actor) {
     const rows = await tx.select().from(fiscalYears)
     const { fiscalYearStartMonth } = await settingsWithin(tx, tenant)
     const missing = new Map<string, ReturnType<typeof fiscalBounds>>()
-    for (const day of await daysWithoutYear(tx)) {
+    for (const { day } of await daysWithoutYear(tx)) {
       const b = fiscalBounds(fiscalYearStartMonth, day)
       if (!rows.some((y) => y.startsOn <= b.endsOn && y.endsOn >= b.startsOn)) missing.set(b.startsOn, b)
     }
     const unmade = [...missing.values()].map((b) => ({
-      id: null, institutionId: tenant, label: b.label, startsOn: b.startsOn, endsOn: b.endsOn,
+      id: null, institutionId: tenant, label: freeLabel(b.label, rows), startsOn: b.startsOn, endsOn: b.endsOn,
       status: 'open' as const, closedAt: null, closedBy: null, closingEntryId: null, reopenedReason: null,
     }))
     return [...rows, ...unmade].sort((a, b) => a.startsOn.localeCompare(b.startsOn))
   })
 }
 
-const yearSchema = z.object({ label: z.string().trim().min(4).max(20) })
+/** The first and last day of the entries no year covers and none can be made for: a gap beside a year put in by hand. */
+export async function entriesOutsideYears(actor: Actor) {
+  const tenant = requireRead(actor)
+  return withTenant(tenant, async (tx) => {
+    const rows = await tx.select().from(fiscalYears)
+    const { fiscalYearStartMonth } = await settingsWithin(tx, tenant)
+    const outside = (await daysWithoutYear(tx)).filter(({ day }) => {
+      const b = fiscalBounds(fiscalYearStartMonth, day)
+      return rows.some((y) => y.startsOn <= b.endsOn && y.endsOn >= b.startsOn)
+    })
+    return outside.length > 0 ? { from: outside[0]!.day, to: outside.at(-1)!.last } : null
+  })
+}
+
+/** A year is named by its first day; its name alone is still taken, from a caller that knows no other. */
+const yearSchema = z
+  .object({ label: z.string().trim().min(4).max(20).optional(), startsOn: z.iso.date().optional() })
+  .refine((y) => y.label || y.startsOn, 'give the startsOn date or the label of the year')
 const reopenYearSchema = z.object({ label: z.string().trim().min(4).max(20), reason: z.string().trim().min(5).max(500) })
 
 /** Income and expenditure for a year, per account and fund, leaving out any closing of it. */
@@ -387,12 +413,13 @@ async function resultForYear(tx: Tx, fy: FiscalYear) {
  */
 export async function closeFiscalYear(actor: Actor, input: unknown) {
   const tenant = requireConfigure(actor)
-  const { label } = yearSchema.parse(input)
+  const { label, startsOn } = yearSchema.parse(input)
 
   return withTenant(tenant, (tx) =>
     named(async () => {
       await makeYearsOfEntries(tx, tenant)
-      const [fy] = await tx.select().from(fiscalYears).where(eq(fiscalYears.label, label)).for('update')
+      const named = startsOn ? eq(fiscalYears.startsOn, startsOn) : eq(fiscalYears.label, label!)
+      const [fy] = await tx.select().from(fiscalYears).where(named).for('update')
       if (!fy) throw new FinanceError(404, 'no_such_year', 'no such fiscal year')
       if (fy.status === 'closed') throw new FinanceError(409, 'already_closed', 'that year is already closed')
       if (fy.endsOn >= (await localToday(tx, tenant))) {

@@ -1,4 +1,4 @@
-import { accountPurposes, accountTypes, getSettings, listAccounts, listFiscalYears } from '../api'
+import { accountPurposes, accountTypes, entriesOutsideYears, getSettings, listAccounts, listFiscalYears } from '../api'
 import { accountSubtypes } from '../schema/ledger'
 import { ADMIN, OFFICE, as } from './kit'
 import { action, pick, reportTable, screen, treeColumns, values } from './report-kit'
@@ -27,10 +27,11 @@ export const accountingPages = [
     path: '/settings', title: 'Settings and fiscal years', menu: 'Settings', roles: OFFICE,
     async load(actor) {
       const [settings, years] = await Promise.all([getSettings(as(actor)), listFiscalYears(as(actor))])
-      return { settings, years, admin: ADMIN.includes(actor.role), settingRows: [
+      const outside = await entriesOutsideYears(as(actor))
+      return { settings, years, outside, admin: ADMIN.includes(actor.role), settingRows: [
         { label: 'Legal name', value: settings.legalName }, { label: 'Base currency', value: settings.baseCurrency }, { label: 'Fiscal year starts in month', value: settings.fiscalYearStartMonth },
         { label: 'Time zone', value: settings.timeZone }, { label: 'Stock valuation', value: settings.stockValuation },
-      ], openYears: years.filter(year => year.status === 'open').map(year => ({ value: year.label, label: year.label })), closedYears: years.filter(year => year.status === 'closed').map(year => ({ value: year.label, label: year.label })) }
+      ], openYears: years.filter(year => year.status === 'open').map(year => ({ value: year.startsOn, label: year.label })), closedYears: years.filter(year => year.status === 'closed').map(year => ({ value: year.label, label: year.label })) }
     },
     sections: data => [
       { kind: 'note', text: 'Base currency and the fiscal-year starting month can only change before the first posting. Closing a year carries its surplus into retained surplus; only the latest closed year can be reopened.' },
@@ -48,7 +49,8 @@ export const accountingPages = [
         { name: 'compositionRate', label: 'Composition tax rate (%)', optional: true, value: data.settings.compositionRateBp === null ? '' : String(data.settings.compositionRateBp / 100) },
       ]), placement: 'inline' },
       reportTable('Fiscal years', 'years', [{ key: 'label', label: 'Year' }, { key: 'startsOn', label: 'Starts', kind: 'date' }, { key: 'endsOn', label: 'Ends', kind: 'date' }, { key: 'status', label: 'Status', kind: 'status' }, { key: 'closedAt', label: 'Closed', kind: 'when' }, { key: 'reopenedReason', label: 'Reopened because' }]),
-      action('Close fiscal year', '/fiscal-years/close', [pick('label', 'Open fiscal year', 'openYears', undefined, false)]),
+      ...(data.outside ? [{ kind: 'note' as const, text: `Some entries, dated ${data.outside.from} to ${data.outside.to}, fall outside every fiscal year, so no year-end close takes them in.` }] : []),
+      action('Close fiscal year', '/fiscal-years/close', [pick('startsOn', 'Open fiscal year', 'openYears', undefined, false)]),
       action('Reopen fiscal year', '/fiscal-years/reopen', [pick('label', 'Closed fiscal year', 'closedYears', undefined, false), { name: 'reason', label: 'Reason', kind: 'textarea' }]),
     ],
   }),
