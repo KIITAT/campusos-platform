@@ -53,7 +53,7 @@ async function main() {
     const pair = generateKeyPairSync('ec', { namedCurve: 'P-256' })
     if (!only || !rows[0].done) await client.query('create schema if not exists load_seed; create table load_seed.device_key (public_key text not null, private_jwk jsonb not null)')
     await client.query('insert into load_seed.device_key select $1, $2 where not exists (select 1 from load_seed.device_key)', [pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'), JSON.stringify(pair.privateKey.export({ format: 'jwk' }))])
-    for (const file of readdirSync(HERE).filter((f) => f.endsWith('.sql')).sort()) {
+    for (const file of readdirSync(HERE).filter((f) => f.endsWith('.sql') && !f.startsWith('load-')).sort()) {
       if (!wanted(file, s.modules) || (only && !only.includes(file))) continue
       const at = Date.now()
       const text = fill(readFileSync(join(HERE, file), 'utf8'), s)

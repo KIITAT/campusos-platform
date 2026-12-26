@@ -33,7 +33,7 @@ const SCENES = {
   lists: () => ({ lessons: arrivals(RATE, 'teacherList', Math.ceil(RATE * 60) + 20), others: people(PEOPLE, 'weekday') }),
   results: () => ({ visitors: arrivals(RATE, 'results', Math.ceil(RATE * 20) + 50) }),
   feeday: () => ({ families: people(PEOPLE, 'family'), office: people(30, 'office') }),
-  quiz: () => ({ takers: { executor: 'per-vu-iterations', exec: 'quiz', vus: PEOPLE, iterations: 1, maxDuration: `${SECONDS + 120}s` } }),
+  quiz: () => ({ takers: { executor: 'per-vu-iterations', exec: 'quiz', vus: PEOPLE, iterations: 1, maxDuration: `${SECONDS + 180}s` } }),
   monthend: () => ({ office: people(20, 'monthEnd'), others: people(PEOPLE, 'weekday') }),
   pages: () => ({ one: { executor: 'per-vu-iterations', exec: 'eachPage', vus: 1, iterations: Number(__ENV.TIMES || 10), maxDuration: '30m' } }),
   signin: () => ({ all: arrivals(RATE, 'signIn', 50) }),
@@ -155,18 +155,20 @@ export function monthEnd() { const o = ROLES.office.login(); for (const [p, n] o
 /** Everybody starts the quiz within 20 seconds, saves an answer about every 20 seconds, then hands in. */
 export function quiz() {
   const i = __VU, s = `s${pad(i, 6)}`, q = D.quizzes[Math.floor((i - 1) / 40) % D.quizzes.length]
-  sleep(Math.random() * 20)
+  sleep(Math.random() * WARM)
   page(s, '/m/quizzes/me', 'my quizzes')
   const r = post(s, '/quizzes/attempts/start', { quizId: q }, 'start the quiz', true)
   if (r.status >= 300) return
-  const b = r.json(), id = b.attemptId || b.id
-  const at = record(http.get(`${BASE}/api/v1/modules/quizzes/attempt?attemptId=${id}`, { headers: headers(s), responseType: 'text' }), 'open the paper').json()
-  const items = at.questions || at.items || []
-  const end = Date.now() + SECONDS * 1000
+  const id = r.json().id
+  page(s, `/m/quizzes/take?quizId=${q}`, 'the question paper')
+  const items = http.get(`${BASE}/api/v1/modules/quizzes/attempt?attemptId=${id}`, { headers: headers(s), responseType: 'text' }).json().questions
+  const end = Date.now() + SECONDS * 1000, answers = {}
+  // The form sends every answer given so far with each save, as the page does.
   for (let k = 0; Date.now() < end; k++) {
-    const it = items[k % items.length]
-    post(s, '/quizzes/attempts/answers', { attemptId: id, answers: { [it.itemId || it.id]: it.options ? (it.options[k % it.options.length].id ?? it.options[k % it.options.length]) : 'answer' } }, 'save an answer')
-    sleep(10 + Math.random() * 20)
+    const it = items[k % items.length], c = it.choices || []
+    answers[it.itemId] = it.kind === 'numeric' ? k : it.kind === 'multiple' ? [c[k % c.length].id] : c.length ? c[k % c.length].id : 'an answer'
+    post(s, '/quizzes/attempts/answers', { attemptId: id, answers }, 'save answers')
+    sleep(15 + Math.random() * 30)
   }
   post(s, '/quizzes/attempts/submit', { attemptId: id }, 'hand in')
 }

@@ -11,4 +11,4 @@ select json_build_object(
   'lessons', (select json_agg(json_build_array(s.id, s.teacher, s.g, s.off_id) order by s.per, s.g) from load_seed.slot s, today where s.t = 2 and s.dow = today.dow
               and not exists (select 1 from academic_class_changes c where c.slot_id = s.id and c.on_date = today.d) and not exists (select 1 from attendance_sessions a where a.slot_id = s.id and a.closed_at is null)),
   'invoices', (select json_agg(id) from (select id from fee_invoices order by id limit 200) x),
-  'quizzes', coalesce((select json_agg(q.id) from quiz_quizzes q where q.title like 'LOAD %'), '[]'));
+  'quizzes', coalesce((select json_agg(q.id order by q.title) from quiz_quizzes q where q.title like 'LOAD %'), '[]'));
