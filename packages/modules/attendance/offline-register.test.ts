@@ -144,3 +144,21 @@ test('another institution sees no submission', async () => {
     await authDb.delete(institutions).where(eq(institutions.id, other!.id))
   }
 })
+
+test('a register sent later says what each mark was when it was loaded (NEW-2568)', async () => {
+  await markDay(admin(), grid([[ids.s1, 'absent', '']]))
+  const capturedAt = new Date().toISOString()
+  // The old list, and a grid row with nothing to compare, would overwrite the office's mark.
+  for (const late of [
+    { ...day(), absent: [], capturedAt },
+    { ...grid([[ids.s1, 'present']]), capturedAt },
+    { ...grid([[ids.s2, 'present', ''], [ids.s1, 'present']]), capturedAt },
+  ]) {
+    await assert.rejects(save(keyed(ct(), randomUUID()), late), /reload the register/)
+  }
+  assert.deepEqual((await stored())[ids.s1], [false, 'absent'])
+  // Sent at once, both old shapes are taken as before.
+  await save(ct(), grid([[ids.s2, 'present']]))
+  await save(ct(), { ...day(), absent: [ids.s1] })
+  assert.ok((await save(keyed(ct(), randomUUID()), { ...grid([[ids.s3, 'present', '']]), capturedAt })).submissionId)
+})
