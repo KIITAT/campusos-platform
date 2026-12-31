@@ -237,6 +237,37 @@ test('April start: credit that a cancel by v0.16.0 moved to the other tax year s
   assert.equal((await bill(b, '2026-03-20')).adv, 0)
 })
 
+test('credit nothing explains is not set against an advance two tax years away (NEW-2848)', async () => {
+  const b = await books(1)
+  await advance(b, '2025-06-10')
+  await oldBill(b, '2027-06-10', 300_000, 300_000)
+  assert.equal((await bill(b, '2025-07-10')).adv, 300_000)
+})
+
+/** Waits until something in this database waits for a lock. */
+async function blocked() {
+  for (let k = 0; k < 200; k++) {
+    const { rows } = await authDb.execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`)
+    if (rows[0]!.n > 0) return
+    await new Promise((done) => setTimeout(done, 25))
+  }
+  assert.fail('nothing waited')
+}
+
+test('an advance is not cancelled while a bill that uses it is being submitted (NEW-2848)', async () => {
+  const b = await books(4)
+  const paid = await advance(b, '2026-05-10')
+  const { id } = (await patched.saveInvoice(b.maker, { kind: 'purchase', partyId: b.payee, postingDate: '2026-06-10', billNo: 'B-1', lines: [{ description: 'Advice', qty: '1', rate: '60000' }] })) as { id: string }
+  let cancelling: Promise<unknown> | undefined
+  await withTenant(b.id, async (tx) => {
+    await patched.submitWithin(tx, b.checker, id)
+    cancelling = cancel(b, paid).then(() => 'cancelled', (e: { code?: string }) => e.code)
+    await blocked()
+  })
+  assert.equal(await cancelling, 'tds_absorbed')
+  assert.equal((await figures(id)).adv, 300_000)
+})
+
 test('April start with a long first year by hand: the credit v0.16.0 took over 1 April is kept once', async () => {
   const b = await books(4)
   await authDb.execute(sql`insert into finance_fiscal_years (institution_id, label, starts_on, ends_on) values (${b.id}, 'first', '2026-01-01', '2027-03-31')`)
