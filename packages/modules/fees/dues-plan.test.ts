@@ -39,10 +39,20 @@ before(async () => {
       from generate_series(1, ${STUDENTS}::int) g`)
   await authDb.execute(sql`insert into academic_student_programs (institution_id, student_id, program_id, declared_on)
     select ${tenant}::uuid, u.id, ${programme}::uuid, '2025-07-01' from users u where u.institution_id = ${tenant}::uuid and u.role = 'student'`)
+  // Two batches and three categories, so six groups of students who are priced alike.
+  for (const [year, half] of [[2024, 0], [2025, 1]] as const) {
+    const [section] = (await authDb.execute(sql`insert into academic_sections (institution_id, program_id, label, admission_year) values (${tenant}, ${programme}::uuid, 'A', ${year}) returning id`)).rows as { id: string }[]
+    await authDb.execute(sql`insert into academic_section_members (institution_id, section_id, user_id)
+      select ${tenant}::uuid, ${section!.id}::uuid, u.id from users u where u.institution_id = ${tenant}::uuid and u.role = 'student' and right(u.name, 5)::int % 2 = ${half}::int`)
+  }
+  await authDb.execute(sql`insert into academic_student_profiles (student_id, institution_id, category)
+    select u.id, ${tenant}::uuid, (array['general', 'obc', 'sc'])[1 + right(u.name, 5)::int % 3] from users u where u.institution_id = ${tenant}::uuid and u.role = 'student'`)
   await setSingleOfficer(admin, { enabled: true, reason: 'test fixture: one officer' })
-  await createFeeItem(admin, { programId: programme, termId: term, label: 'Tuition', amount: '45000' })
+  const tuition = await createFeeItem(admin, { programId: programme, termId: term, label: 'Tuition', amount: '45000' })
   await issueInvoices(admin, { termId: term })
-  for (const t of ['academic_student_programs', 'fee_invoices', 'fee_items', 'users']) await authDb.execute(sql.raw(`analyze ${t}`))
+  await authDb.execute(sql`insert into fee_waivers (institution_id, student_id, fee_item_id, amount_paise, reason)
+    select ${tenant}::uuid, u.id, ${tuition.id}::uuid, 100, 'test waiver' from users u where u.institution_id = ${tenant}::uuid and u.role = 'student' and right(u.name, 5)::int % 4 = 0`)
+  for (const t of ['academic_student_programs', 'academic_section_members', 'academic_sections', 'academic_student_profiles', 'fee_invoices', 'fee_items', 'fee_waivers', 'users']) await authDb.execute(sql.raw(`analyze ${t}`))
 })
 
 type Sent = { text: string; values: unknown[] }
@@ -129,4 +139,17 @@ test('the programme codes of a page are those of its students (NEW-2648)', async
   const r = await duesReport(clerk, term, duesPage(new Request('https://x/?n=50'), ''))
   assert.equal(r.rows.length, 50)
   assert.ok(r.rows.every((x) => x.programCode.toLowerCase() === 'btech'))
+})
+
+const GROUPS = 6
+
+/** The most often any step reading `table` was run. */
+const mostLoops = (p: Plan[], table: string) => Math.max(0, ...p.filter((n) => n['Relation Name'] === table).map((n) => n['Actual Loops']))
+
+test('the charges are chosen once a group of students, not once a student (NEW-2648)', async () => {
+  const found = await plans(await sent(() => duesReport(clerk, term, duesPage(new Request('https://x/?n=50'), ''))), 'fee_items')
+  for (const table of ['fee_items', 'academic_section_members', 'academic_sections', 'fee_waivers']) {
+    const loops = mostLoops(found, table)
+    assert.ok(loops >= 1 && loops <= GROUPS, `${table} was read ${loops} times for ${STUDENTS} students in ${GROUPS} groups`)
+  }
 })
