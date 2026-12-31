@@ -17,6 +17,8 @@ const g = globalThis as Global
 
 export function publishAiPool(url: string): void {
   g.__campusosAiPool ??= new Pool({ connectionString: url, ssl: dbTlsOptions(process.env, url), max: 2, connectionTimeoutMillis: 5000, statement_timeout: 20000, application_name: 'campusos-ai' })
+    // pg-pool removes its idle listener while the client is checked out, as `withAi` holds it (NEW-2885).
+    .on('connect', (client) => client.on('error', () => {}))
   // An idle connection the server drops (restart, failover) is reported here; unheard, it ends the process (NEW-2053).
   // The pool makes a new one at the next run.
   if (g.__campusosAiPool.listenerCount('error') === 0) g.__campusosAiPool.on('error', (e: Error & { code?: string }) => console.error(`the assistant's database connection was lost (${e.code ?? 'no code'})`))
