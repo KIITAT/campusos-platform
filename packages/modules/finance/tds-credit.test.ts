@@ -188,14 +188,14 @@ test('credit taken under a fiscal year that has since been corrected is not give
   assert.equal((await bill(b, '2026-09-10')).adv, 0)
 })
 
-/** The institution's fiscal years as a repair leaves them: the old rows gone, a year from `month` on for each of `from`. */
+/** The institution's fiscal years as a repair leaves them: the old rows gone, one from `month` on for each of `from`. */
 async function setYears(b: Pick<Books, 'id'>, month: number, from: number[]) {
   await authDb.transaction(async (tx) => {
     await tx.execute(sql`delete from finance_fiscal_years where institution_id = ${b.id}`)
     for (const y of from) {
       const start = `${y}-${String(month).padStart(2, '0')}-01`
       await tx.execute(sql`insert into finance_fiscal_years (institution_id, label, starts_on, ends_on)
-        values (${b.id}, ${`FY ${y}`}, ${start}::date, (${start}::date + interval '1 year' - interval '1 day')::date)`)
+        values (${b.id}, ${month === 1 ? `${y}` : `${y}-${(y + 1) % 100}`}, ${start}::date, (${start}::date + interval '1 year' - interval '1 day')::date)`)
     }
   })
 }
@@ -281,14 +281,26 @@ test('a bill for a supplier with 5,000 credited bills and as many advances is sa
  */
 interface Doc { id: string; day: string; gone: boolean }
 interface Advance extends Doc { coins: { of: Advance; by: Bill | null }[]; deposited: boolean }
-interface Bill extends Doc { seq: number; net: number; tds: number; adv: number; short: number; noted: number; old: boolean; deposited: boolean }
+interface Bill extends Doc { seq: number; net: number; tds: number; adv: number; short: number; noted: number; old: boolean; deposited: boolean; month: number }
 type Coin = Advance['coins'][number]
 
 class Model {
   advances: Advance[] = []
   bills: Bill[] = []
   notes: { day: string; net: number; tds: number; deposited: boolean }[] = []
-  constructor(readonly month: number, readonly coin: number) {}
+  acts: (() => void)[] = []
+  constructor(public month: number, readonly coin: number) {}
+  /** The years now start in another month: the documents are read again under them. */
+  repair(month: number) {
+    this.month = month
+    this.advances = []
+    this.bills = []
+    for (const act of this.acts) act()
+  }
+  private did(act: () => void) {
+    this.acts.push(act)
+    act()
+  }
   tax = (day: string) => year(4, day)
   own = (day: string) => year(this.month, day)
   same = (a: string, b: string) => this.tax(a) === this.tax(b) && this.own(a) === this.own(b)
@@ -326,7 +338,7 @@ class Model {
   range(day: string): [number, number] | null {
     const coins = this.coins()
     const mine = (c: Coin) => this.tax(c.of.day) === this.tax(day)
-    const wants = this.bills.filter((x) => !x.gone).flatMap((x) => Array.from({ length: x.adv / this.coin }, () => (c: Coin) => (x.old ? this.own(x.day) === this.own(c.of.day) : this.tax(x.day) === this.tax(c.of.day))))
+    const wants = this.bills.filter((x) => !x.gone).flatMap((x) => Array.from({ length: x.adv / this.coin }, () => (c: Coin) => (x.old ? year(x.month, x.day) === year(x.month, c.of.day) : this.tax(x.day) === this.tax(c.of.day))))
     const most = (asks: ((c: Coin) => boolean)[]) => {
       const by = new Map<Coin, number>()
       const place = (k: number, seen: Set<Coin>): boolean => coins.some((c) => {
@@ -343,14 +355,18 @@ class Model {
     const least = pool - most(wants.map((w) => (c: Coin) => mine(c) && w(c)))
     return [least * this.coin, (most([...wants, ...Array.from({ length: pool }, () => mine)]) - wants.length) * this.coin]
   }
+  /** The first unused coin of a neighbouring tax year. */
+  near(day: string, but: Coin[] = []) {
+    const found = this.coins().filter((c) => !c.by && !but.includes(c) && Math.abs(this.tax(c.of.day) - this.tax(day)) === 1)
+    return found.sort((p, q) => p.of.day.localeCompare(q.of.day))[0]
+  }
   /** Coins of a neighbouring tax year that stand for credit nothing explains. */
   unexplained() {
     const out: Coin[] = []
     for (const x of this.bills) {
       for (let k = 0; k < x.short; k++) {
-        const near = this.coins().filter((c) => !c.by && !out.includes(c) && Math.abs(this.tax(c.of.day) - this.tax(x.day)) === 1)
-        near.sort((p, q) => p.of.day.localeCompare(q.of.day))
-        if (near[0]) out.push(near[0])
+        const c = this.near(x.day, out)
+        if (c) out.push(c)
       }
     }
     return out
@@ -404,12 +420,21 @@ class Model {
   }
   pay(id: string, day: string, tds: number) {
     const a: Advance = { id, day, gone: false, deposited: false, coins: [] }
-    a.coins = Array.from({ length: tds / this.coin }, () => ({ of: a, by: null }))
-    this.advances.push(a)
-    this.settle()
+    this.did(() => {
+      a.gone = false
+      a.coins = Array.from({ length: tds / this.coin }, () => ({ of: a, by: null }))
+      this.advances.push(a)
+      this.settle()
+    })
   }
   bill(id: string, day: string, net: number, tds: number, adv: number, old: boolean) {
-    const x: Bill = { id, day, net, tds, adv, old, gone: false, seq: this.bills.length, short: 0, noted: 0, deposited: false }
+    const x: Bill = { id, day, net, tds, adv, old, gone: false, seq: this.bills.length, short: 0, noted: 0, deposited: false, month: this.month }
+    this.did(() => this.enter(x))
+  }
+  private enter(x: Bill) {
+    const { day, adv } = x
+    x.gone = false
+    x.short = 0
     this.bills.push(x)
     for (let k = 0; k < adv / this.coin; k++) {
       let c = this.free(day, 2)
@@ -420,15 +445,37 @@ class Model {
           for (const o of like) if (!c && this.makeWay(o, strict)) c = this.free(day, 2)
         }
       }
+      c ??= this.near(day) // from a year of the institution's that has been corrected since (NEW-2845)
       if (c) c.by = x
       else x.short++
     }
   }
   /** Take an advance away; the new code asks first whether that is allowed (`strict`). */
   unpay(a: Advance, how: 'ask' | 'old') {
+    if (how === 'ask' && !this.mayUnpay(a)) return false
+    this.did(() => {
+      const losers = this.release(a, []).sort((p, q) => q.seq - p.seq)
+      a.gone = true
+      for (const x of losers) x.short++
+      this.settle()
+      for (const x of losers) {
+        const c = x.short ? this.near(x.day) : undefined
+        if (!c) continue
+        c.by = x
+        x.short--
+      }
+    })
+    return true
+  }
+  /** Whether every bill that holds a coin of this advance has another to go to. Nothing is moved. */
+  private mayUnpay(a: Advance) {
     const before = this.coins().map((c) => [c, c.by] as const)
-    const reserved = how === 'ask' ? this.unexplained() : []
-    let kept = true
+    const kept = !this.release(a, this.unexplained(), true).length
+    for (const [c, by] of before) c.by = by
+    return kept
+  }
+  /** Take the coins of an advance from their bills. Returns the bills left without, one entry for each coin. */
+  private release(a: Advance, reserved: Coin[], asking = false) {
     const holders: Bill[] = []
     for (const c of a.coins) {
       const spare = () => this.coins().find((d) => !d.by && d.of !== a && !reserved.includes(d) && this.same(d.of.day, a.day))
@@ -437,7 +484,7 @@ class Model {
         if (!reserved.includes(c)) continue
         const twin = spare()
         if (twin) reserved[reserved.indexOf(c)] = twin
-        else kept = false
+        else return this.bills
         continue
       }
       const go = (strict: boolean) => {
@@ -446,26 +493,27 @@ class Model {
         return this.makeWay(c, strict, reserved)
       }
       if (go(true)) continue
-      kept = false
-      if (how === 'old' && !go(false)) { holders.push(c.by!); c.by = null }
+      if (asking) return this.bills
+      if (go(false)) continue
+      // Coins of the same years are alike: the last bill among their holders loses its own.
+      const last = this.coins().filter((d) => d.by && this.same(d.of.day, a.day)).sort((p, q) => q.by!.seq - p.by!.seq)[0]!
+      holders.push(last.by!)
+      last.by = c.by
+      c.by = null
     }
-    if (how === 'ask') {
-      if (!kept) { for (const [c, by] of before) c.by = by; return false }
-    }
-    a.gone = true
-    for (const h of holders) h.short++
-    this.settle()
-    return true
+    return holders
   }
   oldMayUnpay(a: Advance) {
     const left = this.coins().filter((c) => c.of !== a && this.own(c.of.day) === this.own(a.day)).length * this.coin
     return this.bills.filter((x) => !x.gone && this.own(x.day) === this.own(a.day)).reduce((s, x) => s + x.adv, 0) <= left
   }
   unbill(x: Bill) {
-    x.gone = true
-    x.short = 0
-    for (const c of this.coins()) if (c.by === x) c.by = null
-    this.settle()
+    this.did(() => {
+      x.gone = true
+      x.short = 0
+      for (const c of this.coins()) if (c.by === x) c.by = null
+      this.settle()
+    })
   }
   /** No coin counts twice: every credit is held by a coin or known to be unexplained. */
   check() {
@@ -492,28 +540,32 @@ const outcome = async (doing: Promise<unknown>) => {
   try { await doing; return 'done' } catch (e) { return String((e as { code?: string }).code ?? e) }
 }
 
-/** One supplier's book, 6 to 14 acts, some by v0.16.0. After each act the figures are those of the model. */
-async function sequence(b: Books, seed: number) {
+/**
+ * One supplier's book, 6 to 14 acts, some by v0.16.0. After each act the figures are those of the model. With `wrong`,
+ * the institution's years start in that month at first: v0.16.0 works under them, then this code, then they are repaired.
+ */
+async function sequence(b: Books, seed: number, wrong?: number) {
   const r = random(seed * 16 + b.month)
   const pick = <T>(xs: readonly T[]) => xs[Math.floor(r() * xs.length)]!
-  const m = new Model(b.month, pick([25_000, 25_010, 18_351]))
+  const m = new Model(wrong ?? b.month, pick([25_000, 25_010, 18_351]))
   const unit = m.coin * 4 // half a bill's tax, and half of that, are still whole coins
   const payee = { ...b, payee: await newPayee(b) }
   // For an April start v0.16.0 does everything a second time, for another supplier.
-  const twin = b.month === 4 && v0160 ? { ...b, payee: await newPayee(b) } : null
+  const twin = b.month === 4 && v0160 && !wrong ? { ...b, payee: await newPayee(b) } : null
   const twins = new Map<string, string>()
   const acts = 6 + Math.floor(r() * 9)
   const mode = pick(['new', 'old then new', 'old then new', 'old then new', 'mixed'] as const)
   const turn = Math.floor(acts * (0.3 + 0.5 * r()))
-  const log: string[] = []
+  const repairAt = wrong ? turn + Math.floor(r() * (acts - turn)) : -1
+  const log: string[] = wrong ? [`the years start in month ${wrong}`] : []
   const y = pick([2025, 2026, 2027])
   const day = () => {
     // On either side of a 1 April or of the institution's own new year: by a day or two, or by up to ten weeks.
     const reach = r() < 0.3 ? 2 : 70
-    const d = new Date(Date.UTC(y + pick([0, 0, 0, 1]), pick([4, b.month]) - 1, 1 + Math.floor(r() * 2 * reach) - reach))
+    const d = new Date(Date.UTC(y + pick([0, 0, 0, 1]), pick(wrong ? [4, b.month, wrong] : [4, b.month]) - 1, 1 + Math.floor(r() * 2 * reach) - reach))
     return d.toISOString().slice(0, 10)
   }
-  const fail = (what: string) => `seed ${seed}, start ${b.month}, coin ${m.coin}: ${what}\n${log.join('\n')}`
+  const fail = (what: string) => `seed ${seed}, start ${b.month}${wrong ? ` repaired from ${wrong}` : ''}, coin ${m.coin}: ${what}\n${log.join('\n')}`
 
   const enter = async (on: string, net: number, old: boolean, amends?: Bill) => {
     const span = old ? m.own : m.tax
@@ -553,7 +605,13 @@ async function sequence(b: Books, seed: number) {
   }
 
   for (let act = 0; act < acts; act++) {
-    const old = b.month !== 4 && (mode === 'old then new' ? act < turn : mode === 'mixed' && r() < 0.5)
+    if (act === repairAt) {
+      await setYears(b, b.month, [2024, 2025, 2026, 2027, 2028])
+      await authDb.execute(sql`update finance_settings set fiscal_year_start_month = ${b.month} where institution_id = ${b.id}`)
+      m.repair(b.month)
+      log.push('the years are repaired')
+    }
+    const old = wrong ? act < turn : b.month !== 4 && (mode === 'old then new' ? act < turn : mode === 'mixed' && r() < 0.5)
     const what = r()
     const api = old && v0160 ? v0160 : patched
     if (what < 0.32 || act === 0) {
@@ -615,6 +673,11 @@ async function sequence(b: Books, seed: number) {
       tally.deposits++
     }
     m.check()
+    // Unless v0.16.0 worked after this code: in all, never more credit than tax paid on advances.
+    if (mode !== 'mixed' || wrong) {
+      const [given, paid] = [m.bills.filter((x) => !x.gone).reduce((s, x) => s + x.adv, 0), m.coins().length * m.coin]
+      assert.ok(given <= paid, fail(`${given} credited of ${paid}`))
+    }
   }
   if (m.bills.some((x) => x.short)) tally.unexplained++
   if (m.coins().some((c) => c.by && m.tax(c.by.day) !== m.tax(c.of.day))) tally.crossed++
@@ -635,6 +698,24 @@ for (const month of (process.env.TDS_MODEL_MONTHS ?? '1,4,7,10').split(',').map(
       }),
     )
     if (process.env.TDS_MODEL_REPORT) console.log(`start ${month}, books ${COUNT} from ${FROM}: ${errors.length} wrong, ${JSON.stringify(tally)}`)
+    for (const k of Object.keys(tally) as (keyof typeof tally)[]) tally[k] = 0
+    if (errors[0]) { errors[0].message = `${errors.length} of ${COUNT} books differ. ${errors[0].message}`; throw errors[0] }
+  })
+
+  test(`start month ${month}: ${COUNT} random books whose years are repaired agree with the model (NEW-2845)`, async () => {
+    let next = FROM
+    const errors: Error[] = []
+    await Promise.all(
+      Array.from({ length: 4 }, async () => {
+        while (next < FROM + COUNT) {
+          const seed = next++
+          const wrong = [1, 4, 7, 10].filter((x) => x !== month)[seed % 3]!
+          await sequence({ ...(await books(wrong)), month }, seed, wrong).catch((e) => errors.push(e as Error))
+        }
+      }),
+    )
+    if (process.env.TDS_MODEL_REPORT) console.log(`start ${month} repaired, books ${COUNT} from ${FROM}: ${errors.length} wrong, ${JSON.stringify(tally)}`)
+    for (const k of Object.keys(tally) as (keyof typeof tally)[]) tally[k] = 0
     if (errors[0]) { errors[0].message = `${errors.length} of ${COUNT} books differ. ${errors[0].message}`; throw errors[0] }
   })
 }
