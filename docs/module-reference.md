@@ -10,12 +10,12 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Academic Core](#academic) | 0.24.0 | 8 | 47 | None |
 | [Admissions](#admissions) | 0.26.1 | 3 | 9 | academic |
 | [Alumni and events](#alumni) | 0.6.0 | 4 | 12 | None |
-| [Approvals](#approvals) | 0.1.0 | 4 | 8 | notices |
-| [Attendance & QR](#attendance) | 0.31.0 | 8 | 30 | academic, notices |
-| [Student Care](#care) | 0.22.0 | 7 | 24 | academic, notices |
-| [Ceremonies](#ceremonies) | 0.25.0 | 6 | 23 | academic |
+| [Approvals](#approvals) | 0.1.1 | 4 | 8 | notices |
+| [Attendance & QR](#attendance) | 0.31.1 | 8 | 30 | academic, notices |
+| [Student Care](#care) | 0.22.1 | 7 | 24 | academic, notices |
+| [Ceremonies](#ceremonies) | 0.25.1 | 6 | 23 | academic |
 | [Charts](#charts) | 0.2.0 | 2 | 0 | None |
-| [Chat](#chat) | 0.2.0 | 3 | 22 | notices |
+| [Chat](#chat) | 0.2.1 | 3 | 22 | notices |
 | [Sales CRM](#crm) | 0.21.1 | 4 | 32 | finance, notices |
 | [Documents](#documents) | 0.2.0 | 1 | 8 | None |
 | [Enrollment](#enrollment) | 0.17.0 | 3 | 9 | academic |
@@ -28,13 +28,13 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [HR & Payroll](#hr) | 0.40.1 | 18 | 134 | finance, notices |
 | [Library](#library) | 0.35.1 | 7 | 26 | academic, notices |
 | [Mentoring](#mentoring) | 0.53.1 | 6 | 19 | academic, notices |
-| [Communication & Notices](#notices) | 0.25.0 | 4 | 14 | academic |
+| [Communication & Notices](#notices) | 0.25.1 | 4 | 14 | academic |
 | [Parent Portal](#parents) | 0.53.1 | 4 | 13 | academic |
-| [Placement](#placement) | 0.22.0 | 8 | 15 | academic, notices |
+| [Placement](#placement) | 0.22.1 | 8 | 15 | academic, notices |
 | [Restaurant POS](#pos) | 0.1.2 | 10 | 72 | finance |
 | [Projects and timesheets](#projects) | 0.10.1 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.19.0 | 7 | 22 | academic |
-| [Reports](#reports) | 0.13.0 | 5 | 10 | notices |
+| [Reports](#reports) | 0.13.1 | 5 | 10 | notices |
 | [Skills](#skills) | 0.7.0 | 5 | 12 | None |
 | [Timetable](#timetable) | 0.22.0 | 12 | 42 | academic |
 | [Transport](#transport) | 0.21.1 | 4 | 14 | None |
