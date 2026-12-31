@@ -188,6 +188,55 @@ test('credit taken under a fiscal year that has since been corrected is not give
   assert.equal((await bill(b, '2026-09-10')).adv, 0)
 })
 
+/** The institution's fiscal years as a repair leaves them: the old rows gone, a year from `month` on for each of `from`. */
+async function setYears(b: Pick<Books, 'id'>, month: number, from: number[]) {
+  await authDb.transaction(async (tx) => {
+    await tx.execute(sql`delete from finance_fiscal_years where institution_id = ${b.id}`)
+    for (const y of from) {
+      const start = `${y}-${String(month).padStart(2, '0')}-01`
+      await tx.execute(sql`insert into finance_fiscal_years (institution_id, label, starts_on, ends_on)
+        values (${b.id}, ${`FY ${y}`}, ${start}::date, (${start}::date + interval '1 year' - interval '1 day')::date)`)
+    }
+  })
+}
+
+// The institution's month, the month its wrong years started in, an advance and a bill that only the wrong year holds
+// together, and an advance and a bill of the bill's tax year from after the repair.
+for (const [month, wrong, first, billed, second, last] of [
+  [4, 1, '2026-03-10', '2026-05-10', '2026-06-10', '2026-07-10'],
+  [7, 1, '2026-03-10', '2026-08-10', '2026-09-10', '2026-10-10'],
+  [10, 1, '2026-03-10', '2026-11-10', '2026-12-10', '2027-01-10'],
+  [1, 7, '2025-11-10', '2026-05-10', '2026-06-10', '2026-07-10'],
+] as const) {
+  test(`start month ${month}: after a repair of the years a new advance is not taken for the one an old bill used (NEW-2845)`, async () => {
+    const b = await books(month)
+    await setYears(b, wrong, [2025, 2026])
+    const used = await advance(b, first)
+    const old = await oldBill(b, billed, 300_000, 300_000)
+    await setYears(b, month, [2025, 2026])
+    await assert.rejects(cancel(b, used), /taken credit/)
+    await advance(b, second)
+    assert.equal((await bill(b, last)).adv, 300_000, 'the new advance is free')
+    assert.equal((await bill(b, first)).adv, 0, 'the old one is not given again')
+    await assert.rejects(cancel(b, used), /taken credit/)
+    await patched.cancelInvoice(b.maker, { invoiceId: old, reason: 'entered wrongly' })
+    assert.equal((await bill(b, first)).adv, 300_000, 'free once its bill is cancelled')
+  })
+}
+
+test('April start: credit that a cancel by v0.16.0 moved to the other tax year stays there after a repair of the years (NEW-2845)', async () => {
+  const b = await books(4)
+  await setYears(b, 1, [2026])
+  await advance(b, '2026-03-10')
+  const may = await advance(b, '2026-05-10')
+  await oldBill(b, '2026-06-10', 300_000, 300_000)
+  await oldCancel(may) // v0.16.0 allowed it: March's covers the year
+  await setYears(b, 4, [2025, 2026])
+  await advance(b, '2026-07-10')
+  assert.equal((await bill(b, '2026-08-10')).adv, 300_000)
+  assert.equal((await bill(b, '2026-03-20')).adv, 0)
+})
+
 test('April start with a long first year by hand: the credit v0.16.0 took over 1 April is kept once', async () => {
   const b = await books(4)
   await authDb.execute(sql`insert into finance_fiscal_years (institution_id, label, starts_on, ends_on) values (${b.id}, 'first', '2026-01-01', '2027-03-31')`)
