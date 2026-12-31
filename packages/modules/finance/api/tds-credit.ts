@@ -14,7 +14,9 @@ import { fiscalBounds, settingsWithin } from './years'
  *   the institution's year on the other side of 1 April;
  * - that stays so until the bill or the advance is cancelled, unless a later bill can only be explained by an earlier
  *   one having used something else it could: then the last to come makes way;
- * - credit nothing explains is set against the next free advance, or one of a neighbouring tax year. It is not given again.
+ * - credit nothing explains came from a neighbouring tax year, under a year of the institution's that has been corrected
+ *   since: a free advance there is taken at once (NEW-2845). Failing that, it is set against the next free advance. It is
+ *   not given again.
  *
  * With an April start both years are one, and all this is the year's advances less the year's credits.
  */
@@ -90,6 +92,17 @@ export async function advanceCredit(tx: Tx, institutionId: string, partyId: stri
   const settle = () => {
     for (const b of bills.values()) if (b.unexplained) take(b)
   }
+  const yearOf = (s: Span) => Number(s.tax.slice(0, 4))
+  /** `keep`: as something the bill holds, so that a later act can free or move it. */
+  const takeNearby = (b: Bill, keep: boolean) => {
+    for (const span of ordered) {
+      const got = Math.min(b.unexplained, span.free)
+      if (got <= 0 || Math.abs(yearOf(span) - yearOf(b.span)) !== 1) continue
+      span.free -= got
+      if (keep) hold(b, span, got)
+      b.unexplained -= got
+    }
+  }
 
   /**
    * Free up to `paise` in a span by moving the bills that hold it, the last first, and those in their way, the shortest
@@ -142,6 +155,7 @@ export async function advanceCredit(tx: Tx, institutionId: string, partyId: stri
           take(b)
         }
       }
+      takeNearby(b, true)
       bills.set(id, b)
     } else if (act === 'unbill') {
       for (const [from, held] of bills.get(id)!.held) from.free += held
@@ -151,27 +165,21 @@ export async function advanceCredit(tx: Tx, institutionId: string, partyId: stri
       for (const strict of [true, false]) if (span.free < paise) makeRoom(span, paise - span.free, strict)
       span.free -= paise
       // Nothing else explains these any more.
+      const losers: Bill[] = []
       for (const b of [...bills.values()].reverse()) {
         const lost = Math.min(-span.free, b.held.get(span) ?? 0)
         if (lost <= 0) continue
         hold(b, span, -lost)
         b.unexplained += lost
         span.free += lost
+        losers.push(b)
       }
       settle()
+      for (const b of losers) takeNearby(b, true)
     }
   }
-  // The institution's years may have been corrected since: then the neighbouring tax years are the last place to look.
-  const yearOf = (s: Span) => Number(s.tax.slice(0, 4))
-  for (const b of bills.values()) {
-    for (const span of ordered) {
-      if (!b.unexplained) break
-      if (Math.abs(yearOf(span) - yearOf(b.span)) !== 1) continue
-      const got = Math.min(b.unexplained, span.free)
-      span.free -= got
-      b.unexplained -= got
-    }
-  }
+  // Credit still without an advance is set against one that came to a neighbouring tax year since.
+  for (const b of bills.values()) takeNearby(b, false)
 
   return {
     /** The tax on advances of this day's tax year that no bill has used. */
