@@ -1617,13 +1617,19 @@ export async function reconciliation(actor: Actor) {
 export async function checkReceivable(actor: Actor, tx: Tx) {
   const tenant = tenantOf(actor)
   const r = await receivableReport(tx)
-  if (r.differencePaise !== 0) {
+  // The students too, not only the totals: one too high and another as much too low cancel out (NEW-2877).
+  if (r.differencePaise !== 0 || r.mismatchCount > 0) {
+    // Where the totals agree there is no amount to name, so the students are counted instead.
+    const amount = r.differencePaise !== 0 ? rupees(Math.abs(r.differencePaise)) : null
+    const who = `${r.mismatchCount} ${r.mismatchCount === 1 ? 'student' : 'students'}`
     const detail = { booksPaise: r.booksPaise, ledgerPaise: r.ledgerPaise, differencePaise: r.differencePaise, unattributedPaise: r.unattributedPaise, mismatchCount: r.mismatchCount }
-    await audit(tx, { institutionId: tenant, actorId: actor.id, actorEmail: actor.email ?? null, moduleId: MODULE, action: 'fee.receivable_mismatch', entity: 'fees_receivable', entityId: tenant, reason: `the fee ledger and the books differ by ${rupees(Math.abs(r.differencePaise))}`, detail })
+    await audit(tx, { institutionId: tenant, actorId: actor.id, actorEmail: actor.email ?? null, moduleId: MODULE, action: 'fee.receivable_mismatch', entity: 'fees_receivable', entityId: tenant, reason: amount ? `the fee ledger and the books differ by ${amount}` : `the fee ledger and the books disagree for ${who}, though the totals agree`, detail })
     const office = await tx.select({ id: users.id }).from(users)
       .where(and(eq(users.institutionId, tenant), inArray(users.role, ['institution_admin', 'accounts_staff']), isNull(users.erasedAt)))
     if (office.length > 0) {
-      await notify(tx, tenant, { userIds: office.map((u) => u.id), moduleId: 'fees', title: 'Fee ledger and books disagree', body: `The student ledgers and the fees receivable account differ by ${rupees(Math.abs(r.differencePaise))}. See the reconciliation page.`, link: '/m/fees/reconciliation' })
+      await notify(tx, tenant, { userIds: office.map((u) => u.id), moduleId: 'fees', title: 'Fee ledger and books disagree', body: amount
+        ? `The student ledgers and the fees receivable account differ by ${amount}. See the reconciliation page.`
+        : `The totals of the student ledgers and the fees receivable account agree, but not for ${who}. See the reconciliation page.`, link: '/m/fees/reconciliation' })
     }
   }
   return { differencePaise: r.differencePaise, mismatchCount: r.mismatchCount }
