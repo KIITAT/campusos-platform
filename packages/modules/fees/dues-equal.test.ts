@@ -310,7 +310,7 @@ test('the price list is the old one, row for row: whole term, one student, a chu
 
 async function same(termId: string, page: PageRequest) {
   const { termCode, ...now } = await duesReport(clerk, termId, page)
-  assert.equal(termCode, termId === term ? 't1' : 't2')
+  assert.equal(termCode, termId === term ? 'T1' : 'T2')
   const before = await oldDues(tenant, termId, page)
   assert.deepEqual(now, before, JSON.stringify(page))
   return now
