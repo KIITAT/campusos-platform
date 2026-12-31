@@ -3,6 +3,7 @@ import { setTimeout } from 'node:timers/promises'
 import { after, test } from 'node:test'
 import { sql } from 'drizzle-orm'
 import { Client, type Pool } from 'pg'
+import { closeAiPool, publishAiPool, withAi } from './ai'
 import { authDb, corePool, db } from './client'
 import { publishReportPool, withTenantRead } from './replica'
 
@@ -22,6 +23,7 @@ const pools = {
 const openedPools = new Set<Pool>()
 after(async () => {
   for (const pool of openedPools) await pool.end()
+  await closeAiPool()
 })
 
 const sleep = sql`select pg_sleep(10)`
@@ -29,12 +31,22 @@ const transactionQueries = {
   core: () => db.transaction((tx) => tx.execute(sleep)),
   auth: () => authDb.transaction((tx) => tx.execute(sleep)),
   reports: () => withTenantRead('00000000-0000-0000-0000-000000000001', (tx) => tx.execute(sleep)),
+  assistant: () => withAi('00000000-0000-0000-0000-000000000001', (ai) => ai.execute(sleep)),
 }
 
-for (const name of ['core', 'auth', 'reports'] as const) {
+// The assistant's pool is only reachable through withAi; any login shows the failure, so the test uses the app's.
+const transactionPools = {
+  ...pools,
+  assistant: () => {
+    publishAiPool(process.env.DATABASE_URL!)
+    return (globalThis as { __campusosAiPool?: Pool }).__campusosAiPool!
+  },
+}
+
+for (const name of ['core', 'auth', 'reports', 'assistant'] as const) {
   test(`the ${name} pool survives termination during a transaction query`, async () => {
-    const pool = pools[name]()
-    openedPools.add(pool)
+    const pool = transactionPools[name]()
+    if (name !== 'assistant') openedPools.add(pool)
     const owner = new Client({ connectionString: process.env.MIGRATION_DATABASE_URL })
     try {
       await owner.connect()
