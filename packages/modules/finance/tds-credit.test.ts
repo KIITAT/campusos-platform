@@ -268,6 +268,30 @@ test('an advance is not cancelled while a bill that uses it is being submitted (
   assert.equal((await figures(id)).adv, 300_000)
 })
 
+for (const month of [1, 7, 10]) {
+  for (const meanwhile of ['another advance is submitted', 'an earlier bill is cancelled']) {
+    test(`start month ${month}: a bill that waits while ${meanwhile} counts as after it (NEW-2822)`, async () => {
+      const b = await books(month)
+      await advance(b, '2026-03-10')
+      const early = meanwhile.startsWith('an earlier') ? (await advance(b, '2026-05-10'), await bill(b, '2026-05-20')) : null
+      if (early) assert.equal(early.adv, 300_000)
+      const { id } = (await patched.saveInvoice(b.maker, { kind: 'purchase', partyId: b.payee, postingDate: '2026-06-10', billNo: 'B-1', lines: [{ description: 'Advice', qty: '1', rate: '60000' }] })) as { id: string }
+      let submitting: Promise<unknown> | undefined
+      await authDb.transaction(async (tx) => {
+        await tx.execute(sql`select id from finance_invoices where id = ${id} for update`)
+        submitting = patched.submitInvoice(b.checker, { invoiceId: id })
+        await blocked()
+        if (early) await patched.cancelInvoice(b.maker, { invoiceId: early.id, reason: 'entered wrongly' })
+        else await advance(b, '2026-05-10')
+      })
+      await submitting
+      assert.equal((await figures(id)).adv, 300_000)
+      assert.equal((await bill(b, '2026-06-20')).adv, 0, 'the advance of May is used')
+      assert.equal((await bill(b, '2026-03-20')).adv, 300_000, 'the advance of March is free')
+    })
+  }
+}
+
 test('April start with a long first year by hand: the credit v0.16.0 took over 1 April is kept once', async () => {
   const b = await books(4)
   await authDb.execute(sql`insert into finance_fiscal_years (institution_id, label, starts_on, ends_on) values (${b.id}, 'first', '2026-01-01', '2027-03-31')`)
