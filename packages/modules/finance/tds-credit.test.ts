@@ -181,6 +181,18 @@ test('credit v0.16.0 gave a second time is set against the next advance', async 
   assert.equal((await bill(b, '2027-09-10')).adv, 300_000)
 })
 
+test('credit given a second time holds back a new advance of the neighbouring tax year until its own has one', async () => {
+  const b = await books(1)
+  await advance(b, '2027-01-10')
+  assert.equal((await bill(b, '2026-06-10')).adv, 300_000)
+  await oldBill(b, '2027-05-10', 300_000, 300_000) // v0.16.0 again: it does not see the bill of June
+  await advance(b, '2026-12-10')
+  assert.equal((await bill(b, '2026-12-20')).adv, 0)
+  await advance(b, '2027-06-10')
+  assert.equal((await bill(b, '2026-12-21')).adv, 300_000)
+  assert.equal((await bill(b, '2027-07-10')).adv, 0)
+})
+
 test('credit taken under a fiscal year that has since been corrected is not given again', async () => {
   const b = await books(1)
   await advance(b, '2026-08-10')
