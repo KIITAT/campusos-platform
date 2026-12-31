@@ -16,8 +16,8 @@ import { fiscalBounds, settingsWithin } from './years'
  * - that stays so until the bill or the advance is cancelled, unless a later bill can only be explained by an earlier
  *   one having used something else it could: then the last to come makes way;
  * - credit nothing explains came from a neighbouring tax year, under a year of the institution's that has been corrected
- *   since: a free advance there is taken at once (NEW-2845). Failing that, it is set against the next free advance. It is
- *   not given again.
+ *   since: a free advance there is taken at once, or an earlier bill makes way by going to such a year itself (NEW-2845).
+ *   Failing that, it is set against the next free advance. It is not given again.
  *
  * With an April start both years are one, and all this is the year's advances less the year's credits.
  */
@@ -117,11 +117,12 @@ export async function advanceCredit(tx: Tx, institutionId: string, partyId: stri
     for (const b of bills.values()) if (b.unexplained) take(b)
   }
   const yearOf = (s: Span) => Number(s.tax.slice(0, 4))
+  const nearbyOf = (s: Span) => ordered.filter((o) => Math.abs(yearOf(o) - yearOf(s)) === 1 && !reachOf(s).includes(o))
   /** `keep`: as something the bill holds, so that a later act can free or move it. */
   const takeNearby = (b: Bill, keep: boolean) => {
-    for (const span of ordered) {
+    for (const span of nearbyOf(b.span)) {
       const got = Math.min(b.unexplained, span.free)
-      if (got <= 0 || Math.abs(yearOf(span) - yearOf(b.span)) !== 1) continue
+      if (got <= 0) continue
       span.free -= got
       if (keep) hold(b, span, got)
       b.unexplained -= got
@@ -130,9 +131,9 @@ export async function advanceCredit(tx: Tx, institutionId: string, partyId: stri
 
   /**
    * Free up to `paise` in a span by moving the bills that hold it, the last first, and those in their way, the shortest
-   * way. `strict` keeps a bill that is served by its own tax year there.
+   * way. `strict` keeps a bill that is served by its own tax year there; `nearby` lets it go to a neighbouring one.
    */
-  const makeRoom = (at: Span, paise: number, strict: boolean) => {
+  const makeRoom = (at: Span, paise: number, strict: boolean, nearby = false) => {
     let left = paise
     while (left > 0 && ordered.some((s) => s.free > 0)) {
       const holders = [...bills.values()].reverse()
@@ -142,7 +143,7 @@ export async function advanceCredit(tx: Tx, institutionId: string, partyId: stri
       for (let from = queue.shift(); from && !end; from = queue.shift()) {
         for (const bill of holders) {
           if (!bill.held.has(from)) continue
-          for (const to of reachOf(bill.span)) {
+          for (const to of nearby ? [...reachOf(bill.span), ...nearbyOf(bill.span)] : reachOf(bill.span)) {
             if (cameBy.has(to) || (strict && to.tax !== bill.span.tax && from.tax === bill.span.tax)) continue
             cameBy.set(to, { bill, from })
             queue.push(to)
@@ -165,6 +166,17 @@ export async function advanceCredit(tx: Tx, institutionId: string, partyId: stri
     }
   }
 
+  /** For credit that the years as they are now do not explain. */
+  const lookNearby = (b: Bill) => {
+    takeNearby(b, true)
+    for (const from of [...reachOf(b.span), ...nearbyOf(b.span)]) {
+      if (!b.unexplained) break
+      makeRoom(from, b.unexplained, false, true)
+      take(b)
+      takeNearby(b, true)
+    }
+  }
+
   for (const { act, id, span, paise } of acts) {
     if (act === 'advance') {
       span.free += paise
@@ -179,7 +191,7 @@ export async function advanceCredit(tx: Tx, institutionId: string, partyId: stri
           take(b)
         }
       }
-      takeNearby(b, true)
+      lookNearby(b)
       bills.set(id, b)
     } else if (act === 'unbill') {
       for (const [from, held] of bills.get(id)!.held) from.free += held
@@ -199,7 +211,7 @@ export async function advanceCredit(tx: Tx, institutionId: string, partyId: stri
         losers.push(b)
       }
       settle()
-      for (const b of losers) takeNearby(b, true)
+      losers.forEach(lookNearby)
     }
   }
   // Credit still without an advance is set against one that came to a neighbouring tax year since.
