@@ -33,7 +33,7 @@ export const pages: PluginPage[] = [
           state: n.publishedAt ? n.kind : 'draft',
           draft: !n.publishedAt,
           audience: n.audienceRoles.length === 0 ? 'everybody' : n.audienceRoles.join(', '),
-          seen: `${n.readCount} of ${n.reach}`,
+          seen: canPost ? `${n.readCount} of ${n.reach}` : '',
           filesText: n.files ? String(n.files) : '',
         })),
         drafts: canPost ? await draftChoices(a) : [],

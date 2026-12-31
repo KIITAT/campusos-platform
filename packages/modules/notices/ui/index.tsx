@@ -46,7 +46,7 @@ export function NoticeCard({
             : n.audienceRoles.join(', ').replace(/_/g, ' ')}
         </span>
         {n.expiresAt && <span>until {n.expiresAt.slice(0, 10)}</span>}
-        {showStats && !draft && (
+        {showStats && !draft && n.reach !== null && (
           <span>
             read by {n.readCount} of {n.reach}
           </span>
