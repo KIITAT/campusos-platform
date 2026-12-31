@@ -1187,7 +1187,7 @@ GET /api/v1/modules/regulator/imports                                    SI.....
 GET /api/v1/modules/regulator/imports/template                           SI........ gate
 POST /api/v1/modules/regulator/imports/run                               SI........ gate
 
-## reports 0.17.1
+## reports 0.18.0
 GET /api/v1/modules/reports/datasets                                     SI........ op
 GET /api/v1/modules/reports/reports                                      SIHFALO... op
 GET /api/v1/modules/reports/reports/detail                               SIHFALO... op
@@ -1213,7 +1213,7 @@ POST /api/v1/modules/skills/assess                                       SIHF...
 POST /api/v1/modules/skills/self-assess                                  .......s.. op
 GET /api/v1/modules/skills/coverage                                      SIHF...... op
 
-## timetable 0.26.0
+## timetable 0.27.0
 GET /api/v1/modules/timetable/settings                                   SIHF...... op
 POST /api/v1/modules/timetable/settings                                  SI........ op
 GET /api/v1/modules/timetable/periods                                    SIHF...... op

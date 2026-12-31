@@ -38,9 +38,9 @@ Regenerate with UPDATE_REFERENCE=1 and scripts/module-reference.test.ts.
 | [Projects and timesheets](#projects) | 0.14.0 | 6 | 27 | finance |
 | [Quizzes](#quizzes) | 0.22.0 | 7 | 22 | academic |
 | [Government returns](#regulator) | 0.6.0 | 10 | 32 | academic |
-| [Reports](#reports) | 0.17.1 | 5 | 10 | notices |
+| [Reports](#reports) | 0.18.0 | 5 | 10 | notices |
 | [Skills](#skills) | 0.10.0 | 5 | 12 | None |
-| [Timetable](#timetable) | 0.26.0 | 12 | 42 | academic |
+| [Timetable](#timetable) | 0.27.0 | 12 | 42 | academic |
 | [Transport](#transport) | 0.27.1 | 4 | 14 | None |
 
 <a id="academic"></a>
