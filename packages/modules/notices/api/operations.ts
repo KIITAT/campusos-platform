@@ -780,6 +780,14 @@ const noticeColumns = {
   files: sql<number>`(select count(*) from notice_attachments a where a.notice_id = notices.id)`.mapWith(Number),
 }
 
+/**
+ * The columns this reader gets. Only whoever may post sees who was told and who
+ * has read it, so only for them are a notice's copies counted (NEW-2646); for
+ * everybody else there is no number, not a zero.
+ */
+const columnsFor = (role: Role) =>
+  canPost(role) ? noticeColumns : { ...noticeColumns, reach: sql<number | null>`null::int`, readCount: sql<number | null>`null::int` }
+
 const toRow = <R extends { pinned: Date | null; publishedAt: Date | null; expiresAt: Date | null }>(r: R) => ({
   ...r,
   pinned: r.pinned !== null,
@@ -806,7 +814,7 @@ export async function board(
       searchAny(page.q, [sql`${notices.title}`, sql`${notices.body}`]),
     )
     const rows = await tx
-      .select({ ...noticeColumns, _cursor: cursorColumn(keys) })
+      .select({ ...columnsFor(actor.role), _cursor: cursorColumn(keys) })
       .from(notices)
       .leftJoin(departments, eq(departments.id, notices.departmentId))
       .leftJoin(users, eq(users.id, notices.authorId))
@@ -876,7 +884,7 @@ export async function withdrawChoices(actor: Actor, visibleIds: string[]): Promi
  */
 async function readNoticeWithin(tx: Tx, actor: Actor, tenant: string, noticeId: string) {
   const [row] = await tx
-    .select({ ...noticeColumns, _authorId: notices.authorId, _departmentId: notices.departmentId })
+    .select({ ...columnsFor(actor.role), _authorId: notices.authorId, _departmentId: notices.departmentId })
     .from(notices)
     .leftJoin(departments, eq(departments.id, notices.departmentId))
     .leftJoin(users, eq(users.id, notices.authorId))
