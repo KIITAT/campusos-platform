@@ -236,6 +236,22 @@ for (const [month, wrong, first, billed, second, last] of [
   })
 }
 
+test('April start: after a repair of the years an old bill makes way to the tax year next to its own, so no used advance looks free (NEW-2845)', async () => {
+  const b = await books(4)
+  await setYears(b, 1, [2026, 2027])
+  const march = await advance(b, '2026-03-10')
+  const february = await advance(b, '2027-02-10')
+  await oldBill(b, '2026-06-10', 300_000, 300_000) // entered late: had March's
+  await oldBill(b, '2027-05-10', 300_000, 300_000) // had February's
+  await setYears(b, 4, [2025, 2026, 2027])
+  await assert.rejects(cancel(b, march), /taken credit/)
+  await assert.rejects(cancel(b, february), /taken credit/)
+  assert.equal((await bill(b, '2026-03-20')).adv, 0)
+  assert.equal((await bill(b, '2027-02-20')).adv, 0)
+  await advance(b, '2027-06-10')
+  assert.equal((await bill(b, '2027-07-10')).adv, 300_000)
+})
+
 test('April start: credit that a cancel by v0.16.0 moved to the other tax year stays there after a repair of the years (NEW-2845)', async () => {
   const b = await books(4)
   await setYears(b, 1, [2026])
