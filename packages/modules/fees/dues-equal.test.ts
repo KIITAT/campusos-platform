@@ -183,8 +183,8 @@ before(async () => {
   const s1y25 = await section(p1, 2025)
   const s2y23 = await section(p2, 2023)
 
-  type Declared = [string, string?]
-  const student = async (key: string, o: { in?: [string, ...Declared][]; sections?: string[]; category?: string | null; profile?: boolean }) => {
+  type Declared = [programId: string, declaredOn?: string, endedOn?: string]
+  const student = async (key: string, o: { in?: Declared[]; sections?: string[]; category?: string | null; profile?: boolean }) => {
     const id = `${tag}-${key}`
     ids[key] = id
     await run(sql`insert into users (id, email, institution_id, role, name) values (${id}, ${`${key}@${tag}.test`}, ${tenant}, 'student', ${`Student ${key}`})`)
@@ -309,7 +309,8 @@ test('the price list is the old one, row for row: whole term, one student, a chu
 })
 
 async function same(termId: string, page: PageRequest) {
-  const { termCode: _term, ...now } = await duesReport(clerk, termId, page)
+  const { termCode, ...now } = await duesReport(clerk, termId, page)
+  assert.equal(termCode, termId === term ? 't1' : 't2')
   const before = await oldDues(tenant, termId, page)
   assert.deepEqual(now, before, JSON.stringify(page))
   return now
@@ -322,7 +323,7 @@ test('the dues report gives the old rows, order, pages and totals (NEW-2648)', a
         for (const q of ['', 'waiver', 'nobody-at-all']) {
           let after = ''
           const seen: string[] = []
-          let total = 0
+          let total: number
           do {
             const page = duesPage(new Request(`https://x/?n=5&sort=${sort}&dir=${dir}&q=${q}${after ? `&after=${after}` : ''}`), '')
             const r = await same(termId, page)

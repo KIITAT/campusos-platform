@@ -114,7 +114,7 @@ const INVOICE_LIST = /from "fee_invoices" inner join "users"/
 test('a visit to /dues runs the price list once and no invoice list (NEW-2648, NEW-2876)', async () => {
   const load = pages.find((p) => p.path === '/dues')!.load
   let data: Record<string, unknown> = {}
-  const all = (await sent(async () => { data = (await load(clerk, new Request(`https://x/m/fees/dues?termId=${term}`))) as Record<string, unknown> })).flat()
+  const all = (await sent(async () => { data = (await load(clerk as unknown as Parameters<typeof load>[0], new Request(`https://x/m/fees/dues?termId=${term}`))) as Record<string, unknown> })).flat()
   assert.equal(data.issuedCount, STUDENTS)
   assert.equal(data.defaulters, STUDENTS)
   assert.equal(all.filter((s) => PRICE_LIST.test(s.text)).length, 1)
