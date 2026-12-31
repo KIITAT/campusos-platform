@@ -1,6 +1,7 @@
-import { sql } from 'drizzle-orm'
-import { fiscalYears } from '../schema'
-import type { Tx } from './core'
+import { getTableName, sql } from 'drizzle-orm'
+import { audit } from '@campusos/db'
+import { fiscalYears, type invoices, type payments } from '../schema'
+import type { Actor, Tx } from './core'
 import { fiscalBounds, settingsWithin } from './years'
 
 /**
@@ -20,6 +21,29 @@ import { fiscalBounds, settingsWithin } from './years'
  *
  * With an April start both years are one, and all this is the year's advances less the year's credits.
  */
+
+/**
+ * `submitDocument`, or with a reason `cancelDocument`, for a bill or payment its caller has locked and checked, but
+ * stamped with the time of this statement. Theirs is the start of the transaction: a document that waited for its
+ * supplier would count as before the one it waited for (NEW-2822). So call it last, once the supplier is locked.
+ */
+export async function stampDocument(tx: Tx, table: typeof invoices | typeof payments, id: string, actor: Actor, reason?: string) {
+  const entity = getTableName(table)
+  const change = reason === undefined
+    ? sql`docstatus = 'submitted', submitted_at = clock_timestamp(), submitted_by = ${actor.id}`
+    : sql`docstatus = 'cancelled', cancelled_at = clock_timestamp(), cancelled_by = ${actor.id}, cancel_reason = ${reason}`
+  await tx.execute(sql`update ${sql.identifier(entity)} set ${change} where id = ${id}`)
+  await audit(tx, {
+    institutionId: actor.institutionId!,
+    actorId: actor.id,
+    actorEmail: actor.email ?? null,
+    moduleId: 'finance',
+    action: reason === undefined ? 'finance.submitted' : 'finance.cancelled',
+    entity,
+    entityId: id,
+    reason: reason ?? 'submitted',
+  })
+}
 
 /** The days that share a tax year and an own year. Advances in one are the same to every bill. */
 interface Span {
