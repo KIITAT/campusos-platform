@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
-import { amendDocument, cancelDocument, submitDocument, withTenant } from '@campusos/db'
+import { amendDocument, withTenant } from '@campusos/db'
 import * as z from 'zod'
 import {
   cursorColumn,
@@ -30,7 +30,7 @@ import { partyWithin, unapplyAdvances } from './parties'
 import { approvalsFor, assertApproved, minorUnitsOf, nextNumber, rateOn } from './setup'
 import { withdrawRequest } from '@campusos/db/workflow'
 import { syncApproval } from './approvals'
-import { advanceCredit } from './tds-credit'
+import { advanceCredit, stampDocument } from './tds-credit'
 import { inChallan } from './tds-returns'
 import { checkOtherPerson } from './sod'
 import { holdSettings, localToday, settingsWithin } from './years'
@@ -435,12 +435,7 @@ export async function submitPaymentWithin(tx: Tx, actor: Actor, paymentId: strin
     lines,
   })
   await tx.update(payments).set({ number, entryId: posted.id }).where(eq(payments.id, paymentId))
-  await submitDocument(tx, payments, paymentId, {
-    institutionId: tenant,
-    actorId: actor.id,
-    actorEmail: actor.email,
-    moduleId: MODULE,
-  })
+  await stampDocument(tx, payments, paymentId, actor)
   return { id: paymentId, number, notice: `${number} submitted.`, next: `/m/finance/payment?id=${paymentId}` }
 }
 
@@ -474,13 +469,7 @@ export async function cancelPayment(actor: Actor, input: unknown) {
         )
       }
       if (p.entryId) await reverseWithin(tx, tenant, actor.id, p.entryId, data.reason)
-      await cancelDocument(tx, payments, p.id, {
-        institutionId: tenant,
-        actorId: actor.id,
-        actorEmail: actor.email,
-        moduleId: MODULE,
-        reason: data.reason,
-      })
+      await stampDocument(tx, payments, p.id, actor, data.reason)
       return { notice: `${p.number} cancelled.` }
     }),
   )
