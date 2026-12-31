@@ -588,12 +588,22 @@ const random = (seed: number) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296
 }
 
-const tally = { bills: 0, credited: 0, oldBills: 0, crossed: 0, cancels: 0, refused: 0, notes: 0, corrected: 0, deposits: 0, unexplained: 0, certain: 0, choice: 0, less: 0, more: 0, doubled: 0 }
+const tally = { bills: 0, credited: 0, oldBills: 0, crossed: 0, cancels: 0, refused: 0, notes: 0, corrected: 0, deposits: 0, unexplained: 0, certain: 0, choice: 0, less: 0, more: 0, doubled: 0, postings: 0 }
 let serial = 0
 
 const outcome = async (doing: Promise<unknown>) => {
   try { await doing; return 'done' } catch (e) { return String((e as { code?: string }).code ?? e) }
 }
+
+/** Everything the books hold for a supplier, without numbers and names: the journal, reversals included, and the ledger. */
+const postings = async (payee: string) =>
+  (await authDb.execute(sql`with docs as (
+      select entry_id from finance_invoices where party_id = ${payee} union all select entry_id from finance_payments where party_id = ${payee})
+    select 'journal' as book, e.posting_date::text as day, l.account_id::text as account, l.debit_paise - l.credit_paise as paise, (e.reversal_of is not null)::text as what
+      from finance_journal_entries e join finance_journal_lines l on l.entry_id = e.id
+     where e.id in (select entry_id from docs) or e.reversal_of in (select entry_id from docs)
+    union all select 'ledger', posting_date::text, account_id::text, amount_paise, voucher_type from finance_party_ledger where party_id = ${payee}
+    order by 1, 2, 3, 4, 5`)).rows
 
 /**
  * One supplier's book, 6 to 14 acts, some by v0.16.0. After each act the figures are those of the model. With `wrong`,
@@ -733,6 +743,12 @@ async function sequence(b: Books, seed: number, wrong?: number) {
       const [given, paid] = [m.bills.filter((x) => !x.gone).reduce((s, x) => s + x.adv, 0), m.coins().length * m.coin]
       assert.ok(given <= paid, fail(`${given} credited of ${paid}`))
     }
+  }
+  if (twin) {
+    const [ours, theirs] = [await postings(payee.payee), await postings(twin.payee)]
+    assert.ok(ours.length > 0)
+    assert.deepEqual(ours, theirs, fail('the postings are not those of v0.16.0'))
+    tally.postings += ours.length
   }
   if (m.bills.some((x) => x.short)) tally.unexplained++
   if (m.coins().some((c) => c.by && m.tax(c.by.day) !== m.tax(c.of.day))) tally.crossed++
