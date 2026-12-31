@@ -438,10 +438,23 @@ class Model {
     const least = pool - most(wants.map((w) => (c: Coin) => mine(c) && w(c)))
     return [least * this.coin, (most([...wants, ...Array.from({ length: pool }, () => mine)]) - wants.length) * this.coin]
   }
+  next = (day: string, c: Coin) => Math.abs(this.tax(c.of.day) - this.tax(day)) === 1
   /** The first unused coin of a neighbouring tax year. */
   near(day: string, but: Coin[] = []) {
-    const found = this.coins().filter((c) => !c.by && !but.includes(c) && Math.abs(this.tax(c.of.day) - this.tax(day)) === 1)
+    const found = this.coins().filter((c) => !c.by && !but.includes(c) && this.next(day, c))
     return found.sort((p, q) => p.of.day.localeCompare(q.of.day))[0]
+  }
+  /**
+   * A coin for credit that the years as they are now do not explain: they have been corrected since (NEW-2845). An unused
+   * one of a neighbouring tax year, or any this bill could have, once the bills in the way have moved, to such a year too.
+   */
+  distant(day: string) {
+    let c = this.near(day)
+    for (const worst of [0, 1, 2, 9]) {
+      const like = this.coins().filter((o) => this.rank(day, o) === worst && (worst < 9 || this.next(day, o))).sort((p, q) => p.of.day.localeCompare(q.of.day))
+      for (const o of like) if (!c && this.makeWay(o, false, [], true)) c = this.free(day, 2) ?? this.near(day)
+    }
+    return c
   }
   /** Coins of a neighbouring tax year that stand for credit nothing explains. */
   unexplained() {
@@ -461,7 +474,7 @@ class Model {
   }
 
   /** Free a coin like `coin` by letting its holder, and the holder of what that one takes, move on; the shortest way. */
-  makeWay(coin: Coin, strict: boolean, reserved: Coin[] = []): boolean {
+  makeWay(coin: Coin, strict: boolean, reserved: Coin[] = [], nearby = false): boolean {
     const seen = new Set<string>([`${this.tax(coin.of.day)}/${this.own(coin.of.day)}`])
     const queue: { at: Coin; path: Coin[] }[] = [{ at: coin, path: [] }]
     while (queue.length) {
@@ -472,7 +485,7 @@ class Model {
         const holder = mine.by!
         const crossed = this.tax(holder.day) !== this.tax(mine.of.day)
         const next = this.coins()
-          .filter((c) => { const r = this.rank(holder.day, c); return r <= 1 || (r === 2 && (!strict || crossed)) })
+          .filter((c) => { const r = this.rank(holder.day, c); return r <= 1 || (r === 2 && (!strict || crossed)) || (r === 9 && nearby && this.next(holder.day, c)) })
           .sort((p, q) => this.rank(holder.day, p) - this.rank(holder.day, q) || p.of.day.localeCompare(q.of.day))
         for (const c of next) {
           const key = `${this.tax(c.of.day)}/${this.own(c.of.day)}`
@@ -528,7 +541,7 @@ class Model {
           for (const o of like) if (!c && this.makeWay(o, strict)) c = this.free(day, 2)
         }
       }
-      c ??= this.near(day) // from a year of the institution's that has been corrected since (NEW-2845)
+      c ??= this.distant(day)
       if (c) c.by = x
       else x.short++
     }
@@ -542,7 +555,7 @@ class Model {
       for (const x of losers) x.short++
       this.settle()
       for (const x of losers) {
-        const c = x.short ? this.near(x.day) : undefined
+        const c = x.short ? this.distant(x.day) : undefined
         if (!c) continue
         c.by = x
         x.short--
@@ -603,7 +616,7 @@ class Model {
     for (const x of this.bills.filter((y) => !y.gone)) {
       const held = this.coins().filter((c) => c.by === x)
       assert.equal(held.length + x.short, x.adv / this.coin, 'the model keeps its own books')
-      if (!x.old && x.short === 0) assert.ok(x.adv === 0 || held.every((c) => this.rank(x.day, c) < 9))
+      assert.ok(held.every((c) => this.rank(x.day, c) < 9 || this.next(x.day, c)), 'a coin out of reach')
     }
   }
 }
