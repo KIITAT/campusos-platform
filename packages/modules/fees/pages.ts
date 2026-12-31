@@ -5,12 +5,11 @@ import { CATEGORY_LABELS, STUDENT_CATEGORIES } from '@campusos/module-academic/s
 import {
   duesPage,
   duesReport,
-  invoicePage,
   listAwards,
   listDropCredits,
   listFeeItems,
   listLateFees,
-  listInvoices,
+  invoiceCount,
   listRefundRules,
   listScholarships,
   listStudentCharges,
@@ -274,14 +273,14 @@ export const pages: PluginPage[] = [
       const { structure, term } = await termFor(a, req)
       if (!term) return { rows: [], rowsPage: { total: 0, next: null }, terms: [], termCode: null, total: 0, defaulters: 0 }
 
-      const [report, invoices] = await Promise.all([
+      const [report, issuedCount] = await Promise.all([
         duesReport(a, term.id, duesPage(req, 'rows')),
-        listInvoices(a, term.id, invoicePage(new Request('https://x/?n=1'), '')),
+        invoiceCount(a, term.id),
       ])
       return {
         termCode: report.termCode,
         termId: term.id,
-        issuedCount: invoices.total,
+        issuedCount,
         total: report.totalOutstandingPaise,
         overdueTotal: report.totalOverduePaise,
         defaulters: report.defaulterCount,
