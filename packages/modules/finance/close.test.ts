@@ -69,6 +69,10 @@ after(async () => {
   await authDb.delete(institutions).where(like(institutions.slug, `${SLUG}%`))
 })
 
+/** The April-to-March year that today's entries fall in, on the date the books give them (India). */
+const fyDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
+const fy = Number(fyDay.slice(0, 4)) - (Number(fyDay.slice(5, 7)) < 4 ? 1 : 0)
+
 /** A month safely in the past, so closing it is allowed. */
 const lastMonth = () => {
   const d = new Date()
@@ -222,7 +226,7 @@ test('one institution closing its books does not close anybody else’s', async 
 
 test('what a cost centre was given, and what it has actually spent', async () => {
   const b = await books()
-  const year = new Date().getUTCFullYear()
+  const year = fy
   await setBudget(b.admin, {
     year,
     costCenter: 'Computing',
@@ -250,7 +254,7 @@ test('what a cost centre was given, and what it has actually spent', async () =>
 
 test('spending on another cost centre is not this one’s spending', async () => {
   const b = await books()
-  const year = new Date().getUTCFullYear()
+  const year = fy
   await setBudget(b.admin, {
     year,
     costCenter: 'Computing',
@@ -273,7 +277,7 @@ test('spending on another cost centre is not this one’s spending', async () =>
 
 test('an overspend is recorded and reported, not refused', async () => {
   const b = await books()
-  const year = new Date().getUTCFullYear()
+  const year = fy
   await setBudget(b.admin, {
     year,
     costCenter: 'Computing',
@@ -302,7 +306,7 @@ test('an overspend is recorded and reported, not refused', async () => {
 
 test('a budget asked to be enforced refuses the entry that would pass it', async () => {
   const b = await books()
-  const year = new Date().getUTCFullYear()
+  const year = fy
   await setBudget(b.admin, {
     year,
     costCenter: 'Library',
@@ -344,7 +348,7 @@ test('a budget asked to be enforced refuses the entry that would pass it', async
 
 test('an unbudgeted cost centre spends freely, and a budget can be revised', async () => {
   const b = await books()
-  const year = new Date().getUTCFullYear()
+  const year = fy
 
   const free = await postEntry(b.admin, {
     memo: 'Nobody budgeted this',
