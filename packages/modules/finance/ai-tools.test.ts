@@ -13,6 +13,9 @@ import { plugin } from './plugin'
 let n = 0
 const SLUG = 'fin-ai-'
 const year = new Date().getUTCFullYear()
+/** The April-to-March year that today's entries fall in, on the date the books give them (India). */
+const fyDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
+const fy = Number(fyDay.slice(0, 4)) - (Number(fyDay.slice(5, 7)) < 4 ? 1 : 0)
 
 async function books(label: number) {
   const tag = `${SLUG}${++n}`
@@ -32,7 +35,7 @@ async function books(label: number) {
   const a = (i: number, role: Actor['role'], k: string): Actor => ({ id: people[i]!.id, email: `${k}@${tag}.test`, role, institutionId: id })
   const admin = a(0, 'institution_admin', 'adm')
   // The same labels in every tenant, different values.
-  await setBudget(admin, { year, costCenter: 'Computing', accountCode: '5100', amountPaise: label * 1_000_000 })
+  await setBudget(admin, { year: fy, costCenter: 'Computing', accountCode: '5100', amountPaise: label * 1_000_000 })
   await postEntry(admin, {
     memo: 'Salaries', sourceModule: 'manual', sourceRef: `s:${n}`,
     lines: [
@@ -61,15 +64,15 @@ test('the descriptors validate and register from a verified manifest', () => {
 
 test('finance_budget projects the budget rows of the asking tenant only', async () => {
   const [one, two] = [await books(1), await books(2)]
-  const a = project('finance_budget', await budgetReport(one.staff, { year }), { year, costCenter: 'Computing' })
-  const b = project('finance_budget', await budgetReport(two.staff, { year }), { year })
+  const a = project('finance_budget', await budgetReport(one.staff, { year: fy }), { year: fy, costCenter: 'Computing' })
+  const b = project('finance_budget', await budgetReport(two.staff, { year: fy }), { year: fy })
   assert.deepEqual(a.rows, [['Computing', '5100', 1_000_000, 100_000, 900_000, false]])
   assert.deepEqual(b.rows, [['Computing', '5100', 2_000_000, 200_000, 1_800_000, false]])
   assert.equal(a.complete, true)
   assert.deepEqual(tool('finance_budget').columns.map((c) => c.key), ['costCenter', 'accountCode', 'budgetPaise', 'actualPaise', 'remainingPaise', 'hardLimit'])
   // No account names, committed amounts, ids or notes leave the handler.
   assert.doesNotMatch(JSON.stringify(a), /[0-9a-f]{8}-[0-9a-f]{4}|committed|accountName/i)
-  assert.deepEqual(project('finance_budget', await budgetReport(one.staff, { year }), { year, costCenter: 'Library' }).rows, [])
+  assert.deepEqual(project('finance_budget', await budgetReport(one.staff, { year: fy }), { year: fy, costCenter: 'Library' }).rows, [])
 })
 
 test('finance_period reports a stored month, and nothing for a month that has no row', async () => {
