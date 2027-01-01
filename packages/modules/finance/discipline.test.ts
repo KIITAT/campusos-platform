@@ -362,7 +362,9 @@ test('the series is locked once a number is issued this year, and every change i
   const c = await customer(b)
   const service = await createItem(b.clerk, { code: 'SVC', name: 'Service', nature: 'service' })
   await setSeries(b.admin, { docType: 'sales_invoice', prefix: 'SI/{FYS}/', padding: 5 })
-  await saveInvoice(b.clerk, { kind: 'sales', partyId: c, postingDate: '2026-10-01', lines: [{ itemId: service.id, qty: '1', rate: '100' }], submit: true })
+  // Dated today in the books' zone: the lock is about numbers of the fiscal year we are in.
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
+  await saveInvoice(b.clerk, { kind: 'sales', partyId: c, postingDate: today, lines: [{ itemId: service.id, qty: '1', rate: '100' }], submit: true })
   await refused(setSeries(b.admin, { docType: 'sales_invoice', prefix: 'S/{FYS}/', padding: 4 }), 'series_in_use', 409)
   const rows = await trail(b, 'series.set')
   assert.equal(rows.length, 1)
