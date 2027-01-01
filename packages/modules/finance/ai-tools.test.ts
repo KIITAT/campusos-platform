@@ -13,6 +13,8 @@ import { plugin } from './plugin'
 let n = 0
 const SLUG = 'fin-ai-'
 const year = new Date().getUTCFullYear()
+/** The fiscal year today falls in, named by the year it starts in (April, the default). Entries posted now are dated in UTC. */
+const budgetYear = new Date().getUTCMonth() < 3 ? year - 1 : year
 
 async function books(label: number) {
   const tag = `${SLUG}${++n}`
@@ -32,7 +34,7 @@ async function books(label: number) {
   const a = (i: number, role: Actor['role'], k: string): Actor => ({ id: people[i]!.id, email: `${k}@${tag}.test`, role, institutionId: id })
   const admin = a(0, 'institution_admin', 'adm')
   // The same labels in every tenant, different values.
-  await setBudget(admin, { year, costCenter: 'Computing', accountCode: '5100', amountPaise: label * 1_000_000 })
+  await setBudget(admin, { year: budgetYear, costCenter: 'Computing', accountCode: '5100', amountPaise: label * 1_000_000 })
   await postEntry(admin, {
     memo: 'Salaries', sourceModule: 'manual', sourceRef: `s:${n}`,
     lines: [
@@ -61,15 +63,15 @@ test('the descriptors validate and register from a verified manifest', () => {
 
 test('finance_budget projects the budget rows of the asking tenant only', async () => {
   const [one, two] = [await books(1), await books(2)]
-  const a = project('finance_budget', await budgetReport(one.staff, { year }), { year, costCenter: 'Computing' })
-  const b = project('finance_budget', await budgetReport(two.staff, { year }), { year })
+  const a = project('finance_budget', await budgetReport(one.staff, { year: budgetYear }), { year: budgetYear, costCenter: 'Computing' })
+  const b = project('finance_budget', await budgetReport(two.staff, { year: budgetYear }), { year: budgetYear })
   assert.deepEqual(a.rows, [['Computing', '5100', 1_000_000, 100_000, 900_000, false]])
   assert.deepEqual(b.rows, [['Computing', '5100', 2_000_000, 200_000, 1_800_000, false]])
   assert.equal(a.complete, true)
   assert.deepEqual(tool('finance_budget').columns.map((c) => c.key), ['costCenter', 'accountCode', 'budgetPaise', 'actualPaise', 'remainingPaise', 'hardLimit'])
   // No account names, committed amounts, ids or notes leave the handler.
   assert.doesNotMatch(JSON.stringify(a), /[0-9a-f]{8}-[0-9a-f]{4}|committed|accountName/i)
-  assert.deepEqual(project('finance_budget', await budgetReport(one.staff, { year }), { year, costCenter: 'Library' }).rows, [])
+  assert.deepEqual(project('finance_budget', await budgetReport(one.staff, { year: budgetYear }), { year: budgetYear, costCenter: 'Library' }).rows, [])
 })
 
 test('finance_period reports a stored month, and nothing for a month that has no row', async () => {
@@ -114,5 +116,5 @@ test('every source is refused to roles outside the declared set', async () => {
       for (const r of t.roles) assert.equal(authorizeRoute(plugin.manifest, route, r), 'allow')
     }
   }
-  await assert.rejects(() => budgetReport(b.faculty, { year }))
+  await assert.rejects(() => budgetReport(b.faculty, { year: budgetYear }))
 })
