@@ -64,7 +64,7 @@ test('the page behind the message does not show all clear while students differ 
   const shown = async (by: number) => {
     const { admin } = await campus(by, -by)
     const data = (await page.load(admin as unknown as Parameters<typeof page.load>[0], new Request('https://x/m/fees/reconciliation'))) as Record<string, unknown>
-    const [figures, note] = page.sections!(data) as [{ figures: { label: string; value: string; tone?: string }[] }, { text: string }]
+    const [figures, note] = page.sections!(data) as unknown as [{ figures: { label: string; value: string; tone?: string }[] }, { text: string }]
     assert.match(note.text, /opposite amounts/)
     return figures.figures.find((f) => f.label === 'Students who differ')
   }
