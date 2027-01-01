@@ -1,10 +1,11 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { like, sql } from 'drizzle-orm'
-import { authDb, corePool, institutions, users } from '@campusos/db'
+import { authDb, corePool, institutions, users, withTenant } from '@campusos/db'
 import * as academic from '@campusos/module-academic/api'
 import { setSingleOfficer } from '@campusos/module-finance/api'
 import { createFeeItem, duesPage, duesReport, issueInvoices, offlinePayers, type Actor } from './api'
+import { noteOwed } from './api/operations'
 import { pages } from './pages'
 
 /**
@@ -152,4 +153,30 @@ test('the charges are chosen once a group of students, not once a student (NEW-2
     const loops = mostLoops(found, table)
     assert.ok(loops >= 1 && loops <= GROUPS, `${table} was read ${loops} times for ${STUDENTS} students in ${GROUPS} groups`)
   }
+})
+
+test('the statement that notes what an invoice asks for is not compiled (NEW-2925)', async () => {
+  const ids = ((await authDb.execute(sql`select student_id as id from fee_invoices where institution_id = ${tenant} order by 1 limit 500`)).rows as { id: string }[]).map((r) => r.id)
+  const undo = new Error('undo')
+  const connections = await sent(() => withTenant(tenant, async (tx) => { await noteOwed(tx, term, ids); throw undo }).catch((e) => { if (e !== undo) throw e }))
+  const list = connections.find((l) => l.some((s) => /array_append\(i\.owed_dues/.test(s.text)))!
+  const client = await corePool.connect()
+  let compiled: unknown, jit = ''
+  try {
+    for (const { text, values } of list) {
+      if (/array_append\(i\.owed_dues/.test(text)) {
+        jit = ((await client.query('show jit')).rows[0] as { jit: string }).jit
+        const { rows } = await client.query(`explain (analyze, format json) ${text}`, values)
+        compiled = (rows[0] as { 'QUERY PLAN': { JIT?: unknown }[] })['QUERY PLAN'][0]!.JIT
+      } else {
+        await client.query(text, values)
+        // Every statement of this college is far too cheap to be compiled; a large one passes the limit.
+        if (/^\s*begin/i.test(text)) await client.query('set local jit_above_cost = 0')
+      }
+    }
+  } finally {
+    client.release()
+  }
+  assert.equal(jit, 'off')
+  assert.equal(compiled, undefined)
 })
