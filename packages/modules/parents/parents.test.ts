@@ -228,7 +228,7 @@ test('verifying and revoking are both audited', async () => {
   await revokeLink(admin(), { linkId: link.id, reason: 'court order restricting contact' })
 
   const trail = await withTenant(inst, (tx) =>
-    tx.select({ action: auditLog.action, reason: auditLog.reason }).from(auditLog).where(gte(auditLog.at, since)),
+    tx.select({ action: auditLog.action, reason: auditLog.reason }).from(auditLog).where(gte(auditLog.at, since)).orderBy(auditLog.at),
   )
   assert.deepEqual(
     trail.map((t) => t.action),
