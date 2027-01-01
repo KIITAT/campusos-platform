@@ -265,6 +265,20 @@ test('April start: credit that a cancel by v0.16.0 moved to the other tax year s
   assert.equal((await bill(b, '2026-03-20')).adv, 0)
 })
 
+test('April start: after a repair of the years, a bill that lost its advance to a cancel still holds the one it then used (NEW-2944)', async () => {
+  const b = await books(4)
+  await setYears(b, 1, [2026, 2027])
+  const march = await advance(b, '2026-03-10', 600_000)
+  const may = await advance(b, '2026-05-10', 600_000)
+  const february = await advance(b, '2027-02-10', 600_000)
+  await oldBill(b, '2026-06-10', 600_000, 600_000)
+  await oldBill(b, '2027-05-10', 600_000, 600_000)
+  await oldCancel(may) // v0.16.0 allowed it: March's covers its year
+  await setYears(b, 4, [2025, 2026, 2027])
+  await assert.rejects(cancel(b, march), /taken credit/)
+  await assert.rejects(cancel(b, february), /taken credit/)
+})
+
 test('credit nothing explains is not set against an advance two tax years away (NEW-2848)', async () => {
   const b = await books(1)
   await advance(b, '2025-06-10')
