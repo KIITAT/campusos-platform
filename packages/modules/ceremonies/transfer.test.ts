@@ -359,7 +359,7 @@ test('the office checks what it types: dates, promotion, subjects, glyphs; a rep
   await assert.rejects(issue({ repeatCount: 3 }), zodRefused)
   await assert.rejects(issue({ conduct: 'Good\nVery' }), zodRefused)
   await assert.rejects(issue({ firstAdmittedOn: '2009-01-01' }), failsWith(400, 'invalid_transfer_fields'))
-  await assert.rejects(issue({ appliedOn: '2027-01-01' }), failsWith(400, 'invalid_transfer_fields'))
+  await assert.rejects(issue({ appliedOn: '2099-01-01' }), failsWith(400, 'invalid_transfer_fields'))
   await assert.rejects(issue({ paidThroughMonth: '2099-01' }), failsWith(400, 'invalid_transfer_fields'))
   await assert.rejects(issue({ conduct: 'Good \u{1F600}' }), failsWith(409, 'missing_glyph'))
   assert.deepEqual(await counts(c), { h: 0, p: 0, a: 0 })

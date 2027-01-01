@@ -101,28 +101,39 @@ export async function termRoster(tx: Tx, termId: string, studentId?: string | nu
  */
 export function priceListSql(termId: string, studentIds: string[] | null): SQL {
   const only = (col: SQL) => (studentIds ? sql` and ${col} = any(array[${sql.join(studentIds.map((i) => sql`${i}`), sql`, `)}]::text[])` : sql``)
+  // `e` is each student's programme with the two things the charges are chosen by; `f` chooses them once for each
+  // group that shares all three (NEW-2648). `e` and `f` are joined on the group's one number: joined on the three
+  // columns, PostgreSQL expects a handful of rows instead of one per student and line, and plans for that.
   return sql`
+    with e as materialized (
+      select e0.*, dense_rank() over (order by program_id, batch, category) as k
+        from (select distinct on (sp.student_id, sp.program_id) sp.student_id, sp.program_id,
+                     coalesce(b.batch, extract(year from sp.declared_on)::int) as batch,
+                     coalesce(sp2.category, 'general') as category
+                from academic_student_programs sp join academic_terms t on t.id = ${termId}::uuid
+                left join (select m.user_id, s.program_id, max(s.admission_year) as batch
+                             from academic_section_members m join academic_sections s on s.id = m.section_id
+                            where true${only(sql`m.user_id`)}
+                            group by m.user_id, s.program_id) b on b.user_id = sp.student_id and b.program_id = sp.program_id
+                left join academic_student_profiles sp2 on sp2.student_id = sp.student_id
+               where sp.declared_on <= t.ends_on
+                 and (sp.ended_on is null or sp.ended_on > t.starts_on)
+                 and (sp.ended_on is null or sp.ended_on > sp.declared_on)${only(sql`sp.student_id`)}
+               order by sp.student_id, sp.program_id, sp.declared_on desc) e0),
+    f as materialized (
+      select k.k, x.id, x.amount_paise, x.due_on
+        from (select distinct program_id, batch, category, k from e) k
+        join lateral (
+          select distinct on (fi.label) fi.id, fi.amount_paise, fi.due_on
+            from fee_items fi
+           where fi.program_id = k.program_id and fi.term_id = ${termId}::uuid
+             and (fi.admission_year is null or fi.admission_year = k.batch)
+             and (fi.category is null or fi.category = k.category)
+           order by fi.label, (fi.category is not null) desc, (fi.admission_year is not null) desc) x on true)
     select e.student_id, f.id as fee_item_id, null::uuid as student_charge_id, f.amount_paise::bigint as charged,
            w.id as waiver_id, greatest(coalesce(w.amount_paise - w.posted_paise, 0), 0)::bigint as unposted_waived,
            coalesce(w.amount_paise, 0)::bigint as waived, (f.due_on at time zone 'UTC')::date as due_on
-      from (select distinct on (sp.student_id, sp.program_id) sp.student_id, sp.program_id,
-                   coalesce((select max(s.admission_year) from academic_section_members m
-                               join academic_sections s on s.id = m.section_id
-                              where m.user_id = sp.student_id and s.program_id = sp.program_id),
-                            extract(year from sp.declared_on)::int) as batch
-              from academic_student_programs sp join academic_terms t on t.id = ${termId}::uuid
-             where sp.declared_on <= t.ends_on
-               and (sp.ended_on is null or sp.ended_on > t.starts_on)
-               and (sp.ended_on is null or sp.ended_on > sp.declared_on)${only(sql`sp.student_id`)}
-             order by sp.student_id, sp.program_id, sp.declared_on desc) e
-      left join academic_student_profiles sp2 on sp2.student_id = e.student_id
-      join lateral (
-        select distinct on (fi.label) fi.id, fi.amount_paise, fi.due_on
-          from fee_items fi
-         where fi.program_id = e.program_id and fi.term_id = ${termId}::uuid
-           and (fi.admission_year is null or fi.admission_year = e.batch)
-           and (fi.category is null or fi.category = coalesce(sp2.category, 'general'))
-         order by fi.label, (fi.category is not null) desc, (fi.admission_year is not null) desc) f on true
+      from e join f on f.k = e.k
       left join fee_waivers w on w.fee_item_id = f.id and w.student_id = e.student_id
     union all
     select c.student_id, null::uuid, c.id, c.amount_paise::bigint, null::uuid, 0::bigint, 0::bigint, null::date
