@@ -112,3 +112,39 @@ for (const [name, openPool] of Object.entries(pools)) {
     }
   })
 }
+
+const T = '00000000-0000-0000-0000-000000000001'
+const emptyTransactions = {
+  core: () => db.transaction(async () => 'ok'),
+  auth: () => authDb.transaction(async () => 'ok'),
+  reports: () => withTenantRead(T, async () => 'ok'),
+  assistant: () => withAi(T, async () => 'ok'),
+}
+
+// drizzle takes a client and sends `begin` before its `try/finally`: a connection that dies there is never released by
+// drizzle (NEW-3015). These come last, because they leave every slot of a pool warm.
+for (const name of ['core', 'auth', 'reports', 'assistant'] as const) {
+  test(`the ${name} pool serves again after every slot lost its connection before begin`, async (t) => {
+    const pool = transactionPools[name]()
+    if (name !== 'assistant') openedPools.add(pool)
+    const max = pool.options.max
+    const all = () => Promise.allSettled(Array.from({ length: max }, () => emptyTransactions[name]()))
+    const log = t.mock.method(console, 'error', () => {})
+
+    // The socket is cut as the client is handed out, so `begin` goes to a dead connection.
+    const cut = (client: unknown) => (client as { connection: { stream: { destroy(): void } } }).connection.stream.destroy()
+    pool.on('acquire', cut)
+    const lost = await all()
+    pool.off('acquire', cut)
+    assert.deepEqual(lost.map((r) => r.status), Array(max).fill('rejected'))
+    await setTimeout(100)
+
+    const served = await all()
+    assert.deepEqual(served.map((r) => (r.status === 'rejected' ? String(r.reason) : r.value)), Array(max).fill('ok'))
+    // A healthy client is kept: the same backend answers twice.
+    const pid = async () => (await pool.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]!.pid
+    assert.equal(await pid(), await pid())
+    assert.equal(pool.totalCount, max)
+    assert.deepEqual(log.mock.calls.map((call) => call.arguments), Array(max).fill([JSON.stringify({ event: 'db.pool_client_error', pool: name, code: null })]))
+  })
+}
