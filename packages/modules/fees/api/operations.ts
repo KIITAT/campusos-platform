@@ -349,6 +349,8 @@ export async function grantWaiver(actor: Actor, input: unknown): Promise<
  */
 export async function noteOwed(tx: Tx, termId: string, studentIds: string[]) {
   if (studentIds.length === 0) return
+  // The price list's estimate passes PostgreSQL's limit for compiling, which takes far longer than this runs (NEW-2925).
+  await tx.execute(sql`select set_config('jit', 'off', true)`)
   await tx.execute(sql`
     update fee_invoices i
        set owed_at = array_append(i.owed_at, now()),
