@@ -5,7 +5,7 @@ import { authDb, corePool, institutions, users, withTenant } from '@campusos/db'
 import * as academic from '@campusos/module-academic/api'
 import { setSingleOfficer } from '@campusos/module-finance/api'
 import { createFeeItem, duesPage, duesReport, issueInvoices, offlinePayers, type Actor } from './api'
-import { noteOwed } from './api/operations'
+import { chargesFor, noteOwed } from './api/operations'
 import { pages } from './pages'
 
 /**
@@ -179,4 +179,16 @@ test('the statement that notes what an invoice asks for is not compiled (NEW-292
   }
   assert.equal(jit, 'off')
   assert.equal(compiled, undefined)
+})
+
+test('a student\'s own charges of one moment come in the order of their ids (NEW-2926)', async () => {
+  const [{ student }] = (await authDb.execute(sql`select student_id as student from fee_invoices where institution_id = ${tenant} order by 1 limit 1`)).rows as [{ student: string }]
+  // Written from the last id to the first, as a late-fee run writes many in one moment.
+  const ids = [9, 8, 7, 6, 5].map((k) => `${k}0000000-0000-4000-8000-000000000000`)
+  for (const id of ids) {
+    await authDb.execute(sql`insert into fee_student_charges (id, institution_id, student_id, term_id, label, amount_paise, source_module, source_id, created_at)
+      values (${id}::uuid, ${tenant}, ${student}, ${term}::uuid, 'Late', 100, 'fees', ${`late:${id}`}, '2026-02-01')`)
+  }
+  const lines = await withTenant(tenant, (tx) => chargesFor(tx, student, term))
+  assert.deepEqual(lines.map((l) => l.studentChargeId).filter(Boolean), [...ids].sort())
 })
