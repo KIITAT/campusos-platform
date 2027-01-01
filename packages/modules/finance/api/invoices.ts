@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm'
-import { amendDocument, cancelDocument, submitDocument, withTenant } from '@campusos/db'
+import { amendDocument, withTenant } from '@campusos/db'
 import * as z from 'zod'
 import {
   cursorColumn,
@@ -57,7 +57,7 @@ import {
 import { computeTaxes, isIntraState, tdsFor, templatesWithin } from './tax'
 import { checkOtherPerson } from './sod'
 import { inFiledReturn } from './gst-filings'
-import { advanceCredit } from './tds-credit'
+import { advanceCredit, stampDocument } from './tds-credit'
 import { inChallan } from './tds-returns'
 import { fiscalBounds, localToday, settingsWithin } from './years'
 
@@ -985,12 +985,7 @@ export async function submitWithin(tx: Tx, actor: Actor, invoiceId: string, over
   }
 
   await tx.update(invoices).set({ number, entryId: posted.id }).where(eq(invoices.id, invoiceId))
-  await submitDocument(tx, invoices, invoiceId, {
-    institutionId: tenant,
-    actorId: actor.id,
-    actorEmail: actor.email,
-    moduleId: MODULE,
-  })
+  await stampDocument(tx, invoices, invoiceId, actor)
   return {
     id: invoiceId,
     number,
@@ -1117,13 +1112,8 @@ export async function cancelInvoice(actor: Actor, input: unknown) {
           own.map((r) => ({ ...without(r, 'id', 'createdAt'), amountFc: -r.amountFc, amountPaise: -r.amountPaise })),
         )
       }
-      await cancelDocument(tx, invoices, inv.id, {
-        institutionId: tenant,
-        actorId: actor.id,
-        actorEmail: actor.email,
-        moduleId: MODULE,
-        reason: data.reason,
-      })
+      // Its ledger rows above hold the supplier against a bill that is being worked out.
+      await stampDocument(tx, invoices, inv.id, actor, data.reason)
       return { notice: `${inv.number} cancelled.` }
     }),
   )
