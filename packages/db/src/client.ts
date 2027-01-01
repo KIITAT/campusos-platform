@@ -11,21 +11,6 @@ import * as schema from './schema'
 // Neon's *-pooler host in production; SET LOCAL is transaction-scoped and
 // therefore safe under PgBouncer transaction pooling.
 /**
- * The one seam a plugin shares with its host.
- *
- * An installed plugin carries its own copy of this package -- it is bundled, so
- * that it can be loaded by plain Node without a build step at the institution.
- * What it must *not* carry is a second connection pool: two pools against the
- * same database would double the connection count and, worse, make "how many
- * connections is CampusOS using" unanswerable from either side.
- *
- * So the host publishes its pool on a global before loading any plugin, and a
- * plugin's copy of this file finds it there. Everything else in the plugin --
- * drizzle, the table definitions, withTenant -- is its own, and none of it
- * crosses the boundary: a handler takes a plain actor and a Request and returns
- * JSON. The pool is the only shared object, and a pool is designed to be shared.
- */
-/**
  * Listens on every client of a pool, because pg-pool does not while one is checked out: unheard, a lost connection ends
  * the process (NEW-1180). It also gives that client back. drizzle sends `begin` before its `try/finally`, so a client
  * whose connection dies there is otherwise never released, and the pool stays one slot short for good (NEW-3015).
@@ -44,6 +29,21 @@ export function guardPool(pool: Pool, name: string): Pool {
   }))
 }
 
+/**
+ * The one seam a plugin shares with its host.
+ *
+ * An installed plugin carries its own copy of this package -- it is bundled, so
+ * that it can be loaded by plain Node without a build step at the institution.
+ * What it must *not* carry is a second connection pool: two pools against the
+ * same database would double the connection count and, worse, make "how many
+ * connections is CampusOS using" unanswerable from either side.
+ *
+ * So the host publishes its pool on a global before loading any plugin, and a
+ * plugin's copy of this file finds it there. Everything else in the plugin --
+ * drizzle, the table definitions, withTenant -- is its own, and none of it
+ * crosses the boundary: a handler takes a plain actor and a Request and returns
+ * JSON. The pool is the only shared object, and a pool is designed to be shared.
+ */
 const shared = (globalThis as { __campusosPool?: Pool }).__campusosPool
 
 const pool =
