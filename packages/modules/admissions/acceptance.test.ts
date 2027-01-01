@@ -25,7 +25,7 @@ async function setup() {
   const department = await createDepartment(actors.admin, { code: 'SCI', name: 'Science' })
   const bsc = await createProgram(actors.admin, { departmentId: department.id, code: 'BSC', name: 'Science', level: 'undergraduate', durationTerms: 6 })
   const msc = await createProgram(actors.admin, { departmentId: department.id, code: 'MSC', name: 'Science (PG)', level: 'postgraduate', durationTerms: 4 })
-  const term = await createTerm(actors.admin, { code: '2026', name: '2026 intake', startsOn: '2026-07-01', endsOn: '2027-06-30' })
+  const term = await createTerm(actors.admin, { code: '2026', name: '2026 intake', startsOn: '2026-07-01', endsOn: '2099-06-30' })
   const section = await createSection(actors.admin, { programId: bsc.id, label: 'A', admissionYear: 2026 })
   const mscSection = await createSection(actors.admin, { programId: msc.id, label: 'B', admissionYear: 2026 })
   return { ...actors, bsc, msc, term, section, mscSection }

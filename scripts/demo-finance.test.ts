@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { authDb, users } from '../packages/db/src/index'
 import { invoiceDetail, listEntries, listFiscalYears } from '../packages/modules/finance/api/index'
-import { CONFIRMATION, DEMO_SLUG, createDemoTenant, populateDemoBooks, validateDemoEnvironment } from './demo-finance'
+import { CONFIRMATION, DEMO_SLUG, createDemoTenant, populateDemoBooks, validateDemoEnvironment, POSTING_DATE } from './demo-finance'
 
 const safe = {
   DATABASE_URL: 'postgresql://campusos_app:app-secret@127.0.0.1:55433/campusos_demo',
@@ -75,7 +75,10 @@ test('synthetic finance demo posts a paid invoice, bank receipt and balanced exp
   assert.equal(demo.trialBalanceDifferencePaise, 0)
   assert.equal(demo.balanceSheetDifferencePaise, 0)
   assert.equal((await invoiceDetail(tenant.accounts, demo.invoiceId)).invoice.docstatus, 'submitted')
-  assert.equal((await listFiscalYears(tenant.admin)).length, 1)
+  // The year of the demo's postings, and the year we are in, which listing the years makes.
+  const fiscalStart = (day: string) => `${Number(day.slice(0, 4)) - (Number(day.slice(5, 7)) < 4 ? 1 : 0)}-04-01`
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
+  assert.deepEqual((await listFiscalYears(tenant.admin)).map((y) => y.startsOn), [...new Set([fiscalStart(POSTING_DATE), fiscalStart(today)])].sort())
   const before = await listEntries(tenant.accounts)
   await assert.rejects(() => createDemoTenant(), /already exists|collision/i)
   await assert.rejects(() => populateDemoBooks(tenant), /already contain postings/i)

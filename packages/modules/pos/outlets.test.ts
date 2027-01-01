@@ -214,7 +214,8 @@ test('every page of the second outlet loads its own records and its links stay t
     return { data, sections: page.sections(data) }
   }
   for (const page of pages) await open(page.path)
-  await open('/reports', '&from=2026-01-01')
+  // A range reaches back 365 days at most, so the start is counted from today.
+  await open('/reports', `&from=${new Date(Date.now() - 30 * 86_400_000).toISOString().slice(0, 10)}`)
   const menuPage = await open('/menu', `&itemId=${o.soup}`)
   assert.deepEqual((menuPage.data.items as { code: string }[]).map((i) => i.code), ['SOUP'])
   const links = menuPage.sections.flatMap((s) => (s.kind === 'table' ? s.columns.flatMap((c) => ((c as { href?: string }).href ? [(c as { href: string }).href] : [])) : []))
