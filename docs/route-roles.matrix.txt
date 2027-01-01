@@ -80,7 +80,7 @@ GET /api/v1/modules/alumni/imports                                       SI.....
 GET /api/v1/modules/alumni/imports/template                              SI........ gate
 POST /api/v1/modules/alumni/imports/run                                  SI........ gate
 
-## approvals 0.7.1
+## approvals 0.7.2
 GET /api/v1/modules/approvals/inbox                                      SIHFALO... op
 POST /api/v1/modules/approvals/decide                                    SIHFALO... op
 GET /api/v1/modules/approvals/rules                                      SI........ op
@@ -90,7 +90,7 @@ GET /api/v1/modules/approvals/delegations                                SIHFALO
 POST /api/v1/modules/approvals/delegations                               SIHFALO... op
 POST /api/v1/modules/approvals/delegations/revoke                        SIHFALO... op
 
-## attendance 0.35.1
+## attendance 0.35.2
 POST /api/v1/modules/attendance/scan/signed                              .......s.. op
 POST /api/v1/modules/attendance/devices/key                              .......s.. op
 GET /api/v1/modules/attendance/devices/mine                              .......s.. gate
@@ -122,7 +122,7 @@ POST /api/v1/modules/attendance/devices/approve                          SI.....
 POST /api/v1/modules/attendance/geofences                                SI........ op
 GET /api/v1/modules/attendance/me                                        .......s.. gate
 
-## care 0.26.1
+## care 0.26.2
 GET /api/v1/modules/care/home                                            .......s.. op
 GET /api/v1/modules/care/instruments                                     .......s.. gate
 GET /api/v1/modules/care/check                                           .......s.. gate
@@ -175,7 +175,7 @@ GET /api/v1/modules/ceremonies/verify                                    SIHF...
 
 ## charts 0.2.0
 
-## chat 0.7.0
+## chat 0.7.1
 GET /api/v1/modules/chat/conversations                                   SIHFALOsp. op
 POST /api/v1/modules/chat/conversations                                  SIHFALO.p. gate
 POST /api/v1/modules/chat/conversation/update                            SIHFALO... op
@@ -199,7 +199,7 @@ GET /api/v1/modules/chat/review/messages                                 SI.....
 GET /api/v1/modules/chat/export.csv                                      SI........ op
 GET /api/v1/modules/chat/search                                          SIHFALO.p. op
 
-## crm 0.27.0
+## crm 0.27.1
 GET /api/v1/modules/crm/settings                                         SIHFALO... op
 GET /api/v1/modules/crm/pipeline                                         SIHFALO... op
 GET /api/v1/modules/crm/leads/detail                                     SIHFALO... op
@@ -704,7 +704,7 @@ GET /api/v1/modules/hostel/imports                                       SI....O
 GET /api/v1/modules/hostel/imports/template                              SI....O... gate
 POST /api/v1/modules/hostel/imports/run                                  SI....O... gate
 
-## hr 0.45.1
+## hr 0.45.2
 GET /api/v1/modules/hr/staff                                             SI..A..... op
 POST /api/v1/modules/hr/staff                                            SI........ op
 POST /api/v1/modules/hr/staff/end                                        SI........ op
@@ -840,7 +840,7 @@ GET /api/v1/modules/hr/imports                                           SI.....
 GET /api/v1/modules/hr/imports/template                                  SI........ gate
 POST /api/v1/modules/hr/imports/run                                      SI........ gate
 
-## learning 0.6.0
+## learning 0.6.1
 GET /api/v1/modules/learning/classes                                     SIHF...... gate
 GET /api/v1/modules/learning/posts                                       SIHF...... gate
 POST /api/v1/modules/learning/posts                                      SIHF...... gate
@@ -914,7 +914,7 @@ GET /api/v1/modules/library/imports                                      SI...L.
 GET /api/v1/modules/library/imports/template                             SI...L.... gate
 POST /api/v1/modules/library/imports/run                                 SI...L.... gate
 
-## meetings 0.3.1
+## meetings 0.3.2
 GET /api/v1/modules/meetings/meetings                                    SIHFALOsp. op
 GET /api/v1/modules/meetings/meeting                                     SIHFALOsp. op
 POST /api/v1/modules/meetings/meetings                                   SIHFALO... op
@@ -949,7 +949,7 @@ GET /api/v1/modules/mentoring/imports                                    SIH....
 GET /api/v1/modules/mentoring/imports/template                           SIH....... gate
 POST /api/v1/modules/mentoring/imports/run                               SIH....... gate
 
-## notices 0.29.1
+## notices 0.29.2
 GET /api/v1/modules/notices/board                                        SIHFALOsp. gate
 POST /api/v1/modules/notices/board                                       SIHFALO... op
 POST /api/v1/modules/notices/board/publish                               SIHFALO... op
@@ -982,7 +982,7 @@ GET /api/v1/modules/parents/child                                        SI.....
 
 ## payments 0.1.0
 
-## placement 0.26.1
+## placement 0.26.2
 GET /api/v1/modules/placement/workspace                                  SI.....s.. op
 GET /api/v1/modules/placement/statistics                                 SI........ op
 POST /api/v1/modules/placement/officers                                  SI........ op
@@ -1153,7 +1153,7 @@ POST /api/v1/modules/quizzes/attempts/submit                             .......
 GET /api/v1/modules/quizzes/attempt                                      SIHF...s.. gate
 POST /api/v1/modules/quizzes/responses/override                          SIHF...... op
 
-## regulator 0.6.0
+## regulator 0.6.1
 GET /api/v1/modules/regulator/settings                                   SI........ op
 POST /api/v1/modules/regulator/settings                                  SI........ op
 GET /api/v1/modules/regulator/student-facts                              SI.....s.. gate
@@ -1187,7 +1187,7 @@ GET /api/v1/modules/regulator/imports                                    SI.....
 GET /api/v1/modules/regulator/imports/template                           SI........ gate
 POST /api/v1/modules/regulator/imports/run                               SI........ gate
 
-## reports 0.17.1
+## reports 0.17.2
 GET /api/v1/modules/reports/datasets                                     SI........ op
 GET /api/v1/modules/reports/reports                                      SIHFALO... op
 GET /api/v1/modules/reports/reports/detail                               SIHFALO... op

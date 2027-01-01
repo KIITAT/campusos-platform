@@ -1,4 +1,5 @@
 import { after, before, beforeEach, test } from 'node:test'
+import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 import { and, eq, gte, sql } from 'drizzle-orm'
 import { auditLog, authDb, db, institutions, users, withTenant } from '@campusos/db'
@@ -31,6 +32,9 @@ import { noticeAttachments, notices, notificationMandatory, notificationOptOuts,
 // The audit trail is append-only (AUD-01): a reset cannot empty it, so each
 // test reads only the rows written since its own reset.
 let since = new Date(0)
+
+// pg is the db package's driver, not this module's.
+const require = createRequire(`${import.meta.dirname}/../../db/package.json`)
 
 const SLUG = 'notice-test'
 const OTHER = 'notice-other'
@@ -232,6 +236,48 @@ test('the board reports reach and how many have read it', async () => {
   const row = await readNotice(admin(), n.id)
   assert.equal(row.reach, 2)
   assert.equal(row.readCount, 1)
+})
+
+/** Every statement `fn` sends to the database: the counts cost a query each per notice, so the SQL is the work. */
+async function sqlOf<T>(fn: () => Promise<T>): Promise<{ out: T; sent: string }> {
+  const sent: string[] = []
+  const proto = (require('pg') as { Client: { prototype: { query: (...a: unknown[]) => unknown } } }).Client.prototype
+  const real = proto.query
+  proto.query = function (this: unknown, ...args: unknown[]) {
+    sent.push(typeof args[0] === 'string' ? args[0] : (args[0] as { text: string }).text)
+    return real.apply(this, args)
+  }
+  try {
+    return { out: await fn(), sent: sent.join('\n') }
+  } finally {
+    proto.query = real
+  }
+}
+
+test('only people who may post have the readers counted (NEW-2646)', async () => {
+  const n = await post({ audienceRoles: ['student', 'parent'] })
+  const one = await inbox(student(ids.s1))
+  await markRead(student(ids.s1), { notificationId: one.items[0]!.id })
+  const parent = A({ id: ids.s2, role: 'parent' })
+
+  for (const reader of [student(ids.s1), parent]) {
+    for (const read of [async () => (await board(reader)).rows[0]!, () => readNotice(reader, n.id), async () => (await noticeView(reader, n.id)).notice]) {
+      const { out, sent } = await sqlOf(read)
+      assert.match(sent, /from "notices"/, 'the statements are captured')
+      assert.doesNotMatch(sent, /notifications/, `${reader.role}: nobody counts what this reader may not see`)
+      // No number at all: a zero would say that nobody was told.
+      assert.deepEqual([out.reach, out.readCount], [null, null], reader.role)
+    }
+    const data = await plugin.pages!.find((p) => p.path === '/')!.load(reader, new Request('https://x/'))
+    assert.equal((data.notices as { seen: string }[])[0]!.seen, '', reader.role)
+  }
+
+  for (const role of ['super_admin', 'institution_admin', 'hod', 'faculty', 'accounts_staff', 'library_staff', 'hostel_staff'] as const) {
+    const row = (await board(A({ role }))).rows[0]!
+    assert.deepEqual([row.reach, row.readCount], [2, 1], role)
+  }
+  const data = await plugin.pages!.find((p) => p.path === '/')!.load(admin(), new Request('https://x/'))
+  assert.equal((data.notices as { seen: string }[])[0]!.seen, '1 of 2')
 })
 
 // --- the inbox -------------------------------------------------------------
