@@ -1285,7 +1285,7 @@ export async function chargesFor(tx: Tx, studentId: string, termId: string) {
           isNull(studentCharges.cancelledAt),
         ),
       )
-      .orderBy(asc(studentCharges.createdAt))
+      .orderBy(asc(studentCharges.createdAt), asc(studentCharges.id))
   ).map((c) => ({
     feeItemId: null as string | null,
     studentChargeId: c.id as string | null,
