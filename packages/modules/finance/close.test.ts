@@ -128,13 +128,9 @@ test('nothing lands in a closed month, including something backdated into it', a
 
 test('a month that has not finished cannot be closed', async () => {
   const b = await books()
-  const now = new Date()
+  // The month the books are in today, which in India can be a day ahead of UTC.
   await assert.rejects(
-    () =>
-      closePeriod(b.admin, {
-        year: now.getUTCFullYear(),
-        month: now.getUTCMonth() + 1,
-      }),
+    () => closePeriod(b.admin, { year: Number(fyDay.slice(0, 4)), month: Number(fyDay.slice(5, 7)) }),
     (e: unknown) => errorCode(e) === 'period_not_over',
   )
 })
