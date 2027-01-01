@@ -98,9 +98,9 @@ export const noticeRowSchema = z
     publishedAt: z.string().nullable(),
     expiresAt: z.string().nullable(),
     authorName: z.string().nullable(),
-    /** How many people it was delivered to. Zero while it is a draft. */
-    reach: z.number().int(),
-    readCount: z.number().int(),
+    /** How many people it was delivered to. Zero while it is a draft. Null for a reader who may not post. */
+    reach: z.number().int().nullable(),
+    readCount: z.number().int().nullable(),
     /** How many documents go with it. */
     files: z.number().int(),
   })

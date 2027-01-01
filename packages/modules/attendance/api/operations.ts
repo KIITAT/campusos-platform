@@ -875,25 +875,32 @@ export async function attendanceSummaryWithin(
   termId?: string | null,
 ): Promise<{ rules: AttendanceRules; lines: AttendanceLine[] }> {
   const rules = await rulesOf(tx, tenant)
+  // The student's marks are read once and joined to the lessons of their classes (NEW-2652); a lesson has one mark a student at most.
   const rows = await tx.execute(sql`
+    with classes as (
+           select o.id, o.course_id, o.term_id, o.faculty_user_id
+             from academic_offerings o
+             join academic_section_members m on m.section_id = o.section_id and m.user_id = ${studentId}
+            where (${termId ?? null}::uuid is null or o.term_id = ${termId ?? null}::uuid)),
+         marks as materialized (select session_id from attendance_records where student_id = ${studentId}),
+         counts as (
+           select s.offering_id, count(*)::int as held, count(r.session_id)::int as present,
+                  (count(*) filter (where r.session_id is null and exists (
+                     select 1 from attendance_excuses e
+                      where e.student_id = ${studentId} and e.revoked_at is null
+                        and (e.offering_id is null or e.offering_id = s.offering_id)
+                        and (s.opened_at at time zone ${rules.timeZone})::date between e.from_on and e.to_on)))::int as excused
+             from attendance_sessions s
+             left join marks r on r.session_id = s.id
+            where s.offering_id in (select id from classes)
+            group by s.offering_id)
     select o.id as offering_id, c.code, c.title, coalesce(f.name, f.email) as teacher, t.code as term,
-           (select count(*)::int from attendance_sessions s where s.offering_id = o.id) as held,
-           (select count(*)::int from attendance_records r
-              join attendance_sessions s on s.id = r.session_id
-             where s.offering_id = o.id and r.student_id = ${studentId}) as present,
-           (select count(*)::int from attendance_sessions s
-             where s.offering_id = o.id
-               and not exists (select 1 from attendance_records r where r.session_id = s.id and r.student_id = ${studentId})
-               and exists (select 1 from attendance_excuses e
-                            where e.student_id = ${studentId} and e.revoked_at is null
-                              and (e.offering_id is null or e.offering_id = o.id)
-                              and (s.opened_at at time zone ${rules.timeZone})::date between e.from_on and e.to_on)) as excused
-      from academic_offerings o
-      join academic_section_members m on m.section_id = o.section_id and m.user_id = ${studentId}
+           coalesce(n.held, 0) as held, coalesce(n.present, 0) as present, coalesce(n.excused, 0) as excused
+      from classes o
       join academic_courses c on c.id = o.course_id
       join academic_terms t on t.id = o.term_id
+      left join counts n on n.offering_id = o.id
       left join users f on f.id = o.faculty_user_id
-     where (${termId ?? null}::uuid is null or o.term_id = ${termId ?? null}::uuid)
      order by t.starts_on desc, c.code`)
   // The section's daily register (P1-13a): a day held is a day marked; excused is an absent day under a whole-day office excuse (a day marked on leave is only a label).
   const daily = await tx.execute(sql`

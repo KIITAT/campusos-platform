@@ -30,6 +30,7 @@ export const paths = {
         'Anybody signed in gets what is published, current and addressed to their role. ' +
         'A department notice is listed only to current members of that department, plus its author and the administrators, who also see its draft. ' +
         'Whoever may post also sees institution-wide drafts. ' +
+        'reach and readCount are numbers only for whoever may post; for a student or a parent they are null. ' +
         'Paged: q, sort (when or title), dir, n (at most 500), after (the next value of the previous answer).',
       tags: ['notices'],
       responses: {

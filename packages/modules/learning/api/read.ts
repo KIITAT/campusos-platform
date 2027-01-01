@@ -180,7 +180,21 @@ export async function studentPosts(actor: Actor, studentId: string): Promise<{ i
         left join learn_extensions e on e.post_id = p.id and e.student_id = ${studentId}
         left join lateral (select w.attempt, w.late, w.again, w.returned_at from learn_submissions w
                             where w.post_id = p.id and w.student_id = ${studentId} order by w.attempt desc limit 1) h on true
-       where (m.user_id is not null or h.attempt is not null)
+       -- Only posts of the student's own sections, and those they handed in, are looked at (NEW-2652); the lines below decide.
+       where p.id in (
+               select mp.id from academic_section_members mm
+                 join learn_spaces ms on ms.section_id = mm.section_id
+                 join learn_posts mp on mp.space_id = ms.id
+                where mm.user_id = ${studentId}
+               union all
+               select mp.id from academic_section_members mm
+                 join academic_offerings mo on mo.section_id = mm.section_id
+                 join learn_spaces ms on ms.offering_id = mo.id and ms.section_id is null
+                 join learn_posts mp on mp.space_id = ms.id
+                where mm.user_id = ${studentId}
+               union all
+               select w.post_id from learn_submissions w where w.student_id = ${studentId})
+         and (m.user_id is not null or h.attempt is not null)
          and (p.withdrawn_at is null or h.attempt is not null)
          and (${due_} >= now() - interval '14 days' or p.for_date >= current_date - 14 or h.returned_at >= now() - interval '14 days' -- locale-ok: P2-30 cut b, the server day only bounds a 14-day list window
            -- work that waits to be returned stays, however old
