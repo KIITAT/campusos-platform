@@ -5,6 +5,7 @@ import { authDb, institutions, users, withTenant } from '@campusos/db'
 import * as academic from '@campusos/module-academic/api'
 import { setSingleOfficer } from '@campusos/module-finance/api'
 import { checkReceivable, createFeeItem, issueInvoices, receivableReport, type Actor } from './api'
+import { pages } from './pages'
 
 const SLUG = 'fees-opposite-'
 let n = 0
@@ -29,7 +30,7 @@ async function campus(one: number, two: number) {
   const report = await withTenant(id, (tx) => receivableReport(tx))
   const count = async (q: ReturnType<typeof sql>) => ((await authDb.execute(q)).rows[0] as { n: number }).n
   return {
-    out, report,
+    out, report, admin,
     bodies: (await authDb.execute(sql`select body from notifications where institution_id = ${id}::uuid and title = 'Fee ledger and books disagree'`)).rows.map((r) => String((r as { body: string }).body)),
     reasons: (await authDb.execute(sql`select reason from audit_log where institution_id = ${id}::uuid and action = 'fee.receivable_mismatch'`)).rows.map((r) => String((r as { reason: string }).reason)),
     told: await count(sql`select count(*)::int as n from notifications where institution_id = ${id}::uuid and title = 'Fee ledger and books disagree'`),
@@ -57,4 +58,16 @@ test('RED (NEW-2877): opposite errors on two students are reported', async () =>
     assert.match(text, /\b2 students\b/)
     assert.doesNotMatch(text, /₹|differ by/)
   }
+})
+test('the page behind the message does not show all clear while students differ (NEW-2910)', async () => {
+  const page = pages.find((p) => p.path === '/reconciliation')!
+  const shown = async (by: number) => {
+    const { admin } = await campus(by, -by)
+    const data = (await page.load(admin as unknown as Parameters<typeof page.load>[0], new Request('https://x/m/fees/reconciliation'))) as Record<string, unknown>
+    const [figures, note] = page.sections!(data) as [{ figures: { label: string; value: string; tone?: string }[] }, { text: string }]
+    assert.match(note.text, /opposite amounts/)
+    return figures.figures.find((f) => f.label === 'Students who differ')
+  }
+  assert.deepEqual(await shown(50_000), { label: 'Students who differ', value: '2', tone: 'due' })
+  assert.deepEqual(await shown(0), { label: 'Students who differ', value: '0', tone: 'clear' })
 })
