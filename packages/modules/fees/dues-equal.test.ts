@@ -207,6 +207,8 @@ before(async () => {
   await student('twoprogrammes', { in: [[p1], [p2]], sections: [s1y24, s2y23] })
   await student('transfer', { in: [[p1, '2025-07-01', '2026-02-15'], [p2, '2026-02-15']], sections: [s1y25] })
   await student('cameback', { in: [[p1, '2025-07-01', '2026-02-01'], [p1, '2026-03-01']] })
+  // No section, so the latest declaration alone says which batch, and with it the price (NEW-2927).
+  await student('camebacknewbatch', { in: [[p1, '2024-07-01', '2026-02-01'], [p1, '2026-03-01']] })
   await student('camebackolder', { in: [[p1, '2024-07-01', '2025-06-01'], [p1, '2025-08-01']] })
   await student('endedbefore', { in: [[p1, '2025-07-01', '2025-12-01']] })
   await student('sameday', { in: [[p1, '2026-02-01', '2026-02-01']] })
