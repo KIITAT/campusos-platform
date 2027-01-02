@@ -76,6 +76,10 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
   const require = createRequire(resolve(import.meta.dirname, '../packages/db/package.json'))
   const pg = require('pg')
   const client = new pg.Client({ connectionString: process.env.MIGRATION_DATABASE_URL })
+  client.on('error', (e) => {
+    console.error(JSON.stringify({ event: 'db.client_error', client: 'snapshot-grants', code: e.code ?? null }))
+    process.exitCode = 1
+  })
   await client.connect()
   try {
     const inventory = await snapshot(client)

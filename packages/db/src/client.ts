@@ -11,6 +11,25 @@ import * as schema from './schema'
 // Neon's *-pooler host in production; SET LOCAL is transaction-scoped and
 // therefore safe under PgBouncer transaction pooling.
 /**
+ * Listens on every client of a pool, because pg-pool does not while one is checked out: unheard, a lost connection ends
+ * the process (NEW-1180). It also gives that client back. drizzle sends `begin` before its `try/finally`, so a client
+ * whose connection dies there is otherwise never released, and the pool stays one slot short for good (NEW-3015).
+ * An `error` on a client means its connection is unusable, so no healthy client is thrown away.
+ */
+export function guardPool(pool: Pool, name: string): Pool {
+  return pool.on('connect', (client) => client.on('error', (e: Error & { code?: string }) => {
+    const release = client.release
+    client.release = () => {} // drizzle and pg-pool release it again when their query fails
+    try {
+      release.call(client, e)
+    } catch {
+      return // it was idle, not held: pg-pool's own listener removes it and the pool's `error` handler logs it
+    }
+    console.error(JSON.stringify({ event: 'db.pool_client_error', pool: name, code: e.code ?? null }))
+  }))
+}
+
+/**
  * The one seam a plugin shares with its host.
  *
  * An installed plugin carries its own copy of this package -- it is bundled, so
@@ -29,13 +48,14 @@ const shared = (globalThis as { __campusosPool?: Pool }).__campusosPool
 
 const pool =
   shared ??
-  new Pool({
+  guardPool(new Pool({
     connectionString: process.env.DATABASE_URL,
     ssl: dbTlsOptions(process.env, process.env.DATABASE_URL ?? ''),
     connectionTimeoutMillis: 5000,
     statement_timeout: 120000,
     max: 5, // ponytail: fine for serverless + local; tune if pool waits show up in traces
-  })
+  }), 'core')
+    .on('error', (e) => console.error(JSON.stringify({ event: 'db.pool_idle_error', pool: 'core', code: (e as { code?: string }).code ?? null })))
 
 /** Called once by the host, before the first plugin is loaded. */
 export function useSharedPool(p: Pool): void {
@@ -68,7 +88,8 @@ let ownerDb: ReturnType<typeof drizzle> | null = null
 const owner = () =>
   (ownerDb ??= drizzle(
     // Five, not two: every mobile request resolves its bearer token here.
-    new Pool({ connectionString: process.env.AUTH_DATABASE_URL ?? process.env.MIGRATION_DATABASE_URL, ssl: dbTlsOptions(process.env, process.env.AUTH_DATABASE_URL ?? process.env.MIGRATION_DATABASE_URL ?? ''), connectionTimeoutMillis: 5000, statement_timeout: process.env.AUTH_DATABASE_URL ? 30000 : 0, max: 5 }),
+    guardPool(new Pool({ connectionString: process.env.AUTH_DATABASE_URL ?? process.env.MIGRATION_DATABASE_URL, ssl: dbTlsOptions(process.env, process.env.AUTH_DATABASE_URL ?? process.env.MIGRATION_DATABASE_URL ?? ''), connectionTimeoutMillis: 5000, statement_timeout: process.env.AUTH_DATABASE_URL ? 30000 : 0, max: 5 }), 'auth')
+      .on('error', (e) => console.error(JSON.stringify({ event: 'db.pool_idle_error', pool: 'auth', code: (e as { code?: string }).code ?? null }))),
     { schema },
   ))
 

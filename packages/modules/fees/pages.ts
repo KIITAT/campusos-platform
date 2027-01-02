@@ -5,12 +5,11 @@ import { CATEGORY_LABELS, STUDENT_CATEGORIES } from '@campusos/module-academic/s
 import {
   duesPage,
   duesReport,
-  invoicePage,
   listAwards,
   listDropCredits,
   listFeeItems,
   listLateFees,
-  listInvoices,
+  invoiceCount,
   listRefundRules,
   listScholarships,
   listStudentCharges,
@@ -274,14 +273,14 @@ export const pages: PluginPage[] = [
       const { structure, term } = await termFor(a, req)
       if (!term) return { rows: [], rowsPage: { total: 0, next: null }, terms: [], termCode: null, total: 0, defaulters: 0 }
 
-      const [report, invoices] = await Promise.all([
+      const [report, issuedCount] = await Promise.all([
         duesReport(a, term.id, duesPage(req, 'rows')),
-        listInvoices(a, term.id, invoicePage(new Request('https://x/?n=1'), '')),
+        invoiceCount(a, term.id),
       ])
       return {
         termCode: report.termCode,
         termId: term.id,
-        issuedCount: invoices.total,
+        issuedCount,
         total: report.totalOutstandingPaise,
         overdueTotal: report.totalOverduePaise,
         defaulters: report.defaulterCount,
@@ -1019,6 +1018,7 @@ export const pages: PluginPage[] = [
             tone: Number(data.differencePaise ?? 0) !== 0 ? 'due' : 'clear',
           },
           { label: 'Not from a fee document', value: formatPaise(Number(data.unattributedPaise ?? 0)) },
+          { label: 'Students who differ', value: String(data.mismatchCount ?? 0), tone: Number(data.mismatchCount ?? 0) > 0 ? 'due' : 'clear' },
         ],
       },
       {
@@ -1026,7 +1026,8 @@ export const pages: PluginPage[] = [
         text:
           'Every fee document posts to the fees receivable account. A difference here means the books were changed ' +
           'outside fees (a journal straight to the account) or a fee record was removed after it was posted. ' +
-          'The check runs every night and tells the office when they differ.',
+          'The check runs every night and tells the office when they differ. ' +
+          'Two students can differ by opposite amounts, so that the totals agree: they are listed below.',
       },
       {
         kind: 'table',

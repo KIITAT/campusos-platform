@@ -3,7 +3,7 @@ import { drizzle } from 'drizzle-orm/node-postgres'
 import { sql, type SQL } from 'drizzle-orm'
 import { Pool } from 'pg'
 import { audit } from './audit'
-import { withTenant, withTenantBatch } from './client'
+import { guardPool, withTenant, withTenantBatch } from './client'
 import { dbTlsOptions } from './db-tls'
 import { decide, docType, markDone, openRequest, withdrawRequest, type Tx, type WfActor } from './workflow'
 
@@ -16,7 +16,7 @@ type Global = { __campusosAiPool?: Pool }
 const g = globalThis as Global
 
 export function publishAiPool(url: string): void {
-  g.__campusosAiPool ??= new Pool({ connectionString: url, ssl: dbTlsOptions(process.env, url), max: 2, connectionTimeoutMillis: 5000, statement_timeout: 20000, application_name: 'campusos-ai' })
+  g.__campusosAiPool ??= guardPool(new Pool({ connectionString: url, ssl: dbTlsOptions(process.env, url), max: 2, connectionTimeoutMillis: 5000, statement_timeout: 20000, application_name: 'campusos-ai' }), 'assistant')
   // An idle connection the server drops (restart, failover) is reported here; unheard, it ends the process (NEW-2053).
   // The pool makes a new one at the next run.
   if (g.__campusosAiPool.listenerCount('error') === 0) g.__campusosAiPool.on('error', (e: Error & { code?: string }) => console.error(`the assistant's database connection was lost (${e.code ?? 'no code'})`))

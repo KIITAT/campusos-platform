@@ -349,6 +349,8 @@ export async function grantWaiver(actor: Actor, input: unknown): Promise<
  */
 export async function noteOwed(tx: Tx, termId: string, studentIds: string[]) {
   if (studentIds.length === 0) return
+  // The price list's estimate passes PostgreSQL's limit for compiling, which takes far longer than this runs (NEW-2925).
+  await tx.execute(sql`select set_config('jit', 'off', true)`)
   await tx.execute(sql`
     update fee_invoices i
        set owed_at = array_append(i.owed_at, now()),
@@ -999,6 +1001,21 @@ export async function issueStudentWithin(tx: Tx, actor: Actor, termId: string, s
   return issued[0] ?? null
 }
 
+/** The live invoices of a term, and nothing else about them. */
+const liveInvoices = async (tx: Tx, termId: string): Promise<number> => {
+  const [count] = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(feeInvoices)
+    .where(and(eq(feeInvoices.termId, termId), isNull(feeInvoices.voidedAt)))
+  return Number(count!.n)
+}
+
+/** How many invoices a term has, without reading the list (NEW-2876). */
+export async function invoiceCount(actor: Actor, termId: string): Promise<number> {
+  const tenant = requireFinance(actor)
+  return withTenant(tenant, (tx) => liveInvoices(tx, termId))
+}
+
 export async function listInvoices(actor: Actor, termId: string, page = invoicePage(new Request('https://x/'), '')) {
   const tenant = requireFinance(actor)
   return withTenant(tenant, async (tx) => {
@@ -1019,11 +1036,7 @@ export async function listInvoices(actor: Actor, termId: string, page = invoiceP
       .where(and(eq(feeInvoices.termId, termId), isNull(feeInvoices.voidedAt), keyset(keys, page)))
       .orderBy(...orderKeys(keys, page.dir))
       .limit(page.limit + 1)
-    const [count] = await tx
-      .select({ n: sql<number>`count(*)::int` })
-      .from(feeInvoices)
-      .where(and(eq(feeInvoices.termId, termId), isNull(feeInvoices.voidedAt)))
-    return finishPage(rows, page, Number(count!.n))
+    return finishPage(rows, page, await liveInvoices(tx, termId))
   })
 }
 
@@ -1272,7 +1285,7 @@ export async function chargesFor(tx: Tx, studentId: string, termId: string) {
           isNull(studentCharges.cancelledAt),
         ),
       )
-      .orderBy(asc(studentCharges.createdAt))
+      .orderBy(asc(studentCharges.createdAt), asc(studentCharges.id))
   ).map((c) => ({
     feeItemId: null as string | null,
     studentChargeId: c.id as string | null,
@@ -1424,7 +1437,8 @@ export const invoicePage = (req: Request, prefix: string) => readPage(req, prefi
  * Balances for a term from the books, worst first, a page at a time (REL-09,
  * decision 529). Every student the books or today's price list know for the
  * term, so one who left owing stays on it and one not yet invoiced shows what
- * is coming. Two statements on one `with` block: the page and the totals.
+ * is coming. One statement: the college is added up once, and the page and the
+ * totals are both read from that (NEW-2648).
  */
 export async function duesReport(
   actor: Actor,
@@ -1446,7 +1460,7 @@ export async function duesReport(
       listed as (select student_id, sum(charged)::bigint as listed_paise, sum(unposted_waived)::bigint as unposted_paise,
                      coalesce(sum(charged - waived) filter (where due_on is null or due_on < ${today}::date), 0)::bigint as scheduled_paise
                    from (${priceListSql(termId, null)}) l group by student_id),
-      d as (
+      d as materialized (
         select coalesce(p.student_id, l.student_id) as student_id,
                coalesce(p.credited_paise, 0) as credited_paise,
                coalesce(p.invoiced_paise, 0) - coalesce(p.waived_paise, 0) - coalesce(p.credited_paise, 0) as payable_paise,
@@ -1465,30 +1479,43 @@ export async function duesReport(
     const where = search ? sql`${shown} and ${search}` : shown
     const keys = DUES_SORTS[page.sort]!.keys
     const after = keyset(keys, page)
-    const rows = (await tx.execute(sql`${cte}
-      select d.*, u.name as student_name, u.email as student_email,
-         coalesce((select string_agg(distinct pr.code, ', ' order by pr.code)
-                     from academic_student_programs sp
-                     join academic_programs pr on pr.id = sp.program_id
-                     join academic_terms t on t.id = ${termId}::uuid
-                    where sp.student_id = d.student_id and sp.declared_on <= t.ends_on
-                      and (sp.ended_on is null or sp.ended_on > t.starts_on)
-                      and (sp.ended_on is null or sp.ended_on > sp.declared_on)), '—') as program_code,
-         ${cursorColumn(keys)} as _cursor
-       from d join users u on u.id = d.student_id
-      where ${where}${after ? sql` and ${after}` : sql``}
-      order by ${sql.join(orderKeys(keys, page.dir), sql`, `)}
-      limit ${page.limit + 1}`)).rows as Record<string, unknown>[]
-    const [sum] = (await tx.execute(sql`${cte}
-      select count(*)::int as total,
-             coalesce(sum(d.outstanding_paise), 0)::bigint as outstanding,
-             count(*) filter (where d.outstanding_paise > 0)::int as defaulters,
-             coalesce(sum(d.not_yet_invoiced_paise), 0)::bigint as nyi,
-             count(*) filter (where d.not_yet_invoiced_paise > 0)::int as nyi_count,
-             coalesce(sum(d.overdue_paise), 0)::bigint as overdue,
-             count(*) filter (where d.overdue_paise > 0)::int as overdue_count
-        from d join users u on u.id = d.student_id
-       where ${where}`)).rows as Record<string, unknown>[]
+    const order = sql.join(orderKeys(keys, page.dir), sql`, `)
+    // The totals take no notice of the cursor, and come back even when the page is empty: then one row without a
+    // student carries them. The programme codes are read with one query for the whole page, never once a row
+    // (NEW-2900: once a row is once through every declaration of the college).
+    const result = (await tx.execute(sql`${cte},
+      totals as (
+        select count(*)::int as total,
+               coalesce(sum(d.outstanding_paise), 0)::bigint as outstanding,
+               count(*) filter (where d.outstanding_paise > 0)::int as defaulters,
+               coalesce(sum(d.not_yet_invoiced_paise), 0)::bigint as nyi,
+               count(*) filter (where d.not_yet_invoiced_paise > 0)::int as nyi_count,
+               coalesce(sum(d.overdue_paise), 0)::bigint as overdue,
+               count(*) filter (where d.overdue_paise > 0)::int as overdue_count
+          from d join users u on u.id = d.student_id
+         where ${where}),
+      page as materialized (
+        select d.*, u.name as student_name, u.email as student_email, ${cursorColumn(keys)} as _cursor,
+               row_number() over (order by ${order}) as place
+          from d join users u on u.id = d.student_id
+         where ${where}${after ? sql` and ${after}` : sql``}
+         order by ${order}
+         limit ${page.limit + 1}),
+      codes as (
+        select sp.student_id, string_agg(distinct pr.code, ', ' order by pr.code) as program_code
+          from academic_student_programs sp
+          join academic_programs pr on pr.id = sp.program_id
+          join academic_terms t on t.id = ${termId}::uuid
+         where sp.student_id in (select student_id from page) and sp.declared_on <= t.ends_on
+           and (sp.ended_on is null or sp.ended_on > t.starts_on)
+           and (sp.ended_on is null or sp.ended_on > sp.declared_on)
+         group by sp.student_id)
+      select totals.*, page.*, coalesce(codes.program_code, '—') as program_code
+        from totals left join page on true
+        left join codes on codes.student_id = page.student_id
+       order by page.place`)).rows as Record<string, unknown>[]
+    const sum = result[0]!
+    const rows = result.filter((r) => r.student_id !== null)
 
     const mapped = rows.map((r) => ({
       studentId: String(r.student_id),
@@ -1508,13 +1535,13 @@ export async function duesReport(
     }))
     return {
       termCode: term.code,
-      totalOutstandingPaise: Number(sum!.outstanding),
-      defaulterCount: Number(sum!.defaulters),
-      notYetInvoicedPaise: Number(sum!.nyi),
-      notYetInvoicedCount: Number(sum!.nyi_count),
-      totalOverduePaise: Number(sum!.overdue),
-      overdueCount: Number(sum!.overdue_count),
-      ...finishPage(mapped, page, Number(sum!.total)),
+      totalOutstandingPaise: Number(sum.outstanding),
+      defaulterCount: Number(sum.defaulters),
+      notYetInvoicedPaise: Number(sum.nyi),
+      notYetInvoicedCount: Number(sum.nyi_count),
+      totalOverduePaise: Number(sum.overdue),
+      overdueCount: Number(sum.overdue_count),
+      ...finishPage(mapped, page, Number(sum.total)),
     }
   })
 }
@@ -1592,13 +1619,19 @@ export async function reconciliation(actor: Actor) {
 export async function checkReceivable(actor: Actor, tx: Tx) {
   const tenant = tenantOf(actor)
   const r = await receivableReport(tx)
-  if (r.differencePaise !== 0) {
+  // The students too, not only the totals: one too high and another as much too low cancel out (NEW-2877).
+  if (r.differencePaise !== 0 || r.mismatchCount > 0) {
+    // Where the totals agree there is no amount to name, so the students are counted instead.
+    const amount = r.differencePaise !== 0 ? rupees(Math.abs(r.differencePaise)) : null
+    const who = `${r.mismatchCount} ${r.mismatchCount === 1 ? 'student' : 'students'}`
     const detail = { booksPaise: r.booksPaise, ledgerPaise: r.ledgerPaise, differencePaise: r.differencePaise, unattributedPaise: r.unattributedPaise, mismatchCount: r.mismatchCount }
-    await audit(tx, { institutionId: tenant, actorId: actor.id, actorEmail: actor.email ?? null, moduleId: MODULE, action: 'fee.receivable_mismatch', entity: 'fees_receivable', entityId: tenant, reason: `the fee ledger and the books differ by ${rupees(Math.abs(r.differencePaise))}`, detail })
+    await audit(tx, { institutionId: tenant, actorId: actor.id, actorEmail: actor.email ?? null, moduleId: MODULE, action: 'fee.receivable_mismatch', entity: 'fees_receivable', entityId: tenant, reason: amount ? `the fee ledger and the books differ by ${amount}` : `the fee ledger and the books disagree for ${who}, though the totals agree`, detail })
     const office = await tx.select({ id: users.id }).from(users)
       .where(and(eq(users.institutionId, tenant), inArray(users.role, ['institution_admin', 'accounts_staff']), isNull(users.erasedAt)))
     if (office.length > 0) {
-      await notify(tx, tenant, { userIds: office.map((u) => u.id), moduleId: 'fees', title: 'Fee ledger and books disagree', body: `The student ledgers and the fees receivable account differ by ${rupees(Math.abs(r.differencePaise))}. See the reconciliation page.`, link: '/m/fees/reconciliation' })
+      await notify(tx, tenant, { userIds: office.map((u) => u.id), moduleId: 'fees', title: 'Fee ledger and books disagree', body: amount
+        ? `The student ledgers and the fees receivable account differ by ${amount}. See the reconciliation page.`
+        : `The totals of the student ledgers and the fees receivable account agree, but not for ${who}. See the reconciliation page.`, link: '/m/fees/reconciliation' })
     }
   }
   return { differencePaise: r.differencePaise, mismatchCount: r.mismatchCount }
